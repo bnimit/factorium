@@ -14,6 +14,7 @@ serde_json.workspace = true
 sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "json", "migrate", "macros"] }
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "time"] }
 sha2 = "0.10"
+ring = "0.17.14"
 hmac = "0.12"
 jsonwebtoken = { version = "9.3", default-features = false }
 factorium-experiment = { path = "../experiment" }

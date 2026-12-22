@@ -36,7 +36,8 @@ pub async fn login(
         .elapsed()
         .map_err(|_| Error::Unauthorized)?
         .as_secs();
-    if c.iat > now
+    if c.sub.starts_with("user-")
+        || c.iat > now
         || c.exp <= now
         || c.exp > c.iat.saturating_add(300)
         || c.jti.is_empty()
@@ -44,9 +45,13 @@ pub async fn login(
     {
         return Err(Error::Unauthorized);
     }
+    let tx = app.db.begin().await?;
+    issue(tx, &c.sub, &c.jti).await
+}
+pub async fn issue(mut tx: Tx, actor: &str, nonce: &str) -> Api<axum::response::Response> {
     let token: String =
         sqlx::query_scalar("SELECT gen_random_uuid()::text || gen_random_uuid()::text")
-            .fetch_one(&app.db)
+            .fetch_one(&mut *tx)
             .await?;
     let created = sqlx::query(
         "INSERT INTO sessions(token_hash,nonce,actor,expires)
@@ -54,20 +59,22 @@ pub async fn login(
       WHERE actor=$3 ON CONFLICT DO NOTHING",
     )
     .bind(&token)
-    .bind(c.jti)
-    .bind(c.sub)
-    .execute(&app.db)
+    .bind(nonce)
+    .bind(actor)
+    .execute(&mut *tx)
     .await?;
     if created.rows_affected() != 1 {
         return Err(Error::Unauthorized);
     }
+    tx.commit().await?;
     Ok((
         [(
             axum::http::header::SET_COOKIE,
             format!("factorium={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800"),
         )],
         Json(json!({"simulation":true})),
-    ))
+    )
+        .into_response())
 }
 
 pub fn csrf(headers: &HeaderMap) -> Api<()> {
@@ -96,16 +103,21 @@ pub async fn scope(tx: &mut Tx, tenant: &str, project: &str) -> Api<()> {
     Ok(())
 }
 
-pub async fn access(app: &App, headers: &HeaderMap, project: &str, roles: &[&str]) -> Api<Access> {
-    let token = headers
+pub fn cookie(headers: &HeaderMap) -> Api<&str> {
+    headers
         .get("cookie")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| {
             s.split(';')
                 .find_map(|s| s.trim().strip_prefix("factorium="))
         })
-        .ok_or(Error::Unauthorized)?;
+        .ok_or(Error::Unauthorized)
+}
+
+pub async fn access(app: &App, headers: &HeaderMap, project: &str, roles: &[&str]) -> Api<Access> {
+    let token = cookie(headers)?;
     let mut tx = app.db.begin().await?;
+
     let (tenant, actor): (String, String) = sqlx::query_as(
         "SELECT tenant,actor FROM sessions JOIN identities USING(actor)
         WHERE token_hash=sha256(convert_to($1,'UTF8')) AND expires>now()",

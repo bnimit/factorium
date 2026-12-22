@@ -1,3 +1,4 @@
+mod accounts;
 mod auth;
 mod control;
 mod intake;
@@ -30,6 +31,7 @@ enum Error {
     Forbidden,
     Invalid,
     Conflict,
+    Throttled,
     Internal,
 }
 impl From<sqlx::Error> for Error {
@@ -48,6 +50,7 @@ impl IntoResponse for Error {
             Error::Unauthorized => StatusCode::UNAUTHORIZED,
             Error::Forbidden => StatusCode::FORBIDDEN,
             Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
+            Error::Throttled => StatusCode::TOO_MANY_REQUESTS,
             Error::Conflict => StatusCode::CONFLICT,
             Error::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -173,6 +176,17 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/dist/index.css",
             get(|| async { asset("apps/console/dist/index.css", "text/css") }),
+        )
+        .route("/v1/accounts/me", get(accounts::me))
+        .route("/v1/accounts/signup", post(accounts::signup))
+        .route("/v1/accounts/login", post(accounts::login))
+        .route("/v1/accounts/logout", post(accounts::logout))
+        .route("/v1/accounts/forgot", post(accounts::forgot))
+        .route("/v1/accounts/reset", post(accounts::reset))
+        .route("/v1/accounts/password", post(accounts::password))
+        .route(
+            "/v1/accounts/members",
+            get(accounts::members).post(accounts::manage),
         )
         .route("/v1/session", post(auth::login))
         .route("/v1/projects/{project}", get(project).post(change))

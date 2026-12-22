@@ -8,4 +8,4 @@ INSERT INTO identities(actor,tenant) VALUES
 ON CONFLICT DO NOTHING;
 INSERT INTO memberships(tenant,project,actor,role)
 SELECT tenant,'visualizer-import-pilot',actor,CASE WHEN actor='maintainer' THEN 'approver' ELSE actor END
-FROM identities WHERE tenant='fixture_tenant' ON CONFLICT DO NOTHING;
+FROM identities WHERE tenant='fixture_tenant' AND actor IN ('viewer','operator','editor','maintainer','admin') ON CONFLICT DO NOTHING;

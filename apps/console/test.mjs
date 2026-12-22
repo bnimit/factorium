@@ -24,6 +24,11 @@ try {
     "Direct opening must load the local console assets",
   );
   await page.waitForSelector("#backend");
+  assert.equal(
+    (await page.locator(".bar .brand").innerText()).trim(),
+    "Factorium",
+  );
+  assert.equal(await page.locator(".bar .sub").count(), 0);
   assert.equal(await page.locator(".node").count(), replay.nodes.length);
   assert.equal(
     await page

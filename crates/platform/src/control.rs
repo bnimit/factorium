@@ -175,7 +175,12 @@ pub async fn dispatch(db: &PgPool, client: &Client, id: &str, subject: &str) -> 
         actor: if action == "approve" && !valid {
             "fixture_relay".into()
         } else {
-            format!("fixture_{actor}")
+            // Registered operators can cancel only after the database role check.
+            if actor.starts_with("user-") && action == "cancel" {
+                "fixture_operator".into()
+            } else {
+                format!("fixture_{actor}")
+            }
         },
         subject: subject.into(),
         choice,

@@ -27,6 +27,7 @@ import workflow from "../../../config/visualizer-pilot.json";
 import "./reference.css";
 import "./console.css";
 
+import { Accounts, accountPage } from "./accounts";
 const teams = vivid.teams;
 const agent = (id: string) => catalog.agents.find((a) => a.id === id);
 const gate = (id: string) => gates[ids.indexOf(id) - 20];
@@ -160,7 +161,10 @@ function Console() {
   if (run !== null && !view)
     return (
       <div className="frame empty">
-        <h2>Factorium · Visualizer</h2>
+        <h2>Factorium</h2>
+        {connection.startsWith("Access") && (
+          <a href="/?account=login">Sign in</a>
+        )}
         <p>
           {connection} {connection === "Loading" ? run : ""}
         </p>
@@ -328,8 +332,12 @@ function Console() {
           </svg>
           Factorium
         </span>
-        <span className="sub">Re:Earth / Visualizer</span>
         <span className="tag">Simulation · {view ? "Worker" : "Replay"}</span>
+        {location.protocol !== "file:" && (
+          <a className="account-link" href="/?account=home">
+            {view ? "Account" : "Account / Sign in"}
+          </a>
+        )}
         {view && (
           <a href="/" target="_blank" rel="noreferrer">
             Open replay
@@ -876,4 +884,6 @@ function Console() {
     </div>
   );
 }
-createRoot(document.getElementById("factorium-network")!).render(<Console />);
+createRoot(document.getElementById("factorium-network")!).render(
+  accountPage ? <Accounts /> : <Console />,
+);

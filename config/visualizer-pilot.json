@@ -1,6 +1,6 @@
 {
   "id": "visualizer-import-pilot", "version": 1,
-  "mode": "simulation", "repository_hint": "reearth/reearth-visualizer",
+  "mode": "simulation", "repository_hint": "fixtures/base",
   "objective": "Identify an invalid GeoJSON feature and recover safely on retry",
   "criteria": ["AC1","AC2","AC3","AC4","AC5","AC6"],
   "allowed_data": ["synthetic","approved_public"],

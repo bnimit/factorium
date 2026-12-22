@@ -57,7 +57,10 @@ def request(env, path, data=None, cookie="", expected=200, headers=None):
     body = resp.read()
     conn.close()
     assert resp.status == expected, (path, expected, resp.status, body[:300])
-    if path == "/v1/session" and expected == 200:
+    if (
+        path in ("/v1/session", "/v1/accounts/signup", "/v1/accounts/login")
+        and expected == 200
+    ):
         value = resp.getheader("Set-Cookie")
         assert "HttpOnly" in value and "SameSite=Strict" in value
         return value.split(";")[0]
@@ -100,22 +103,23 @@ def cluster(folder):
         FACTORIUM_ISSUER_KEY=secrets.token_hex(32),
     )
     path = str(folder / "db")
-    subprocess.run(
-        [
-            "initdb",
-            "-D",
-            path,
-            "-U",
-            "postgres",
-            "--no-locale",
-            "-E",
-            "UTF8",
-            "--auth-local=trust",
-            "--auth-host=reject",
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
+    if not (folder / "db" / "PG_VERSION").exists():
+        subprocess.run(
+            [
+                "initdb",
+                "-D",
+                path,
+                "-U",
+                "postgres",
+                "--no-locale",
+                "-E",
+                "UTF8",
+                "--auth-local=trust",
+                "--auth-host=reject",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
     opts = f"-p 5432 -h '' -k {folder}"
     subprocess.run(
         ["pg_ctl", "-D", path, "-l", str(folder / "pg.log"), "-o", opts, "-w", "start"],
@@ -523,6 +527,8 @@ def run(binary, folder):
                     deliver(env)
                     run_id = start(env, login(env, "operator"))
                     base = "http://127.0.0.1:" + env["FACTORIUM_PORT"]
+                    print("Accounts", base + "/?account=login", flush=True)
+                    print("Local reset mail", folder / "mail", flush=True)
                     print("Replay", base, flush=True)
                     for actor in [
                         "viewer",
@@ -572,10 +578,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="target/debug/factorium")
     parser.add_argument("--temporal", default=".factorium/bin/temporal")
+    parser.add_argument(
+        "--keep-data",
+        action="store_true",
+        help="Reuse the private .factorium/local demo database",
+    )
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--browser", action="store_true")
     args = parser.parse_args()
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="fctr-") as path:
-        run(args.binary, Path(path))
+    if args.keep_data:
+        if not args.demo:
+            parser.error("--keep-data is only supported with --demo")
+        folder = Path(".factorium/local").absolute()
+        folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if folder.is_symlink() or folder.stat().st_mode & 0o077:
+            parser.error("Demo data directory must be private")
+        run(args.binary, folder)
+    else:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="fctr-") as path:
+            run(args.binary, Path(path))
     print(f"Completed in {time.monotonic()-started:.2f}s")
