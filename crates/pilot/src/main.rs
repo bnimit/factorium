@@ -1,6 +1,7 @@
 mod github;
 mod pilot;
 mod runtime;
+mod web;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
@@ -109,6 +110,7 @@ struct App {
     identity: DecodingKey,
     github: Github,
     providers: Vec<Provider>,
+    reads: tokio::sync::Semaphore,
 }
 async fn migrate(db: PgPool, p: &Policy, pin: &str) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -181,15 +183,17 @@ async fn start() -> Result<()> {
         identity,
         github,
         providers,
+        reads: tokio::sync::Semaphore::new(6),
     });
     let router = Router::new()
+        .merge(web::routes())
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(runtime::ready))
         .route("/pilot", post(pilot::handle))
         .layer(DefaultBodyLimit::max(2048))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(runtime.bind()?).await?;
-    axum::serve(listener, router)
+    axum::serve(listener, web::secure(router))
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())

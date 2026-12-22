@@ -1,4 +1,6 @@
 """Private loopback service drill. No credentials or real project data."""
+import os
+import sys
 import base64
 import http.client
 import json
@@ -20,6 +22,9 @@ class Remote(BaseHTTPRequestHandler):
     visible = 42
     calls = []
     broken = False
+    hang = False
+    sent = threading.Event()
+    release = threading.Event()
 
     def log_message(self, *args):
         pass
@@ -81,6 +86,10 @@ class Remote(BaseHTTPRequestHandler):
             return
         assert "PRIVATE BODY" not in str(data) and self.title in str(data)
         self.calls.append(self.path)
+        if self.hang:
+            self.sent.set()
+            self.release.wait(12)
+            return
         if self.broken:
             return self.reply({"error": "SENSITIVE"}, 502)
         usage = dict(input_tokens=25, output_tokens=18)
@@ -167,8 +176,8 @@ def token(folder, actor, **overrides):
     return (message + b"." + encode(signature)).decode()
 
 
-def exercise(folder, env):
-    def call(action, who="operator", expected=200, claims=None, **fields):
+def exercise(folder, env, pg):
+    def call(action, who="operator", expected=200, claims=None, forged=False, **fields):
         conn = http.client.HTTPConnection(
             "127.0.0.1", int(env["PILOT_PORT"]), timeout=12
         )
@@ -177,7 +186,9 @@ def exercise(folder, env):
             "/pilot",
             json.dumps(dict(action=action, **fields)),
             {
-                "Authorization": "Bearer " + token(folder, who, **(claims or {})),
+                "Authorization": "Bearer "
+                + token(folder, who, **(claims or {}))
+                + ("x" if forged else ""),
                 "X-Factorium": "pilot",
                 "Content-Type": "application/json",
             },
@@ -189,8 +200,56 @@ def exercise(folder, env):
         assert b"PRIVATE BODY" not in raw and b"SENSITIVE" not in raw
         return json.loads(raw) if raw else None
 
+    for invalid in [
+        {"amr": []},
+        {"aud": "wrong"},
+        {"iss": "wrong"},
+        {"exp": 1},
+        {"auth_time": 1},
+        {"iat": int(time.time()) + 90},
+    ]:
+        call("list", expected=401, claims=invalid)
+    call("list", "unknown", 403)
+    call("stop", expected=403)
+    call("list", expected=401, forged=True)
+
+    def get(path, expected):
+        conn = http.client.HTTPConnection(
+            "127.0.0.1", int(env["PILOT_PORT"]), timeout=3
+        )
+        conn.request("GET", path)
+        r = conn.getresponse()
+        assert r.status == expected and r.getheader("Cache-Control") == "no-store", (
+            path,
+            r.status,
+            r.getheaders(),
+        )
+        conn.close()
+
+    for path in ["/readyz", "/healthz"]:
+        get(path, 200)
+    sql(pg, "REVOKE INSERT(actor,event,subject) ON pilot_audit FROM pilot_api")
+    call("request", expected=503, agent="intake", provider="anthropic")
+    assert not call("list")["jobs"]
+    get("/readyz", 503)
+    sql(pg, "GRANT INSERT(actor,event,subject) ON pilot_audit TO pilot_api")
+    assert (
+        sql(
+            pg,
+            "SELECT has_table_privilege('pilot_api','pilot_audit','UPDATE,DELETE,TRUNCATE')",
+        )
+        == "f"
+    )
+    print("PASS assertion checks, probes, missing audit privileges and rollback")
     call("list", expected=403, claims={"tenant": "other"})
     call("request", "reviewer", 403, agent="intake", provider="anthropic")
+    stale = call("request", agent="intake", provider="anthropic")
+    sql(pg, "UPDATE pilot_jobs SET expires=now()-interval '1 second'")
+    call("approve", "reviewer", 409, digest=stale["digest"])
+    stale = call("request", agent="feasibility", provider="openai")
+    call("stop", "admin")
+    call("resume", "admin")
+    call("approve", "reviewer", 409, digest=stale["digest"])
     Remote.visible = 43
     call("request", expected=409, agent="intake", provider="anthropic")
     Remote.visible = 42
@@ -233,6 +292,8 @@ def exercise(folder, env):
         "PASS pilot scope, approval races, stale evidence, both providers, held charge, cap and stop",
         flush=True,
     )
+
+    return call
 
 
 def main():
@@ -300,7 +361,61 @@ def main():
             subprocess.run([APP, "migrate"], env=cfg, check=True)
         with process([APP, "serve"], cfg, None) as app:
             await_port(app, int(cfg["PILOT_PORT"]))
-            exercise(folder, cfg)
+            call = exercise(folder, cfg, env)
+            Remote.title = "Inspect <img src=x>"
+            if "--browser" in sys.argv:
+                browser = os.environ.copy()
+                browser["PATH"] = env["PATH"]
+                subprocess.run(
+                    ["node", "apps/console/pilot.mjs"],
+                    env=browser,
+                    input=json.dumps(
+                        dict(
+                            origin=f"http://127.0.0.1:{cfg['PILOT_PORT']}",
+                            **{
+                                role: token(folder, role)
+                                for role in ["operator", "reviewer", "admin"]
+                            },
+                        )
+                    ),
+                    text=True,
+                    check=True,
+                )
+            else:
+                call("resume", "admin")
+            # Rotate a policy while the old process is still serving.
+            profile["cap_micros"] = 200000
+            (folder / "policy.json").write_text(json.dumps(profile))
+            subprocess.run([APP, "migrate"], env=cfg, check=True)
+            call("list", expected=503)
+        with process([APP, "serve"], cfg, None) as child:
+            await_port(child, int(cfg["PILOT_PORT"]))
+            Remote.title = "Interrupted response"
+            Remote.hang = True
+            item = call("request", agent="intake", provider="anthropic")
+            with ThreadPoolExecutor(1) as pool:
+                pending = pool.submit(
+                    call, "approve", "reviewer", digest=item["digest"]
+                )
+                assert Remote.sent.wait(8)
+                child.kill()
+                child.wait(timeout=5)
+                Remote.release.set()
+                assert isinstance(pending.exception(timeout=3), OSError)
+        with process([APP, "serve"], cfg, None) as child:
+            await_port(child, int(cfg["PILOT_PORT"]))
+            count = len(Remote.calls)
+            assert (
+                call("approve", "reviewer", digest=item["digest"])["state"] == "sending"
+            )
+            assert call("list")["committed"] == 122034 and len(Remote.calls) == count
+            assert (
+                sql(env, "SELECT count(*) FROM pilot_audit WHERE event='sending'")
+                == "4"
+            )
+            print(
+                "PASS policy rotation, crash after dispatch, held spend and no replay"
+            )
 
 
 if __name__ == "__main__":

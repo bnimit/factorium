@@ -4,10 +4,19 @@ use axum::{extract::State, http::StatusCode};
 use std::{env, path::Path, sync::Arc};
 
 pub async fn ready(State(app): State<Arc<App>>) -> StatusCode {
-    match sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM pilot_control WHERE policy=$1) AND to_regclass('pilot_jobs') IS NOT NULL AND to_regclass('pilot_audit') IS NOT NULL")
- .bind(&app.pin).fetch_one(&app.db).await {
- Ok(true)=>StatusCode::OK,_=>StatusCode::SERVICE_UNAVAILABLE
- }
+    const CHECK: &str = "SELECT EXISTS(SELECT 1 FROM pilot_control WHERE policy=$1)
+      AND to_regclass('pilot_jobs') IS NOT NULL AND to_regclass('pilot_audit') IS NOT NULL
+      AND has_column_privilege('pilot_audit','actor','INSERT')
+      AND has_column_privilege('pilot_audit','event','INSERT')
+      AND has_column_privilege('pilot_audit','subject','INSERT')";
+    match sqlx::query_scalar::<_, bool>(CHECK)
+        .bind(&app.pin)
+        .fetch_one(&app.db)
+        .await
+    {
+        Ok(true) => StatusCode::OK,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
 }
 
 pub struct Runtime {

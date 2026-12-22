@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Factorium · Pilot review</title>
+    <link rel="stylesheet" href="/pilot.css" />
+    <script src="/pilot.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <b><i aria-hidden="true"></i>Factorium</b
+      ><span id="mode">Pilot review</span><span id="account"></span
+      ><button id="refresh">Refresh</button>
+    </header>
+    <main>
+      <p id="notice" role="status">Connecting to the review service…</p>
+      <div id="workspace" hidden>
+        <section id="summary">
+          <div>
+            <span class="label" id="scope"></span>
+            <h1 id="source"></h1>
+          </div>
+          <div>
+            <span class="label">Committed / cap · USD</span
+            ><strong id="budget"></strong
+            ><progress id="meter" aria-label="Committed spend"></progress>
+          </div>
+        </section>
+        <div id="actions"></div>
+        <section id="review">
+          <nav aria-label="Latest assignments">
+            <h2>Assignments</h2>
+            <div id="queue"></div>
+          </nav>
+          <article id="detail" aria-label="Assignment detail"></article>
+        </section>
+      </div>
+      <noscript>Enable JavaScript to review assignments.</noscript>
+    </main>
+  </body>
+</html>

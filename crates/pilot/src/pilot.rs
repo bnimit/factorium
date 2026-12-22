@@ -102,11 +102,14 @@ impl App {
         if !matches!(agent, "intake" | "feasibility") {
             return Err(S::BAD_REQUEST);
         }
-        let src = self
-            .github
-            .snapshot(&self.policy)
-            .await
-            .map_err(|_| S::CONFLICT)?;
+        let _permit = self.reads.try_acquire().map_err(|_| S::TOO_MANY_REQUESTS)?;
+        let src = tokio::time::timeout(
+            std::time::Duration::from_secs(40),
+            self.github.snapshot(&self.policy),
+        )
+        .await
+        .map_err(|_| S::GATEWAY_TIMEOUT)?
+        .map_err(|_| S::CONFLICT)?;
         let request = self.providers[i]
             .digest(agent, src["evidence"].as_str().ok_or(S::CONFLICT)?)
             .map_err(|_| S::UNPROCESSABLE_ENTITY)?;
@@ -132,9 +135,19 @@ async fn audit(conn: &mut PgConnection, actor: &str, event: &str, digest: &str) 
 async fn committed(conn: &mut PgConnection) -> Api<i64> {
     sqlx::query_scalar("SELECT coalesce(sum(coalesce(charged,maximum)),0)::bigint FROM pilot_jobs WHERE state IN ('complete','sending','uncertain')").fetch_one(conn).await.map_err(offline)
 }
-const VIEW: &str = "SELECT subject || jsonb_build_object('digest',digest,'state',state,'maximum',maximum,'result',result,'requested_by',requested_by,'reviewer',reviewer,'expires',expires,'expired',expires<=clock_timestamp()) FROM pilot_jobs WHERE digest=$1";
+macro_rules! job_view {
+    ($suffix:literal) => {
+        concat!(
+            "SELECT subject || jsonb_build_object(
+             'digest',digest,'state',state,'maximum',maximum,'result',result,
+             'requested_by',requested_by,'reviewer',reviewer,'expires',expires,
+             'expired',expires<=clock_timestamp()) FROM pilot_jobs ",
+            $suffix
+        )
+    };
+}
 async fn job(conn: &mut PgConnection, id: &str) -> Api<Value> {
-    sqlx::query_scalar(VIEW)
+    sqlx::query_scalar(job_view!("WHERE digest=$1"))
         .bind(id)
         .fetch_optional(conn)
         .await
@@ -156,11 +169,19 @@ pub async fn handle(
     let (mut tx, enabled, generation) = app.lock().await?;
     match cmd {
         Command::List => {
-            let jobs:Vec<Value>=sqlx::query_scalar("SELECT subject || jsonb_build_object('digest',digest,'state',state,'maximum',maximum,'result',result,'requested_by',requested_by,'reviewer',reviewer,'expires',expires,'expired',expires<=clock_timestamp()) FROM pilot_jobs ORDER BY created DESC LIMIT 50").fetch_all(&mut *tx).await.map_err(offline)?;
+            let jobs: Vec<Value> = sqlx::query_scalar(job_view!("ORDER BY created DESC LIMIT 50"))
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(offline)?;
             let spent = committed(&mut tx).await?;
-            Ok(Json(
-                json!({"enabled":enabled,"generation":generation,"actor":who,"role":role,"project":p.project,"repository":p.name,"issue":p.issue,"share_body":p.share_body,"cap":p.cap_micros,"committed":spent,"providers":p.tariffs,"jobs":jobs}),
-            ))
+            Ok(Json(json!({
+            "simulation":cfg!(debug_assertions),
+            "valid_for":actor.exp.min(actor.auth_time+300).saturating_sub(now()),
+            "enabled":enabled, "generation":generation, "actor":who, "role":role,
+            "project":p.project, "repository":p.name, "issue":p.issue,
+            "share_body":p.share_body, "cap":p.cap_micros, "committed":spent,
+            "providers":p.tariffs, "jobs":jobs
+            })))
         }
         Command::Stop | Command::Resume if role == "admin" => {
             let on = matches!(cmd, Command::Resume);
