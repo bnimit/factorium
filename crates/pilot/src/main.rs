@@ -1,7 +1,12 @@
 mod github;
 mod pilot;
+mod runtime;
 use anyhow::{Context, Result, ensure};
-use axum::{Router, extract::DefaultBodyLimit, routing::post};
+use axum::{
+    Router,
+    extract::DefaultBodyLimit,
+    routing::{get, post},
+};
 use factorium_domain::catalog::hash;
 use factorium_pilot::provider::{Provider, Tariff};
 use github::Github;
@@ -145,21 +150,15 @@ async fn start() -> Result<()> {
         Some("migrate") => true,
         _ => anyhow::bail!("invalid mode"),
     };
-    let policy: Policy = serde_json::from_slice(&fs::read(dir.join("policy.json"))?)?;
+    let raw = fs::read(dir.join("policy.json"))?;
+    let policy: Policy = serde_json::from_slice(&raw)?;
     policy.validate()?;
     let public = fs::read(dir.join("identity.pub"))?;
     let identity = DecodingKey::from_rsa_pem(&public)?;
+    let approval = hash([raw, public.clone()].concat());
     let pin = hash([serde_json::to_vec(&policy)?, public].concat());
-    let test = env::var("PILOT_TEST_PORT")?.parse::<u16>()?;
-    ensure!(cfg!(debug_assertions) && test > 0);
-    let opts = PgConnectOptions::new()
-        .socket(&dir)
-        .database("postgres")
-        .username(if is_migration {
-            "postgres"
-        } else {
-            "pilot_api"
-        });
+    let runtime = runtime::Runtime::open(&dir, is_migration, &approval)?;
+    let opts = runtime.postgres(&dir, is_migration)?;
     let db = PgPoolOptions::new()
         .max_connections(8)
         .connect_with(opts)
@@ -168,15 +167,12 @@ async fn start() -> Result<()> {
         return migrate(db, &policy, &pin).await;
     }
     let github = Github {
-        origin: format!("http://127.0.0.1:{test}"),
+        origin: runtime.github(),
         key: EncodingKey::from_rsa_pem(&fs::read(dir.join("github.pem"))?)?,
     };
     let mut providers = Vec::new();
     for tariff in &policy.tariffs {
-        #[cfg(debug_assertions)]
-        providers.push(Provider::loopback(tariff.clone(), test)?);
-        #[cfg(not(debug_assertions))]
-        providers.push(Provider::new(tariff.clone(), "")?);
+        providers.push(runtime.provider(&dir, tariff.clone())?);
     }
     let app = Arc::new(App {
         db,
@@ -187,14 +183,26 @@ async fn start() -> Result<()> {
         providers,
     });
     let router = Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/readyz", get(runtime::ready))
         .route("/pilot", post(pilot::handle))
         .layer(DefaultBodyLimit::max(2048))
         .with_state(app);
-    let listener =
-        tokio::net::TcpListener::bind(("127.0.0.1", env::var("PILOT_PORT")?.parse::<u16>()?))
-            .await?;
-    axum::serve(listener, router).await?;
+    let listener = tokio::net::TcpListener::bind(runtime.bind()?).await?;
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown())
+        .await?;
     Ok(())
+}
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("signal handler");
+        tokio::select! {_ = term.recv()=>{}, _=tokio::signal::ctrl_c()=>{}}
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }
 #[tokio::main]
 async fn main() {

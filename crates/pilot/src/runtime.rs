@@ -1,0 +1,86 @@
+use crate::{App, PgConnectOptions, Provider, Tariff};
+use anyhow::Result;
+use axum::{extract::State, http::StatusCode};
+use std::{env, path::Path, sync::Arc};
+
+pub async fn ready(State(app): State<Arc<App>>) -> StatusCode {
+    match sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM pilot_control WHERE policy=$1) AND to_regclass('pilot_jobs') IS NOT NULL AND to_regclass('pilot_audit') IS NOT NULL")
+ .bind(&app.pin).fetch_one(&app.db).await {
+ Ok(true)=>StatusCode::OK,_=>StatusCode::SERVICE_UNAVAILABLE
+ }
+}
+
+pub struct Runtime {
+    #[cfg(debug_assertions)]
+    port: u16,
+}
+
+#[cfg(debug_assertions)]
+impl Runtime {
+    pub fn open(_: &Path, _: bool, _: &str) -> Result<Self> {
+        let port = env::var("PILOT_TEST_PORT")?.parse()?;
+        anyhow::ensure!(port > 0);
+        Ok(Self { port })
+    }
+    pub fn postgres(&self, dir: &Path, migration: bool) -> Result<PgConnectOptions> {
+        Ok(PgConnectOptions::new()
+            .socket(dir)
+            .database("postgres")
+            .username(if migration { "postgres" } else { "pilot_api" }))
+    }
+    pub fn github(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+    pub fn provider(&self, _: &Path, tariff: Tariff) -> Result<Provider> {
+        Provider::loopback(tariff, self.port)
+    }
+    pub fn bind(&self) -> Result<(&'static str, u16)> {
+        Ok(("127.0.0.1", env::var("PILOT_PORT")?.parse()?))
+    }
+}
+
+#[cfg(not(debug_assertions))]
+impl Runtime {
+    pub fn open(dir: &Path, migration: bool, approval: &str) -> Result<Self> {
+        anyhow::ensure!(
+            env::var_os("PILOT_TEST_PORT").is_none()
+                && env::var("PILOT_MODE")? == if migration { "migrate" } else { "serve" }
+        );
+        anyhow::ensure!(std::fs::read_to_string(dir.join("approval.sha256"))?.trim() == approval);
+        Ok(Self {})
+    }
+    pub fn postgres(&self, dir: &Path, migration: bool) -> Result<PgConnectOptions> {
+        let host = env::var("PILOT_DB_HOST")?;
+        anyhow::ensure!(
+            host.contains('.')
+                && host
+                    .split('.')
+                    .all(|s| !s.is_empty()
+                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        );
+        let password = std::fs::read_to_string(dir.join("db.password"))?;
+        anyhow::ensure!(!password.trim().is_empty());
+        Ok(PgConnectOptions::new()
+            .host(&host)
+            .port(5432)
+            .database("factorium")
+            .username(if migration {
+                "pilot_owner"
+            } else {
+                "pilot_api"
+            })
+            .password(password.trim_end())
+            .ssl_mode(sqlx::postgres::PgSslMode::VerifyFull)
+            .ssl_root_cert(dir.join("db.crt")))
+    }
+    pub fn github(&self) -> String {
+        "https://api.github.com".into()
+    }
+    pub fn provider(&self, dir: &Path, tariff: Tariff) -> Result<Provider> {
+        let key = std::fs::read_to_string(dir.join(format!("{}.key", tariff.provider)))?;
+        Provider::new(tariff, &key)
+    }
+    pub fn bind(&self) -> Result<(&'static str, u16)> {
+        Ok(("0.0.0.0", 8080))
+    }
+}

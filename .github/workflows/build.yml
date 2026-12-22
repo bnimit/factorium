@@ -1,0 +1,29 @@
+name: Factorium build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 tools/check_handoff.py && python3 tools/check_deployment.py
+      - run: npm --prefix apps/console ci && npm --prefix apps/console run build
+      - run: docker build --tag factorium-pilot:ci .
+      - run: |
+          docker save factorium-pilot:ci | gzip > factorium-pilot-linux-amd64.tar.gz
+          sha256sum factorium-pilot-linux-amd64.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: factorium-pilot-${{ github.sha }}
+          path: |
+            factorium-pilot-linux-amd64.tar.gz
+            SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error

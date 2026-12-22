@@ -1,0 +1,59 @@
+"""Structural checks for the rendered release. No cluster credentials needed."""
+import json
+import subprocess
+import sys
+
+
+def render(image, host, stage="serve", success=True):
+    process = subprocess.run(
+        [sys.executable, "deploy/render.py", stage, image, host], capture_output=True
+    )
+    if not success:
+        assert process.returncode != 0 and not process.stdout
+        return
+    assert process.returncode == 0, process.stderr
+    data = json.loads(process.stdout)
+    assert data["kind"] == "List"
+    return {obj["kind"]: obj for obj in data["items"]}
+
+
+image = "registry.example.org/factorium@sha256:" + "d" * 64
+db = "db.example.org"
+render("registry.example.org/factorium:latest", db, success=False)
+render(image, "*.example.org", success=False)
+render(image, "localhost", success=False)
+for mode, kind in [("serve", "Deployment"), ("migrate", "Job")]:
+    docs = render(image, db, mode)
+    assert "Secret" not in docs and "Ingress" not in docs
+    pod = docs[kind]["spec"]["template"]["spec"]
+    assert not pod["automountServiceAccountToken"]
+    assert pod["securityContext"]["runAsNonRoot"]
+    app = pod["containers"][0]
+    assert app["args"] == [mode] and app["image"] == image
+    security = app["securityContext"]
+    assert (
+        security["readOnlyRootFilesystem"] and not security["allowPrivilegeEscalation"]
+    )
+    assert security["capabilities"]["drop"] == ["ALL"]
+    assert app["volumeMounts"][0]["readOnly"]
+    sources = str(pod["volumes"])
+    policy = str(docs["CiliumNetworkPolicy"])
+    assert db in policy and "0.0.0.0" not in policy
+    if mode == "serve":
+        assert "pilot-runtime" in sources and "pilot-owner" not in sources
+        assert (
+            "api.github.com" in policy
+            and "api.anthropic.com" in policy
+            and "api.openai.com" in policy
+        )
+        assert app["readinessProbe"] and app["livenessProbe"]
+        assert docs["Service"]["spec"]["type"] == "ClusterIP"
+        assert (
+            docs["Deployment"]["spec"]["replicas"] >= 2
+            and "PodDisruptionBudget" in docs
+        )
+    else:
+        assert "pilot-owner" in sources and "pilot-runtime" not in sources
+        assert "api.github.com" not in policy and "Service" not in docs
+        assert not docs["Job"]["spec"]["backoffLimit"]
+print("PASS isolated migration, runtime, image, network and pod controls")

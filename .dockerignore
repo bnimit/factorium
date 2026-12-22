@@ -1,0 +1,15 @@
+**
+!Cargo.toml
+!Cargo.lock
+!config/
+config/**
+!config/*.json
+!crates/
+crates/**
+!crates/*/
+!crates/*/Cargo.toml
+!crates/*/src/
+!crates/*/src/**
+!crates/pilot/schema.sql
+!crates/pilot/web/
+!crates/pilot/web/**

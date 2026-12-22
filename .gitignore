@@ -22,3 +22,7 @@ __pycache__/
 *.p12
 *.tfstate*
 .terraform/
+/deploy/private/
+**/db.password
+**/policy.json
+**/approval.sha256
