@@ -55,7 +55,7 @@ pub fn assemble(role: &str, binding: &Value, data: &Value) -> Result<Value> {
         } else {
             items.push(item.clone());
             if inputs.to_string().len() <= cap {
-                refs.push(json!({"id":id,"revision":rev,"reason":item["kind"],"bytes":item.to_string().len()}));
+                refs.push(json!({"id":id,"revision":rev,"reason":item["kind"],"source":item["source"],"bytes":item.to_string().len()}));
                 continue;
             }
             inputs["untrusted"].as_array_mut().unwrap().pop();

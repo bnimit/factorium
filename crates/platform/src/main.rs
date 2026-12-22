@@ -1,6 +1,7 @@
 mod auth;
 mod control;
 mod intake;
+mod lessons;
 mod policy;
 mod registry;
 mod runs;
@@ -179,6 +180,10 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/v1/projects/{project}/policy",
             get(policy::list).post(policy::change),
+        )
+        .route(
+            "/v1/projects/{project}/lessons",
+            get(lessons::search).post(lessons::change),
         )
         .route("/v1/projects/{project}/runs", post(runs::start))
         .route("/v1/projects/{project}/runs/{id}", get(runs::snapshot))

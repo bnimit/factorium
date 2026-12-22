@@ -1,5 +1,5 @@
 """Run with the managed services in tools/phase3.py."""
-from phase2 import ROOT, request, login, sql
+from phase2 import ROOT, request, login, sql, start, wait_phase
 
 
 def policy(env, viewer, view):
@@ -74,3 +74,64 @@ def test(env, operator, viewer, run):
         f"SELECT count(*) FROM audit WHERE action='call.reserved' AND detail->>'id'='{run}'",
     ) == str(len(contexts))
     print("PASS F12 one bounded manifest per call after replay", flush=True)
+    lessons(env, viewer, operator)
+
+
+def lessons(env, viewer, operator):
+    author = login(env, "editor")
+    steward = login(env, "maintainer")
+    path = ROOT + "/lessons"
+
+    def search():
+        return request(env, path + "?q=persistence", cookie=viewer)
+
+    def send(i, action, actor, status=200, **params):
+        return request(
+            env,
+            path,
+            dict(key=f"lesson-{i}-{action}", action=action, **params),
+            actor,
+            status,
+        )
+
+    values = dict(
+        text="Check persistence after retry",
+        source="issue:1",
+        counterexample="Replay without retry",
+        test="AC3",
+        role="automation",
+        days=3,
+    )
+    a = send(1, "propose", author, **values)["id"]
+    assert search() == []
+    send(1, "activate", author, 403, id=a)
+    send(1, "activate", steward, id=a)
+    sql(
+        env,
+        "INSERT INTO lessons(tenant,project,author,body,expires,state,reviewer) SELECT tenant,'private',author,body,expires,state,reviewer FROM lessons",
+    )
+    assert [x["id"] for x in search()] == [a]
+    request(
+        env, "/v1/projects/private/lessons?q=persistence", cookie=viewer, expected=403
+    )
+    run = start(env, operator, "lesson-check")
+    state = wait_phase(env, ROOT + "/runs/" + run, viewer, "waiting")
+    assert any(ref["id"] == a for m in state["contexts"] for ref in m["refs"])
+    assert "persistence after retry" not in str(state)
+    send(1, "revoke", steward, id=a)
+    assert search() == []
+    assert not request(env, ROOT + "/runs/" + run, cookie=viewer)["eligible"]
+    send(1, "purge", steward, id=a)
+    assert sql(env, f"SELECT body IS NULL FROM lessons WHERE id='{a}'") == "t"
+    assert (
+        sql(
+            env,
+            "SELECT count(*) FROM commands WHERE request::text LIKE '%persistence after retry%'",
+        )
+        == "0"
+    )
+    b = send(2, "propose", author, **values)["id"]
+    send(2, "activate", steward, id=b)
+    sql(env, f"UPDATE lessons SET expires=now() WHERE id='{b}'")
+    assert search() == []
+    print("PASS F13 private lessons, review, expiry, revocation and purge", flush=True)
