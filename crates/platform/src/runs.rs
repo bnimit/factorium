@@ -52,16 +52,20 @@ pub async fn start(
     if a.tenant != TENANT || project != PROJECT || snapshot.as_ref() != Some(&profile["issue"]) {
         return Err(Error::Conflict);
     }
+    let policy = policy::active(&mut a.tx).await?;
     let id: String = sqlx::query_scalar(
-        "INSERT INTO runs(tenant,project,issue,revision,owner,pins,evidence_case)
-        SELECT tenant,project,issue,revision,$1,(SELECT jsonb_object_agg(role,active) FROM agent_heads),$2 FROM work_items RETURNING id",
+        "INSERT INTO runs(tenant,project,issue,revision,owner,pins,evidence_case,policy,cap)
+        SELECT tenant,project,issue,revision,$1,(SELECT jsonb_object_agg(role,active) FROM agent_heads),$2,$3,$4 FROM work_items RETURNING id",
     )
-    .bind(&a.actor).bind(evidence)
+    .bind(&a.actor).bind(evidence).bind(&policy).bind(policy["cap"].as_i64())
     .fetch_one(&mut *a.tx)
     .await?;
     let result = json!({"id":id,"url":format!("/v1/projects/{project}/runs/{id}")});
-    a.audit("run.requested", json!({"id":id,"command":body}))
-        .await?;
+    a.audit(
+        "run.requested",
+        json!({"id":id,"command":body,"policy":policy["digest"]}),
+    )
+    .await?;
     a.emit("run.requested", result.clone()).await?;
     Ok((
         StatusCode::ACCEPTED,
@@ -204,7 +208,7 @@ pub async fn relay(db: PgPool) {
 
 async fn read(app: &App, h: &HeaderMap, p: &str, id: &str) -> Api<Value> {
     let mut a = access(app, h, p, &[]).await?;
-    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'pins',pins,'cost',(SELECT jsonb_build_object('settled',coalesce(sum(billed),0),'reserved',coalesce(sum(maximum) FILTER(WHERE billed IS NULL),0),'cap',r.cap) FROM calls c WHERE c.id=r.id),'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
+    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'pins',pins,'policy',r.policy,'cost',(SELECT jsonb_build_object('settled',coalesce(sum(billed),0),'reserved',coalesce(sum(maximum) FILTER(WHERE billed IS NULL),0),'cap',r.cap) FROM calls c WHERE c.id=r.id),'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
       'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND verified_candidate(r) AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
       'fresh',coalesce(observed>now()-interval '30 seconds',false) OR snapshot->>'phase' IN ('completed','blocked','cancelled'))
        FROM runs r JOIN projects p USING(tenant,project) WHERE id=$1")

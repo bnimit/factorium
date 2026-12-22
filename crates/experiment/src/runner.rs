@@ -134,6 +134,10 @@ fn independent(run: &str, i: usize, source: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn evaluator() -> Value {
+    json!([hash(CHECK_RS), hash(CHECK_JS)])
+}
+
 pub fn verify(run: &str, patches: &[Patch]) -> Result<Value> {
     ensure!(patches.len() == 2, "incomplete patch set");
     let mut patch = String::new();
@@ -166,7 +170,7 @@ pub fn verify(run: &str, patches: &[Patch]) -> Result<Value> {
     Ok(
         json!({"schema":1,"files":files,"patch":patch,"digest":hash(&patch),"images":[NODE,RUST],
  "verifier":"automation","criterion":"AC3","verdict":"pass","egress":"denied",
- "tests":[hash(CHECK_RS),hash(CHECK_JS)],"builder":hash(BUILD),
+ "tests":evaluator(),"builder":hash(BUILD),
  "log":"Build credential probe [redacted]. Layer count and focus checks passed."}),
     )
 }

@@ -2,6 +2,7 @@ pub mod broker;
 pub mod discovery;
 pub mod provider;
 mod runner;
+pub use runner::evaluator;
 pub mod state;
 pub mod workflow;
 

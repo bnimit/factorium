@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import time
+import phase4
 from phase2 import sql
 from phase2 import (
     identity,
@@ -233,6 +234,7 @@ def test(env, folder):
     registry(env, operator, viewer, run)
     budget(env, viewer, run)
     runner(env, run, viewer, folder)
+    phase4.test(env, operator, viewer, run)
     browser = dict(
         os.environ,
         FACTORIUM_PORT=env["FACTORIUM_PORT"],

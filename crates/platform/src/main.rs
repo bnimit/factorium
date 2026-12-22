@@ -1,6 +1,7 @@
 mod auth;
 mod control;
 mod intake;
+mod policy;
 mod registry;
 mod runs;
 use auth::{access, csrf};
@@ -175,6 +176,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/projects/{project}", get(project).post(change))
         .route("/v1/projects/{project}/webhook", post(intake::ingest))
         .route("/v1/projects/{project}/work-items", get(intake::current))
+        .route(
+            "/v1/projects/{project}/policy",
+            get(policy::list).post(policy::change),
+        )
         .route("/v1/projects/{project}/runs", post(runs::start))
         .route("/v1/projects/{project}/runs/{id}", get(runs::snapshot))
         .route("/v1/projects/{project}/runs/{id}/events", get(runs::events))

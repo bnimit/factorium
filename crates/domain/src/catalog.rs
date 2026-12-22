@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, sync::LazyLock};
 
+pub static PRACTICES: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../config/practices.json")).unwrap());
 pub static CATALOG: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../config/agents.json")).unwrap());
 pub static OUTPUTS: LazyLock<Value> =
