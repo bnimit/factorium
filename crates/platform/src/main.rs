@@ -1,4 +1,5 @@
 mod auth;
+mod intake;
 use auth::{access, csrf};
 use axum::{
     Json, Router,
@@ -49,6 +50,7 @@ impl IntoResponse for Error {
 struct App {
     db: PgPool,
     issuer: String,
+    webhook: String,
 }
 
 async fn project(
@@ -140,11 +142,14 @@ async fn main() -> anyhow::Result<()> {
     }
     let app = App {
         db,
+        webhook: secret("FACTORIUM_WEBHOOK_KEY")?,
         issuer: secret("FACTORIUM_ISSUER_KEY")?,
     };
     let router = Router::new()
         .route("/v1/session", post(auth::login))
         .route("/v1/projects/{project}", get(project).post(change))
+        .route("/v1/projects/{project}/webhook", post(intake::ingest))
+        .route("/v1/projects/{project}/work-items", get(intake::current))
         .layer(axum::extract::DefaultBodyLimit::max(65536))
         .with_state(app);
     let port: u16 = env::var("FACTORIUM_PORT")?.parse()?;
