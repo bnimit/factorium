@@ -3,3 +3,7 @@
 
 # Local archive of superseded design studies
 /design/style-comparison.html
+
+# Local Rust builds and disposable workflow data
+/target/
+/.factorium/

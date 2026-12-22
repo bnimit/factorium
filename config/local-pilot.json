@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "tenant": "fixture_tenant",
+  "project": "visualizer-import-pilot",
+  "workflow_version": 1,
+  "mode": "simulation",
+  "network": "fixture_only",
+  "external_writes": false,
+  "allowed_data": ["synthetic"],
+  "consent": "no_participants",
+  "risk": "isolated_fixture",
+  "owners": {
+    "operator": "fixture_operator",
+    "product_owner": "fixture_product_owner",
+    "reviewer": "fixture_maintainer",
+    "on_call": "fixture_on_call"
+  },
+  "rules": ["C1", "C2", "C3", "C4", "C5", "C6"],
+  "run_usd_micros": 15000000,
+  "issue": {
+    "id": "synthetic-import-001",
+    "revision": 1,
+    "criterion": "AC3",
+    "problem": "After correcting an invalid third feature, retrying the synthetic import creates duplicate layers.",
+    "documentation_impact": "Verify recovery instructions and the one-layer result before release.",
+    "history": [
+      {"case": "failed_import", "expected_layers": 0, "observed_layers": 0},
+      {"case": "corrected_retry", "expected_layers": 1, "observed_layers": 2}
+    ]
+  }
+}
