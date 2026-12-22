@@ -1,0 +1,121 @@
+use crate::state::{Patch, Receipt};
+use anyhow::{Result, ensure};
+use rusqlite::Connection;
+use std::path::PathBuf;
+use std::sync::Arc;
+use temporalio_macros::activities;
+use temporalio_sdk::activities::{ActivityContext, ActivityError};
+
+pub struct FakeProvider {
+    pub path: PathBuf,
+    pub crash: Option<String>,
+}
+
+impl FakeProvider {
+    pub fn open(path: PathBuf, crash: Option<String>) -> Result<Self> {
+        Connection::open(&path)?.execute_batch(
+            "CREATE TABLE IF NOT EXISTS effects (
+            run TEXT NOT NULL, operation TEXT NOT NULL, payload TEXT NOT NULL,
+            PRIMARY KEY (run,operation));",
+        )?;
+        Ok(Self { path, crash })
+    }
+    // Hard process exits model loss before commit and loss of the reply after commit.
+    fn boundary(&self, where_: &str, operation: &str) {
+        if self.crash.as_deref() == Some(&format!("{where_}-{operation}")) {
+            std::process::exit(70);
+        }
+    }
+    fn persist(&self, run: &str, operation: &str, payload: &str) -> Result<()> {
+        let db = Connection::open(&self.path)?;
+        self.boundary("before", operation);
+        db.execute(
+            "INSERT INTO effects VALUES (?1,?2,?3) ON CONFLICT(run,operation) DO NOTHING",
+            [run, operation, payload],
+        )?;
+        self.boundary("after", operation);
+        let previous: String = db.query_row(
+            "SELECT payload FROM effects WHERE run=?1 AND operation=?2",
+            [run, operation],
+            |row| row.get(0),
+        )?;
+        ensure!(
+            previous == payload,
+            "fixture effect key reused with a different payload"
+        );
+        Ok(())
+    }
+}
+
+#[activities]
+impl FakeProvider {
+    #[activity]
+    pub async fn patch(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: (String, String, String),
+    ) -> Result<Patch, ActivityError> {
+        let (run, role, scenario) = input;
+        if role == "backend" && scenario == "timeout" {
+            // Longer than the total schedule-to-close deadline. No effect on timeout.
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            return Err(anyhow::anyhow!("fixture timed out").into());
+        }
+        let (path, check) = match role.as_str() {
+            "backend" => ("fixture/import.rs", "retry persists one layer"),
+            "frontend" => ("fixture/retry.tsx", "retry control restores keyboard focus"),
+            _ => return Err(anyhow::anyhow!("unsupported assignment").into()),
+        };
+        let patch = Patch {
+            file: path.into(),
+            check: (!(scenario == "missing" && role == "frontend")).then(|| check.into()),
+            role,
+        };
+        let stored = patch.clone();
+        tokio::task::spawn_blocking(move || {
+            self.persist(&run, &stored.role, &serde_json::to_string(&stored)?)
+        })
+        .await??;
+        Ok(patch)
+    }
+
+    #[activity]
+    pub async fn record(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: (String, String),
+    ) -> Result<Receipt, ActivityError> {
+        let (run, subject) = input;
+        let receipt = Receipt {
+            id: format!("fixture-{run}"),
+            subject,
+        };
+        let stored = receipt.clone();
+        tokio::task::spawn_blocking(move || {
+            self.persist(&run, "receipt", &serde_json::to_string(&stored)?)
+        })
+        .await??;
+        Ok(receipt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restart_reconciles_exact_effect_and_rejects_a_changed_payload() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("effects.db");
+        let db = FakeProvider::open(file.clone(), None).unwrap();
+        db.persist("a", "receipt", "version1").unwrap();
+        drop(db);
+        let db = FakeProvider::open(file.clone(), None).unwrap();
+        db.persist("a", "receipt", "version1").unwrap();
+        assert!(db.persist("a", "receipt", "version2").is_err());
+        let saved: String = Connection::open(file)
+            .unwrap()
+            .query_row("SELECT payload FROM effects", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(saved, "version1");
+    }
+}

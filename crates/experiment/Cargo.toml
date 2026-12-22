@@ -1,0 +1,27 @@
+[package]
+name = "factorium-experiment"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+factorium-domain = { path = "../domain" }
+serde.workspace = true
+serde_json.workspace = true
+url = "2"
+anyhow = "1"
+async-stream = "0.3"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+futures = "0.3"
+temporalio-common = { version = "=1.4.0", default-features = false }
+temporalio-workflow = "=1.4.0"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+temporalio-client = { version = "=1.4.0", default-features = false }
+temporalio-macros = "=1.4.0"
+temporalio-sdk = { version = "=1.4.0", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[dev-dependencies]
+tempfile = "3"

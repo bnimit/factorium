@@ -1,0 +1,145 @@
+use crate::{
+    provider::FakeProvider,
+    state::{Decision, Run},
+};
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+use temporalio_macros::{workflow, workflow_methods};
+use temporalio_sdk::{
+    ActivityCloseTimeouts, ActivityOptions, ApplicationFailure, WorkflowContext,
+    WorkflowContextView, WorkflowResult,
+};
+
+#[workflow]
+#[derive(Default)]
+pub struct PilotWorkflow {
+    run: Run,
+}
+
+fn options(id: &str, timeout: bool) -> ActivityOptions {
+    ActivityOptions::with_close_timeouts(ActivityCloseTimeouts::ScheduleAndStartToClose {
+        schedule_to_close: Duration::from_secs(if timeout { 3 } else { 30 }),
+        start_to_close: Duration::from_secs(3),
+    })
+    .activity_id(id)
+    .build()
+}
+
+#[workflow_methods]
+impl PilotWorkflow {
+    #[run]
+    pub async fn run(
+        ctx: &mut WorkflowContext<Self>,
+        input: (String, String),
+    ) -> WorkflowResult<Run> {
+        let (profile, scenario) = input;
+        let pilot = factorium_domain::validate(&profile).map_err(ApplicationFailure::new)?;
+        let id = ctx.workflow_id().to_owned();
+        let mut run = Run {
+            id: id.clone(),
+            simulation: true,
+            project: pilot.project,
+            issue: pilot.issue.id.clone(),
+            revision: pilot.issue.revision,
+            criterion: pilot.issue.criterion,
+            documentation_impact: pilot.issue.documentation_impact,
+            rules: pilot.rules,
+            budget_usd_micros: pilot.run_usd_micros,
+            ..Run::default()
+        };
+        run.record("admitted", &pilot.owners.operator, &pilot.issue.id);
+        // Check capacity for two synthetic 0.50 USD calls before scheduling either task.
+        if run.budget_usd_micros < 1_000_000 {
+            run.transition("blocked", "insufficient fixture budget");
+            ctx.state_mut(|s| s.run = run.clone());
+            return Ok(run);
+        }
+        run.transition("building", "AC3: backend and frontend dispatched");
+        ctx.state_mut(|s| s.run = run);
+        let build = |role: &str| {
+            ctx.execute_activity(
+                FakeProvider::patch,
+                (id.clone(), role.to_owned(), scenario.clone()),
+                options(role, scenario == "timeout" && role == "backend"),
+            )
+        };
+        let (backend, frontend) =
+            temporalio_sdk::workflows::join!(build("backend"), build("frontend"));
+        let ready = ctx.state_mut(|s| {
+            let r = &mut s.run;
+            for (role, output) in [("backend", backend), ("frontend", frontend)] {
+                match output {
+                    Ok(patch) if patch.verified_for(role) => {
+                        r.record("checked", role, &patch.file);
+                        r.patches.push(patch);
+                    }
+                    Ok(_) => r.record("missing_check", role, "required evidence missing"),
+                    Err(_) => r.record("activity_failed", role, "provider failed or timed out"),
+                }
+            }
+            if r.patches.len() != 2 {
+                r.transition("blocked", "incomplete independent results");
+                return false;
+            }
+            let bytes = serde_json::to_vec(&(&id, &profile, &r.patches))
+                .expect("serializable patch manifest");
+            r.subject = Some(format!("{:x}", Sha256::digest(bytes)));
+            r.transition("waiting", "review simulated AC3 patch manifest");
+            true
+        });
+        if ready {
+            ctx.wait_condition(|s| s.run.phase != "waiting").await?;
+            if ctx.state(|s| s.run.phase == "recording") {
+                let subject = ctx.state(|s| s.run.subject.clone().expect("reviewed manifest"));
+                let result = ctx
+                    .execute_activity(
+                        FakeProvider::record,
+                        (id, subject.clone()),
+                        options("receipt", false),
+                    )
+                    .await;
+                ctx.state_mut(|s| match result {
+                    Ok(receipt) if receipt.subject == subject => {
+                        s.run.receipt = Some(receipt);
+                        s.run.transition("completed", "simulated receipt confirmed");
+                    }
+                    _ => s
+                        .run
+                        .transition("blocked", "receipt uncertain, reconcile the local effect"),
+                });
+            }
+        }
+        Ok(ctx.state(|s| s.run.clone()))
+    }
+
+    #[query]
+    pub fn snapshot(&self, _ctx: &WorkflowContextView) -> Run {
+        self.run.clone()
+    }
+
+    #[update_validator(decide)]
+    fn validate_gate(
+        &self,
+        _ctx: &WorkflowContextView,
+        _cmd: &Decision,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if self.run.subject.is_none() {
+            return Err("no manifest is ready for review".into());
+        }
+        Ok(())
+    }
+
+    #[update]
+    pub async fn decide(ctx: &mut WorkflowContext<Self>, cmd: Decision) -> String {
+        // A replay may deliver an accepted update in the same activation as the
+        // last activity result. Apply it only after the join publishes its subject.
+        if ctx
+            .wait_condition(|s| s.run.subject.is_some())
+            .await
+            .is_err()
+        {
+            return "denied".into();
+        }
+        ctx.state_mut(|s| s.run.decide(cmd))
+    }
+}

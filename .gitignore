@@ -7,3 +7,6 @@
 # Local Rust builds and disposable workflow data
 /target/
 /.factorium/
+
+# Python test helpers
+__pycache__/
