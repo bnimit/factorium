@@ -23,12 +23,13 @@ pub struct Permit {
 impl Permit {
     pub async fn reserve(run: &str, role: &str, tool: &str, op: &str) -> Result<Self> {
         let mut db = connection().await?;
+        let mut tx = db.begin().await?;
         let binding: Value = sqlx::query_scalar("SELECT reserve_call($1,$2,$3,$4)")
             .bind(run)
             .bind(op)
             .bind(role)
             .bind(tool)
-            .fetch_one(&mut db)
+            .fetch_one(&mut *tx)
             .await?;
         if let Some(reason) = binding["error"].as_str() {
             anyhow::bail!("fixture broker denied: {reason}")
@@ -38,6 +39,38 @@ impl Permit {
                 == binding["digest"],
             "changed instruction"
         );
+        let mut data: Value = sqlx::query_scalar("SELECT context_sources($1,$2)")
+            .bind(run)
+            .bind(op)
+            .fetch_one(&mut *tx)
+            .await?;
+        let graph = catalog::GRAPH["steps"].as_array().unwrap();
+        let after = &graph
+            .iter()
+            .find(|s| s["agent"] == role)
+            .context("unplanned role")?["after"];
+        let refs = data["refs"].as_object_mut().context("missing sources")?;
+        // Phase 3 assignments collapse design and integration to their inputs.
+        let dependencies = match role {
+            "backend" | "frontend" => json!(["product"]),
+            "automation" => json!(["backend", "frontend"]),
+            "intake" => json!([]),
+            _ => after.clone(),
+        };
+        refs.retain(|id, _| dependencies.as_array().unwrap().contains(&json!(id)));
+        ensure!(
+            refs.len() == dependencies.as_array().unwrap().len(),
+            "unsettled prerequisite"
+        );
+        let manifest = crate::context::assemble(role, &binding, &data)?;
+        let saved: bool = sqlx::query_scalar("SELECT pin_context($1,$2,$3)")
+            .bind(run)
+            .bind(op)
+            .bind(&manifest)
+            .fetch_one(&mut *tx)
+            .await?;
+        ensure!(saved, "context conflict");
+        tx.commit().await?;
         Ok(Self {
             db,
             run: run.into(),

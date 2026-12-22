@@ -62,3 +62,15 @@ def test(env, operator, viewer, run):
     )
     view = request(env, ROOT + "/runs/" + run, cookie=viewer)
     policy(env, viewer, view)
+    contexts = view["contexts"]
+    assert len(contexts) == view["cost"]["settled"] // 300000
+    assert all(
+        x["input"] <= 12000 and x["reserved_output"] == 2000 and len(x["refs"]) >= 6
+        for x in contexts
+    )
+    assert "compiled" not in str(contexts)
+    assert sql(
+        env,
+        f"SELECT count(*) FROM audit WHERE action='call.reserved' AND detail->>'id'='{run}'",
+    ) == str(len(contexts))
+    print("PASS F12 one bounded manifest per call after replay", flush=True)
