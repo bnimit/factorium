@@ -284,3 +284,23 @@ nav {
     margin-top: 24px;
   }
 }
+
+#settings {
+  font-weight: 600;
+  color: var(--blue);
+}
+#actions label {
+  min-width: 0;
+  max-width: 100%;
+}
+#actions select {
+  width: 100%;
+  text-overflow: ellipsis;
+  max-width: min(260px, 74vw);
+}
+#actions small {
+  flex-basis: 100%;
+}
+#actions button:disabled {
+  cursor: default;
+}

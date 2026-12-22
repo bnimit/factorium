@@ -1,14 +1,20 @@
-use crate::{App, now};
+use crate::{
+    App, Provider, now,
+    settings::{self, Choice, Settings},
+};
+use axum::body::Bytes;
 use axum::{
     Json,
     extract::State,
     http::{HeaderMap, StatusCode as S},
 };
 use factorium_domain::catalog::hash;
+use factorium_pilot::provider::SAMPLE;
 use jsonwebtoken::{Algorithm, Validation, decode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, Transaction};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type Api<T> = Result<T, S>;
@@ -30,9 +36,26 @@ struct Claims {
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Command {
     List,
-    Request { agent: String, provider: String },
-    Approve { digest: String },
-    Reject { digest: String },
+    Settings,
+    Configure {
+        generation: i64,
+        cap: i64,
+        agents: BTreeMap<String, Choice>,
+        keys: BTreeMap<String, String>,
+    },
+    Request {
+        agent: String,
+        provider: String,
+        model: Option<String>,
+        #[serde(default)]
+        test: bool,
+    },
+    Approve {
+        digest: String,
+    },
+    Reject {
+        digest: String,
+    },
     Stop,
     Resume,
 }
@@ -92,34 +115,46 @@ impl App {
         .map_err(offline)?;
         Ok((tx, enabled, generation))
     }
-    async fn subject(&self, agent: &str, name: &str, generation: i64) -> Api<(Value, usize, i64)> {
-        let i = self
-            .policy
-            .tariffs
-            .iter()
-            .position(|t| t.provider == name)
-            .ok_or(S::BAD_REQUEST)?;
-        if !matches!(agent, "intake" | "feasibility") {
+    async fn subject(
+        &self,
+        settings: &Settings,
+        agent: &str,
+        name: &str,
+        model: Option<&str>,
+        test: bool,
+        generation: i64,
+    ) -> Api<(Value, Provider, i64)> {
+        if test && !self.policy.allow_agent_tests {
+            return Err(S::FORBIDDEN);
+        }
+        if !test && !matches!(agent, "intake" | "feasibility") {
             return Err(S::BAD_REQUEST);
         }
-        let _permit = self.reads.try_acquire().map_err(|_| S::TOO_MANY_REQUESTS)?;
-        let src = tokio::time::timeout(
-            std::time::Duration::from_secs(40),
-            self.github.snapshot(&self.policy),
-        )
-        .await
-        .map_err(|_| S::GATEWAY_TIMEOUT)?
-        .map_err(|_| S::CONFLICT)?;
-        let request = self.providers[i]
-            .digest(agent, src["evidence"].as_str().ok_or(S::CONFLICT)?)
+        let (tariff, transport) = settings.route(self, agent, name, model)?;
+        let src = if test {
+            json!({"test":true,"evidence":SAMPLE})
+        } else {
+            let _permit = self.reads.try_acquire().map_err(|_| S::TOO_MANY_REQUESTS)?;
+            tokio::time::timeout(
+                std::time::Duration::from_secs(40),
+                self.github
+                    .as_ref()
+                    .ok_or(S::FORBIDDEN)?
+                    .snapshot(&self.policy),
+            )
+            .await
+            .map_err(|_| S::GATEWAY_TIMEOUT)?
+            .map_err(|_| S::CONFLICT)?
+        };
+        let request = transport
+            .digest(agent, field(&src, "evidence")?)
             .map_err(|_| S::UNPROCESSABLE_ENTITY)?;
-        let tariff = &self.policy.tariffs[i];
         let mut value = json!({"agent":agent,"tariff":tariff,"policy":self.pin,"generation":generation,"request":request});
         value
             .as_object_mut()
             .unwrap()
             .extend(src.as_object().unwrap().clone());
-        Ok((value, i, tariff.maximum().map_err(offline)?))
+        Ok((value, transport, tariff.maximum().map_err(offline)?))
     }
 }
 async fn audit(conn: &mut PgConnection, actor: &str, event: &str, digest: &str) -> Api<()> {
@@ -131,9 +166,6 @@ async fn audit(conn: &mut PgConnection, actor: &str, event: &str, digest: &str) 
         .await
         .map_err(offline)?;
     Ok(())
-}
-async fn committed(conn: &mut PgConnection) -> Api<i64> {
-    sqlx::query_scalar("SELECT coalesce(sum(coalesce(charged,maximum)),0)::bigint FROM pilot_jobs WHERE state IN ('complete','sending','uncertain')").fetch_one(conn).await.map_err(offline)
 }
 macro_rules! job_view {
     ($suffix:literal) => {
@@ -161,25 +193,81 @@ fn field<'a>(v: &'a Value, k: &str) -> Api<&'a str> {
 pub async fn handle(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Json(cmd): Json<Command>,
+    body: Bytes,
 ) -> Api<Json<Value>> {
     let (actor, role) = app.auth(&headers)?;
+    if headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        != Some("application/json")
+    {
+        return Err(S::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let cmd: Command = serde_json::from_slice(&body).map_err(|_| S::BAD_REQUEST)?;
     let who = &actor.sub;
     let p = &app.policy;
     let (mut tx, enabled, generation) = app.lock().await?;
+    let mut settings = Settings::load(&mut tx).await?;
+    let public = |settings: &Settings, spent: &settings::Spend, revision: i64| {
+        let mut data = settings.public(&app, spent);
+        data["generation"] = json!(revision);
+        data["simulation"] = json!(cfg!(debug_assertions));
+        data["project"] = json!(p.project);
+        data["valid_for"] = json!(actor.exp.min(actor.auth_time + 300).saturating_sub(now()));
+        Json(data)
+    };
     match cmd {
+        Command::Settings if role == "admin" => {
+            let spent = settings::spend(&mut tx).await?;
+            Ok(public(&settings, &spent, generation))
+        }
+        Command::Configure {
+            generation: expected,
+            cap,
+            agents,
+            keys,
+        } if role == "admin" => {
+            if expected != generation
+                || actor.exp <= now()
+                || now().saturating_sub(actor.auth_time) > 300
+            {
+                return Err(S::CONFLICT);
+            }
+            let spent = settings::spend(&mut tx).await?;
+            let changes: Vec<_> = keys
+                .iter()
+                .map(|(k, v)| format!("{k}.{}", if v.is_empty() { "removed" } else { "replaced" }))
+                .collect();
+            settings.apply(&app, cap, agents, keys, &spent)?;
+            sqlx::query("UPDATE pilot_control SET settings=$1,generation=generation+1")
+                .bind(sqlx::types::Json(&settings))
+                .execute(&mut *tx)
+                .await
+                .map_err(offline)?;
+            let output = public(&settings, &spent, generation + 1);
+            let fingerprint =
+                hash(json!([generation + 1, cap, output.0["agents"], app.pin]).to_string());
+            audit(&mut tx, who, "settings", &fingerprint).await?;
+            for event in changes {
+                audit(&mut tx, who, &event, &fingerprint).await?;
+            }
+            tx.commit().await.map_err(offline)?;
+            Ok(output)
+        }
         Command::List => {
             let jobs: Vec<Value> = sqlx::query_scalar(job_view!("ORDER BY created DESC LIMIT 50"))
                 .fetch_all(&mut *tx)
                 .await
                 .map_err(offline)?;
-            let spent = committed(&mut tx).await?;
+            let spent = settings::spend(&mut tx).await?;
+            let routing = settings.public(&app, &spent);
             Ok(Json(json!({
             "simulation":cfg!(debug_assertions),
             "valid_for":actor.exp.min(actor.auth_time+300).saturating_sub(now()),
             "enabled":enabled, "generation":generation, "actor":who, "role":role,
             "project":p.project, "repository":p.name, "issue":p.issue,
-            "share_body":p.share_body, "cap":p.cap_micros, "committed":spent,
+            "share_body":p.share_body, "cap":settings.cap(p), "committed":spent.values().sum::<i64>(), "routing":routing,
             "providers":p.tariffs, "jobs":jobs
             })))
         }
@@ -196,12 +284,26 @@ pub async fn handle(
             tx.commit().await.map_err(offline)?;
             Ok(Json(json!({"enabled":on})))
         }
-        Command::Request { agent, provider } if role == "operator" => {
+        Command::Request {
+            agent,
+            provider,
+            model,
+            test,
+        } if role == "operator" => {
             if !enabled {
                 return Err(S::CONFLICT);
             }
             drop(tx);
-            let (subject, _, maximum) = app.subject(&agent, &provider, generation).await?;
+            let (subject, _, maximum) = app
+                .subject(
+                    &settings,
+                    &agent,
+                    &provider,
+                    model.as_deref(),
+                    test,
+                    generation,
+                )
+                .await?;
             let digest = hash(subject.to_string());
             let (mut tx, on, current) = app.lock().await?;
             if !on
@@ -246,8 +348,15 @@ pub async fn handle(
             }
             drop(tx);
             let agent = field(&item, "agent")?;
-            let (subject, i, maximum) = app
-                .subject(agent, field(&item["tariff"], "provider")?, generation)
+            let (subject, transport, maximum) = app
+                .subject(
+                    &settings,
+                    agent,
+                    field(&item["tariff"], "provider")?,
+                    Some(field(&item["tariff"], "model")?),
+                    item["test"] == true,
+                    generation,
+                )
                 .await?;
             if hash(subject.to_string()) != *digest {
                 return Err(S::CONFLICT);
@@ -262,7 +371,7 @@ pub async fn handle(
                 || latest["expired"] == true
                 || actor.exp <= now()
                 || now().saturating_sub(actor.auth_time) > 300
-                || committed(&mut tx).await? + maximum > p.cap_micros
+                || !settings.allows(p, &settings::spend(&mut tx).await?, agent, maximum)
             {
                 return Err(S::CONFLICT);
             }
@@ -274,7 +383,7 @@ pub async fn handle(
                 .map_err(offline)?;
             audit(&mut tx, who, "sending", digest).await?;
             tx.commit().await.map_err(offline)?;
-            let receipt = app.providers[i]
+            let receipt = transport
                 .invoke(
                     agent,
                     field(&subject, "evidence")?,

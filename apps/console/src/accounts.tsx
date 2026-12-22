@@ -308,6 +308,11 @@ function Home() {
             <h2>{me.email ?? "Demo · " + me.actor}</h2>
             <div className="account-links">
               <strong>Project role · {me.role}</strong>
+              {me.role === "admin" && (
+                <a href="/settings" target="_blank" rel="noreferrer">
+                  AI settings
+                </a>
+              )}
               <button
                 onClick={() =>
                   void send("logout", {})

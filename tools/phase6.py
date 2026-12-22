@@ -1,4 +1,5 @@
 """Private loopback service drill. No credentials or real project data."""
+from contextlib import contextmanager, ExitStack
 import os
 import sys
 import base64
@@ -22,6 +23,7 @@ class Remote(BaseHTTPRequestHandler):
     visible = 42
     calls = []
     broken = False
+    demo = False
     hang = False
     sent = threading.Event()
     release = threading.Event()
@@ -84,7 +86,9 @@ class Remote(BaseHTTPRequestHandler):
                 201,
             )
             return
-        assert "PRIVATE BODY" not in str(data) and self.title in str(data)
+        assert "PRIVATE BODY" not in str(data) and (
+            self.title in str(data) or "Synthetic exercise." in str(data)
+        )
         self.calls.append(self.path)
         if self.hang:
             self.sent.set()
@@ -95,14 +99,13 @@ class Remote(BaseHTTPRequestHandler):
         usage = dict(input_tokens=25, output_tokens=18)
         if self.path == "/v1/messages":
             assert (
-                self.headers["x-api-key"] == "test-only"
-                and not self.headers["Authorization"]
-            )
+                self.headers["x-api-key"] == "test-only" or self.demo
+            ) and not self.headers["Authorization"]
             self.reply(
                 dict(
                     type="message",
                     id="msg_12",
-                    model="claude-test",
+                    model=data["model"],
                     role="assistant",
                     stop_reason="end_turn",
                     usage=usage,
@@ -111,6 +114,11 @@ class Remote(BaseHTTPRequestHandler):
                             type="text",
                             text=json.dumps(
                                 dict(problem="Slow search", criterion="100ms")
+                                if "problem"
+                                in data["output_config"]["format"]["schema"][
+                                    "properties"
+                                ]
+                                else dict(approach="Profile", risk="No baseline")
                             ),
                         )
                     ],
@@ -119,14 +127,17 @@ class Remote(BaseHTTPRequestHandler):
         elif self.path == "/v1/responses":
             assert (
                 data["store"] is False
-                and self.headers["Authorization"] == "Bearer test-only"
+                and (
+                    self.headers["Authorization"] == "Bearer fixture-private-value"
+                    or self.demo
+                )
                 and not self.headers["x-api-key"]
             )
             self.reply(
                 dict(
                     object="response",
                     id="resp_12",
-                    model="gpt-test",
+                    model=data["model"],
                     status="completed",
                     usage=usage,
                     output=[
@@ -139,6 +150,13 @@ class Remote(BaseHTTPRequestHandler):
                                     type="output_text",
                                     text=json.dumps(
                                         dict(approach="Profile", risk="No baseline")
+                                        if "approach"
+                                        in data["text"]["format"]["schema"][
+                                            "properties"
+                                        ]
+                                        else dict(
+                                            problem="Slow search", criterion="100ms"
+                                        )
                                     ),
                                 )
                             ],
@@ -200,6 +218,56 @@ def exercise(folder, env, pg):
         assert b"PRIVATE BODY" not in raw and b"SENSITIVE" not in raw
         return json.loads(raw) if raw else None
 
+    call("settings", expected=403)
+    call("settings", "reviewer", 403)
+    call("settings", "admin", 403, claims={"tenant": "other"})
+    settings = call("settings", "admin")
+    assert len(settings["catalog"]) == 20 and settings["cap"] == 70000
+    assert len(settings["models"]) == 3 and settings["can_store_keys"]
+
+    def configure(expected=200, **options):
+        changes = dict(
+            generation=settings["generation"],
+            cap=65000,
+            agents={"backend": {"model": "gpt-small", "limit": 61000}},
+            keys={},
+        )
+        changes.update(options)
+        return call("configure", "admin", expected, **changes)
+
+    configure(422, cap=70001)
+    configure(422, agents={"backend": {"model": "unknown", "limit": 12}})
+    configure(422, agents={"unknown": {"model": "gpt-test", "limit": 12}})
+    configure(422, keys={"openai": "invalid"})
+    key = "fixture-private-value"
+    saved = configure(keys={"openai": key})
+    assert key not in json.dumps(saved)
+    assert key not in sql(pg, "SELECT row_to_json(c)::text FROM pilot_control c")
+    assert key not in sql(pg, "SELECT row_to_json(a)::text FROM pilot_audit a")
+    configure(409)
+    settings = saved
+    assert (
+        settings["agents"]["backend"]["model"] == "gpt-small"
+        and settings["keys"]["openai"] == "saved"
+    )
+    call("request", expected=409, agent="backend", provider="anthropic", test=True)
+    call("request", expected=400, agent="backend", provider="openai")
+    pending = call("request", agent="backend", provider="openai", test=True)
+    assert pending["tariff"]["model"] == "gpt-small"
+    settings = configure(keys={"openai": ""})
+    assert settings["keys"]["openai"] == "removed"
+    call("approve", "reviewer", 409, digest=pending["digest"])
+    call("request", expected=409, agent="backend", provider="openai", test=True)
+    settings = configure(
+        keys={"openai": key}, agents={"backend": {"model": "gpt-small", "limit": 1}}
+    )
+    trial = call("request", agent="backend", provider="openai", test=True)
+    call("approve", "reviewer", 409, digest=trial["digest"])
+    settings = configure(cap=70000, agents={})
+    assert not Remote.calls
+    print(
+        "PASS administrator settings, encrypted write-only keys, pinned models and per-agent cap"
+    )
     for invalid in [
         {"amr": []},
         {"aud": "wrong"},
@@ -230,7 +298,7 @@ def exercise(folder, env, pg):
         get(path, 200)
     sql(pg, "REVOKE INSERT(actor,event,subject) ON pilot_audit FROM pilot_api")
     call("request", expected=503, agent="intake", provider="anthropic")
-    assert not call("list")["jobs"]
+    assert len(call("list")["jobs"]) == 2
     get("/readyz", 503)
     sql(pg, "GRANT INSERT(actor,event,subject) ON pilot_audit TO pilot_api")
     assert (
@@ -296,7 +364,8 @@ def exercise(folder, env, pg):
     return call
 
 
-def main():
+@contextmanager
+def fixture(demo=False):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="pilot-") as tmp, cluster(
         Path(tmp)
     ) as env, ThreadingHTTPServer(("127.0.0.1", 0), Remote) as server:
@@ -338,6 +407,7 @@ def main():
             name="team/widgets",
             issue=7,
             share_body=False,
+            allow_agent_tests=True,
             cap_micros=70000,
             tariffs=[
                 dict(
@@ -346,10 +416,18 @@ def main():
                     input_micros_per_million=3000000,
                     output_micros_per_million=15000000,
                 )
-                for k, m in [("anthropic", "claude-test"), ("openai", "gpt-test")]
+                for k, m in [
+                    ("anthropic", "claude-test"),
+                    ("openai", "gpt-test"),
+                    ("openai", "gpt-small"),
+                ]
             ],
         )
+        if demo:
+            profile["cap_micros"] = 5000000
+            Remote.demo = True
         (folder / "policy.json").write_text(json.dumps(profile))
+        (folder / "settings.key").write_bytes(os.urandom(32))
         cfg = dict(
             PILOT_DIR=tmp,
             PILOT_PORT=str(port()),
@@ -359,6 +437,91 @@ def main():
         sql(env, "CREATE ROLE pilot_api LOGIN NOSUPERUSER NOBYPASSRLS")
         for _ in range(2):
             subprocess.run([APP, "migrate"], env=cfg, check=True)
+        yield folder, cfg, env, profile
+
+
+@contextmanager
+def preview():
+    """Three loopback identities for the disposable debug pilot only."""
+    with fixture(demo=True) as (folder, cfg, _, _), process(
+        [APP, "serve"], cfg, None
+    ) as child, ExitStack() as stack:
+        port_number = int(cfg["PILOT_PORT"])
+        await_port(child, port_number)
+
+        class Gateway(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def forward(self):
+                expected = f"127.0.0.1:{self.server.server_port}"
+                if self.headers.get("Host") != expected or self.path not in (
+                    "/",
+                    "/settings",
+                    "/pilot",
+                    "/pilot.css",
+                    "/pilot.js",
+                    "/settings.css",
+                    "/settings.js",
+                ):
+                    return self.send_error(404)
+                headers = {}
+                body = None
+                if self.command == "POST":
+                    if (
+                        self.headers.get("Origin") != "http://" + expected
+                        or self.headers.get("X-Factorium") != "pilot"
+                        or self.path != "/pilot"
+                    ):
+                        return self.send_error(403)
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 16384:
+                        return self.send_error(400)
+                    body = self.rfile.read(size)
+                    headers = {
+                        "Authorization": "Bearer " + token(folder, self.server.actor),
+                        "X-Factorium": "pilot",
+                        "Content-Type": "application/json",
+                    }
+                conn = http.client.HTTPConnection("127.0.0.1", port_number, timeout=10)
+                try:
+                    conn.request(self.command, self.path, body, headers)
+                    response = conn.getresponse()
+                    self.send_response(response.status)
+                    for header, value in response.getheaders():
+                        if header.lower() not in (
+                            "date",
+                            "connection",
+                            "transfer-encoding",
+                        ):
+                            self.send_header(header, value)
+                    self.end_headers()
+                    self.wfile.write(response.read())
+                finally:
+                    conn.close()
+
+            do_GET = do_POST = forward
+
+        links = {}
+        for actor in ["admin", "operator", "reviewer"]:
+            gateway = stack.enter_context(
+                ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+            )
+            gateway.actor = actor
+            threading.Thread(target=gateway.serve_forever, daemon=True).start()
+            stack.callback(gateway.shutdown)
+            links[actor] = f"http://127.0.0.1:{gateway.server_port}"
+            print(
+                "Pilot simulation",
+                actor,
+                links[actor] + ("/settings" if actor == "admin" else "/"),
+                flush=True,
+            )
+        yield links["admin"]
+
+
+def main():
+    with fixture() as (folder, cfg, env, profile):
         with process([APP, "serve"], cfg, None) as app:
             await_port(app, int(cfg["PILOT_PORT"]))
             call = exercise(folder, cfg, env)
@@ -390,6 +553,16 @@ def main():
             call("list", expected=503)
         with process([APP, "serve"], cfg, None) as child:
             await_port(child, int(cfg["PILOT_PORT"]))
+            state = call("settings", "admin")
+            assert state["keys"]["openai"] == "saved"
+            call(
+                "configure",
+                "admin",
+                cap=200000,
+                generation=state["generation"],
+                agents={},
+                keys={},
+            )
             Remote.title = "Interrupted response"
             Remote.hang = True
             item = call("request", agent="intake", provider="anthropic")
@@ -415,6 +588,59 @@ def main():
             )
             print(
                 "PASS policy rotation, crash after dispatch, held spend and no replay"
+            )
+            Remote.hang = False
+            Remote.broken = False
+            state = call("settings", "admin")
+            call(
+                "configure",
+                "admin",
+                422,
+                cap=0,
+                generation=state["generation"],
+                agents={},
+                keys={},
+            )
+            call(
+                "configure",
+                "admin",
+                cap=200000,
+                generation=state["generation"],
+                agents={"backend": {"model": "gpt-small", "limit": 65000}},
+                keys={},
+            )
+            job = call("request", agent="backend", provider="openai", test=True)
+            assert job["test"] and "repository" not in job
+            done = call("approve", "reviewer", digest=job["digest"])
+            assert (
+                done["state"] == "complete" and done["tariff"]["model"] == "gpt-small"
+            )
+            assert call("settings", "admin")["spent"]["backend"] == 345
+            print(
+                "PASS approved synthetic agent dispatch using persisted provider key, model and limit"
+            )
+
+        profile.update(app_id=0, installation=0, repository=0, issue=0)
+        (folder / "policy.json").write_text(json.dumps(profile))
+        (folder / "github.pem").rename(folder / "unused.pem")
+        subprocess.run([APP, "migrate"], env=cfg, check=True)
+        with process([APP, "serve"], cfg, None) as child:
+            await_port(child, int(cfg["PILOT_PORT"]))
+            assert not call("list")["routing"]["issues"]
+            call("request", expected=403, agent="intake", provider="anthropic")
+            for agent in call("settings", "admin")["catalog"]:
+                trial = call("request", agent=agent["id"], provider="openai", test=True)
+                assert trial["test"] and "repository" not in trial
+            sql(
+                env,
+                "UPDATE pilot_control SET settings=jsonb_set(settings,'{keys,anthropic}',settings#>'{keys,openai}')",
+            )
+            call(
+                "request", expected=503, agent="intake", provider="anthropic", test=True
+            )
+            assert call("settings", "admin")["keys"]["anthropic"] == "unavailable"
+            print(
+                "PASS all 20 synthetic prompts, GitHub-free admission and key substitution denial"
             )
 
 

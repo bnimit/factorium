@@ -15,3 +15,5 @@ tokio = { version = "=1.54.1", features = ["macros","rt-multi-thread","time","si
 axum = { version="0.8",default-features=false,features=["http1","tokio","json"] }
 sqlx = { version="=0.9.1",default-features=false,features=["runtime-tokio","postgres","json","tls-rustls-ring-webpki"] }
 jsonwebtoken = {version="9.3",features=["use_pem"]}
+ring = "0.17.14"
+zeroize = "1"

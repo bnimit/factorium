@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 
 from test_phase1 import port, process, await_port
 
@@ -493,7 +493,7 @@ def test_receipt(env, url, approver, folder):
 
 
 def run(binary, folder):
-    with cluster(folder) as env:
+    with cluster(folder) as env, ExitStack() as stack:
         if args.demo and args.port:
             env["FACTORIUM_PORT"] = str(args.port)
         for _ in range(2):
@@ -522,6 +522,12 @@ def run(binary, folder):
         ]
         api_env = env.copy()
         if args.demo:
+            if not api_env.get("FACTORIUM_PILOT_ORIGIN") and Path(
+                "target/debug/factorium-pilot"
+            ).is_file():
+                from phase6 import preview
+
+                api_env["FACTORIUM_PILOT_ORIGIN"] = stack.enter_context(preview())
             api_env.update(
                 {k: v for k, v in os.environ.items() if k.startswith("FACTORIUM_GH_")}
             )

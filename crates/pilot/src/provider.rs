@@ -60,14 +60,20 @@ pub struct Receipt {
     pub micros: i64,
     pub answer: Value,
 }
+pub const SAMPLE: &str = "Synthetic exercise. A user reports slow search in a fictional task list. Suggest one role-specific next step and one risk. No files, repository or tools are available.";
 fn fields(agent: &str) -> Option<[&'static str; 2]> {
     match agent {
         "intake" => Some(["problem", "criterion"]),
         "feasibility" => Some(["approach", "risk"]),
+        _ if role(agent).is_ok() => Some(["approach", "risk"]),
         _ => None,
     }
 }
 fn request(model: &str, agent: &str, evidence: &str) -> Result<Value> {
+    ensure!(
+        matches!(agent, "intake" | "feasibility") || evidence == SAMPLE,
+        "unsupported assignment"
+    );
     let [a, b] = fields(agent).context("unsupported assignment")?;
     let directive = role(agent)?["system_prompt"]
         .as_str()
@@ -196,7 +202,12 @@ impl Provider {
     }
     #[cfg(debug_assertions)]
     pub fn loopback(tariff: Tariff, port: u16) -> Result<Self> {
-        let mut p = Self::new(tariff, "test-only")?;
+        Self::loopback_with_key(tariff, port, "test-only")
+    }
+    #[cfg(debug_assertions)]
+    pub fn loopback_with_key(tariff: Tariff, port: u16, key: &str) -> Result<Self> {
+        ensure!(key == "test-only" || key.starts_with("fixture-"));
+        let mut p = Self::new(tariff, key)?;
         p.endpoint = format!(
             "http://127.0.0.1:{port}/v1/{}",
             if p.tariff.provider == "openai" {

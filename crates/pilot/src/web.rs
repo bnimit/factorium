@@ -10,6 +10,28 @@ use std::sync::Arc;
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route(
+            "/settings",
+            get(|| async { Html(include_str!("../web/settings.html")) }),
+        )
+        .route(
+            "/settings.css",
+            get(|| async {
+                (
+                    [("content-type", "text/css")],
+                    include_str!("../web/settings.css"),
+                )
+            }),
+        )
+        .route(
+            "/settings.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("../web/settings.js"),
+                )
+            }),
+        )
+        .route(
             "/",
             get(|| async { Html(include_str!("../web/index.html")) }),
         )

@@ -40,8 +40,8 @@ impl Runtime {
     pub fn github(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
-    pub fn provider(&self, _: &Path, tariff: Tariff) -> Result<Provider> {
-        Provider::loopback(tariff, self.port)
+    pub fn provider(&self, key: &str, tariff: Tariff) -> Result<Provider> {
+        Provider::loopback_with_key(tariff, self.port, key)
     }
     pub fn bind(&self) -> Result<(&'static str, u16)> {
         Ok(("127.0.0.1", env::var("PILOT_PORT")?.parse()?))
@@ -85,9 +85,8 @@ impl Runtime {
     pub fn github(&self) -> String {
         "https://api.github.com".into()
     }
-    pub fn provider(&self, dir: &Path, tariff: Tariff) -> Result<Provider> {
-        let key = std::fs::read_to_string(dir.join(format!("{}.key", tariff.provider)))?;
-        Provider::new(tariff, &key)
+    pub fn provider(&self, key: &str, tariff: Tariff) -> Result<Provider> {
+        Provider::new(tariff, key)
     }
     pub fn bind(&self) -> Result<(&'static str, u16)> {
         Ok(("0.0.0.0", 8080))

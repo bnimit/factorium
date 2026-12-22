@@ -34,7 +34,8 @@
 #factorium-network textarea {
   width: 100%;
 }
-#factorium-network .bar a {
+#factorium-network .bar {flex-wrap:wrap}
+#factorium-network .bar .account-link {
   margin-left: auto;
 }
 #factorium-network .peek {

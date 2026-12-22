@@ -90,9 +90,18 @@ function render(d) {
     " · " +
     (d.enabled ? "Active" : "Stopped");
   el("account").textContent = title(d.role) + " / " + d.actor;
-  el("source").textContent = d.repository + " #" + d.issue;
+  el("settings").hidden = d.role !== "admin";
+  el("source").textContent = d.routing.issues
+    ? d.repository + " #" + d.issue
+    : "Agent tests";
   el("scope").textContent =
-    d.project + " / " + (d.share_body ? "Title and body" : "Title only");
+    d.project +
+    " / " +
+    (!d.routing.issues
+      ? "Synthetic input"
+      : d.share_body
+        ? "Title and body"
+        : "Title only");
   el("budget").textContent = money(d.committed) + " / " + money(d.cap);
   el("meter").max = d.cap;
   el("meter").value = d.committed;
@@ -103,21 +112,15 @@ function render(d) {
   );
   actions.replaceChildren();
   if (d.role === "operator" && d.enabled) {
-    const agent = choose("Agent", [
-      ["intake", "Intake"],
-      ["feasibility", "Feasibility"],
+    const r = d.routing;
+    const source = choose("Source", [
+      ...(r.issues ? [["issue", "GitHub issue"]] : []),
+      ...(r.agent_tests ? [["test", "Synthetic test"]] : []),
     ]);
-    const provider = choose(
-      "Provider",
-      d.providers.map((t) => [
-        t.provider,
-        (t.provider === "openai" ? "OpenAI" : "Anthropic") + " / " + t.model,
-      ]),
-    );
-    if (prior[0]) agent.value = prior[0];
-    if (d.providers.some((t) => t.provider === prior[1]))
-      provider.value = prior[1];
-    button(
+    const agent = choose("Agent", []);
+    const provider = choose("Provider", []);
+    const model = choose("Model", []);
+    const request = button(
       actions,
       "Request review",
       () =>
@@ -125,9 +128,75 @@ function render(d) {
           action: "request",
           agent: agent.value,
           provider: provider.value,
+          model: model.value,
+          test: source.value === "test",
         }),
       "primary",
     );
+    const hint = add(actions, "small");
+    function options(menu, items, previous) {
+      const before = previous || menu.value;
+      menu.replaceChildren();
+      for (const [id, text] of items) add(menu, "option", text).value = id;
+      if (items.some(([id]) => id === before)) menu.value = before;
+    }
+    function models() {
+      const selected = r.agents[agent.value]?.model;
+      return r.models.filter((t) => !selected || t.model === selected);
+    }
+    function info() {
+      const item = models().find((m) => m.model === model.value);
+      request.disabled = !item;
+      hint.textContent = item
+        ? "Maximum " + money(item.maximum) + " per request"
+        : "No key or model available. Check Settings.";
+    }
+    function fillModels(prev) {
+      options(
+        model,
+        models()
+          .filter((t) => t.provider === provider.value)
+          .map((t) => [t.model, t.model]),
+        prev,
+      );
+      info();
+    }
+    function fillProviders(prev, prevModel) {
+      const allowed = new Set(models().map((t) => t.provider));
+      options(
+        provider,
+        Object.keys(r.keys)
+          .filter(
+            (n) => allowed.has(n) && ["mounted", "saved"].includes(r.keys[n]),
+          )
+          .map((n) => [n, n === "openai" ? "OpenAI" : "Anthropic"]),
+        prev,
+      );
+      fillModels(prevModel);
+    }
+    function fillAgents(prev) {
+      options(
+        agent,
+        r.catalog
+          .filter(
+            (a) =>
+              source.value === "test" ||
+              ["intake", "feasibility"].includes(a.id),
+          )
+          .map((a) => [a.id, a.name]),
+        prev,
+      );
+    }
+    if (prior[0]) source.value = prior[0];
+    fillAgents(prior[1]);
+    fillProviders(prior[2], prior[3]);
+    source.onchange = () => {
+      fillAgents();
+      fillProviders();
+    };
+    agent.onchange = () => fillProviders();
+    provider.onchange = () => fillModels();
+    model.onchange = info;
   } else if (d.role === "admin") {
     button(
       actions,
@@ -176,7 +245,7 @@ function render(d) {
     row,
     "h2",
     title(j.agent) +
-      " → " +
+      (j.test ? " test → " : " → ") +
       (j.tariff.provider === "openai" ? "OpenAI" : "Anthropic"),
   );
   add(row, "span", state(j, d), "state " + j.state);
@@ -189,12 +258,19 @@ function render(d) {
       " · Requested by " +
       j.requested_by,
   );
-  add(detail, "span", "Issue text for model", "label");
+  add(
+    detail,
+    "span",
+    j.test ? "Synthetic test input" : "Issue text for model",
+    "label",
+  );
   add(detail, "pre", j.evidence);
   add(
     detail,
     "small",
-    j.repository + " #" + j.issue + " · " + j.branch + " · " + j.revision,
+    j.test
+      ? "Uses the agent prompt and sample text only. No GitHub access."
+      : j.repository + " #" + j.issue + " · " + j.branch + " · " + j.revision,
   );
   if (j.result) {
     for (const [name, text] of Object.entries(j.result.answer)) {
@@ -233,7 +309,11 @@ function render(d) {
         () => update({ action: "reject", digest: j.digest }),
         "danger",
       );
-      if (d.committed + j.maximum <= d.cap)
+      if (
+        d.committed + j.maximum <= d.cap &&
+        (d.routing.spent[j.agent] || 0) + j.maximum <=
+          (d.routing.agents[j.agent]?.limit ?? d.cap)
+      )
         button(
           opts,
           "Approve and send",

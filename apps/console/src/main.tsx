@@ -340,6 +340,11 @@ function Console() {
             {view ? "Account" : "Account / Sign in"}
           </a>
         )}
+        {location.protocol !== "file:" && (
+          <a href="/settings" target="_blank" rel="noreferrer">
+            Settings
+          </a>
+        )}
         {view && (
           <a href="/" target="_blank" rel="noreferrer">
             Open replay

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AI settings · Factorium</title>
+    <link rel="stylesheet" href="/pilot.css" />
+    <link rel="stylesheet" href="/settings.css" />
+    <script src="/settings.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <b><i aria-hidden="true"></i>Factorium</b><span id="mode">Pilot</span
+      ><span id="account"></span><a href="/">Review queue</a>
+    </header>
+    <main>
+      <section id="heading">
+        <div>
+          <h1>AI settings</h1>
+          <p id="context"></p>
+        </div>
+        <button class="primary" id="save" disabled>Save changes</button>
+      </section>
+      <p id="message" role="status">Checking administrator access…</p>
+      <div id="form" hidden>
+        <aside>
+          <section>
+            <h2>Provider keys</h2>
+            <p id="hint"></p>
+            <div id="keys"></div>
+          </section>
+          <section>
+            <h2>Spending limit</h2>
+            <p>Lifetime budget for this project, including pending charges.</p>
+            <label for="cap">Project limit in USD</label
+            ><input
+              id="cap"
+              type="text"
+              inputmode="decimal"
+              maxlength="15"
+              required
+            />
+            <progress id="usage" aria-label="Budget committed"></progress>
+            <p id="spent"></p>
+            <p id="ceiling"></p>
+          </section>
+          <p>
+            Saving changes closes pending reviews. Approved sends may still
+            finish.
+          </p>
+        </aside>
+        <section>
+          <div class="row">
+            <h2>Agent models</h2>
+            <select id="team" aria-label="Filter by team">
+              <option value="">All teams</option>
+            </select>
+          </div>
+          <p>
+            Choose a model or let the operator decide. Leave a limit blank to
+            share the project budget.
+          </p>
+          <div id="columns" aria-hidden="true">
+            <span>Agent</span><span>Model</span><span>Limit (USD)</span>
+          </div>
+          <div id="agents"></div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

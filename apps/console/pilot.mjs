@@ -35,7 +35,69 @@ try {
   const ctrl = await pageFor(admin, 1024);
   await click(ctrl, "Resume");
   await ctrl.getByRole("button", { name: "Stop" }).waitFor();
+  await ctrl.getByRole("link", { name: "Settings" }).click();
+  await ctrl.locator('[data-agent="backend"] select').waitFor();
+  assert.equal(await ctrl.locator("[data-agent]").count(), 20);
+  await ctrl.locator('[data-agent="backend"] select').selectOption("gpt-small");
+  await ctrl.locator('[data-agent="backend"] input').fill("0.065");
+  await ctrl.getByLabel("Project limit in USD").fill("0.069");
+  await click(ctrl, "Save changes");
+  await ctrl.getByText("Settings saved.", { exact: false }).waitFor();
+  await ctrl.reload();
+  assert.equal(
+    await ctrl.locator('[data-agent="backend"] select').inputValue(),
+    "gpt-small",
+  );
+  assert.equal(
+    await ctrl.getByLabel("Project limit in USD").inputValue(),
+    "0.069",
+  );
+  assert.equal(await ctrl.locator("input[type=password]").count(), 0);
+  await ctrl.evaluate(() => window.scrollTo(0, 0));
+  if (process.env.PILOT_PREVIEW)
+    await ctrl.screenshot({
+      path: process.env.PILOT_PREVIEW.replace("pilot.png", "settings.png"),
+    });
+  await ctrl.setViewportSize({ width: 360, height: 900 });
+  assert(
+    await ctrl.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  // Exercise the release input controls with a dummy secret against the loopback service.
+  await ctrl.route(origin + "/pilot", async (route) => {
+    const res = await route.fetch();
+    const data = await res.json();
+    assert(!JSON.stringify(data).includes("fixture-private-value"));
+    await route.fulfill({
+      response: res,
+      json: { ...data, simulation: false },
+    });
+  });
+  await ctrl.reload();
+  await ctrl
+    .locator('[data-provider="openai"]')
+    .getByRole("button", { name: "Replace key" })
+    .click();
+  const secret = ctrl.getByLabel("OpenAI API key");
+  assert.equal(await secret.getAttribute("type"), "password");
+  await secret.fill("fixture-private-value");
+  await click(ctrl, "Save changes");
+  await ctrl.getByText("Settings saved.", { exact: false }).waitFor();
+  assert.equal(await secret.count(), 0);
+  assert(
+    await ctrl.evaluate(() => !localStorage.length && !sessionStorage.length),
+  );
+  await ctrl.close();
   const op = await pageFor(operator, 1280);
+  await op.getByLabel("Source").selectOption("test");
+  await op.getByLabel("Agent", { exact: true }).selectOption("backend");
+  assert.equal(
+    await op.getByLabel("Model", { exact: true }).inputValue(),
+    "gpt-small",
+  );
+  assert.equal(await op.getByLabel("Provider").inputValue(), "openai");
+  await op.getByLabel("Source").selectOption("issue");
   await op.getByLabel("Provider").selectOption("openai");
   await click(op, "Request review");
   await op.getByText("Inspect <img src=x>", { exact: true }).first().waitFor();

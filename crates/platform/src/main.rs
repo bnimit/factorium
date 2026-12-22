@@ -1,3 +1,25 @@
+// The simulation never handles live credentials or forwards its session.
+async fn pilot_settings() -> impl IntoResponse {
+    let url = env::var("FACTORIUM_PILOT_ORIGIN")
+        .ok()
+        .and_then(|v| reqwest::Url::parse(&v).ok());
+    if let Some(mut u) = url.filter(|u| {
+        u.host_str().is_some()
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.path() == "/"
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && (u.scheme() == "https"
+                || (cfg!(debug_assertions)
+                    && u.scheme() == "http"
+                    && u.host_str() == Some("127.0.0.1")))
+    }) {
+        u.set_path("/settings");
+        return axum::response::Redirect::temporary(u.as_str()).into_response();
+    }
+    (StatusCode::SERVICE_UNAVAILABLE,"AI settings require the pilot service. Set FACTORIUM_PILOT_ORIGIN to its HTTPS origin or run the local demo with the debug pilot installed.").into_response()
+}
 mod accounts;
 mod archive;
 mod auth;
@@ -184,6 +206,7 @@ async fn main() -> anyhow::Result<()> {
     };
     tokio::spawn(runs::relay(app.db.clone()));
     let router = Router::new()
+        .route("/settings", get(pilot_settings))
         .route(
             "/",
             get(|| async {

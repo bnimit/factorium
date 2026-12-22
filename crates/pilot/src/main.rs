@@ -1,6 +1,7 @@
 mod github;
 mod pilot;
 mod runtime;
+mod settings;
 mod web;
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -57,6 +58,8 @@ struct Policy {
     name: String,
     issue: u64,
     share_body: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    allow_agent_tests: bool,
     cap_micros: i64,
     tariffs: Vec<Tariff>,
 }
@@ -85,19 +88,19 @@ impl Policy {
                 && self.admin != self.reviewer
         );
         ensure!(
-            [self.app_id, self.installation, self.repository, self.issue]
-                .into_iter()
-                .all(|v| v > 0)
+            (self.allow_agent_tests && self.app_id == 0)
+                || [self.app_id, self.installation, self.repository, self.issue]
+                    .into_iter()
+                    .all(|v| v > 0)
         );
         ensure!(
-            (1..=1_000_000_000).contains(&self.cap_micros) && (1..=2).contains(&self.tariffs.len())
+            (1..=1_000_000_000).contains(&self.cap_micros)
+                && (1..=32).contains(&self.tariffs.len())
         );
         for (i, t) in self.tariffs.iter().enumerate() {
             ensure!(
                 t.maximum()? <= self.cap_micros
-                    && !self.tariffs[..i]
-                        .iter()
-                        .any(|other| other.provider == t.provider)
+                    && !self.tariffs[..i].iter().any(|other| other.model == t.model)
             );
         }
         Ok(())
@@ -108,8 +111,9 @@ struct App {
     policy: Policy,
     pin: String,
     identity: DecodingKey,
-    github: Github,
-    providers: Vec<Provider>,
+    github: Option<Github>,
+    runtime: runtime::Runtime,
+    vault: settings::Vault,
     reads: tokio::sync::Semaphore,
 }
 async fn migrate(db: PgPool, p: &Policy, pin: &str) -> Result<()> {
@@ -168,21 +172,24 @@ async fn start() -> Result<()> {
     if is_migration {
         return migrate(db, &policy, &pin).await;
     }
-    let github = Github {
-        origin: runtime.github(),
-        key: EncodingKey::from_rsa_pem(&fs::read(dir.join("github.pem"))?)?,
+    let github = if policy.app_id == 0 {
+        None
+    } else {
+        Some(Github {
+            origin: runtime.github(),
+            key: EncodingKey::from_rsa_pem(&fs::read(dir.join("github.pem"))?)?,
+        })
     };
-    let mut providers = Vec::new();
-    for tariff in &policy.tariffs {
-        providers.push(runtime.provider(&dir, tariff.clone())?);
-    }
+    let vault = settings::Vault::load(&dir, &policy)?;
+    let bind = runtime.bind()?;
     let app = Arc::new(App {
         db,
         policy,
         pin,
         identity,
         github,
-        providers,
+        runtime,
+        vault,
         reads: tokio::sync::Semaphore::new(6),
     });
     let router = Router::new()
@@ -190,9 +197,9 @@ async fn start() -> Result<()> {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(runtime::ready))
         .route("/pilot", post(pilot::handle))
-        .layer(DefaultBodyLimit::max(2048))
+        .layer(DefaultBodyLimit::max(16384))
         .with_state(app);
-    let listener = tokio::net::TcpListener::bind(runtime.bind()?).await?;
+    let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, web::secure(router))
         .with_graceful_shutdown(shutdown())
         .await?;
