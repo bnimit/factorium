@@ -42,6 +42,8 @@ impl PilotWorkflow {
         input: (String, String),
     ) -> WorkflowResult<Run> {
         let (profile, scenario) = input;
+        let repairing = scenario.starts_with("repair/");
+        let scenario = scenario.replacen("repair/", "candidate/", 1);
         let pilot = factorium_domain::validate(&profile).map_err(ApplicationFailure::new)?;
         let id = ctx.workflow_id().to_owned();
         let mut run = Run {
@@ -117,6 +119,9 @@ impl PilotWorkflow {
                 "Synthetic scope and build checkpoints accepted for AC3",
             );
         }
+        if repairing {
+            run.fail_candidate(4, "proof_17", pilot.issue.history[1].observed_layers);
+        }
         // Check capacity for two synthetic 0.50 USD calls before scheduling either task.
         if run.budget_usd_micros < 1_000_000 {
             run.transition("blocked", "insufficient fixture budget");
@@ -177,7 +182,12 @@ impl PilotWorkflow {
                 .await;
             match verified {
                 Ok(proof) if proof["verdict"] == "pass" => {
-                    ctx.state_mut(|s| s.run.manifest = Some(proof))
+                    ctx.state_mut(|s| {
+                        if repairing {
+                            s.run.verification=Some(serde_json::json!({"candidate":5,"verifier":"automation","subject":proof["digest"],"tests":proof["tests"],"criterion":"AC3","verdict":"pass","observations":[0,1],"optional_study":"unassessed"}));
+                        }
+                        s.run.manifest = Some(proof)
+                    })
                 }
                 _ => {
                     ctx.state_mut(|s| {
@@ -190,7 +200,17 @@ impl PilotWorkflow {
         }
         ctx.state_mut(|s| {
             let r = &mut s.run;
-            let bytes = if let Some(proof) = &r.manifest {
+            let bytes = if repairing {
+                serde_json::to_vec(&(
+                    &id,
+                    &profile,
+                    &r.patches,
+                    &r.discovery,
+                    &r.manifest,
+                    &r.failures,
+                    &r.verification,
+                ))
+            } else if let Some(proof) = &r.manifest {
                 serde_json::to_vec(&(&id, &profile, &r.patches, &r.discovery, proof))
             } else if r.discovery.is_empty() {
                 serde_json::to_vec(&(&id, &profile, &r.patches))

@@ -66,6 +66,10 @@ pub struct Run {
     pub discovery: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<serde_json::Value>,
     pub patches: Vec<Patch>,
     pub receipt: Option<Receipt>,
     pub events: Vec<serde_json::Value>,
@@ -73,6 +77,29 @@ pub struct Run {
 }
 
 impl Run {
+    // A duplicate upstream defect must never invalidate a newer candidate.
+    pub fn fail_candidate(&mut self, candidate: u64, trace: &str, observed: u32) {
+        if self.failures.iter().any(|v| v["candidate"] == candidate) || self.phase == "blocked" {
+            return;
+        }
+        self.subject = None;
+        self.verification = None;
+        self.manifest = None;
+        self.patches.clear();
+        self.decision = None;
+        if self.failures.len() >= 2 {
+            self.transition("blocked", "Repair limit reached · engineering_lead");
+            return;
+        }
+        let subject = factorium_domain::catalog::hash(format!("{}:{candidate}:{trace}", self.id));
+        self.failures.push(serde_json::json!({"candidate":candidate,"subject":subject,"criterion":"AC3","trace":trace,"owner":"backend","observed":observed,"expected":1,"verdict":"fail"}));
+        self.record(
+            "verification",
+            "backend",
+            "AC3 failure · invalidate previous checks and repair",
+        );
+    }
+
     pub fn record(&mut self, kind: &str, actor: &str, detail: &str) {
         self.events.push(serde_json::json!({
             "seq":self.events.len()+1,"kind":kind,"actor":actor,"detail":detail,
@@ -176,6 +203,19 @@ mod tests {
         cmd.choice = Choice::Cancel;
         assert_eq!(run.decide(cmd), "accepted");
         assert_eq!(run.events[0]["actor"], "fixture_operator");
+    }
+    #[test]
+    fn duplicate_defects_do_not_reset_the_shared_repair_budget() {
+        let (mut run, cmd) = pending();
+        run.fail_candidate(4, "proof_17", 2);
+        run.fail_candidate(4, "proof_17", 2);
+        assert_eq!(run.failures.len(), 1);
+        assert_eq!(run.decide(cmd), "denied");
+        assert!(run.subject.is_none() && run.verification.is_none());
+        run.fail_candidate(5, "proof_18", 2);
+        run.fail_candidate(6, "proof_19", 2);
+        assert_eq!(run.phase, "blocked");
+        assert_eq!(run.failures.len(), 2);
     }
     #[test]
     fn repeat_and_conflicting_decisions_do_not_change_accepted_work() {

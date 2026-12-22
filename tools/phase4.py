@@ -75,6 +75,7 @@ def test(env, operator, viewer, run):
     ) == str(len(contexts))
     print("PASS F12 one bounded manifest per call after replay", flush=True)
     lessons(env, viewer, operator)
+    verification(env, view)
 
 
 def lessons(env, viewer, operator):
@@ -135,3 +136,38 @@ def lessons(env, viewer, operator):
     sql(env, f"UPDATE lessons SET expires=now() WHERE id='{b}'")
     assert search() == []
     print("PASS F13 private lessons, review, expiry, revocation and purge", flush=True)
+
+
+def verification(env, view):
+    rid = view["id"]
+    assert len(view["failures"]) == 1 and view["failures"][0]["trace"] == "proof_17"
+    assert view["verification"]["candidate"] == 5 and view["eligible"]
+    assert all(
+        c["verdict"] == "pass" and c["verifier"] != c["producer"]
+        for c in view["checks"]
+    )
+    request(
+        env,
+        ROOT + "/gates/" + rid + "/decisions",
+        dict(
+            key="obsolete",
+            expected=view["version"],
+            subject=view["failures"][0]["subject"],
+            reason="stale",
+            action="approve",
+        ),
+        login(env, "maintainer"),
+        409,
+    )
+    assert (
+        sql(
+            env,
+            f"""SELECT verified_candidate(jsonb_populate_record(r,jsonb_build_object('snapshot',
+      jsonb_set(snapshot,'{{verification,verdict}}','"waived"')))) FROM runs r WHERE id='{rid}'""",
+        )
+        == "f"
+    )
+    print(
+        "PASS F14 one debit, frozen checks, stale subject and waiver rejected",
+        flush=True,
+    )

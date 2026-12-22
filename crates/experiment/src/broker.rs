@@ -80,6 +80,26 @@ impl Permit {
         })
     }
     pub async fn settle(mut self, result: &Value) -> Result<()> {
+        match self.role.as_str() {
+            "backend" | "frontend" => {
+                let patch: crate::state::Patch = serde_json::from_value(result.clone())?;
+                ensure!(patch.verified_for(&self.role), "wrong artifact");
+            }
+            "automation" => ensure!(
+                result["tests"] == crate::evaluator()
+                    && result["verifier"] == "automation"
+                    && result["verdict"] == "pass"
+                    && result["criterion"] == "AC3",
+                "untrusted verifier"
+            ),
+            _ => ensure!(
+                result["contract"] == catalog::role(&self.role)?["output"]
+                    && result["evidence_refs"]
+                        .as_array()
+                        .is_some_and(|v| !v.is_empty()),
+                "missing evidence"
+            ),
+        }
         let proof = if self.role == "automation" {
             catalog::hash(result["patch"].as_str().context("no tested patch")?)
         } else {

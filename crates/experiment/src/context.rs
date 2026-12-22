@@ -66,6 +66,7 @@ pub fn assemble(role: &str, binding: &Value, data: &Value) -> Result<Value> {
     let encoded = inputs.to_string();
     Ok(
         json!({"id":hash(&encoded),"compiler":"fixture.byte.v1","input":encoded.len(),"cap":cap,"reserved_output":reserve,
+ "contract":{"producer":role,"verifier":"fixture_validator","criterion":"AC3","check":check,"mandatory":true,"owner":"qa_lead","timeout_seconds":30,"schema":factorium_domain::catalog::role(role)?["output"]},
  "classification":"synthetic","role":role,"refs":refs,"omitted":omitted,"sources":data["refs"]}),
     )
 }
