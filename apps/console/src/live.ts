@@ -1,0 +1,143 @@
+import { useEffect, useState } from "react";
+export const run = new URLSearchParams(location.search).get("run");
+export const url =
+  "/v1/projects/visualizer-import-pilot/runs/" + encodeURIComponent(run ?? "");
+export type View = {
+  id: string;
+  role: string;
+  seq: number;
+  changed: string;
+  fresh: boolean;
+  phase: string;
+  subject?: string;
+  receipt?: { id: string };
+  budget_usd_micros?: number;
+  documentation_impact?: string;
+  events: {
+    kind: string;
+    detail: string;
+    actor: string;
+    seq: number;
+    run: string;
+  }[];
+  patches?: { role: string; check: string; file: string }[];
+};
+
+export function useLive() {
+  const [view, setView] = useState<View>();
+  const [connection, setConnection] = useState("Loading");
+  useEffect(() => {
+    if (run === null) return;
+    let source: EventSource | undefined,
+      stopped = false,
+      retry: number | undefined,
+      contact = Date.now(),
+      last = 0;
+    function deny() {
+      stopped = true;
+      source?.close();
+      setView(undefined);
+      setConnection("Access denied. Sign in again.");
+    }
+    function freeze() {
+      if (stopped) return;
+      source?.close();
+      setConnection("Frozen");
+      if (retry === undefined) retry = window.setTimeout(connect, 1200);
+    }
+    async function connect() {
+      retry = undefined;
+      contact = Date.now();
+      try {
+        if (location.hash.length > 1) {
+          const assertion = location.hash.slice(1);
+          history.replaceState(null, "", location.pathname + location.search);
+          const login = await fetch("/v1/session", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Factorium": "local",
+            },
+            body: JSON.stringify({ assertion }),
+          });
+          if (!login.ok) return deny();
+        }
+        const response = await fetch(url, { cache: "no-store" });
+        if ([401, 403, 404].includes(response.status)) return deny();
+        if (!response.ok) throw Error();
+        const next: View = await response.json();
+        if (stopped) return;
+        if (!valid(next) || next.seq < last) throw Error();
+        setView(next);
+        let cursor = (last = next.seq);
+        source = new EventSource(url + "/events?after=" + cursor);
+        source.onmessage = (event) => {
+          try {
+            const e = JSON.parse(event.data);
+            if (
+              e.run !== run ||
+              e.seq !== cursor + 1 ||
+              Number(event.lastEventId) !== e.seq ||
+              !known.has(e.kind)
+            )
+              return freeze();
+            cursor = e.seq;
+          } catch {
+            freeze();
+          }
+        };
+        source.addEventListener("sync", (event) => {
+          try {
+            const v: View = JSON.parse(event.data);
+            if (!valid(v) || cursor !== v.seq) return freeze();
+            contact = Date.now();
+            last = cursor;
+            setView(v);
+            setConnection(v.fresh ? "Live" : "Frozen");
+          } catch {
+            freeze();
+          }
+        });
+        source.addEventListener("revoked", deny);
+        source.onerror = freeze;
+      } catch {
+        freeze();
+      }
+    }
+    window.addEventListener("offline", freeze);
+    void connect();
+    const timer = setInterval(() => {
+      if (Date.now() - contact > 30000) freeze();
+    }, 1000);
+    return () => {
+      stopped = true;
+      window.removeEventListener("offline", freeze);
+      clearInterval(timer);
+      clearTimeout(retry);
+      source?.close();
+    };
+  }, []);
+  return { view, connection };
+}
+const known = new Set([
+  "admitted",
+  "building",
+  "checked",
+  "missing_check",
+  "activity_failed",
+  "blocked",
+  "waiting",
+  "recording",
+  "completed",
+  "denied",
+  "cancelled",
+]);
+function valid(v: View) {
+  return (
+    v.id === run &&
+    v.seq === v.events.length &&
+    v.events.every(
+      (e, i) => e.seq === i + 1 && e.run === run && known.has(e.kind),
+    )
+  );
+}

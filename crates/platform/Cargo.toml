@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 factorium-domain = { path = "../domain" }
 anyhow = "1"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "json", "migrate", "macros"] }
@@ -16,3 +16,6 @@ tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "time"] 
 sha2 = "0.10"
 hmac = "0.12"
 jsonwebtoken = { version = "9.3", default-features = false }
+factorium-experiment = { path = "../experiment" }
+temporalio-client = { version = "=1.4.0", default-features = false }
+async-stream = "0.3"

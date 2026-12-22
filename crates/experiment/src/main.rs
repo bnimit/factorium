@@ -1,7 +1,5 @@
 //! Loopback-only Rust/Temporal decision experiment. No real provider or Git access.
-mod provider;
-mod state;
-mod workflow;
+use factorium_experiment::{QUEUE, client, provider, state, workflow};
 
 use anyhow::{Result, bail, ensure};
 use axum::{
@@ -14,29 +12,12 @@ use factorium_domain::{PROFILE, validate};
 use provider::FakeProvider;
 use state::{Choice, Decision};
 use std::{convert::Infallible, env, time::Duration};
-use temporalio_client::{
-    Client, ClientOptions, Connection, ConnectionOptions, WorkflowIdReusePolicy,
-    WorkflowStartOptions,
-};
+use temporalio_client::{Client, WorkflowIdReusePolicy, WorkflowStartOptions};
 use temporalio_sdk::{
     Runtime, Worker, WorkerOptions,
     workflow_replayer::{WorkflowReplayer, WorkflowReplayerOptions},
 };
 use workflow::PilotWorkflow;
-
-const QUEUE: &str = "factorium-ac3-v1";
-
-async fn client() -> Result<Client> {
-    let port: u16 = env::var("FACTORIUM_TEMPORAL_PORT")
-        .unwrap_or_else(|_| "7233".into())
-        .parse()?;
-    let endpoint: url::Url = format!("http://127.0.0.1:{port}").parse()?;
-    let connection = Connection::connect(ConnectionOptions::new(endpoint).build()).await?;
-    Ok(Client::new(
-        connection,
-        ClientOptions::new("default").build(),
-    )?)
-}
 
 // Temporary observation endpoint for F02. F05 replaces query polling with the
 // committed event projection. Each connection owns only its own resume cursor.

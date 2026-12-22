@@ -1,0 +1,21 @@
+{
+  "name": "factorium-console",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outfile=dist/index.js",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0",
+    "typescript": "^5.9.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "playwright-core": "^1.58.0",
+    "prettier": "^3.8.0"
+  }
+}

@@ -1,0 +1,64 @@
+#factorium-network[data-skin][data-palette] .route:not(.active):not(.related) {
+  stroke: #737f94;
+}
+#factorium-network .mapkey span:not(:nth-child(2)):before {
+  border-color: #737f94;
+}
+#factorium-network .frame {
+  overflow-wrap: anywhere;
+}
+#factorium-network .skip:not(:focus) {
+  position: absolute;
+  clip-path: inset(100%);
+}
+#factorium-network details,
+.stream,
+.empty {
+  padding: 14px 0;
+  border-top: 1px solid #d7dce6;
+}
+#factorium-network summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#factorium-network .stream {
+  border-bottom: 1px solid #d7dce6;
+  font-variant-numeric: tabular-nums;
+}
+#factorium-network .stream b {
+  color: #1844b3;
+}
+#factorium-network [data-connection="Frozen"] b {
+  color: #bf1836;
+}
+#factorium-network textarea {
+  width: 100%;
+}
+#factorium-network .bar a {
+  margin-left: auto;
+}
+#factorium-network .peek {
+  max-width: calc(100% - 16px);
+}
+#factorium-network select {
+  max-width: 100%;
+}
+@container (max-width:550px) {
+  #factorium-network[data-skin][data-palette] .team-strip {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (forced-colors: active) {
+  #factorium-network .node[aria-pressed="true"] {
+    outline: 3px solid Highlight !important;
+  }
+  #factorium-network .route {
+    stroke: CanvasText !important;
+  }
+}
+
+#factorium-network[data-skin][data-palette]
+  .team-strip
+  span[data-outside="true"]:before {
+  display: none;
+}

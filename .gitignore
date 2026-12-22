@@ -10,3 +10,6 @@
 
 # Python test helpers
 __pycache__/
+
+/apps/console/node_modules/
+/apps/console/dist/

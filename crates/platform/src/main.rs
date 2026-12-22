@@ -1,5 +1,6 @@
 mod auth;
 mod intake;
+mod runs;
 use auth::{access, csrf};
 use axum::{
     Json, Router,
@@ -19,6 +20,7 @@ use std::env;
 type Tx = Transaction<'static, Postgres>;
 type Api<T> = Result<T, Error>;
 enum Error {
+    NotFound,
     Unauthorized,
     Forbidden,
     Invalid,
@@ -37,6 +39,7 @@ impl From<sqlx::Error> for Error {
 impl IntoResponse for Error {
     fn into_response(self) -> axum::response::Response {
         let status = match self {
+            Error::NotFound => StatusCode::NOT_FOUND,
             Error::Unauthorized => StatusCode::UNAUTHORIZED,
             Error::Forbidden => StatusCode::FORBIDDEN,
             Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
@@ -145,11 +148,29 @@ async fn main() -> anyhow::Result<()> {
         webhook: secret("FACTORIUM_WEBHOOK_KEY")?,
         issuer: secret("FACTORIUM_ISSUER_KEY")?,
     };
+    tokio::spawn(runs::relay(app.db.clone()));
     let router = Router::new()
+        .route(
+            "/",
+            get(|| async {
+                axum::response::Html(include_str!("../../../apps/console/index.html"))
+            }),
+        )
+        .route(
+            "/index.js",
+            get(|| async { asset("apps/console/dist/index.js", "text/javascript") }),
+        )
+        .route(
+            "/index.css",
+            get(|| async { asset("apps/console/dist/index.css", "text/css") }),
+        )
         .route("/v1/session", post(auth::login))
         .route("/v1/projects/{project}", get(project).post(change))
         .route("/v1/projects/{project}/webhook", post(intake::ingest))
         .route("/v1/projects/{project}/work-items", get(intake::current))
+        .route("/v1/projects/{project}/runs", post(runs::start))
+        .route("/v1/projects/{project}/runs/{id}", get(runs::snapshot))
+        .route("/v1/projects/{project}/runs/{id}/events", get(runs::events))
         .layer(axum::extract::DefaultBodyLimit::max(65536))
         .with_state(app);
     let port: u16 = env::var("FACTORIUM_PORT")?.parse()?;
@@ -159,4 +180,19 @@ async fn main() -> anyhow::Result<()> {
     )
     .await?;
     Ok(())
+}
+
+fn asset(path: &str, mime: &'static str) -> axum::response::Response {
+    match std::fs::read(path) {
+        Ok(data) => (
+            [("content-type", mime), ("cache-control", "no-store")],
+            data,
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Build the console from the project root",
+        )
+            .into_response(),
+    }
 }

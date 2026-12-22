@@ -151,16 +151,95 @@ def test_revisions(env):
     assert sql(env,"SELECT has_table_privilege('factorium_app','revisions','UPDATE')")=="f"
 
 
+def start(env,cookie,key="first"):
+    return request(env,ROOT+"/runs",dict(key=key,expected=1,reason="Verify AC3"),cookie,202)["id"]
+
+
+def wait_phase(env,url,cookie,phase):
+    deadline=time.monotonic()+40
+    while time.monotonic()<deadline:
+        view=request(env,url,cookie=cookie)
+        if view["phase"]==phase and view["fresh"]:
+            return view
+        time.sleep(.15)
+    raise RuntimeError(f"Missing {phase}, last phase {view['phase']}")
+
+
+def stream(env,url,cookie,cursor,count):
+    conn=http.client.HTTPConnection("127.0.0.1",int(env["FACTORIUM_PORT"]),timeout=8)
+    conn.request("GET",url+"/events",headers={"Cookie":cookie,"Last-Event-ID":str(cursor)})
+    response=conn.getresponse()
+    assert response.status==200
+    events=[]
+    while len(events)<count:
+        line=response.readline()
+        assert line
+        if line.startswith(b"id:"):
+            cursor+=1
+            assert int(line[3:])==cursor
+        if line.startswith(b"data:"):
+            event=json.loads(line[5:])
+            assert event["seq"]==cursor
+            events.append(event)
+    conn.close()
+    return events
+
+
+def test_projection(env,worker):
+    operator=login(env,"operator")
+    run=start(env,operator)
+    assert start(env,operator)==run
+    url=ROOT+"/runs/"+run
+    viewer=login(env,"viewer")
+    view=wait_phase(env,url,viewer,"waiting")
+    assert len(view["patches"])==2 and view["subject"] and not view["receipt"]
+    events=view["events"]
+    assert stream(env,url,viewer,0,2)+stream(env,url,viewer,2,len(events)-2)==events
+    request(env,url+"/events",cookie=viewer,expected=409,headers={"Last-Event-ID":"999"})
+    request(env,url+"/events",cookie=login(env,"outsider"),expected=403)
+    worker.kill()
+    worker.wait()
+    assert request(env,url,cookie=viewer)["events"]==events
+    sql(env,"UPDATE runs SET observed=now()-interval '31 seconds'")
+    assert not request(env,url,cookie=viewer)["fresh"]
+    assert json.loads(sql(env,"SELECT json_agg(event ORDER BY seq) FROM events"))==events
+    print("PASS F05 ordered projection, stream disconnect, cursor recovery and worker loss",flush=True)
+    return url,view
+
+
 def run(binary, folder):
     with cluster(folder) as env:
         for _ in range(2):
             subprocess.run([binary,"migrate"],env=env,check=True)
         assert sql(env, "SELECT to_regclass('public.projects')") == "projects", "missing project migration"
-        with process([binary,"serve"],env,None) as app:
-            await_port(app,int(env["FACTORIUM_PORT"]))
-            test_identity(env)
-            test_intake(env)
-            test_revisions(env)
+        grpc=port()
+        env["FACTORIUM_TEMPORAL_PORT"]=str(grpc)
+        server=[args.temporal,"server","start-dev","--headless","--ip","127.0.0.1",
+                "--port",str(grpc),"--db-filename",folder/"history.db"]
+        worker_cmd=["target/debug/factorium-experiment","worker",folder/"effects.db"]
+        with process(server,env,subprocess.DEVNULL) as temporal:
+            await_port(temporal,grpc)
+            with process(worker_cmd,env,None) as worker, process([binary,"serve"],env,None) as app:
+                await_port(app,int(env["FACTORIUM_PORT"]))
+                if args.demo:
+                    deliver(env)
+                    run_id=start(env,login(env,"operator"))
+                    base="http://127.0.0.1:"+env["FACTORIUM_PORT"]
+                    print("Replay",base,flush=True)
+                    for actor in ["viewer","operator","maintainer","admin"]:
+                        print(actor,base+"/?run="+run_id+"#"+identity(env,actor),flush=True)
+                    app.wait()
+                    return
+                test_identity(env)
+                test_intake(env)
+                url,review=test_projection(env,worker)
+                with process(worker_cmd,env,None):
+                    assert wait_phase(env,url,login(env,"viewer"),"waiting")["events"]==review["events"]
+                    if args.browser:
+                        browser_env=dict(os.environ,FACTORIUM_PORT=env["FACTORIUM_PORT"],
+                                         RUN=review["id"],ASSERTION=identity(env,"viewer"))
+                        subprocess.run(["npm","--prefix","apps/console","test"],env=browser_env,check=True)
+                    test_revisions(env)
 
 
 if __name__ == "__main__":
@@ -168,6 +247,11 @@ if __name__ == "__main__":
         raise RuntimeError("Python assertions must be enabled")
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary",default="target/debug/factorium")
+    parser.add_argument("--temporal",default=".factorium/bin/temporal")
+    parser.add_argument("--demo",action="store_true")
+    parser.add_argument("--browser",action="store_true")
     args=parser.parse_args()
+    started=time.monotonic()
     with tempfile.TemporaryDirectory(dir="/tmp",prefix="fctr-") as path:
         run(args.binary,Path(path))
+    print(f"Completed in {time.monotonic()-started:.2f}s")

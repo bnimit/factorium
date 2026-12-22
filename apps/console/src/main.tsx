@@ -1,0 +1,701 @@
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  Fragment,
+  type CSSProperties,
+  type PointerEvent,
+} from "react";
+import { createRoot } from "react-dom/client";
+import {
+  geometry,
+  labels,
+  icon,
+  ids,
+  gates,
+  details,
+  summary,
+  routes,
+} from "./geometry";
+import { run, useLive, type View } from "./live";
+import replay from "../../../design/replay.json";
+import vivid from "../../../design/vivid.json";
+import catalog from "../../../config/agents.json";
+import workflow from "../../../config/visualizer-pilot.json";
+import "./reference.css";
+import "./console.css";
+
+const teams = vivid.teams;
+const agent = (id: string) => catalog.agents.find((a) => a.id === id);
+const gate = (id: string) => gates[ids.indexOf(id) - 20];
+const name = (id: string) =>
+  agent(id)?.name ?? gate(id)?.[0] ?? "Authorized issue";
+const team = (id: string) => teams.find((t) => t.roles.includes(id));
+const after = (id: string) =>
+  workflow.steps.find((s) => (s.gate ?? s.agent ?? s.checkpoint) === id)
+    ?.after ?? [];
+const done = (state: string) =>
+  ["complete", "repair_requested", "waived", "approved", "recorded"].includes(
+    state,
+  );
+function status(state: string) {
+  switch (state) {
+    case "failed":
+      return ["failed", "!", "AC3 failed"];
+    case "repair_requested":
+      return ["hot", "↩", "Needs fix"];
+    case "working":
+      return ["hot", "◉", "Working"];
+    case "needs_review":
+      return ["hot", "◇", "Needs review"];
+    case "waiting":
+      return ["wait", "◇", "Human gate"];
+    default:
+      return [
+        done(state) ? "done" : "wait",
+        done(state) ? "✓" : "○",
+        state.charAt(0).toUpperCase() + state.slice(1),
+      ];
+  }
+}
+function observed(id: string, v: View) {
+  if (v.patches?.some((p) => p.role === id)) return "complete";
+  if (v.phase === "building" && ["backend", "frontend"].includes(id))
+    return "working";
+  if (id === "G3")
+    return v.phase === "waiting"
+      ? "needs_review"
+      : v.receipt || v.phase === "recording"
+        ? "approved"
+        : "pending";
+  if (id === "draft_pr_receipt") return v.receipt ? "recorded" : "pending";
+  return "inactive";
+}
+const clamp = (n: number, min: number, max: number) =>
+  Math.max(min, Math.min(n, max));
+const initial = { zoom: 1, x: 0, y: 0 };
+const distance = (a: number[], b: number[]) =>
+  Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+function Console() {
+  const { view, connection } = useLive();
+  const [step, jump] = useState(run === null ? 1 : -1);
+  const [selected, select] = useState(run === null ? "automation" : "backend");
+  const [editing, edit] = useState(false),
+    [drafts, draft] = useState<Record<string, string>>({});
+  const [still, pause] = useState(false),
+    [peek, preview] = useState(false);
+  const [cw, resize] = useState(1000),
+    [camera, move] = useState(initial);
+  const graph = useRef<HTMLDivElement>(null),
+    invoker = useRef<HTMLElement | null>(null);
+  const points = useRef(new Map<number, number[]>()),
+    dragged = useRef(false);
+  useLayoutEffect(() => {
+    if (!graph.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      resize(entry.contentRect.width);
+      move(initial);
+    });
+    observer.observe(graph.current);
+    return () => observer.disconnect();
+  }, [!!view]);
+  useLayoutEffect(() => {
+    if (connection.startsWith("Access")) draft({});
+  }, [connection]);
+  if (run !== null && !view)
+    return (
+      <div className="frame empty">
+        <h2>Factorium · Visualizer</h2>
+        <p>
+          {connection} {connection === "Loading" ? run : ""}
+        </p>
+      </div>
+    );
+  const frame = replay.checkpoints[step];
+  const states: Record<string, string> = view
+    ? Object.fromEntries(ids.map((id) => [id, observed(id, view)]))
+    : { ...frame.agents, ...frame.checkpoints };
+  const transfers = view ? [] : frame.transfers;
+  const active = (a: string, b: string) =>
+    transfers.some((t) => t.from === a && t.to === b);
+  const width = clamp(cw, 650, 1100),
+    fit = Math.min(1, cw / width),
+    height = Math.max(320, 624 * fit);
+  const { pose, w, lines } = geometry(width, ids.indexOf(selected), step);
+  const scale = camera.zoom * fit;
+  function bound(offset: number, space: number) {
+    return space >= 0 ? space / 2 : clamp(offset, space, 0);
+  }
+  const x = bound(camera.x, cw - width * scale),
+    y = bound(camera.y, height - 624 * scale);
+  function center(id: string, zoom = camera.zoom) {
+    const p = pose(ids.indexOf(id));
+    move({
+      zoom,
+      x: cw / 2 - p.x * fit * zoom,
+      y: height / 2 - p.y * fit * zoom,
+    });
+  }
+  function zoomBy(factor: number, cx = cw / 2, cy = height / 2) {
+    const zoom = clamp(camera.zoom * factor, 0.65, Math.max(3, 2.4 / fit));
+    move({
+      zoom,
+      x: cx - ((cx - x) * zoom) / camera.zoom,
+      y: cy - ((cy - y) * zoom) / camera.zoom,
+    });
+    preview(false);
+  }
+  function reveal(id: string) {
+    const p = pose(ids.indexOf(id)),
+      left = x + p.x * scale,
+      top = y + p.y * scale;
+    if (
+      left - (w * scale) / 2 < 0 ||
+      left + (w * scale) / 2 > cw ||
+      top - 23 * scale < 0 ||
+      top + 23 * scale > height
+    )
+      center(id);
+  }
+  function show(id: string, from?: HTMLElement) {
+    invoker.current = from ?? null;
+    select(id);
+    edit(false);
+    reveal(id);
+    preview(!!from);
+  }
+  function dismiss() {
+    preview(false);
+    invoker.current?.focus({ preventScroll: true });
+  }
+  function advance(i: number) {
+    jump(i);
+    show(["G2", "automation", "integration", "G3", "draft_pr_receipt"][i]);
+    move(initial);
+  }
+  function pointer(e: PointerEvent) {
+    const map = points.current,
+      prev = map.get(e.pointerId);
+    if (!prev) return;
+    const next = [e.clientX, e.clientY];
+    if (!dragged.current && distance(prev, next) < 4) return;
+    dragged.current = true;
+    preview(false);
+    graph.current?.setPointerCapture(e.pointerId);
+    map.set(e.pointerId, next);
+    if (map.size === 1)
+      move({ ...camera, x: x + next[0] - prev[0], y: y + next[1] - prev[1] });
+    else {
+      const other = [...map.entries()].find(([id]) => id !== e.pointerId)![1],
+        box = graph.current!.getBoundingClientRect();
+      zoomBy(
+        distance(other, next) / Math.max(1, distance(other, prev)),
+        (next[0] + other[0]) / 2 - box.left,
+        (next[1] + other[1]) / 2 - box.top,
+      );
+    }
+  }
+  const role = agent(selected),
+    current = status(states[selected]),
+    index = ids.indexOf(selected);
+  const info = view
+    ? (view.patches?.find((p) => p.role === selected)?.check ??
+      (selected === "G3"
+        ? view.subject
+        : selected === "draft_pr_receipt"
+          ? view.receipt?.id
+          : undefined) ??
+      "No assignment recorded for this role in the two-engineer fixture.")
+    : step === 1 && ["backend", "automation"].includes(selected)
+      ? summary[step]
+      : states[selected] === "waived"
+        ? "Simulated AC5 waiver. No human study took place."
+        : (details[index] ?? gate(selected)[1] + " · " + gate(selected)[2]);
+  const links = ids.flatMap((to) =>
+    after(to)
+      .filter((from) => ids.includes(from))
+      .map((from) => ({ from, to })),
+  );
+  if (step === 1) links.push({ from: "automation", to: "backend" });
+  const incoming = (id: string) =>
+    links
+      .filter((l) => l.to === id)
+      .map((l) => name(l.from))
+      .join(", ") || "Issue";
+  const outgoing = (id: string) =>
+    links
+      .filter((l) => l.from === id)
+      .map((l) => name(l.to))
+      .join(", ") || "Project owner";
+  const totals = teams.map(
+    (t) => t.roles.filter((id) => done(states[id])).length,
+  );
+  const frozen = !!view && connection !== "Live";
+  return (
+    <div
+      className="frame"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && peek) dismiss();
+      }}
+    >
+      <div className="bar">
+        <span className="brand group">
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            aria-hidden
+            fill="currentColor"
+          >
+            <path d="M2 4H21L17 9H2ZM2 11H16L12 16H2ZM2 18H11L7 23H2Z" />
+          </svg>
+          Factorium
+        </span>
+        <span className="sub">Re:Earth / Visualizer</span>
+        <span className="tag">Simulation · {view ? "Worker" : "Replay"}</span>
+        {view && (
+          <a href="/" target="_blank" rel="noreferrer">
+            Open replay
+          </a>
+        )}
+      </div>
+      <div className="title">
+        <div className="swiss-id">
+          {view ? view.id.slice(0, 4) : "042"}
+          <small>Run / 20 agents</small>
+        </div>
+        <h2>GeoJSON import recovery</h2>
+        <div className="metrics group">
+          <span>
+            <b>
+              {totals.reduce((a, b) => a + b)}/{view ? 2 : 20}
+            </b>{" "}
+            complete
+          </span>
+          <span>
+            <b>{Object.values(states).filter((s) => s === "working").length}</b>{" "}
+            working
+          </span>
+          <span>
+            {view ? (
+              <b>
+                {view.budget_usd_micros
+                  ? "$" + view.budget_usd_micros / 1e6 + " cap"
+                  : "Budget pending"}
+              </b>
+            ) : (
+              <>
+                <b>${frame.spent_usd}</b> / $15
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+      {view ? (
+        <div className="stream row" data-connection={connection} role="status">
+          <b>
+            {connection} · {view.phase} · {view.role}
+          </b>
+          <span>
+            Event {view.seq} · {new Date(view.changed).toLocaleTimeString()} ·{" "}
+            {view.id}
+          </span>
+        </div>
+      ) : (
+        <div className="timeline" aria-label="Replay checkpoint">
+          {replay.checkpoints.map((f, i) => (
+            <button
+              key={i}
+              aria-pressed={step === i}
+              onClick={() => advance(i)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="tools">
+        <select
+          aria-label="Inspect agent or gate"
+          value={selected}
+          onChange={(e) => show(e.target.value, e.currentTarget)}
+        >
+          {replay.nodes.map(({ id }) => (
+            <option key={id} value={id}>
+              {name(id)} · {status(states[id])[2]}
+            </option>
+          ))}
+        </select>
+        <a className="skip" href="#inspector">
+          Skip to inspector
+        </a>
+        <div className="toolbar">
+          <button
+            id="fm3-minus"
+            aria-label="Zoom out"
+            onClick={() => zoomBy(0.8)}
+          >
+            −
+          </button>
+          <output id="fm3-zoom">{Math.round(camera.zoom * 100)}%</output>
+          <button
+            id="fm3-plus"
+            aria-label="Zoom in"
+            onClick={() => zoomBy(1.25)}
+          >
+            +
+          </button>
+          <button
+            onClick={() => {
+              move(initial);
+              preview(false);
+            }}
+          >
+            Fit all
+          </button>
+          <button
+            id="fm3-focus"
+            onClick={() => {
+              center(selected, Math.max(camera.zoom, 1.6, 1.5 / fit));
+              preview(false);
+            }}
+          >
+            Focus
+          </button>
+        </div>
+      </div>
+      <div className="team-strip">
+        {teams.map((t, i) => (
+          <span
+            key={t.key}
+            aria-label={
+              view && i !== 2
+                ? t.label + " outside scope"
+                : t.label +
+                  " " +
+                  totals[i] +
+                  (view ? " of 2" : " of 4") +
+                  " delivered"
+            }
+            data-outside={!!view && i !== 2}
+            style={
+              {
+                "--team": t.color,
+                "--team-done": totals[i] * (view ? 50 : 25) + "%",
+              } as CSSProperties
+            }
+          >
+            {t.label}
+            <small className="team-tally">
+              {view
+                ? i === 2
+                  ? totals[i] + "/2"
+                  : "Outside scope"
+                : totals[i] + "/4"}
+            </small>
+          </span>
+        ))}
+      </div>
+      <div
+        className="graph"
+        ref={graph}
+        style={{ height: height + 2 }}
+        aria-label="Agent handoffs"
+        role="group"
+        onPointerDown={(e) => {
+          if (!points.current.size) dragged.current = false;
+          points.current.set(e.pointerId, [e.clientX, e.clientY]);
+        }}
+        onPointerMove={pointer}
+        onPointerUp={(e) => points.current.delete(e.pointerId)}
+        onPointerCancel={(e) => points.current.delete(e.pointerId)}
+        onPointerLeave={(e) => points.current.delete(e.pointerId)}
+      >
+        <div
+          className={
+            "world " +
+            (w < 148 ? "compact " : "") +
+            (w < 126 ? "small " : "") +
+            (w < 111 ? "tight" : "")
+          }
+          style={{
+            width,
+            height: 624,
+            transform:
+              "translate(" + x + "px," + y + "px) scale(" + scale + ")",
+          }}
+        >
+          <svg className="links" aria-hidden>
+            <defs>
+              {["future", "past", "active", "related"].map((k) => (
+                <marker
+                  key={k}
+                  id={k}
+                  markerWidth="7"
+                  markerHeight="8"
+                  refX="6"
+                  refY="4"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path
+                    d="M0 0L7 4L0 8Z"
+                    fill={
+                      k === "active"
+                        ? "#ef3d1f"
+                        : k === "related"
+                          ? "#364258"
+                          : "#737f94"
+                    }
+                  />
+                </marker>
+              ))}
+            </defs>
+            {lines
+              .sort((a, b) => +active(a.from, a.to) - +active(b.from, b.to))
+              .map(({ from, to, d, related }) => {
+                const hot = active(from, to),
+                  kind = hot
+                    ? "active"
+                    : done(states[from])
+                      ? "past"
+                      : "future";
+                return (
+                  <Fragment key={from + to}>
+                    {hot && <path className="handoff-glow" d={d} />}
+                    <path
+                      data-from={from}
+                      data-to={to}
+                      className={
+                        "route " + kind + (related && !hot ? " related" : "")
+                      }
+                      d={d}
+                      markerEnd={
+                        "url(#" + (related && !hot ? "related" : kind) + ")"
+                      }
+                    />
+                    {hot && !still && !frozen && (
+                      <path className="pulse" d={d} pathLength={100} />
+                    )}
+                  </Fragment>
+                );
+              })}
+          </svg>
+          <div className="mapkey" aria-hidden>
+            <span>Delivered</span>
+            <span>Handoff</span>
+            <span>Pending</span>
+          </div>
+          {replay.nodes.map(({ id }) => {
+            const i = ids.indexOf(id),
+              p = pose(i),
+              [kind, mark, text] = status(states[id]);
+            return (
+              <button
+                key={id}
+                id={id}
+                data-role={i}
+                data-state={states[id]}
+                aria-label={[name(id), text, team(id)?.label].join(" ")}
+                aria-pressed={selected === id}
+                onFocus={(e) => {
+                  if (e.currentTarget.matches(":focus-visible")) reveal(id);
+                }}
+                onClick={(e) => {
+                  if (!dragged.current || !e.detail) show(id, e.currentTarget);
+                }}
+                className={"node " + kind + (i >= 20 ? " gate" : "")}
+                style={
+                  {
+                    width: w,
+                    height: 44,
+                    left: p.x - w / 2,
+                    top: p.y - 22,
+                    "--team": team(id)?.color,
+                  } as CSSProperties
+                }
+              >
+                <span className="symbol" aria-hidden>
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d={icon(i)} />
+                  </svg>
+                </span>
+                <span>
+                  <span className="node-title">{labels[i] ?? gate(id)[0]}</span>
+                  <span className="node-state">
+                    <i aria-hidden>{mark}</i>
+                    {text}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {peek && (
+          <div
+            className="peek"
+            style={
+              {
+                "--peek-team": team(selected)?.color,
+                top:
+                  y + pose(index).y * scale <= height / 2
+                    ? y + (pose(index).y + 22) * scale + 10
+                    : undefined,
+                bottom:
+                  y + pose(index).y * scale > height / 2
+                    ? height - y - (pose(index).y - 22) * scale + 10
+                    : undefined,
+                left: clamp(x + pose(index).x * scale - 140, 8, cw - 288),
+              } as CSSProperties
+            }
+          >
+            <strong>
+              {name(selected)} · {current[2]}
+            </strong>
+            <p>{info}</p>
+            <button aria-label="Dismiss summary" onClick={dismiss}>
+              ×
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="notice row">
+        <div>
+          <strong>{view ? "AC3 · " + view.phase : routes[step]}</strong>
+          <p>
+            {view
+              ? (view.events.at(-1)?.detail ?? "Waiting for worker")
+              : summary[step]}
+          </p>
+        </div>
+        {!view && (
+          <button onClick={() => advance((step + 1) % 5)}>
+            {
+              [
+                "View QA failure",
+                "View retest",
+                "View PR review",
+                "Simulate approval",
+                "Replay build",
+              ][step]
+            }
+          </button>
+        )}
+      </div>
+      <section id="inspector" tabIndex={-1} className="inspector">
+        <div className="row">
+          <h3>
+            {name(selected)} · {current[2]}
+          </h3>
+          {role && (
+            <button onClick={() => edit(!editing)}>
+              {editing ? "Assignment" : "System prompt"}
+            </button>
+          )}
+        </div>
+        {editing && role ? (
+          <>
+            <p>Local draft for a future run · {role.model_profile}</p>
+            <textarea
+              rows={5}
+              aria-label="Draft system prompt"
+              value={drafts[selected] ?? role.system_prompt}
+              maxLength={2000}
+              onChange={(e) => draft({ ...drafts, [selected]: e.target.value })}
+            />
+            <button
+              onClick={() =>
+                draft({ ...drafts, [selected]: role.system_prompt })
+              }
+            >
+              Restore v1
+            </button>
+          </>
+        ) : (
+          <>
+            <p>{info}</p>
+            <p>
+              <b>From </b>
+              {incoming(selected)} <b> To </b>
+              {outgoing(selected)}
+            </p>
+            {role && (
+              <p className="sub">
+                Output · {role.output} · {role.max_calls} calls max
+              </p>
+            )}
+          </>
+        )}
+      </section>
+      {view && (
+        <details open>
+          <summary>Run evidence and events</summary>
+          <p>{view.documentation_impact}</p>
+          {view.patches?.map((p) => (
+            <p key={p.role}>
+              {p.file} · {p.check}
+            </p>
+          ))}
+          <p>Subject · {view.subject}</p>
+          <p>Receipt · {view.receipt?.id ?? "None"}</p>
+          <ol>
+            {view.events.map((e) => (
+              <li key={e.seq}>
+                {e.actor} · {e.kind} · {e.detail}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      <details>
+        <summary>Text view · Teams, assignments and routes</summary>
+        {teams.map((t, i) => (
+          <p key={t.key}>
+            {t.label} · {totals[i]}/4 delivered
+          </p>
+        ))}
+        {replay.nodes.map(({ id }) => (
+          <p key={id}>
+            <button onClick={(e) => show(id, e.currentTarget)}>
+              {team(id)?.label} {name(id)} · {status(states[id])[2]}
+            </button>{" "}
+            From {incoming(id)} to {outgoing(id)}
+          </p>
+        ))}
+        <ul>
+          {links.map(({ from, to }) => (
+            <li key={from + to}>
+              {name(from)} → {name(to)} ·{" "}
+              {active(from, to)
+                ? "Handoff"
+                : done(states[from])
+                  ? "Delivered"
+                  : "Pending"}
+            </li>
+          ))}
+        </ul>
+      </details>
+      <div className="foot row">
+        <span>
+          {view
+            ? "Local worker · Synthetic AC3 only"
+            : "Elapsed " + frame.elapsed_hh_mm + " h · Simulated data"}
+        </span>
+        <button onClick={() => pause(!still)}>
+          {still ? "Resume motion" : "Pause motion"}
+        </button>
+      </div>
+    </div>
+  );
+}
+createRoot(document.getElementById("factorium-network")!).render(<Console />);
