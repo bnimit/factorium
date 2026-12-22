@@ -17,6 +17,10 @@ pub struct Start {
     reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     evidence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    risk: Option<String>,
 }
 
 pub async fn start(
@@ -53,17 +57,32 @@ pub async fn start(
         return Err(Error::Conflict);
     }
     let policy = policy::active(&mut a.tx).await?;
-    let id: String = sqlx::query_scalar(
-        "INSERT INTO runs(tenant,project,issue,revision,owner,pins,evidence_case,policy,cap,skill)
-        SELECT tenant,project,issue,revision,$1,(SELECT jsonb_object_agg(role,active) FROM agent_heads),$2,$3,$4,(SELECT certificate FROM skills WHERE state='active') FROM work_items RETURNING id",
-    )
-    .bind(&a.actor).bind(evidence).bind(&policy).bind(policy["cap"].as_i64())
-    .fetch_one(&mut *a.tx)
-    .await?;
+    let route = body.profile.as_deref().unwrap_or("feature");
+    let risk = body.risk.as_deref().unwrap_or("isolated_fixture");
+    let pins: Value = sqlx::query_scalar("SELECT jsonb_object_agg(role,active) FROM agent_heads")
+        .fetch_one(&mut *a.tx)
+        .await?;
+    let skill: Option<Value> =
+        sqlx::query_scalar("SELECT certificate FROM skills WHERE state='active' AND $1='feature'")
+            .bind(route)
+            .fetch_optional(&mut *a.tx)
+            .await?;
+    let inputs = json!({"policy":policy["digest"],"cap":policy["cap"],"issue":body.expected,"evidence":evidence,"roles":pins,"skill":skill});
+    let Ok(plan) =
+        factorium_domain::catalog::plan(&factorium_domain::catalog::GRAPH, route, risk, inputs)
+    else {
+        a.audit("rule.denied",json!({"rule":"C1","owner":"project_admin","reason":"unapproved route, risk or budget","policy":policy["digest"]})).await?;
+        a.tx.commit().await?;
+        return Err(Error::Invalid);
+    };
+    let id:String=sqlx::query_scalar("INSERT INTO runs(tenant,project,issue,revision,owner,pins,evidence_case,policy,cap,skill,plan)
+        SELECT tenant,project,issue,revision,$1,$2,$3,$4,$5,$6,$7 FROM work_items RETURNING id")
+        .bind(&a.actor).bind(&pins).bind(evidence).bind(&policy).bind(policy["cap"].as_i64()).bind(&skill).bind(&plan)
+        .fetch_one(&mut *a.tx).await?;
     let result = json!({"id":id,"url":format!("/v1/projects/{project}/runs/{id}")});
     a.audit(
         "run.requested",
-        json!({"id":id,"command":body,"policy":policy["digest"]}),
+        json!({"id":id,"command":body,"plan":plan["digest"],"policy":policy["digest"]}),
     )
     .await?;
     a.emit("run.requested", result.clone()).await?;
@@ -81,7 +100,7 @@ pub async fn scoped(db: &PgPool) -> Api<Tx> {
 
 async fn poll_once(db: &PgPool, client: &Client) -> Api<()> {
     let mut tx = scoped(db).await?;
-    let pending:Vec<(String,i64,String)>=sqlx::query_as("SELECT id,seq,evidence_case FROM runs WHERE (seq>0 OR EXISTS(SELECT 1 FROM projects WHERE open)) AND snapshot->>'phase' NOT IN ('completed','blocked','cancelled') ORDER BY observed NULLS FIRST")
+    let pending:Vec<(String,i64,String)>=sqlx::query_as("SELECT id,seq,CASE WHEN plan IS NULL THEN 'repair/'||evidence_case ELSE 'plan/'||(plan->>'profile')||'/'||(plan->>'digest')||'/'||evidence_case END FROM runs WHERE (seq>0 OR EXISTS(SELECT 1 FROM projects WHERE open)) AND snapshot->>'phase' NOT IN ('completed','blocked','cancelled') ORDER BY observed NULLS FIRST")
         .fetch_all(&mut *tx).await?;
     tx.commit().await?;
     for (id, seq, evidence) in pending {
@@ -91,7 +110,7 @@ async fn poll_once(db: &PgPool, client: &Client) -> Api<()> {
                 Duration::from_secs(3),
                 client.start_workflow(
                     PilotWorkflow::run,
-                    (PROFILE.to_owned(), format!("repair/{evidence}")),
+                    (PROFILE.to_owned(), evidence),
                     WorkflowStartOptions::new(QUEUE, id.clone())
                         .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
                         .build(),
@@ -208,7 +227,7 @@ pub async fn relay(db: PgPool) {
 
 async fn read(app: &App, h: &HeaderMap, p: &str, id: &str) -> Api<Value> {
     let mut a = access(app, h, p, &[]).await?;
-    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'pins',pins,'policy',r.policy,'skill',r.skill,'checks',(SELECT coalesce(jsonb_agg(verdict ORDER BY operation),'[]') FROM calls WHERE id=r.id AND verdict IS NOT NULL),'contexts',(SELECT coalesce(jsonb_agg(context ORDER BY operation),'[]') FROM calls WHERE id=r.id AND context IS NOT NULL),'cost',(SELECT jsonb_build_object('settled',coalesce(sum(billed),0),'reserved',coalesce(sum(maximum) FILTER(WHERE billed IS NULL),0),'cap',r.cap) FROM calls c WHERE c.id=r.id),'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
+    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'pins',pins,'plan',r.plan,'policy',r.policy,'skill',r.skill,'checks',(SELECT coalesce(jsonb_agg(verdict ORDER BY operation),'[]') FROM calls WHERE id=r.id AND verdict IS NOT NULL),'contexts',(SELECT coalesce(jsonb_agg(context ORDER BY operation),'[]') FROM calls WHERE id=r.id AND context IS NOT NULL),'cost',(SELECT jsonb_build_object('settled',coalesce(sum(billed),0),'reserved',coalesce(sum(maximum) FILTER(WHERE billed IS NULL),0),'cap',r.cap) FROM calls c WHERE c.id=r.id),'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
       'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND verified_candidate(r) AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
       'fresh',coalesce(observed>now()-interval '30 seconds',false) OR snapshot->>'phase' IN ('completed','blocked','cancelled'))
        FROM runs r JOIN projects p USING(tenant,project) WHERE id=$1")

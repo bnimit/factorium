@@ -5,6 +5,19 @@ export const url =
 export type View = {
   id: string;
   role: string;
+  plan?: {
+    profile: string;
+    roles: string[];
+    digest: string;
+    termination: string;
+    omitted: Record<string, string>;
+  };
+  contexts?: { role: string; input: number; cap: number; id: string }[];
+  checks?: { producer: string; verdict: string; check: string }[];
+  policy?: { revision: number };
+  skill?: { revision: number };
+  failures?: { candidate: number; trace: string; owner: string }[];
+  reports?: { role: string; summary: string; payload: unknown }[];
   manifest?: {
     verdict: string;
     digest: string;
@@ -153,6 +166,7 @@ export function useLive() {
 const known = new Set([
   "admitted",
   "discovery",
+  "assignment",
   "verification",
   "building",
   "checked",

@@ -34,6 +34,39 @@ fn job_options(id: &str) -> ActivityOptions {
     .build()
 }
 
+async fn reports(ctx: &mut WorkflowContext<PilotWorkflow>, id: &str, roles: &[&str]) -> bool {
+    for role in roles {
+        ctx.state_mut(|s| {
+            s.run.record(
+                "assignment",
+                role,
+                "Validate synthetic evidence and return a typed report",
+            )
+        });
+        let result = ctx
+            .execute_activity(
+                FakeProvider::report,
+                (id.to_owned(), role.to_string()),
+                options(role, false),
+            )
+            .await;
+        match result {
+            Ok(v) if v["role"] == *role && v["status"] == "pass" => ctx.state_mut(|s| {
+                s.run.reports.push(v);
+                s.run.record("checked", role, "Fixture report validated");
+            }),
+            _ => {
+                ctx.state_mut(|s| {
+                    s.run
+                        .transition("blocked", "Report unavailable · fixture_on_call")
+                });
+                return false;
+            }
+        }
+    }
+    true
+}
+
 #[workflow_methods]
 impl PilotWorkflow {
     #[run]
@@ -42,6 +75,19 @@ impl PilotWorkflow {
         input: (String, String),
     ) -> WorkflowResult<Run> {
         let (profile, scenario) = input;
+        let (scenario, plan_digest, discovery_only) = match scenario
+            .split('/')
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            ["plan", profile @ ("discovery" | "feature"), digest, case] if digest.len() == 64 => (
+                format!("repair/{case}"),
+                Some(digest.to_string()),
+                *profile == "discovery",
+            ),
+            _ => (scenario, None, false),
+        };
+        let planned = plan_digest.is_some();
         let repairing = scenario.starts_with("repair/");
         let scenario = scenario.replacen("repair/", "candidate/", 1);
         let pilot = factorium_domain::validate(&profile).map_err(ApplicationFailure::new)?;
@@ -49,6 +95,7 @@ impl PilotWorkflow {
         let mut run = Run {
             id: id.clone(),
             simulation: true,
+            plan_digest,
             project: pilot.project,
             issue: pilot.issue.id.clone(),
             revision: pilot.issue.revision,
@@ -113,11 +160,26 @@ impl PilotWorkflow {
                 ctx.state_mut(|s| s.run = run.clone());
                 return Ok(run);
             }
-            run.record(
-                "discovery",
-                "workflow",
-                "Synthetic scope and build checkpoints accepted for AC3",
-            );
+            if planned {
+                run.record("checked", "G1", "Synthetic scope accepted");
+                if discovery_only {
+                    run.transition("completed", "Discovery complete at G1");
+                    ctx.state_mut(|s| s.run = run.clone());
+                    return Ok(run);
+                }
+                ctx.state_mut(|s| s.run = run.clone());
+                if !reports(ctx, &id, &["design", "lead", "qa"]).await {
+                    return Ok(ctx.state(|s| s.run.clone()));
+                }
+                run = ctx.state(|s| s.run.clone());
+                run.record("checked", "G2", "Fixture engineering plan accepted");
+            } else {
+                run.record(
+                    "discovery",
+                    "workflow",
+                    "Synthetic scope and build checkpoints accepted for AC3",
+                );
+            }
         }
         if repairing {
             run.fail_candidate(4, "proof_17", pilot.issue.history[1].observed_layers);
@@ -165,6 +227,9 @@ impl PilotWorkflow {
             return Ok(ctx.state(|s| s.run.clone()));
         }
         if scenario.starts_with("candidate/") {
+            if planned && !reports(ctx, &id, &["integration"]).await {
+                return Ok(ctx.state(|s| s.run.clone()));
+            }
             let patches = ctx.state_mut(|s| {
                 s.run.record(
                     "verification",
@@ -198,9 +263,39 @@ impl PilotWorkflow {
                 }
             }
         }
+        if planned
+            && !reports(
+                ctx,
+                &id,
+                &[
+                    "review",
+                    "security",
+                    "performance",
+                    "docs",
+                    "uat",
+                    "marketing",
+                    "release",
+                ],
+            )
+            .await
+        {
+            return Ok(ctx.state(|s| s.run.clone()));
+        }
         ctx.state_mut(|s| {
             let r = &mut s.run;
-            let bytes = if repairing {
+            let bytes = if planned {
+                serde_json::to_vec(&(
+                    &id,
+                    &profile,
+                    &r.plan_digest,
+                    &r.patches,
+                    &r.discovery,
+                    &r.reports,
+                    &r.manifest,
+                    &r.failures,
+                    &r.verification,
+                ))
+            } else if repairing {
                 serde_json::to_vec(&(
                     &id,
                     &profile,

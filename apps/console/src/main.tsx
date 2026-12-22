@@ -42,6 +42,12 @@ const done = (state: string) =>
   );
 function status(state: string) {
   switch (state) {
+    case "outside":
+      return ["wait", "–", "Out of scope"];
+    case "dependency":
+      return ["wait", "○", "Pending"];
+    case "capacity":
+      return ["wait", "◷", "Capacity"];
     case "failed":
       return ["failed", "!", "AC3 failed"];
     case "repair_requested":
@@ -61,6 +67,13 @@ function status(state: string) {
   }
 }
 function observed(id: string, v: View) {
+  if (v.plan?.omitted[id]) return "outside";
+  if (id === "G0" && v.seq > 0) return "approved";
+  if (v.reports?.some((r) => r.role === id)) return "complete";
+  if (v.events.some((e) => e.kind === "checked" && e.actor === id))
+    return agent(id) ? "complete" : "approved";
+  if (v.events.at(-1)?.kind === "assignment" && v.events.at(-1)?.actor === id)
+    return "working";
   if (id === "automation" && v.manifest?.verdict === "pass") return "complete";
   if (
     id === "automation" &&
@@ -71,12 +84,17 @@ function observed(id: string, v: View) {
   const report = v.discovery?.find((item) => item.role === id);
   if (report) return report.status === "pass" ? "complete" : "blocked";
   if (
+    !v.plan &&
     v.discovery?.at(-1)?.role === "product" &&
     v.discovery.at(-1)?.status === "pass" &&
     ["G1", "G2"].includes(id)
   )
     return "approved";
-  if (v.phase === "queued" && v.events.at(-1)?.kind === "discovery") {
+  if (
+    v.phase === "queued" &&
+    v.events.at(-1)?.kind === "discovery" &&
+    !v.discovery?.some((x) => x.role === "product")
+  ) {
     const active =
       v.discovery?.length === 4
         ? ["product"]
@@ -95,6 +113,16 @@ function observed(id: string, v: View) {
         ? "approved"
         : "pending";
   if (id === "draft_pr_receipt") return v.receipt ? "recorded" : "pending";
+  if (v.phase === "blocked") return "blocked";
+  if (v.plan && agent(id)) {
+    const ready = after(id).every(
+      (parent) =>
+        v.events.some((e) => e.kind === "checked" && e.actor === parent) ||
+        v.discovery?.some((r) => r.role === parent && r.status === "pass") ||
+        (parent === "automation" && v.manifest),
+    );
+    return ready ? "capacity" : "dependency";
+  }
   return "inactive";
 }
 const clamp = (n: number, min: number, max: number) =>
@@ -142,7 +170,11 @@ function Console() {
   const states: Record<string, string> = view
     ? Object.fromEntries(ids.map((id) => [id, observed(id, view)]))
     : { ...frame.agents, ...frame.checkpoints };
-  const transfers = view ? [] : frame.transfers;
+  const transfers = view
+    ? ids
+        .filter((id) => ["working", "needs_review"].includes(states[id]))
+        .flatMap((to) => after(to).map((from) => ({ from, to })))
+    : frame.transfers;
   const active = (a: string, b: string) =>
     transfers.some((t) => t.from === a && t.to === b);
   const width = clamp(cw, 650, 1100),
@@ -227,12 +259,19 @@ function Console() {
     index = ids.indexOf(selected);
   const info = view
     ? ((selected === "automation" ? view.manifest?.log : undefined) ??
+      view.plan?.omitted[selected] ??
+      view.reports?.find((r) => r.role === selected)?.summary ??
       view.discovery?.find((report) => report.role === selected)?.summary ??
       view.patches?.find((p) => p.role === selected)?.check ??
       (selected === "G3"
         ? view.subject
         : selected === "draft_pr_receipt"
           ? view.receipt?.id
+          : undefined) ??
+      (states[selected] === "dependency"
+        ? "Waiting for " + after(selected).map(name).join(", ")
+        : states[selected] === "capacity"
+          ? "Ready for a worker slot"
           : undefined) ??
       "No assignment recorded for this role in the local pilot.")
     : step === 1 && ["backend", "automation"].includes(selected)
@@ -256,11 +295,15 @@ function Console() {
       .filter((l) => l.from === id)
       .map((l) => name(l.to))
       .join(", ") || "Project owner";
-  const sizes = view
-    ? view.pins
-      ? [4, 1, 2, 1, 0]
-      : [0, 0, 2, 0, 0]
-    : [4, 4, 4, 4, 4];
+  const sizes = view?.plan
+    ? teams.map(
+        (t) => t.roles.filter((id) => view.plan!.roles.includes(id)).length,
+      )
+    : view
+      ? view.pins
+        ? [4, 1, 2, 1, 0]
+        : [0, 0, 2, 0, 0]
+      : [4, 4, 4, 4, 4];
   const totals = teams.map(
     (t) => t.roles.filter((id) => done(states[id])).length,
   );
@@ -621,6 +664,44 @@ function Console() {
           </button>
         )}
       </div>
+      {view?.plan && (
+        <details className="evidence">
+          <summary>
+            Run plan · {view.plan.profile} · {view.plan.roles.length} of 20
+            roles · through {view.plan.termination}
+          </summary>
+          <p>
+            Policy v{view.policy?.revision} ·{" "}
+            {view.skill
+              ? "Retry skill v" + view.skill.revision
+              : "Built-in verifier"}{" "}
+            · {view.checks?.length} validated reports
+          </p>
+          <p>
+            Plan digest · <code>{view.plan.digest}</code>
+          </p>
+          {view.failures?.map((f) => (
+            <p key={f.trace}>
+              Candidate {f.candidate} · AC3 failed · {f.trace} · assigned to{" "}
+              {name(f.owner)}
+            </p>
+          ))}
+          {Object.entries(view.plan.omitted).map(([id, reason]) => (
+            <p key={id}>
+              {name(id)} · {reason}
+            </p>
+          ))}
+          {view.contexts?.map((m) => (
+            <article key={m.role}>
+              <strong>{name(m.role)}</strong> · {m.input} / {m.cap} input units
+              ·{" "}
+              {view.checks?.find((c) => c.producer === m.role)?.verdict ??
+                "Pending"}
+              <p>{view.checks?.find((c) => c.producer === m.role)?.check}</p>
+            </article>
+          ))}
+        </details>
+      )}
       {view?.discovery?.length ? (
         <details className="evidence" open={view.phase === "blocked"}>
           <summary>

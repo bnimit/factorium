@@ -77,6 +77,7 @@ def test(env, operator, viewer, run):
     lessons(env, viewer, operator)
     verification(env, view)
     skills(env, operator, viewer)
+    return routing(env, view, viewer, operator)
 
 
 def lessons(env, viewer, operator):
@@ -214,3 +215,58 @@ def skills(env, operator, viewer):
         "PASS F15 tested retry skill, independent review, rollback, pin and revoke",
         flush=True,
     )
+
+
+def routing(env, view, viewer, operator):
+    import subprocess
+    import json
+
+    plan = view["plan"]
+    assert len(plan["roles"]) == 19 and plan["profile"] == "feature"
+    assert set(plan["roles"]) == {m["role"] for m in view["contexts"]}
+    assert view["plan_digest"] == plan["digest"]
+
+    def dispatch(profile, risk, status=422):
+        return request(
+            env,
+            ROOT + "/runs",
+            dict(
+                key=profile + risk,
+                reason="Profile check",
+                expected=1,
+                profile=profile,
+                risk=risk,
+            ),
+            operator,
+            status,
+        )
+
+    dispatch("defect", "isolated_fixture")
+    dispatch("feature", "unknown")
+    rid = dispatch("discovery", "isolated_fixture", 202)["id"]
+    result = wait_phase(env, ROOT + "/runs/" + rid, viewer, "completed")
+    short = result["plan"]
+    graph = json.loads(open("config/visualizer-pilot.json").read())["steps"]
+    for route in [plan, short]:
+        assert route["steps"] == graph[: len(route["steps"])]
+    assert (
+        len(short["roles"]) == 5
+        and len(result["contexts"]) == 5
+        and short["steps"][-1]["gate"] == "G1"
+    )
+    assert not result["receipt"] and not result["eligible"]
+    assert result["cost"]["settled"] == 1500000
+    assert result["plan_digest"] == short["digest"]
+    for _ in range(2):
+        assert (
+            subprocess.check_output(
+                ["target/debug/factorium-experiment", "replay", rid], env=env, text=True
+            ).strip()
+            == "compatible"
+        )
+    assert request(env, ROOT + "/runs/" + rid, cookie=viewer)["plan"] == short
+    print(
+        "PASS F16 closed graph, 5/19 calls, omitted roles, risk and plan replay",
+        flush=True,
+    )
+    return rid

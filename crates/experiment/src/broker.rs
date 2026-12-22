@@ -61,10 +61,9 @@ impl Permit {
             .find(|s| s["agent"] == role)
             .context("unplanned role")?["after"];
         let refs = data["refs"].as_object_mut().context("missing sources")?;
-        // Phase 3 assignments collapse design and integration to their inputs.
         let dependencies = match role {
-            "backend" | "frontend" => json!(["product"]),
-            "automation" => json!(["backend", "frontend"]),
+            "design" => json!(["product"]),
+            "backend" | "frontend" => json!(["qa"]),
             "intake" => json!([]),
             _ => after.clone(),
         };

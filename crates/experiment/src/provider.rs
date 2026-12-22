@@ -61,6 +61,20 @@ impl FakeProvider {
     }
 
     #[activity]
+    pub async fn report(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: (String, String),
+    ) -> Result<serde_json::Value, ActivityError> {
+        let (run, role) = input;
+        let permit = crate::broker::Permit::reserve(&run, &role, "evidence.read", &role).await?;
+        let mut report = permit.report("issue:1")?;
+        report["role"] = serde_json::json!(role);
+        permit.settle(&report).await?;
+        Ok(report)
+    }
+
+    #[activity]
     pub async fn patch(
         self: Arc<Self>,
         _ctx: ActivityContext,

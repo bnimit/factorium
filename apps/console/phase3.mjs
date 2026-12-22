@@ -42,6 +42,17 @@ try {
       await page.getByText("Run v1 · Active v1").waitFor();
     }
   }
+  assert.equal(await page.locator(".node:not(.gate)").count(), 20);
+  await page.getByText("Run plan · feature", { exact: false }).click();
+  await page.getByText("19 validated reports", { exact: false }).waitFor();
+  await page.goto(base.replace(process.env.RUN, process.env.DISCOVERY));
+  await page.locator('[data-connection="Live"]').waitFor();
+  assert.equal(
+    await page.locator(".node:not(.gate)[data-state=outside]").count(),
+    15,
+  );
+  await page.locator("#backend").click();
+  await page.getByText("Discovery ends at G1").first().waitFor();
   console.log("PASS browser registry draft, review and rollback");
 } finally {
   await browser.close();

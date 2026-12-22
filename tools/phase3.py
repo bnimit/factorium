@@ -78,8 +78,8 @@ def budget(env, viewer, run):
     )
     sql(
         env,
-        """INSERT INTO runs(tenant,project,id,issue,revision,owner,pins,cap,seq,snapshot)
-          SELECT tenant,project,'probe',issue,revision,owner,pins,1000000,1,'{"phase":"building"}'
+        """INSERT INTO runs(tenant,project,id,issue,revision,owner,pins,plan,cap,seq,snapshot)
+          SELECT tenant,project,'probe',issue,revision,owner,pins,plan,1000000,1,'{"phase":"building"}'
           FROM runs LIMIT 1""",
     )
 
@@ -174,7 +174,7 @@ def runner(env, run, viewer, folder):
         ).strip()
         == "compatible"
     )
-    assert state["cost"] == dict(cap=15000000, settled=2400000, reserved=0)
+    assert state["cost"] == dict(cap=15000000, settled=5700000, reserved=0)
     assert state["eligible"]
     manifest = state["manifest"]
     assert manifest["verdict"] == "pass" and manifest["egress"] == "denied"
@@ -234,11 +234,12 @@ def test(env, folder):
     registry(env, operator, viewer, run)
     budget(env, viewer, run)
     runner(env, run, viewer, folder)
-    phase4.test(env, operator, viewer, run)
+    discovery_id = phase4.test(env, operator, viewer, run)
     browser = dict(
         os.environ,
         FACTORIUM_PORT=env["FACTORIUM_PORT"],
         RUN=run,
+        DISCOVERY=discovery_id,
         EDITOR=identity(env, "editor"),
         REVIEWER=identity(env, "maintainer"),
     )

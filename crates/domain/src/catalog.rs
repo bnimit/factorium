@@ -189,3 +189,78 @@ mod tests {
         assert!(validate("backend", &out, &["x"]).is_err());
     }
 }
+
+pub fn plan(graph: &Value, profile: &str, risk: &str, inputs: Value) -> Result<Value> {
+    check(&CATALOG, graph)?;
+    ensure!(
+        risk == "isolated_fixture" && graph == &*GRAPH,
+        "unreviewed risk or graph"
+    );
+    let route = PRACTICES["routing"]["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == profile && p["source"] == "pilot_prefix")
+        .context("disabled profile")?;
+    let all = graph["steps"].as_array().unwrap();
+    let stop = all
+        .iter()
+        .position(|s| s["gate"] == route["stop_after"] || s["checkpoint"] == route["stop_after"])
+        .context("missing terminal")?;
+    let steps = &all[..=stop];
+    let roles: Vec<_> = steps.iter().filter_map(|s| s["agent"].as_str()).collect();
+    ensure!(
+        route["roles_in_scope"] == roles.len()
+            && inputs["cap"]
+                .as_u64()
+                .is_some_and(|n| n >= roles.len() as u64 * 500000),
+        "insufficient budget or role drift"
+    );
+    let mut omitted = json!({});
+    for step in &all[stop + 1..] {
+        let id = ["agent", "checkpoint", "gate"]
+            .iter()
+            .find_map(|k| step[*k].as_str())
+            .unwrap();
+        omitted[id] = if PRACTICES["routing"]["observation_only"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(id))
+        {
+            json!("Requires a separate observation run")
+        } else {
+            json!("Discovery ends at G1")
+        };
+    }
+    let mut v = json!({"profile":profile,"risk":risk,"template":graph["version"],"steps":steps,"roles":roles,"omitted":omitted,
+       "termination":route["stop_after"],"inputs":inputs,"limits":graph["limits"]});
+    v["digest"] = json!(hash(v.to_string()));
+    Ok(v)
+}
+
+#[cfg(test)]
+mod routing {
+    use super::*;
+    #[test]
+    fn reject_unreviewed_routes() {
+        let inputs = json!({"cap":15000000});
+        let mut broken = GRAPH.clone();
+        broken["steps"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|s| s["gate"] != "G2");
+        for (g, p, r) in [
+            (&broken, "feature", "isolated_fixture"),
+            (&*GRAPH, "defect", "isolated_fixture"),
+            (&*GRAPH, "feature", "unknown"),
+        ] {
+            assert!(plan(g, p, r, inputs.clone()).is_err())
+        }
+        let v = plan(&GRAPH, "feature", "isolated_fixture", inputs.clone()).unwrap();
+        assert_eq!(
+            v,
+            plan(&GRAPH, "feature", "isolated_fixture", inputs).unwrap()
+        );
+        assert!(plan(&GRAPH, "feature", "isolated_fixture", json!({"cap":500000})).is_err());
+    }
+}
