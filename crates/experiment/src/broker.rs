@@ -44,6 +44,17 @@ impl Permit {
             .bind(op)
             .fetch_one(&mut *tx)
             .await?;
+        if role == "automation" {
+            let skill: Value = sqlx::query_scalar("SELECT skill_binding($1,$2)")
+                .bind(run)
+                .bind(op)
+                .fetch_one(&mut *tx)
+                .await?;
+            if !skill["pin"].is_null() {
+                crate::runner::authorize_skill(&skill)?;
+                data["skill"] = skill["pin"].clone();
+            }
+        }
         let graph = catalog::GRAPH["steps"].as_array().unwrap();
         let after = &graph
             .iter()

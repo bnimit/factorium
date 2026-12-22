@@ -175,6 +175,86 @@ pub fn verify(run: &str, patches: &[Patch]) -> Result<Value> {
     )
 }
 
+fn certificate(revision: i32) -> Result<Value> {
+    ensure!(matches!(revision, 1 | 2), "unknown skill");
+    let mut recipe = factorium_domain::catalog::PRACTICES["skills"]["examples"][0].clone();
+    recipe["revision"] = json!(revision);
+    if revision == 2 {
+        recipe["timeout_seconds"] = json!(25);
+    }
+    ensure!(
+        recipe["id"] == "verify-import-retry"
+            && recipe["roles"] == json!(["automation"])
+            && recipe["tools"] == json!(["evidence.read", "sandbox.test"])
+            && recipe["output"] == "regression.v1"
+            && recipe["criteria"] == json!(["AC3"])
+            && recipe["inputs"] == json!(["candidate", "qa_plan", "synthetic_import"]),
+        "invalid capability request"
+    );
+    recipe["status"] = json!("tested");
+    let mut cert = json!({"recipe":recipe,"image":RUST,"tests":evaluator(),"base":hash(BASE[0]),
+       "positive":"passed","negative":"duplicate_detected","revision":revision});
+    cert["digest"] = json!(hash(cert.to_string()));
+    Ok(cert)
+}
+
+pub(crate) fn authorize_skill(binding: &Value) -> Result<()> {
+    let pin = &binding["pin"];
+    let rev = pin["revision"]
+        .as_i64()
+        .context("missing revision")?
+        .try_into()?;
+    ensure!(
+        binding["valid"] == true
+            && binding["lease"] == true
+            && binding["role"] == "automation"
+            && binding["tool"] == "sandbox.test"
+            && certificate(rev)? == *pin,
+        "skill unavailable"
+    );
+    Ok(())
+}
+
+pub fn test_skill(revision: i32) -> Result<Value> {
+    let pin = certificate(revision)?;
+    let run = "managed-test-retry";
+    let good = build(run, "backend")?;
+    independent(run, 0, &good)?;
+    // Require an observed duplicate, not just a non-zero container exit.
+    let probe = CHECK_RS.replace(
+        "assert_eq!(layers, [7]);",
+        "if layers == [7, 7] { println!(\"DUPLICATE\"); return; }",
+    );
+    let out = job(
+        run,
+        RUST,
+        &[
+            "sh",
+            "-ec",
+            "cat > bad.rs; TMPDIR=/work rustc --edition=2024 bad.rs; ./bad",
+        ],
+        &format!("{}\n{probe}", BASE[0]),
+    )?;
+    ensure!(out.trim() == "DUPLICATE", "negative failed");
+    let valid =
+        json!({"pin":pin,"valid":true,"lease":true,"role":"automation","tool":"sandbox.test"});
+    authorize_skill(&valid)?;
+    for (k, v) in [
+        ("role", json!("backend")),
+        ("tool", json!("publish")),
+        ("lease", json!(false)),
+        ("valid", json!(false)),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[k] = v;
+        ensure!(
+            authorize_skill(&invalid).is_err(),
+            "invalid skill permitted"
+        );
+    }
+    Ok(pin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

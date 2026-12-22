@@ -76,6 +76,7 @@ def test(env, operator, viewer, run):
     print("PASS F12 one bounded manifest per call after replay", flush=True)
     lessons(env, viewer, operator)
     verification(env, view)
+    skills(env, operator, viewer)
 
 
 def lessons(env, viewer, operator):
@@ -169,5 +170,47 @@ def verification(env, view):
     )
     print(
         "PASS F14 one debit, frozen checks, stale subject and waiver rejected",
+        flush=True,
+    )
+
+
+def skills(env, operator, viewer):
+    path = ROOT + "/skills"
+    editor = login(env, "editor")
+    reviewer = login(env, "maintainer")
+
+    def send(key, action, rev, actor, digest=None, status=200):
+        return request(
+            env,
+            path,
+            dict(
+                key="skill-" + key,
+                revision=rev,
+                reason="Local trial",
+                action=action,
+                digest=digest,
+            ),
+            actor,
+            status,
+        )
+
+    first = send("one", "test", 1, editor)
+    assert first["negative"] == "duplicate_detected"
+    send("self", "activate", 1, editor, first["digest"], 403)
+    send("wrong", "activate", 1, reviewer, "changed", 409)
+    send("approve", "activate", 1, reviewer, first["digest"])
+    second = send("two", "test", 2, editor)
+    send("promote", "activate", 2, reviewer, second["digest"])
+    send("rollback", "activate", 1, reviewer, first["digest"])
+    run = start(env, operator, "skill-pin")
+    url = ROOT + "/runs/" + run
+    state = wait_phase(env, url, viewer, "waiting")
+    assert state["eligible"] and state["skill"] == first
+    assert [m["skill"] for m in state["contexts"] if m.get("skill")] == [first]
+    send("kill", "revoke", 1, reviewer, first["digest"])
+    send("unsafe", "activate", 1, reviewer, first["digest"], 409)
+    assert not request(env, url, cookie=viewer)["eligible"]
+    print(
+        "PASS F15 tested retry skill, independent review, rollback, pin and revoke",
         flush=True,
     )
