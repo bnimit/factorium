@@ -1,0 +1,108 @@
+"""Managed fixture tests for Phase 5. No external connectors."""
+import os
+import tempfile
+import subprocess
+import time
+from pathlib import Path
+from phase2 import ROOT, cluster, deliver, start, wait_phase, request, login, sql
+from test_phase1 import port, process, await_port
+
+
+def test(env, folder, app):
+    deliver(env)
+    op, editor, reviewer, admin, viewer = [
+        login(env, x) for x in ("operator", "editor", "maintainer", "admin", "viewer")
+    ]
+    run = start(env, op)
+    url = ROOT + "/runs/" + run
+    before = wait_phase(env, url, viewer, "waiting")
+    path = url + "/experiment"
+
+    def send(action, key, version, who=op, status=200, **kw):
+        return request(
+            env, path, dict(action=action, key=key, version=version, **kw), who, status
+        )
+
+    assert request(env, path, cookie=viewer)["state"] == "disabled"
+    send("propose", "denied", 0, viewer, 403)
+    plan = send("propose", "proposal", 0)
+    send("approve", "self", 1, op, 403)
+    sql(env, "UPDATE runs SET cap=6000000")
+    send("approve", "low", 1, reviewer, 409)
+    sql(env, "UPDATE runs SET cap=15000000")
+    frozen = send("approve", "approved", 1, reviewer)
+    assert frozen["state"] == "running" and plan["plan"] == frozen["plan"]
+    assert request(env, url, cookie=op)["cost"]["reserved"] == 3000000
+    one = send("advance", "pair1", 2)
+    assert one == send("advance", "pair1", 2)
+    send("advance", "old", 2, op, 409)
+    app.kill()
+    app.wait()
+    with process(["target/debug/factorium", "serve"], env, None) as new:
+        await_port(new, int(env["FACTORIUM_PORT"]))
+        assert request(env, path, cookie=op) == one
+        for i in range(3, 7):
+            end = send("advance", f"trial-{i}", i)
+        assert (
+            end["choice"] == "indexed"
+            and end["variants"]["shortcut"]["reason"] == "AC3 failed"
+        )
+        assert len(end["samples"]) == 5 and end["spent"] == 3000000
+        after = request(env, url, cookie=op)
+        assert after["cost"]["settled"] == before["cost"]["settled"] + 3000000
+        assert (
+            after["eligible"]
+            and after["subject"] == before["subject"]
+            and not after.get("receipt")
+        )
+        print(
+            "PASS F17 shared cap, approval, restart, trial replay, AC3 rejection and recommendation",
+            flush=True,
+        )
+        subprocess.run(
+            ["node", "apps/console/phase5.mjs"],
+            env=dict(
+                os.environ, FACTORIUM_PORT=env["FACTORIUM_PORT"], RUN=run, COOKIE=op
+            ),
+            check=True,
+        )
+
+
+def main():
+    binary = "target/debug/factorium"
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="fctr5-") as temp, cluster(
+        Path(temp)
+    ) as env:
+        folder = Path(temp)
+        grpc = port()
+        env["FACTORIUM_TEMPORAL_PORT"] = str(grpc)
+        for _ in range(2):
+            subprocess.run([binary, "migrate"], env=env, check=True)
+        server = [
+            os.getenv("TEMPORAL_CLI", ".factorium/bin/temporal"),
+            "server",
+            "start-dev",
+            "--headless",
+            "--ip",
+            "127.0.0.1",
+            "--port",
+            str(grpc),
+            "--db-filename",
+            folder / "history.db",
+        ]
+        worker = ["target/debug/factorium-experiment", "worker", folder / "effects.db"]
+        with process(server, env, subprocess.DEVNULL) as temporal:
+            await_port(temporal, grpc)
+            with process(worker, env, None), process(
+                [binary, "serve"], env, None
+            ) as app:
+                await_port(app, int(env["FACTORIUM_PORT"]))
+                test(env, folder, app)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions")
+    now = time.monotonic()
+    main()
+    print(f"Phase 5 checks completed in {time.monotonic()-now:.2f}s")

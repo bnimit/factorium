@@ -8,6 +8,7 @@ mod policy;
 mod registry;
 mod runs;
 mod skills;
+mod trials;
 use auth::{access, csrf};
 use axum::{
     Json, Router,
@@ -209,6 +210,10 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/v1/projects/{project}/skills",
             get(skills::list).post(skills::change),
+        )
+        .route(
+            "/v1/projects/{project}/runs/{id}/experiment",
+            get(trials::read).post(trials::apply),
         )
         .route("/v1/projects/{project}/runs", post(runs::start))
         .route("/v1/projects/{project}/runs/{id}", get(runs::snapshot))

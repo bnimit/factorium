@@ -119,3 +119,32 @@
   color: #9c1630;
   font-weight: 650;
 }
+
+#factorium-network .lab fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+#factorium-network .lab button {
+  padding: 7px 10px;
+  white-space: normal;
+}
+.lab .measure {
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+.lab .measure i {
+  display: block;
+  height: 9px;
+  margin: 5px 0;
+}
+.lab p:empty {
+  display: none;
+}
+.lab button:focus-visible {
+  outline: 3px solid #355bff;
+}
