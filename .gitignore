@@ -13,3 +13,12 @@ __pycache__/
 
 /apps/console/node_modules/
 /apps/console/dist/
+
+# Private pilot configuration and deployment output
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.tfstate*
+.terraform/
