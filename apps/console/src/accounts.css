@@ -73,6 +73,7 @@
   color: #465167;
 }
 .account-form input,
+.account-form textarea,
 .member select {
   width: 100%;
   min-width: 0;
@@ -169,4 +170,53 @@
 .gh-inbox .run-link a {
   min-width: 0;
   flex: 1;
+}
+
+.drafts .account-form {
+  border-top: 0;
+  max-width: 800px;
+}
+.drafts .proposal {
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+}
+.drafts .wide {
+  grid-column: 1/-1;
+}
+.drafts details {
+  border-top: 1px solid #d9dfe6;
+  padding: 16px 0;
+}
+.drafts summary {
+  cursor: pointer;
+  padding: 6px 0;
+  line-height: 1.7;
+}
+.drafts [data-state] {
+  background: #fff1ba;
+  color: #714600;
+  padding: 4px 9px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.drafts [data-state="confirmed"] {
+  background: #ccf9e6;
+  color: #005b3c;
+}
+.drafts [data-state="rejected"],
+.drafts [data-state="uncertain"] {
+  background: #ffe7e8;
+  color: #98243d;
+}
+.drafts pre {
+  white-space: pre-wrap;
+  background: #f4f6fa;
+  padding: 14px;
+  border-left: 3px solid #355bff;
+  font-size: 14px;
+}
+.drafts code {
+  font-size: 13px;
+}
+.drafts textarea {
+  resize: vertical;
 }

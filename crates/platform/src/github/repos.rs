@@ -116,7 +116,9 @@ pub(super) async fn list(State(app): State<App>, h: HeaderMap) -> Api<impl IntoR
  .bind(&g.realm).bind(i.id).bind(&i.allowed).fetch_all(&mut *a.tx).await?;
     Ok((
         [("cache-control", "no-store")],
-        Json(json!({"installation":i.id,"allowed":i.allowed,"role":a.role,"repositories":rows})),
+        Json(
+            json!({"drafts":g.drafts.is_some(),"installation":i.id,"allowed":i.allowed,"role":a.role,"repositories":rows}),
+        ),
     ))
 }
 #[derive(Deserialize, Serialize)]

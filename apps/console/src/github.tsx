@@ -1,23 +1,8 @@
 import { useEffect, useState } from "react";
 
+import { github } from "./github-api";
+import { Drafts } from "./drafts";
 type Connection = { sso: boolean; linked: boolean; login?: string };
-export async function github(path: string, body?: object) {
-  const r = await fetch("/v1/github" + path, {
-    method: body ? "POST" : "GET",
-    headers: { "X-Factorium": "local", "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    cache: "no-store",
-  });
-  if (!r.ok)
-    throw Error(
-      r.status === 409
-        ? "The review changed. Refresh and check the current version."
-        : r.status === 502
-          ? "GitHub is unavailable or access changed. Check the installation."
-          : "Check your session and access, then try again.",
-    );
-  return r.json();
-}
 export function GitHubIdentity({ account = false }: { account?: boolean }) {
   const [state, set] = useState<Connection>();
   const [busy, lock] = useState(false),
@@ -83,6 +68,7 @@ type Repo = {
   active: boolean;
 };
 type Registry = {
+  drafts: boolean;
   installation: number;
   allowed: number[];
   role: string;
@@ -180,7 +166,12 @@ export function Workspace() {
                 </div>
               )}
             </div>
-            {r?.active && <Issues key={r.version} repo={r} role={data.role} />}
+            {r?.active && (
+              <Issues key={"issues" + r.version} repo={r} role={data.role} />
+            )}
+            {r?.active && data.drafts && (
+              <Drafts key={"drafts" + r.version} repo={r.id} />
+            )}
           </section>
         );
       })}

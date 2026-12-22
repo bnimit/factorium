@@ -3,12 +3,21 @@ use super::*;
 use intake::{PROJECT, TENANT};
 use reqwest::{Client, RequestBuilder};
 use std::time::Duration;
+mod drafts;
 mod identity;
 mod issues;
 mod repos;
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .route(
+            "/v1/github/repositories/{repo}/drafts",
+            get(drafts::list).post(drafts::propose),
+        )
+        .route(
+            "/v1/github/repositories/{repo}/drafts/{id}",
+            post(drafts::decide),
+        )
         .route(
             "/v1/github/repositories/{repo}/issues",
             get(issues::list).post(issues::sync),
@@ -31,6 +40,7 @@ pub fn routes() -> Router<App> {
 pub struct Connector {
     installation: Option<repos::Installation>,
     http: Client,
+    drafts: Option<drafts::Policy>,
     hook: Option<String>,
     web: String,
     api: String,
@@ -71,6 +81,7 @@ impl Connector {
             .retry(reqwest::retry::never())
             .build()?;
         Ok(Some(Self {
+            drafts: drafts::Policy::load()?,
             hook: if mode == "test" {
                 Some("fixture webhook secret for loopback only".to_string())
             } else {

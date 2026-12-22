@@ -197,7 +197,8 @@ async fn complete(
         .await?;
     let mut r = Redirect::to("/?account=home").into_response();
     if event == "github.login" {
-        let issued = auth::issue(tx, &actor, &random()?).await?;
+        let nonce = format!("{}{}", login_prefix(g, id), random()?);
+        let issued = auth::issue(tx, &actor, &nonce).await?;
         r.headers_mut()
             .append("set-cookie", issued.headers()["set-cookie"].clone());
     } else {
@@ -223,4 +224,11 @@ pub(super) async fn unlink(State(app): State<App>, h: HeaderMap) -> Api<Json<Val
     a.audit("github.unlink", json!({"github_id":id})).await?;
     a.tx.commit().await?;
     Ok(Json(json!({"linked":false})))
+}
+
+pub(super) fn login_prefix(g: &Connector, id: i64) -> String {
+    format!(
+        "github-{}-",
+        factorium_domain::catalog::hash(json!([g.realm, id]).to_string())
+    )
 }
