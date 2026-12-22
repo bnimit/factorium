@@ -4,9 +4,14 @@ use intake::{PROJECT, TENANT};
 use reqwest::{Client, RequestBuilder};
 use std::time::Duration;
 mod identity;
+mod repos;
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .route(
+            "/v1/github/repositories",
+            get(repos::list).post(repos::change),
+        )
         .route("/v1/github", get(identity::status))
         .route("/v1/github/start", post(identity::start))
         .route("/v1/github/callback", get(identity::callback))
@@ -15,6 +20,7 @@ pub fn routes() -> Router<App> {
 
 #[derive(Clone)]
 pub struct Connector {
+    installation: Option<repos::Installation>,
     http: Client,
     web: String,
     api: String,
@@ -55,6 +61,7 @@ impl Connector {
             .retry(reqwest::retry::never())
             .build()?;
         Ok(Some(Self {
+            installation: repos::Installation::load(&mode)?,
             http,
             realm: format!("{web}/{client_id}"),
             web,
@@ -65,8 +72,11 @@ impl Connector {
         }))
     }
     fn request(&self, path: &str, token: &str) -> RequestBuilder {
+        self.api_request(reqwest::Method::GET, path, token)
+    }
+    fn api_request(&self, method: reqwest::Method, path: &str, token: &str) -> RequestBuilder {
         self.http
-            .get(format!("{}{path}", self.api))
+            .request(method, format!("{}{path}", self.api))
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2026-03-10")
             .bearer_auth(token)

@@ -1,4 +1,4 @@
-import { GitHubIdentity } from "./github";
+import { GitHubIdentity, Workspace, WorkspaceLink } from "./github";
 import { useEffect, useState, type FormEvent } from "react";
 import "./accounts.css";
 
@@ -320,6 +320,7 @@ function Home() {
             </div>
           </section>
           {me.email && <GitHubIdentity account />}
+          {me.role !== "viewer" && <WorkspaceLink />}
           {me.role === "admin" && <Directory />}
           <section>
             <h2>Recent runs</h2>
@@ -358,6 +359,7 @@ function Home() {
 }
 
 export function Accounts() {
+  if (accountPage === "github") return <Workspace />;
   const mode: Action =
     accountPage === "signup" ||
     accountPage === "forgot" ||

@@ -59,3 +59,130 @@ export function GitHubIdentity({ account = false }: { account?: boolean }) {
     </div>
   );
 }
+
+export function WorkspaceLink() {
+  const [show, set] = useState(false);
+  useEffect(() => {
+    void github("")
+      .then((v) => set(v.repositories))
+      .catch(() => set(false));
+  }, []);
+  return show ? (
+    <section>
+      <a className="run-link" href="/?account=github">
+        GitHub workspace
+      </a>
+    </section>
+  ) : null;
+}
+type Repo = {
+  id: number;
+  name: string;
+  base: string;
+  version: number;
+  active: boolean;
+};
+type Registry = {
+  installation: number;
+  allowed: number[];
+  role: string;
+  repositories: Repo[];
+};
+export function Workspace() {
+  const [data, set] = useState<Registry>(),
+    [note, say] = useState(""),
+    [busy, lock] = useState(false);
+  async function load() {
+    try {
+      set(await github("/repositories"));
+    } catch (e) {
+      say((e as Error).message);
+    }
+  }
+  useEffect(() => {
+    void load();
+  }, []);
+  async function change(id: number, action: string) {
+    lock(true);
+    say("");
+    try {
+      const expected =
+        data?.repositories.find((r) => r.id === id)?.version ?? 0;
+      await github("/repositories", {
+        repository: id,
+        action,
+        expected,
+        key: crypto.randomUUID(),
+      });
+      await load();
+    } catch (e) {
+      say((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  const admin = data?.role === "admin";
+  return (
+    <div className="account-shell gh">
+      <div className="account-links">
+        <a className="brand" href="/">
+          Factorium
+        </a>
+        <a href="/?account=home">Back to account</a>
+      </div>
+      <header>
+        <div className="bands" aria-hidden>
+          {["#ff5226", "#ffbf00", "#00b786", "#355bff", "#ab46ff"].map(
+            (color) => (
+              <span key={color} style={{ background: color }} />
+            ),
+          )}
+        </div>
+        <h1>GitHub workspace</h1>
+        {data && (
+          <p>
+            Installation {data.installation} · {data.role} ·{" "}
+            {data.repositories.filter((r) => r.active).length} connected
+          </p>
+        )}
+      </header>
+      {note && <p role="alert">{note}</p>}
+      {data?.allowed.map((id) => {
+        const r = data.repositories.find((r) => r.id === id);
+        if (!admin && !r?.active) return null;
+        return (
+          <section key={id}>
+            <div className="account-links">
+              <div>
+                <h2>{r?.active ? r.name : "Repository " + id}</h2>
+                <p>
+                  {r?.active
+                    ? "#" + id + " · " + r.base + " · Connected"
+                    : "Approved for connection"}
+                </p>
+              </div>
+              {admin && (
+                <div className="group">
+                  <button
+                    disabled={busy}
+                    onClick={() => void change(id, "connect")}
+                  >
+                    {r?.active ? "Revalidate" : "Connect repository"}
+                  </button>
+                  {r?.active && (
+                    <button
+                      disabled={busy}
+                      onClick={() => void change(id, "disconnect")}
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}

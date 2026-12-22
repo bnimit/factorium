@@ -30,7 +30,9 @@ pub(super) async fn status(State(app): State<App>, h: HeaderMap) -> Api<impl Int
     }
     Ok((
         [("cache-control", "no-store")],
-        Json(json!({"sso":app.github.is_some(),"linked":login.is_some(),"login":login})),
+        Json(
+            json!({"repositories":app.github.as_ref().is_some_and(|g|g.installation.is_some()),"sso":app.github.is_some(),"linked":login.is_some(),"login":login}),
+        ),
     ))
 }
 
