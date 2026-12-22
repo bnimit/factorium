@@ -29,7 +29,7 @@ async fn append(tx: &mut Tx, id: &str, actor: &str, r: &Value) -> Api<()> {
         .execute(&mut **tx)
         .await?;
     sqlx::query("INSERT INTO audit(tenant,project,actor,action,detail) VALUES($1,$2,$3,'document.changed',$4)")
- .bind(intake::TENANT).bind(intake::PROJECT).bind(actor).bind(json!({"run":id,"state":r["state"],"digest":r["digest"],"version":v,"receipt":r["published"]["receipt"]})).execute(&mut **tx).await?;
+ .bind(intake::TENANT).bind(intake::PROJECT).bind(actor).bind(json!({"run":id,"state":r["state"],"digest":r["digest"],"version":v,"candidate":r["manifest"]["candidate"],"receipt":match r["state"].as_str(){Some("published")=>&r["published"]["receipt"],Some("deployed")=>&r["deployment"]["receipt"],_=>&Value::Null}})).execute(&mut **tx).await?;
     Ok(())
 }
 pub async fn prepare(tx: &mut Tx, run: &factorium_experiment::state::Run) -> Api<()> {

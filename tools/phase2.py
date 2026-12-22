@@ -527,9 +527,9 @@ def run(binary, folder):
             )
         with process(server, env, subprocess.DEVNULL) as temporal:
             await_port(temporal, grpc)
-            with process(worker_cmd, env, None) as worker, process(
-                [binary, "serve"], api_env, None
-            ) as app:
+            with process([binary, "forward-loop"], env, None), process(
+                worker_cmd, env, None
+            ) as worker, process([binary, "serve"], api_env, None) as app:
                 await_port(app, int(env["FACTORIUM_PORT"]))
                 if args.demo:
                     deliver(env)

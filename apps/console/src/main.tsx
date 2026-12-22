@@ -1,3 +1,4 @@
+import { Cases } from "./cases";
 import { Comparison, Improvement, Documents } from "./review";
 import { Registry } from "./registry";
 import { Controls } from "./controls";
@@ -771,6 +772,19 @@ function Console() {
             <Documents key={view.documents} view={view} frozen={frozen} />
           )}
         </>
+      )}
+      {view && (
+        <Cases
+          inspect={(id) => {
+            if (agent(id)) {
+              show(id);
+              document.getElementById(id)?.focus();
+            }
+          }}
+          key={view.id + view.role}
+          view={view}
+          frozen={frozen}
+        />
       )}
       <section id="inspector" tabIndex={-1} className="inspector">
         <div className="row">

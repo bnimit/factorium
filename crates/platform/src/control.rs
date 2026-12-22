@@ -93,7 +93,7 @@ async fn apply(
             "resume" => r["control"] == "paused" && open && r["eligible"] == true,
             _ => r["control"] == "running" && open && r["eligible"] == true,
         };
-    let audit = json!({"run":id,"command":body,"rule":"fixture.review.v1","project_version":generation,
+    let audit = json!({"run":id,"command":{"key":body.key,"action":body.action,"expected":body.expected,"subject":if allowed&&independent{Some(&body.subject)}else{None},"documents":if allowed&&independent{body.documents.as_ref()}else{None}},"rule":"fixture.review.v1","project_version":generation,
                      "actor":a.actor,"outcome":if allowed&&independent{"accepted"}else{"denied"}});
     if !allowed || !independent {
         a.audit("control.denied", audit).await?;

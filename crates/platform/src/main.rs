@@ -1,5 +1,7 @@
 mod accounts;
+mod archive;
 mod auth;
+mod cases;
 mod control;
 mod documents;
 mod github;
@@ -139,10 +141,13 @@ fn secret(name: &str) -> anyhow::Result<String> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let migrate = match env::args().nth(1).as_deref() {
-        Some("migrate") => true,
-        Some("serve") => false,
-        _ => anyhow::bail!("usage: factorium migrate|serve"),
+    let mode = env::args().nth(1).unwrap_or_default();
+    let role = match mode.as_str() {
+        "serve" => "factorium_app",
+        "migrate" => "postgres",
+        "forward" | "forward-loop" => "factorium_forwarder",
+        "emergency-stop" => "factorium_stop",
+        _ => anyhow::bail!("usage: factorium migrate|serve|forward|forward-loop|emergency-stop"),
     };
     let socket = env::var("FACTORIUM_SOCKET")?;
     anyhow::ensure!(
@@ -152,15 +157,23 @@ async fn main() -> anyhow::Result<()> {
     let opts = PgConnectOptions::new()
         .socket(socket)
         .port(5432)
-        .username(if migrate { "postgres" } else { "factorium_app" })
+        .username(role)
         .database("postgres");
-    let db = PgPoolOptions::new().connect_with(opts).await?;
-    if migrate {
+    let db = PgPoolOptions::new().connect_with(opts.clone()).await?;
+    if mode == "emergency-stop" {
+        sqlx::query("SELECT stop_project()").execute(&db).await?;
+        return Ok(());
+    }
+    if mode.starts_with("forward") {
+        return archive::run(db, opts, mode == "forward-loop").await;
+    }
+    if mode == "migrate" {
         sqlx::migrate!("../../migrations").run(&db).await?;
         sqlx::raw_sql(include_str!("../../../config/local-seed.sql"))
             .execute(&db)
             .await?;
         registry::seed(&db).await?;
+        archive::init(&db, opts).await?;
         return Ok(());
     }
     let app = App {
@@ -186,6 +199,10 @@ async fn main() -> anyhow::Result<()> {
             get(|| async { asset("apps/console/dist/index.css", "text/css") }),
         )
         .merge(github::routes())
+        .route(
+            "/v1/projects/{project}/runs/{id}/investigation",
+            post(cases::handle),
+        )
         .route(
             "/v1/projects/{project}/runs/{id}/documents",
             get(documents::read).post(documents::apply),

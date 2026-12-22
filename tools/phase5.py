@@ -197,10 +197,166 @@ def test(env, folder, app):
             "PASS F19 stale examples, isolated retest, G3 digest, publication mismatch and rollback",
             flush=True,
         )
+        import json
+
+        sample = ROOT + "/runs/r42/investigation"
+
+        def case(who, action, status=200, path=sample, **params):
+            return request(env, path, dict(action=action, **params), who, status)
+
+        def grant(path=sample, export=False):
+            return case(admin, "open", path=path, purpose="retry", export=export)[
+                "case"
+            ]
+
+        limited = grant()
+        case(op, "export", 403, case=limited)
+        ticket = grant(export=True)
+        case(viewer, "search", 403, case=ticket)
+        case(
+            op,
+            "search",
+            403,
+            path=sample.replace("visualizer-import-pilot", "private"),
+            case=ticket,
+        )
+        case(op, "search", 403, path=url + "/investigation", case=ticket)
+        report = case(op, "search", case=ticket)
+        assert [e["seq"] for e in report["events"]] == list(range(117, 123))
+        assert (
+            report["events"][0]["evidence"] == "proof_17"
+            and report["events"][-1]["receipt"] == "draft_42"
+        )
+        assert report["impact"] == "unknown" and not report["gaps"]
+        decision = case(op, "search", case=ticket, query="G3")
+        assert [e["seq"] for e in decision["events"]] == [121] and not decision["gaps"]
+        case(admin, "hold", case=ticket)
+        sql(env, "DELETE FROM evidence_objects WHERE run='r42' AND ref='proof_17'")
+        assert (
+            sql(
+                env,
+                "SELECT count(*) FROM evidence_objects WHERE run='r42' AND ref='proof_17'",
+            )
+            == "1"
+        )
+        case(admin, "release", case=ticket)
+        sql(
+            env,
+            "DELETE FROM evidence_objects WHERE run='r42' AND ref='proof_17'; CREATE TABLE saved_receipt AS SELECT * FROM audit_queue WHERE entry->>'receipt'='draft_42'; DELETE FROM audit_queue WHERE entry->>'receipt'='draft_42'",
+        )
+        gap = case(op, "export", case=ticket)
+        assert (
+            "missing receipt" in gap["gaps"]
+            and "expired or missing proof_17" in gap["gaps"]
+        )
+        sql(env, "INSERT INTO audit_queue SELECT * FROM saved_receipt")
+        actual = url + "/investigation"
+        real_ticket = grant(actual, True)
+        request(
+            env,
+            gate,
+            dict(
+                key="spoof",
+                action="approve",
+                expected=1,
+                reason="secret words",
+                subject="private subject",
+            ),
+            reviewer,
+            409,
+        )
+        actual_report = case(op, "export", path=actual, case=real_ticket)
+        assert any(e["action"] == "receipt.confirmed" for e in actual_report["events"])
+        assert any(
+            e.get("candidate") == 4 and e.get("evidence") == "proof_17"
+            for e in actual_report["events"]
+        )
+        assert actual_report["lineage"]["documentation"]["state"] == "stale"
+        assert actual_report["lineage"]["documentation"]["published"]["revision"] == 3
+        assert not actual_report["gaps"]
+        assert "private subject" not in json.dumps(actual_report)
+        assert "Reviewed candidate and docs" not in json.dumps(actual_report)
+        assert sql(env, "SELECT count(*) FROM audit WHERE action='case.export'") == "2"
+        sql(env, "UPDATE investigations SET expires=now() WHERE run='r42'")
+        case(op, "export", 403, case=ticket)
+
+        def forward(ok=True):
+            p = subprocess.run(
+                ["target/debug/factorium", "forward"], env=env, capture_output=True
+            )
+            assert (p.returncode == 0) == ok, p.stderr[:500]
+
+        sql(env, "ALTER DATABASE factorium_archive ALLOW_CONNECTIONS false")
+        forward(False)
+        assert (
+            int(sql(env, "SELECT count(*) FROM audit_queue WHERE delivered IS NULL"))
+            > 0
+        )
+        sql(env, "ALTER DATABASE factorium_archive ALLOW_CONNECTIONS true")
+        forward()
+        count = sql(env, "SELECT count(*) FROM audit_queue")
+        sql(env, "UPDATE audit_queue SET delivered=NULL")
+        forward()
+        assert (
+            sql(
+                env,
+                "SELECT has_database_privilege('factorium_app','factorium_archive','CONNECT')",
+            )
+            == "f"
+        )
+        archived = subprocess.check_output(
+            [
+                "psql",
+                "-XAtq",
+                "-h",
+                env["FACTORIUM_SOCKET"],
+                "-U",
+                "postgres",
+                "-d",
+                "factorium_archive",
+                "-c",
+                "SELECT count(*) FROM records",
+            ],
+            text=True,
+        ).strip()
+        assert (
+            archived == count
+            and sql(env, "SELECT count(*) FROM audit_queue WHERE delivered IS NULL")
+            == "0"
+        )
+        print("Injecting audit write denial. SQLSTATE 42501 is expected.", flush=True)
+        sql(env, "REVOKE INSERT ON audit FROM factorium_app")
+        request(
+            env,
+            ROOT,
+            dict(key="unlogged", reason="denied", open=False, expected=1),
+            admin,
+            500,
+        )
+        assert request(env, ROOT, cookie=op)["open"]
+        subprocess.run(
+            ["target/debug/factorium", "emergency-stop"], env=env, check=True
+        )
+        assert not request(env, ROOT, cookie=op)["open"]
+        sql(env, "GRANT INSERT ON audit TO factorium_app")
+        forward()
+        assert (
+            sql(env, "SELECT count(*) FROM audit WHERE action='emergency.stop'") == "1"
+        )
+        return_ticket = grant(export=True)
+        print(
+            "PASS F20 cases, gaps, redaction, expiry, archive replay, fail-closed and independent stop",
+            flush=True,
+        )
         subprocess.run(
             ["node", "apps/console/phase5.mjs"],
             env=dict(
-                os.environ, FACTORIUM_PORT=env["FACTORIUM_PORT"], RUN=run, COOKIE=op
+                os.environ,
+                FACTORIUM_PORT=env["FACTORIUM_PORT"],
+                RUN=run,
+                COOKIE=op,
+                TICKET=return_ticket,
+                CURRENT_CASE=real_ticket,
             ),
             check=True,
         )

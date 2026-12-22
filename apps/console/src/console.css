@@ -152,3 +152,31 @@
 .lab button:focus-visible {
   outline: 3px solid #355bff;
 }
+
+.cases label {
+  width: 100%;
+}
+.cases li {
+  border-left: 3px solid #355bff;
+  padding: 0 12px;
+  margin: 15px 0;
+}
+.cases ol {
+  padding: 0;
+  list-style: none;
+  max-height: 380px;
+  overflow: auto;
+}
+.cases [role="alert"] {
+  color: #aa1b38;
+}
+.cases input:not([type="checkbox"]),
+.cases select {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #8993a4;
+  border-radius: 4px;
+  background: white;
+  color: #171b21;
+}
