@@ -1,3 +1,4 @@
+import { GitHubIdentity } from "./github";
 import { useEffect, useState, type FormEvent } from "react";
 import "./accounts.css";
 
@@ -96,6 +97,12 @@ function Credentials({ mode }: { mode: Action }) {
   return (
     <form className="account-form" onSubmit={submit}>
       <h2>{actions[mode]}</h2>
+      {mode === "login" && params.get("github") === "failed" && (
+        <p role="alert">
+          GitHub sign-in failed. Sign in with your password and link GitHub from
+          your account first.
+        </p>
+      )}
       {params.has("changed") && <p>Password updated. Sign in again.</p>}
       {mode === "signup" && (
         <p>
@@ -163,6 +170,7 @@ function Credentials({ mode }: { mode: Action }) {
         {busy ? "Working…" : actions[mode]}
       </button>
       {note && <p role="status">{note}</p>}
+      {mode === "login" && <GitHubIdentity />}
       {mode !== "password" && (
         <div className="account-links">
           {mode !== "login" && <a href="/?account=login">Sign in</a>}
@@ -311,6 +319,7 @@ function Home() {
               </button>
             </div>
           </section>
+          {me.email && <GitHubIdentity account />}
           {me.role === "admin" && <Directory />}
           <section>
             <h2>Recent runs</h2>

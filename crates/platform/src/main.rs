@@ -1,6 +1,7 @@
 mod accounts;
 mod auth;
 mod control;
+mod github;
 mod intake;
 mod lessons;
 mod policy;
@@ -32,6 +33,7 @@ enum Error {
     Invalid,
     Conflict,
     Throttled,
+    Upstream,
     Internal,
 }
 impl From<sqlx::Error> for Error {
@@ -52,6 +54,7 @@ impl IntoResponse for Error {
             Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Throttled => StatusCode::TOO_MANY_REQUESTS,
             Error::Conflict => StatusCode::CONFLICT,
+            Error::Upstream => StatusCode::BAD_GATEWAY,
             Error::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(json!({"error":status.canonical_reason()}))).into_response()
@@ -60,6 +63,7 @@ impl IntoResponse for Error {
 #[derive(Clone)]
 struct App {
     db: PgPool,
+    github: Option<github::Connector>,
     issuer: String,
     webhook: String,
 }
@@ -158,6 +162,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let app = App {
         db,
+        github: github::Connector::load()?,
         webhook: secret("FACTORIUM_WEBHOOK_KEY")?,
         issuer: secret("FACTORIUM_ISSUER_KEY")?,
     };
@@ -177,6 +182,7 @@ async fn main() -> anyhow::Result<()> {
             "/dist/index.css",
             get(|| async { asset("apps/console/dist/index.css", "text/css") }),
         )
+        .merge(github::routes())
         .route("/v1/accounts/me", get(accounts::me))
         .route("/v1/accounts/signup", post(accounts::signup))
         .route("/v1/accounts/login", post(accounts::login))

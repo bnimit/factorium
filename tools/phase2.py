@@ -96,7 +96,7 @@ def sql(env, query, user="postgres"):
 @contextmanager
 def cluster(folder):
     env = dict(
-        os.environ,
+        {k: v for k, v in os.environ.items() if not k.startswith("FACTORIUM_GH_")},
         FACTORIUM_SOCKET=str(folder),
         FACTORIUM_PORT=str(port()),
         FACTORIUM_WEBHOOK_KEY=secrets.token_hex(32),
@@ -493,6 +493,8 @@ def test_receipt(env, url, approver, folder):
 
 def run(binary, folder):
     with cluster(folder) as env:
+        if args.demo and args.port:
+            env["FACTORIUM_PORT"] = str(args.port)
         for _ in range(2):
             subprocess.run([binary, "migrate"], env=env, check=True)
         assert (
@@ -517,10 +519,15 @@ def run(binary, folder):
             "worker",
             folder / "effects.db",
         ]
+        api_env = env.copy()
+        if args.demo:
+            api_env.update(
+                {k: v for k, v in os.environ.items() if k.startswith("FACTORIUM_GH_")}
+            )
         with process(server, env, subprocess.DEVNULL) as temporal:
             await_port(temporal, grpc)
             with process(worker_cmd, env, None) as worker, process(
-                [binary, "serve"], env, None
+                [binary, "serve"], api_env, None
             ) as app:
                 await_port(app, int(env["FACTORIUM_PORT"]))
                 if args.demo:
@@ -582,6 +589,9 @@ if __name__ == "__main__":
         "--keep-data",
         action="store_true",
         help="Reuse the private .factorium/local demo database",
+    )
+    parser.add_argument(
+        "--port", type=int, help="Stable demo port for GitHub callbacks"
     )
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--browser", action="store_true")
