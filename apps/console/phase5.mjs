@@ -12,7 +12,12 @@ try {
   await page.goto(base + "/?run=" + process.env.RUN);
   await page.getByText("Experiment comparison", { exact: true }).click();
   await page.getByText(/Recommend indexed/).waitFor();
-  await page.locator(".measure").filter({hasText:/shortcut.*AC3 failed/}).waitFor();
+  await page
+    .locator(".measure")
+    .filter({ hasText: /shortcut.*AC3 failed/ })
+    .waitFor();
+  await page.getByText("Improvement review", { exact: true }).click();
+  await page.getByText(/9 blind trials/).waitFor();
 } finally {
   await browser.close();
 }

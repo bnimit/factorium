@@ -1,4 +1,4 @@
-import { Comparison } from "./review";
+import { Comparison, Improvement } from "./review";
 import { Registry } from "./registry";
 import { Controls } from "./controls";
 import {
@@ -764,7 +764,10 @@ function Console() {
       )}
       {view && <Controls view={view} frozen={frozen} />}
       {view?.plan?.profile === "feature" && (
-        <Comparison key={view.id} view={view} frozen={frozen} />
+        <>
+          <Comparison key={view.id} view={view} frozen={frozen} />
+          <Improvement view={view} frozen={frozen} />
+        </>
       )}
       <section id="inspector" tabIndex={-1} className="inspector">
         <div className="row">

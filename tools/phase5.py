@@ -59,6 +59,74 @@ def test(env, folder, app):
             "PASS F17 shared cap, approval, restart, trial replay, AC3 rejection and recommendation",
             flush=True,
         )
+        imp = url + "/improvement"
+
+        def edit(action, version, actor=reviewer, status=200, **other):
+            return request(
+                env,
+                imp,
+                dict(
+                    action=action,
+                    key="improve-" + action + str(version) + str(status),
+                    version=version,
+                    **other,
+                ),
+                actor,
+                status,
+            )
+
+        edit("propose", 0, editor, 422, source="holdout")
+        proposal = edit("propose", 0, editor)
+        assert proposal["evaluation"]["trials"] == 9 and proposal["state"] == "review"
+        edit("shadow", 1, editor, 403)
+        edit("promote", 1, reviewer, 409)
+        assert edit("shadow", 1)["shadow"]["failures"] == 0
+        pin = edit("canary", 2)["pin"]
+        edit("promote", 3, reviewer, 409)
+
+        def trial(key, pin):
+            rid = request(
+                env,
+                ROOT + "/runs",
+                dict(key=key, reason="AC3 trial", expected=1, cohort=pin),
+                op,
+                202,
+            )["id"]
+            v = wait_phase(env, ROOT + "/runs/" + rid, op, "waiting")
+            assert not v["eligible"] and v["plan"]["inputs"]["correction"] == pin
+            assert any(
+                ref["reason"] == "correction"
+                for c in v["contexts"]
+                for ref in c["refs"]
+            )
+            return rid
+
+        affected = trial("trial", pin)
+        rollback = edit("safety", 3)
+        assert rollback["state"] == "revoked" and rollback["affected"] == [affected]
+        parked = request(env, ROOT + "/runs/" + affected, cookie=op)
+        assert parked["control"] == "paused" and not parked["eligible"]
+        assert request(env, url, cookie=op)["plan"] == before["plan"]
+        request(
+            env,
+            ROOT + "/runs",
+            dict(key="retired", expected=1, reason="old", cohort=pin),
+            op,
+            409,
+        )
+        edit("propose", 4, editor)
+        edit("shadow", 5)
+        second = edit("canary", 6)["pin"]
+        assert pin != second
+        safe = trial("trial2", second)
+        assert edit("promote", 7)["state"] == "active"
+        assert request(env, ROOT + "/runs/" + safe, cookie=op)["eligible"]
+        assert edit("restore", 8)["state"] == "restored"
+        assert request(env, ROOT + "/runs/" + safe, cookie=op)["eligible"]
+        print(
+            "PASS F18 holdout rejection, shadow, isolated canary, safety stop, promotion and restore",
+            flush=True,
+        )
         subprocess.run(
             ["node", "apps/console/phase5.mjs"],
             env=dict(

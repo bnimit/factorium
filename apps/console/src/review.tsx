@@ -135,3 +135,127 @@ export function Comparison({ view, frozen }: Props) {
     </details>
   );
 }
+
+type Revision = {
+  state: string;
+  version: number;
+  source: string;
+  pin: string;
+  lesson: string;
+  owner: string;
+  expires: string;
+  expired: boolean;
+  sample?: { id: string; phase: string; cost: number };
+  evaluation?: { trials: number; baseline_failures: number; failures: number };
+  affected?: string[];
+};
+export function Improvement({ view, frozen }: Props) {
+  const { data: r, busy, note, send } = useReview<Revision>("improvement");
+  const [error, say] = useState("");
+  async function trial() {
+    try {
+      const response = await fetch(url.slice(0, url.lastIndexOf("/")), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Factorium": "local" },
+        body: JSON.stringify({
+          key: crypto.randomUUID(),
+          expected: 1,
+          reason: "Reviewed AC3 cohort",
+          cohort: r?.pin,
+        }),
+      });
+      if (!response.ok) throw Error();
+      location.assign(
+        "/?run=" + encodeURIComponent((await response.json()).id),
+      );
+    } catch {
+      say("Canary unavailable. Refresh the review.");
+    }
+  }
+  const transitions: Record<string, string[]> = {
+    review: ["shadow", "reject"],
+    shadow: ["canary", "reject"],
+    canary: ["promote", "safety"],
+    active: ["restore", "safety"],
+    restored: ["safety"],
+  };
+  const labels: Record<string, string> = {
+    shadow: "Approve shadow test",
+    reject: "Reject lesson",
+    canary: "Authorize one canary",
+    promote: "Approve for future runs",
+    restore: "Restore baseline",
+    safety: "Report safety failure and revoke",
+  };
+  return (
+    <details
+      className="lab control"
+      onToggle={(e) => {
+        if (e.currentTarget.open) void send();
+      }}
+    >
+      <summary>Improvement review</summary>
+      <p role="status">{busy ? "Checking…" : note || error}</p>
+      {r && (
+        <>
+          <p>Project lesson · AC3 · {r.expired ? "expired" : r.state}</p>
+          {r.evaluation && (
+            <>
+              <p>{r.lesson}</p>
+              <p>
+                {r.evaluation.trials} blind trials · failures{" "}
+                {r.evaluation.baseline_failures} → {r.evaluation.failures} ·{" "}
+                {r.owner}
+              </p>
+              <a href={"/?run=" + r.source}>Source run</a> · Restore target is
+              baseline. Expires {new Date(r.expires).toLocaleString()}
+              {r.sample && (
+                <p>
+                  <a href={"/?run=" + r.sample.id}>Canary run</a> ·{" "}
+                  {r.sample.phase} · {r.sample.cost} micros. One sample requires
+                  human judgment.
+                </p>
+              )}
+              {r.affected?.map((id) => (
+                <p key={id}>
+                  <a href={"/?run=" + id}>Parked run {id}</a>
+                </p>
+              ))}
+            </>
+          )}
+        </>
+      )}
+      <fieldset disabled={frozen || busy}>
+        <button
+          onClick={() => {
+            say("");
+            void send();
+          }}
+        >
+          Refresh review
+        </button>
+        {r &&
+          view.role === "editor" &&
+          ["baseline", "restored", "rejected", "revoked"].includes(r.state) && (
+            <button onClick={() => void send("propose")}>
+              Propose AC3 lesson
+            </button>
+          )}
+        {r &&
+          view.role === "approver" &&
+          transitions[r.state]?.map((action) => (
+            <button
+              key={action}
+              disabled={action === "promote" && r.sample?.phase !== "waiting"}
+              onClick={() => void send(action)}
+            >
+              {labels[action]}
+            </button>
+          ))}
+        {r?.state === "canary" && !r.sample && view.role === "operator" && (
+          <button onClick={() => void trial()}>Start canary run</button>
+        )}
+      </fieldset>
+    </details>
+  );
+}

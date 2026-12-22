@@ -21,6 +21,8 @@ pub struct Start {
     profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     risk: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cohort: Option<String>,
 }
 
 pub async fn start(
@@ -43,7 +45,7 @@ pub async fn start(
         return Ok((StatusCode::ACCEPTED, Json(result)));
     }
     let profile: Value = serde_json::from_str(PROFILE).map_err(|_| Error::Internal)?;
-    sqlx::query("SELECT open FROM projects FOR SHARE")
+    sqlx::query("SELECT open FROM projects FOR UPDATE")
         .execute(&mut *a.tx)
         .await?;
     let snapshot: Option<Value> = sqlx::query_scalar(
@@ -67,7 +69,13 @@ pub async fn start(
             .bind(route)
             .fetch_optional(&mut *a.tx)
             .await?;
-    let inputs = json!({"policy":policy["digest"],"cap":policy["cap"],"issue":body.expected,"evidence":evidence,"roles":pins,"skill":skill});
+    let mut inputs = json!({"policy":policy["digest"],"cap":policy["cap"],"issue":body.expected,"evidence":evidence,"roles":pins,"skill":skill});
+    if let Some(pin) = improvements::select(&mut a.tx, route, body.cohort.as_deref()).await? {
+        inputs["correction"] = json!(pin);
+        if body.cohort.is_some() {
+            inputs["cohort"] = json!("internal");
+        }
+    }
     let Ok(plan) =
         factorium_domain::catalog::plan(&factorium_domain::catalog::GRAPH, route, risk, inputs)
     else {
@@ -215,7 +223,9 @@ pub async fn relay(db: PgPool) {
     loop {
         if let Ok(client) = factorium_experiment::client().await {
             loop {
-                if poll_once(&db, &client).await.is_err() {
+                if poll_once(&db, &client).await.is_err()
+                    || improvements::monitor(&db).await.is_err()
+                {
                     eprintln!("projection deferred")
                 }
                 tokio::time::sleep(Duration::from_millis(400)).await;
