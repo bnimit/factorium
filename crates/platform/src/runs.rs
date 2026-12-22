@@ -215,6 +215,9 @@ async fn project_run(db: &PgPool, run: &Run) -> Api<()> {
         expires=CASE WHEN $3::jsonb->>'phase'='waiting' THEN coalesce(expires,now()+interval '15 minutes') ELSE expires END,
         changed=CASE WHEN seq<>$2 THEN now() ELSE changed END, seq=$2,snapshot=$3,observed=now() WHERE id=$1")
         .bind(&run.id).bind(events.len() as i64).bind(json!(run)).execute(&mut *tx).await?;
+    if run.phase == "waiting" && run.manifest.is_some() {
+        documents::prepare(&mut tx, run).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -238,7 +241,7 @@ pub async fn relay(db: PgPool) {
 async fn read(app: &App, h: &HeaderMap, p: &str, id: &str) -> Api<Value> {
     let mut a = access(app, h, p, &[]).await?;
     let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'pins',pins,'plan',r.plan,'policy',r.policy,'skill',r.skill,'checks',(SELECT coalesce(jsonb_agg(verdict ORDER BY operation),'[]') FROM calls WHERE id=r.id AND verdict IS NOT NULL),'contexts',(SELECT coalesce(jsonb_agg(context ORDER BY operation),'[]') FROM calls WHERE id=r.id AND context IS NOT NULL),'cost',(SELECT jsonb_build_object('settled',coalesce(sum(billed),0)+coalesce((SELECT spent FROM trials WHERE id=r.id),0),'reserved',coalesce(sum(maximum) FILTER(WHERE billed IS NULL),0)+coalesce((SELECT committed-spent FROM trials WHERE id=r.id),0),'cap',r.cap) FROM calls c WHERE c.id=r.id),'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
-      'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND verified_candidate(r) AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
+      'documents',(SELECT report->>'digest' FROM documents WHERE id=r.id ORDER BY version DESC LIMIT 1),'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND verified_candidate(r) AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
       'fresh',coalesce(observed>now()-interval '30 seconds',false) OR snapshot->>'phase' IN ('completed','blocked','cancelled'))
        FROM runs r JOIN projects p USING(tenant,project) WHERE id=$1")
         .bind(id).fetch_optional(&mut *a.tx).await?.ok_or(Error::NotFound)?;

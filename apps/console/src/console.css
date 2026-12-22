@@ -120,6 +120,9 @@
   font-weight: 650;
 }
 
+#factorium-network .lab {
+  line-height: 1.7;
+}
 #factorium-network .lab fieldset {
   display: flex;
   flex-wrap: wrap;
@@ -130,6 +133,7 @@
   min-width: 0;
 }
 #factorium-network .lab button {
+  border: 1px solid #8592a6;
   padding: 7px 10px;
   white-space: normal;
 }

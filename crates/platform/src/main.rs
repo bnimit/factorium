@@ -1,6 +1,7 @@
 mod accounts;
 mod auth;
 mod control;
+mod documents;
 mod github;
 mod improvements;
 mod intake;
@@ -185,6 +186,10 @@ async fn main() -> anyhow::Result<()> {
             get(|| async { asset("apps/console/dist/index.css", "text/css") }),
         )
         .merge(github::routes())
+        .route(
+            "/v1/projects/{project}/runs/{id}/documents",
+            get(documents::read).post(documents::apply),
+        )
         .route(
             "/v1/projects/{project}/runs/{id}/improvement",
             get(improvements::read).post(improvements::apply),

@@ -127,6 +127,76 @@ def test(env, folder, app):
             "PASS F18 holdout rejection, shadow, isolated canary, safety stop, promotion and restore",
             flush=True,
         )
+        docs = url + "/documents"
+        original = request(env, docs, cookie=viewer)
+        assert (
+            original["manifest"]["candidate"] == 5
+            and original["history"][0]["candidate"] == 4
+        )
+
+        def doc(action, version, actor, status=200, **extra):
+            return request(
+                env,
+                docs,
+                dict(
+                    action=action,
+                    key=f"doc-{action}-{version}-{status}",
+                    version=version,
+                    **extra,
+                ),
+                actor,
+                status,
+            )
+
+        stale = doc("revise", 2, editor)
+        assert stale["state"] == "stale"
+        gate = ROOT + "/gates/" + run + "/decisions"
+
+        def approve(digest, status):
+            v = request(env, url, cookie=reviewer)
+            request(
+                env,
+                gate,
+                dict(
+                    key="signed-docs",
+                    action="approve",
+                    expected=v["version"],
+                    reason="Reviewed candidate and docs",
+                    subject=v["subject"],
+                    documents=digest,
+                ),
+                reviewer,
+                status,
+            )
+
+        approve(original["digest"], 409)
+        doc("verify", 3, editor, 403)
+        checked = doc("verify", 3, reviewer)
+        assert (
+            checked["state"] == "verified" and checked["digest"] != original["digest"]
+        )
+        approve(original["digest"], 409)
+        approve(checked["digest"], 202)
+        wait_phase(env, url, viewer, "completed")
+        proof = dict(
+            release="fixture-5",
+            candidate=before["manifest"]["digest"],
+            digest=checked["digest"],
+        )
+        doc("deploy", 4, op, 409, **dict(proof, candidate="wrong"))
+        doc("deploy", 4, op, **proof)
+        doc("publish", 5, admin, 409, **dict(proof, digest="wrong"))
+        doc("publish", 5, admin, 409, **dict(proof, release="wrong"))
+        published = doc("publish", 5, admin, **proof)
+        rolled = doc("rollback", 6, op, **proof)
+        assert (
+            rolled["published"] == published["published"] and rolled["state"] == "stale"
+        )
+        assert len(rolled["history"]) == 7 and rolled["correction"] == "docs"
+        print(
+            "PASS F19 stale examples, isolated retest, G3 digest, publication mismatch and rollback",
+            flush=True,
+        )
         subprocess.run(
             ["node", "apps/console/phase5.mjs"],
             env=dict(

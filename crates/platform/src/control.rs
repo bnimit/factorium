@@ -11,6 +11,8 @@ pub struct Command {
     key: String,
     expected: i64,
     subject: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    documents: Option<String>,
     action: String,
     reason: String,
 }
@@ -73,7 +75,7 @@ async fn apply(
             .fetch_one(&mut *a.tx)
             .await?;
     let current:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('owner',owner,'version',version,
-        'subject',snapshot->>'subject','control',control,'phase',snapshot->>'phase',
+        'documents',(SELECT report->>'digest' FROM documents WHERE id=r.id ORDER BY version DESC LIMIT 1),'subject',snapshot->>'subject','control',control,'phase',snapshot->>'phase',
         'eligible',expires>clock_timestamp() AND verified_candidate(r) AND observed>now()-interval '30 seconds'
         AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision))
         FROM runs r WHERE id=$1 FOR UPDATE")
@@ -83,6 +85,8 @@ async fn apply(
     let allowed = r["phase"] == "waiting"
         && r["subject"] == body.subject
         && r["version"] == body.expected
+        && (action != "approve"
+            || (body.documents.is_some() && r["documents"] == json!(body.documents)))
         && match action {
             "cancel" => r["control"] == "running" || r["control"] == "paused",
             "pause" => r["control"] == "running",
@@ -108,10 +112,10 @@ async fn apply(
     .bind(id).bind(&a.actor).fetch_one(&mut *a.tx)
     .await?;
     if action == "approve" {
-        sqlx::query("INSERT INTO grants(tenant,project,id,subject,actor,key,project_version,expires)
-            SELECT tenant,project,id,$1,$2,$3,$4,least(expires,clock_timestamp()+interval '60 seconds')
+        sqlx::query("INSERT INTO grants(tenant,project,id,subject,actor,key,project_version,expires,documents)
+            SELECT tenant,project,id,$1,$2,$3,$4,least(expires,clock_timestamp()+interval '60 seconds'),$6
             FROM runs WHERE id=$5")
-            .bind(&body.subject).bind(&a.actor).bind(&body.key).bind(generation).bind(id)
+            .bind(&body.subject).bind(&a.actor).bind(&body.key).bind(generation).bind(id).bind(&body.documents)
             .execute(&mut *a.tx).await?;
     }
     let result = json!({"id":id,"key":body.key,"version":version,"control":control,

@@ -18,6 +18,8 @@ try {
     .waitFor();
   await page.getByText("Improvement review", { exact: true }).click();
   await page.getByText(/9 blind trials/).waitFor();
+  await page.getByText("Product documentation", { exact: true }).click();
+  await page.getByText(/Correction required/).waitFor();
 } finally {
   await browser.close();
 }

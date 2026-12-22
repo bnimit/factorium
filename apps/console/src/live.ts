@@ -49,6 +49,7 @@ export type View = {
   fresh: boolean;
   phase: string;
   subject?: string;
+  documents?: string;
   receipt?: { id: string };
   budget_usd_micros?: number;
   documentation_impact?: string;

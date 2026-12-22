@@ -3,7 +3,7 @@ mod context;
 pub mod discovery;
 pub mod provider;
 mod runner;
-pub use runner::{evaluator, test_skill};
+pub use runner::{evaluator, test_skill, verify};
 pub mod state;
 pub mod workflow;
 

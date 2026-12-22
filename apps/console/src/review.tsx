@@ -64,7 +64,7 @@ export function Comparison({ view, frozen }: Props) {
   const { data: r, busy, note, send } = useReview<Report>("experiment");
   return (
     <details
-      className="control lab"
+      className="lab"
       onToggle={(e) => {
         if (e.currentTarget.open) void send();
       }}
@@ -189,7 +189,7 @@ export function Improvement({ view, frozen }: Props) {
   };
   return (
     <details
-      className="lab control"
+      className="lab"
       onToggle={(e) => {
         if (e.currentTarget.open) void send();
       }}
@@ -255,6 +255,112 @@ export function Improvement({ view, frozen }: Props) {
         {r?.state === "canary" && !r.sample && view.role === "operator" && (
           <button onClick={() => void trial()}>Start canary run</button>
         )}
+      </fieldset>
+    </details>
+  );
+}
+
+type Bundle = {
+  state: string;
+  version: number;
+  digest: string;
+  reviewer?: string;
+  manifest: {
+    revision: number;
+    release: string;
+    patch: string;
+    locale: string;
+    pages: { path: string; text: string; audience: string }[];
+  };
+  published?: { revision: number };
+  correction?: string;
+  history: { state: string; at: string; version: number; candidate: number }[];
+};
+export function Documents({ view, frozen }: Props) {
+  const { data: r, busy, note, send } = useReview<Bundle>("documents");
+  const proof = {
+    release: r?.manifest.release,
+    digest: r?.digest,
+    candidate: r?.manifest.patch,
+  };
+  return (
+    <details
+      className="lab"
+      onToggle={(e) => {
+        if (e.currentTarget.open) void send();
+      }}
+    >
+      <summary>Product documentation</summary>
+      <p role="status">{busy ? "Checking examples…" : note}</p>
+      {r && (
+        <>
+          <p>
+            <b>
+              {r.manifest.release} · {r.manifest.locale} · v
+              {r.manifest.revision} · {r.state}
+            </b>
+            <br />
+            Reviewer · {r.reviewer ?? "Pending"}
+            <br />
+            Simulated publication ·{" "}
+            {r.published ? "v" + r.published.revision : "None"}
+          </p>
+          {r.correction && (
+            <p role="alert">
+              Correction required after rollback · {r.correction}
+            </p>
+          )}
+          {r.manifest.pages.map((p) => (
+            <p key={p.path}>
+              <b>
+                {p.path} · {p.audience}
+              </b>
+              <br />
+              {p.text}
+            </p>
+          ))}
+          <ol>
+            {r.history.map((v) => (
+              <li key={v.version}>
+                Candidate {v.candidate} · {v.state} ·{" "}
+                {new Date(v.at).toLocaleString()}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      <fieldset disabled={frozen || busy}>
+        <button onClick={() => void send()}>Refresh pages</button>
+        {r?.version === 2 &&
+          view.phase === "waiting" &&
+          view.role === "editor" && (
+            <button onClick={() => void send("revise")}>
+              Add recovery instructions
+            </button>
+          )}
+        {r?.version === 3 && view.role === "approver" && (
+          <button onClick={() => void send("verify")}>
+            Retest and review examples
+          </button>
+        )}
+        {view.phase === "completed" &&
+          view.role === "operator" &&
+          r?.state === "verified" && (
+            <button onClick={() => void send("deploy", proof)}>
+              Simulate deployment
+            </button>
+          )}
+        {view.role === "admin" && r?.state === "deployed" && (
+          <button onClick={() => void send("publish", proof)}>
+            Simulate preview publication
+          </button>
+        )}
+        {view.role === "operator" &&
+          ["deployed", "published"].includes(r?.state ?? "") && (
+            <button onClick={() => void send("rollback", proof)}>
+              Simulate rollback
+            </button>
+          )}
       </fieldset>
     </details>
   );

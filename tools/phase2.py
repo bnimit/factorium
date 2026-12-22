@@ -363,6 +363,7 @@ def test_controls(env, url, review, worker):
             expected=current()["version"],
             reason="Verify AC3",
             subject=review["subject"],
+            documents=review["documents"],
         )
         body.update(extra)
         return body

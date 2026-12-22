@@ -8,6 +8,7 @@ type Intent = {
     expected: number;
     reason: string;
     subject?: string;
+    documents?: string;
     action?: string;
     open?: boolean;
   };
@@ -81,7 +82,13 @@ export function Controls({ view: v, frozen }: { view: View; frozen: boolean }) {
       : url + "/commands";
     return submit({
       path,
-      body: { ...common, action, expected: v.version, subject: v.subject },
+      body: {
+        ...common,
+        action,
+        expected: v.version,
+        subject: v.subject,
+        documents: v.documents,
+      },
     });
   }
   const disabled =
@@ -122,6 +129,8 @@ export function Controls({ view: v, frozen }: { view: View; frozen: boolean }) {
           ))}
           <p>
             Subject · <code>{v.subject}</code>
+            <br />
+            Document manifest · <code>{v.documents}</code>
           </p>
           {!v.eligible && (
             <p>
