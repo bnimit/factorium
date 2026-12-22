@@ -12,6 +12,35 @@ try {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  const file = new URL("./index.html", import.meta.url).href;
+  const failures = [];
+  page.on("requestfailed", (r) => {
+    if (r.url().startsWith("file:")) failures.push(r.url());
+  });
+  await page.goto(file);
+  assert.deepEqual(
+    failures,
+    [],
+    "Direct opening must load the local console assets",
+  );
+  await page.waitForSelector("#backend");
+  assert.equal(await page.locator(".node").count(), replay.nodes.length);
+  assert.equal(
+    await page
+      .locator("#backend")
+      .evaluate((el) => getComputedStyle(el).position),
+    "absolute",
+  );
+  await page.locator("#backend").click();
+  await page.locator(".peek").waitFor();
+  assert.deepEqual(errors, []);
+  console.log("PASS direct file replay, styles and agent inspection");
+  if (process.env.FACTORIUM_PORT) await testServer(page, errors);
+} finally {
+  await browser.close();
+}
+
+async function testServer(page, errors) {
   await page.goto(base);
   await page.waitForSelector(".node");
   assert.deepEqual(
@@ -123,6 +152,4 @@ try {
     browser.version(),
     "5 checkpoints, 26 nodes, zoom, drafts, mobile and live reconnect",
   );
-} finally {
-  await browser.close();
 }

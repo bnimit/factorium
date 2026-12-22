@@ -6,8 +6,16 @@
 <meta name="color-scheme" content="only light">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Factorium · Orchestration</title>
-<link rel="stylesheet" href="/index.css">
-<script defer src="/index.js"></script>
+<link rel="stylesheet" href="./dist/index.css">
+<script defer src="./dist/index.js"></script>
 </head>
-<body><main id="factorium-network" data-skin="hybrid" data-palette="vivid" data-theme="light"></main></body>
+<body>
+<main id="factorium-network" data-skin="hybrid" data-palette="vivid" data-theme="light">
+  <h1>Factorium</h1>
+  <p>If the console doesn’t load, enable JavaScript and build the app from the project root, then refresh.</p>
+  <pre>npm --prefix apps/console ci
+npm --prefix apps/console run build</pre>
+  <p>For a preview without a build, open <code>design/orchestration.html</code> from the project folder.</p>
+</main>
+</body>
 </html>

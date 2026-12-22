@@ -162,11 +162,11 @@ async fn main() -> anyhow::Result<()> {
             }),
         )
         .route(
-            "/index.js",
+            "/dist/index.js",
             get(|| async { asset("apps/console/dist/index.js", "text/javascript") }),
         )
         .route(
-            "/index.css",
+            "/dist/index.css",
             get(|| async { asset("apps/console/dist/index.css", "text/css") }),
         )
         .route("/v1/session", post(auth::login))
