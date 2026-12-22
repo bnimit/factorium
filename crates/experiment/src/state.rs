@@ -79,7 +79,12 @@ impl Run {
     }
     pub fn decide(&mut self, cmd: Decision) -> String {
         if cmd.tenant != "fixture_tenant"
-            || cmd.actor != "fixture_maintainer"
+            || !(cmd.actor == "fixture_maintainer"
+                || (cmd.choice == Choice::Cancel
+                    && matches!(
+                        cmd.actor.as_str(),
+                        "fixture_operator" | "fixture_admin" | "fixture_relay"
+                    )))
             || self.subject.as_ref() != Some(&cmd.subject)
         {
             self.record("denied", "workflow", "identity or subject mismatch");
@@ -156,6 +161,14 @@ mod tests {
         }
         assert_eq!(run.decide(cmd), "accepted");
         assert_eq!(run.phase, "recording");
+    }
+    #[test]
+    fn operator_can_only_cancel_and_keeps_attribution() {
+        let (mut run, mut cmd) = pending();
+        cmd.actor = "fixture_operator".into();
+        cmd.choice = Choice::Cancel;
+        assert_eq!(run.decide(cmd), "accepted");
+        assert_eq!(run.events[0]["actor"], "fixture_operator");
     }
     #[test]
     fn repeat_and_conflicting_decisions_do_not_change_accepted_work() {

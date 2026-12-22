@@ -5,6 +5,15 @@ export const url =
 export type View = {
   id: string;
   role: string;
+  reason: string;
+  owner: string;
+  acted_by?: string;
+  eligible: boolean;
+  open: boolean;
+  control: string;
+  generation: number;
+  version: number;
+  expires?: string;
   seq: number;
   changed: string;
   fresh: boolean;
@@ -104,6 +113,10 @@ export function useLive() {
         freeze();
       }
     }
+    const signIn = () => {
+      if (location.hash.length > 100) location.reload();
+    };
+    window.addEventListener("hashchange", signIn);
     window.addEventListener("offline", freeze);
     void connect();
     const timer = setInterval(() => {
@@ -111,6 +124,7 @@ export function useLive() {
     }, 1000);
     return () => {
       stopped = true;
+      window.removeEventListener("hashchange", signIn);
       window.removeEventListener("offline", freeze);
       clearInterval(timer);
       clearTimeout(retry);

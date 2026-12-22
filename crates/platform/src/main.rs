@@ -1,4 +1,5 @@
 mod auth;
+mod control;
 mod intake;
 mod runs;
 use auth::{access, csrf};
@@ -102,6 +103,10 @@ async fn change(
     .fetch_optional(&mut *a.tx)
     .await?
     .ok_or(Error::Conflict)?;
+    // A review displayed before a stop cannot authorize a later reopening.
+    sqlx::query("UPDATE runs SET version=version+1 WHERE snapshot->>'phase'='waiting'")
+        .execute(&mut *a.tx)
+        .await?;
     let result = json!({"version":version,"open":body.open});
     a.audit(
         "admission.changed",
@@ -171,6 +176,18 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/projects/{project}/runs", post(runs::start))
         .route("/v1/projects/{project}/runs/{id}", get(runs::snapshot))
         .route("/v1/projects/{project}/runs/{id}/events", get(runs::events))
+        .route(
+            "/v1/projects/{project}/runs/{id}/commands",
+            post(control::command),
+        )
+        .route(
+            "/v1/projects/{project}/gates/{id}/decisions",
+            post(control::decision),
+        )
+        .route(
+            "/v1/projects/{project}/commands/{key}",
+            get(control::status),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(65536))
         .with_state(app);
     let port: u16 = env::var("FACTORIUM_PORT")?.parse()?;

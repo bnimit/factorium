@@ -62,3 +62,35 @@
   span[data-outside="true"]:before {
   display: none;
 }
+
+#factorium-network .control {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.7;
+}
+#factorium-network .control .group {
+  margin-top: 12px;
+}
+#factorium-network .control input {
+  padding: 9px;
+  border-radius: 5px;
+  border: 1px solid #8693a8;
+  min-width: 0;
+  max-width: 100%;
+}
+#factorium-network .control button {
+  border: 1px solid #8592a6;
+}
+#factorium-network .control .approve {
+  background: #141821;
+  color: white;
+}
+#factorium-network .control .danger {
+  margin-left: auto;
+  color: #bf1836;
+  border-color: currentColor;
+}
+#factorium-network .control button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

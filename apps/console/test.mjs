@@ -66,6 +66,7 @@ try {
     await page.evaluate(() => document.documentElement.scrollWidth),
     320,
   );
+  await page.goto("about:blank");
   await page.goto(
     base + "/?run=" + process.env.RUN + "#" + process.env.ASSERTION,
   );
@@ -80,6 +81,42 @@ try {
     await page.locator("#frontend").getAttribute("aria-pressed"),
     "true",
   );
+  assert.equal(await page.locator(".control button").count(), 0);
+  await page.goto("about:blank");
+  await page.goto(
+    base + "/?run=" + process.env.RUN + "#" + process.env.APPROVER,
+  );
+  await page
+    .getByRole("button", { name: "Approve simulated receipt" })
+    .waitFor();
+  await page.locator('[data-connection="Live"]').waitFor();
+  await page.getByLabel("Reason for action").fill("Verify");
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Approve simulated receipt" })
+      .isEnabled(),
+    true,
+  );
+  await page.context().setOffline(true);
+  await page.locator('[data-connection="Frozen"]').waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Approve simulated receipt" })
+      .isDisabled(),
+    true,
+  );
+  await page.context().setOffline(false);
+  await page.goto("about:blank");
+  await page.goto(
+    base + "/?run=" + process.env.RUN + "#" + process.env.OPERATOR,
+  );
+  await page.locator('[data-connection="Live"]').waitFor();
+  await page.getByLabel("Reason for action").fill("Pause to review");
+  await page.getByRole("button", { name: "Pause run" }).click();
+  await page.getByRole("button", { name: "Resume run" }).waitFor();
+  await page.getByLabel("Reason for action").fill("Review complete");
+  await page.getByRole("button", { name: "Resume run" }).click();
+  await page.getByRole("button", { name: "Pause run" }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "PASS browser",

@@ -71,7 +71,7 @@ pub async fn scoped(db: &PgPool) -> Api<Tx> {
 
 async fn poll_once(db: &PgPool, client: &Client) -> Api<()> {
     let mut tx = scoped(db).await?;
-    let pending:Vec<(String,i64)>=sqlx::query_as("SELECT id,seq FROM runs WHERE snapshot->>'phase' NOT IN ('completed','blocked','cancelled') ORDER BY observed NULLS FIRST")
+    let pending:Vec<(String,i64)>=sqlx::query_as("SELECT id,seq FROM runs WHERE (seq>0 OR EXISTS(SELECT 1 FROM projects WHERE open)) AND snapshot->>'phase' NOT IN ('completed','blocked','cancelled') ORDER BY observed NULLS FIRST")
         .fetch_all(&mut *tx).await?;
     tx.commit().await?;
     for (id, seq) in pending {
@@ -100,6 +100,11 @@ async fn poll_once(db: &PgPool, client: &Client) -> Api<()> {
         };
         if view.id == id && view.project == PROJECT && view.simulation && view.revision == 1 {
             project_run(db, &view).await?;
+            if view.phase == "waiting"
+                && let Some(subject) = &view.subject
+            {
+                control::dispatch(db, client, &id, subject).await?;
+            }
         }
     }
     Ok(())
@@ -137,7 +142,33 @@ async fn project_run(db: &PgPool, run: &Run) -> Api<()> {
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query("UPDATE runs SET changed=CASE WHEN seq<>$2 THEN now() ELSE changed END, seq=$2,snapshot=$3,observed=now() WHERE id=$1")
+    if events.len() as i64 > seq
+        && matches!(run.phase.as_str(), "completed" | "cancelled" | "blocked")
+    {
+        let action = if run.receipt.is_some() {
+            "receipt.confirmed"
+        } else {
+            "run.closed"
+        };
+        sqlx::query(
+            "INSERT INTO audit(tenant,project,actor,action,detail) VALUES($1,$2,'relay',$3,$4)",
+        )
+        .bind(TENANT)
+        .bind(PROJECT)
+        .bind(action)
+        .bind(json!({"run":run.id,"receipt":run.receipt,"phase":run.phase,"seq":events.len()}))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE outbox SET delivered=now() WHERE topic='control.changed' AND payload->>'id'=$1",
+        )
+        .bind(&run.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE runs SET version=version+CASE WHEN seq<>$2 THEN 1 ELSE 0 END,
+        expires=CASE WHEN $3::jsonb->>'phase'='waiting' THEN coalesce(expires,now()+interval '15 minutes') ELSE expires END,
+        changed=CASE WHEN seq<>$2 THEN now() ELSE changed END, seq=$2,snapshot=$3,observed=now() WHERE id=$1")
         .bind(&run.id).bind(events.len() as i64).bind(json!(run)).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
@@ -159,9 +190,10 @@ pub async fn relay(db: PgPool) {
 
 async fn read(app: &App, h: &HeaderMap, p: &str, id: &str) -> Api<Value> {
     let mut a = access(app, h, p, &[]).await?;
-    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'seq',seq,'changed',changed,
+    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
+      'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND cap>=1000000 AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
       'fresh',coalesce(observed>now()-interval '30 seconds',false) OR snapshot->>'phase' IN ('completed','blocked','cancelled'))
-       FROM runs WHERE id=$1")
+       FROM runs r JOIN projects p USING(tenant,project) WHERE id=$1")
         .bind(id).fetch_optional(&mut *a.tx).await?.ok_or(Error::NotFound)?;
     view["role"] = json!(a.role);
     Ok(view)

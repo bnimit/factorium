@@ -1,3 +1,4 @@
+import { Controls } from "./controls";
 import {
   useLayoutEffect,
   useRef,
@@ -262,7 +263,7 @@ function Console() {
       </div>
       <div className="title">
         <div className="swiss-id">
-          {view ? view.id.slice(0, 4) : "042"}
+          {view ? view.id.slice(-4) : "042"}
           <small>Run / 20 agents</small>
         </div>
         <h2>GeoJSON import recovery</h2>
@@ -592,6 +593,7 @@ function Console() {
           </button>
         )}
       </div>
+      {view && <Controls view={view} frozen={frozen} />}
       <section id="inspector" tabIndex={-1} className="inspector">
         <div className="row">
           <h3>

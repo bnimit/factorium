@@ -86,6 +86,11 @@ impl FakeProvider {
         input: (String, String),
     ) -> Result<Receipt, ActivityError> {
         let (run, subject) = input;
+        // Managed workflow IDs require a database authorization at the
+        // effect boundary even if the worker was started via the F02 CLI.
+        if run.starts_with("managed-") {
+            claim_receipt(&run, &subject).await?;
+        }
         let receipt = Receipt {
             id: format!("fixture-{run}"),
             subject,
@@ -97,6 +102,23 @@ impl FakeProvider {
         .await??;
         Ok(receipt)
     }
+}
+
+async fn claim_receipt(run: &str, subject: &str) -> Result<()> {
+    use sqlx::{Connection as _, PgConnection, postgres::PgConnectOptions};
+    let opts = PgConnectOptions::new()
+        .socket(std::env::var("FACTORIUM_SOCKET")?)
+        .port(5432)
+        .username("factorium_recorder")
+        .database("postgres");
+    let mut db = PgConnection::connect_with(&opts).await?;
+    let allowed: bool = sqlx::query_scalar("SELECT claim_receipt($1,$2)")
+        .bind(run)
+        .bind(subject)
+        .fetch_one(&mut db)
+        .await?;
+    ensure!(allowed, "no current fixture grant");
+    Ok(())
 }
 
 #[cfg(test)]
