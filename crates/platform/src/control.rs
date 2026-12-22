@@ -74,7 +74,7 @@ async fn apply(
             .await?;
     let current:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('owner',owner,'version',version,
         'subject',snapshot->>'subject','control',control,'phase',snapshot->>'phase',
-        'eligible',expires>clock_timestamp() AND cap>=1000000 AND observed>now()-interval '30 seconds'
+        'eligible',expires>clock_timestamp() AND verified_candidate(r) AND observed>now()-interval '30 seconds'
         AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision))
         FROM runs r WHERE id=$1 FOR UPDATE")
         .bind(id).fetch_optional(&mut *a.tx).await?;
@@ -154,7 +154,7 @@ pub async fn dispatch(db: &PgPool, client: &Client, id: &str, subject: &str) -> 
         JOIN work_items w USING(tenant,project)
         WHERE g.id=r.id AND g.subject=$2 AND g.expires>clock_timestamp()
         AND g.project_version=p.version AND p.open AND m.role='approver'
-        AND w.issue=r.issue AND w.revision=r.revision AND r.cap>=1000000)
+        AND w.issue=r.issue AND w.revision=r.revision AND verified_candidate(r))
         FROM runs r WHERE id=$1 AND control IN ('approve','cancel','reject')",
     )
     .bind(id)

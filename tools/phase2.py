@@ -382,6 +382,17 @@ def test_controls(env, url, review, worker):
     sql(env, "UPDATE runs SET owner='maintainer'")
     request(env, gate, cmd("approve", "self"), approver, 403)
     sql(env, "UPDATE runs SET owner='operator'")
+    sql(env, "UPDATE runs SET cap=1500000")
+    request(env, gate, cmd("approve", "below-spend"), approver, 409)
+    sql(
+        env,
+        "UPDATE runs SET cap=15000000; UPDATE calls SET proof='missing' WHERE role='automation'",
+    )
+    request(env, gate, cmd("approve", "missing-proof"), approver, 409)
+    sql(
+        env,
+        "UPDATE calls c SET proof=r.snapshot->'manifest'->>'digest' FROM runs r WHERE r.id=c.id AND role='automation'",
+    )
     sql(env, "UPDATE runs SET cap=1")
     request(env, gate, cmd("approve", "no-budget"), approver, 409)
     sql(env, "UPDATE runs SET cap=15000000")
@@ -513,7 +524,13 @@ def run(binary, folder):
                     run_id = start(env, login(env, "operator"))
                     base = "http://127.0.0.1:" + env["FACTORIUM_PORT"]
                     print("Replay", base, flush=True)
-                    for actor in ["viewer", "operator", "editor", "maintainer", "admin"]:
+                    for actor in [
+                        "viewer",
+                        "operator",
+                        "editor",
+                        "maintainer",
+                        "admin",
+                    ]:
                         print(
                             actor,
                             base + "/?run=" + run_id + "#" + identity(env, actor),

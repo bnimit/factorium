@@ -87,7 +87,7 @@ async fn poll_once(db: &PgPool, client: &Client) -> Api<()> {
                 Duration::from_secs(3),
                 client.start_workflow(
                     PilotWorkflow::run,
-                    (PROFILE.to_owned(), format!("discovery/{evidence}")),
+                    (PROFILE.to_owned(), format!("candidate/{evidence}")),
                     WorkflowStartOptions::new(QUEUE, id.clone())
                         .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
                         .build(),
@@ -205,7 +205,7 @@ pub async fn relay(db: PgPool) {
 async fn read(app: &App, h: &HeaderMap, p: &str, id: &str) -> Api<Value> {
     let mut a = access(app, h, p, &[]).await?;
     let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'pins',pins,'cost',(SELECT jsonb_build_object('settled',coalesce(sum(billed),0),'reserved',coalesce(sum(maximum) FILTER(WHERE billed IS NULL),0),'cap',r.cap) FROM calls c WHERE c.id=r.id),'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
-      'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND cap>=1000000 AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
+      'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND verified_candidate(r) AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
       'fresh',coalesce(observed>now()-interval '30 seconds',false) OR snapshot->>'phase' IN ('completed','blocked','cancelled'))
        FROM runs r JOIN projects p USING(tenant,project) WHERE id=$1")
         .bind(id).fetch_optional(&mut *a.tx).await?.ok_or(Error::NotFound)?;

@@ -17,6 +17,8 @@ pub struct Decision {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Patch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub role: String,
     pub file: String,
     pub check: Option<String>,
@@ -62,6 +64,8 @@ pub struct Run {
     pub subject: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub discovery: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<serde_json::Value>,
     pub patches: Vec<Patch>,
     pub receipt: Option<Receipt>,
     pub events: Vec<serde_json::Value>,
@@ -116,6 +120,7 @@ mod tests {
     #[test]
     fn evidence_from_a_different_check_cannot_pass_the_join() {
         let mut patch = Patch {
+            source: None,
             role: "backend".into(),
             file: "fixture/import.rs".into(),
             check: Some("retry created two layers".into()),

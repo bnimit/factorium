@@ -47,16 +47,20 @@ impl Permit {
         })
     }
     pub async fn settle(mut self, result: &Value) -> Result<()> {
-        let proof = catalog::hash(
-            json!([
-                self.run,
-                self.op,
-                self.binding["digest"],
-                self.binding["profile"],
-                result
-            ])
-            .to_string(),
-        );
+        let proof = if self.role == "automation" {
+            catalog::hash(result["patch"].as_str().context("no tested patch")?)
+        } else {
+            catalog::hash(
+                json!([
+                    self.run,
+                    self.op,
+                    self.binding["digest"],
+                    self.binding["profile"],
+                    result
+                ])
+                .to_string(),
+            )
+        };
         let ok: bool = sqlx::query_scalar("SELECT settle_call($1,$2,$3,$4)")
             .bind(&self.run)
             .bind(&self.op)
@@ -67,14 +71,13 @@ impl Permit {
         ensure!(ok, "receipt conflict");
         Ok(())
     }
-    pub async fn report(self, source: &str) -> Result<Value> {
+    pub fn report(&self, source: &str) -> Result<Value> {
         let response = catalog::report(&self.role, source)?;
         ensure!(
             response.to_string().len() <= 256 * 1024,
             "oversize response"
         );
         catalog::validate(&self.role, &response, &[source])?;
-        self.settle(&response).await?;
         Ok(response)
     }
 }

@@ -5,6 +5,14 @@ export const url =
 export type View = {
   id: string;
   role: string;
+  manifest?: {
+    verdict: string;
+    digest: string;
+    patch: string;
+    log: string;
+    egress: string;
+    files: { path: string; sha256: string; bytes: number }[];
+  };
   discovery?: {
     role: string;
     status: string;
@@ -145,6 +153,7 @@ export function useLive() {
 const known = new Set([
   "admitted",
   "discovery",
+  "verification",
   "building",
   "checked",
   "missing_check",

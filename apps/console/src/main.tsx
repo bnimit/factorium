@@ -61,6 +61,13 @@ function status(state: string) {
   }
 }
 function observed(id: string, v: View) {
+  if (id === "automation" && v.manifest?.verdict === "pass") return "complete";
+  if (
+    id === "automation" &&
+    v.phase === "building" &&
+    v.events.at(-1)?.kind === "verification"
+  )
+    return "working";
   const report = v.discovery?.find((item) => item.role === id);
   if (report) return report.status === "pass" ? "complete" : "blocked";
   if (
@@ -219,7 +226,8 @@ function Console() {
     current = status(states[selected]),
     index = ids.indexOf(selected);
   const info = view
-    ? (view.discovery?.find((report) => report.role === selected)?.summary ??
+    ? ((selected === "automation" ? view.manifest?.log : undefined) ??
+      view.discovery?.find((report) => report.role === selected)?.summary ??
       view.patches?.find((p) => p.role === selected)?.check ??
       (selected === "G3"
         ? view.subject
@@ -248,7 +256,11 @@ function Console() {
       .filter((l) => l.from === id)
       .map((l) => name(l.to))
       .join(", ") || "Project owner";
-  const sizes = view ? [4, 1, 2, 0, 0] : [4, 4, 4, 4, 4];
+  const sizes = view
+    ? view.pins
+      ? [4, 1, 2, 1, 0]
+      : [0, 0, 2, 0, 0]
+    : [4, 4, 4, 4, 4];
   const totals = teams.map(
     (t) => t.roles.filter((id) => done(states[id])).length,
   );
@@ -290,7 +302,8 @@ function Console() {
         <div className="metrics group">
           <span>
             <b>
-              {totals.reduce((a, b) => a + b)}/{view ? 7 : 20}
+              {totals.reduce((a, b) => a + b)}/
+              {view ? sizes.reduce((a, b) => a + b) : 20}
             </b>{" "}
             complete
           </span>
@@ -630,6 +643,35 @@ function Console() {
           ))}
         </details>
       ) : null}
+      {view?.manifest && (
+        <details className="versions">
+          <summary>
+            Verified patch · AC3 · {view.manifest.files.length} files
+          </summary>
+          <p>
+            Independent check · {view.manifest.verdict} · Network egress{" "}
+            {view.manifest.egress}
+          </p>
+          <p>
+            Patch SHA-256 · <code>{view.manifest.digest}</code>
+          </p>
+          {view.manifest.files.map((f) => (
+            <p key={f.path}>
+              {f.path} · {f.bytes} bytes · <code>{f.sha256}</code>
+            </p>
+          ))}
+          <pre>{view.manifest.patch}</pre>
+          <a
+            download="factorium-ac3.patch"
+            href={
+              "data:text/plain;charset=utf-8," +
+              encodeURIComponent(view.manifest.patch)
+            }
+          >
+            Download synthetic patch
+          </a>
+        </details>
+      )}
       {view && <Controls view={view} frozen={frozen} />}
       <section id="inspector" tabIndex={-1} className="inspector">
         <div className="row">
@@ -642,7 +684,7 @@ function Console() {
             </button>
           )}
         </div>
-        {editing && role && view ? (
+        {editing && role && view?.pins ? (
           <Registry
             key={selected + view.role}
             role={role}

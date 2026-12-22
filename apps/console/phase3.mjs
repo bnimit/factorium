@@ -18,6 +18,8 @@ try {
       .getByText("market:1 · Synthetic comparison", { exact: false })
       .first()
       .waitFor();
+    await page.getByText("Verified patch", { exact: false }).click();
+    await page.getByText("Network egress denied", { exact: false }).waitFor();
     await page.getByText("System prompt").click();
     await page.getByLabel("Prompt version").waitFor();
     await page

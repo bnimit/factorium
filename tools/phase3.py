@@ -2,6 +2,7 @@
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import json
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -161,6 +162,67 @@ def discovery(env, operator, viewer, run):
     )
 
 
+def runner(env, run, viewer, folder):
+    state = request(env, ROOT + "/runs/" + run, cookie=viewer)
+    assert (
+        subprocess.check_output(
+            ["target/debug/factorium-experiment", "replay", run],
+            env=env,
+            text=True,
+            timeout=30,
+        ).strip()
+        == "compatible"
+    )
+    assert state["cost"] == dict(cap=15000000, settled=2400000, reserved=0)
+    assert state["eligible"]
+    manifest = state["manifest"]
+    assert manifest["verdict"] == "pass" and manifest["egress"] == "denied"
+    assert manifest["verifier"] == "automation" and len(manifest["images"]) == 2
+    assert "CANARY" not in json.dumps(state) and "[redacted]" in manifest["log"]
+    assert hashlib.sha256(manifest["patch"].encode()).hexdigest() == manifest["digest"]
+    assert (
+        sql(
+            env,
+            "SELECT count(distinct snapshot->'manifest'->>'digest') FROM runs WHERE snapshot->>'phase'='waiting'",
+        )
+        == "1"
+    )
+    assert (
+        sql(env, "SELECT count(*) FROM calls WHERE role='automation' AND billed=300000")
+        == "2"
+    )
+    tree = folder / "apply"
+    (tree / "fixture").mkdir(parents=True)
+    for name in ["import.rs", "retry.tsx"]:
+        (tree / "fixture" / name).write_bytes(Path("fixtures/base", name).read_bytes())
+    subprocess.run(
+        ["git", "apply", "--whitespace=error", "-"],
+        input=manifest["patch"].encode(),
+        cwd=tree,
+        check=True,
+    )
+    for artifact in manifest["files"]:
+        assert (
+            hashlib.sha256((tree / artifact["path"]).read_bytes()).hexdigest()
+            == artifact["sha256"]
+        )
+    assert not subprocess.check_output(
+        [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "ps",
+            "-aq",
+            "--filter",
+            "label=factorium.job=" + run,
+        ]
+    ).strip()
+    print(
+        "PASS F10 reproducible patch, external reapply, isolated tests, egress denial, redaction and cleanup",
+        flush=True,
+    )
+
+
 def test(env, folder):
     deliver(env)
     operator = login(env, "operator")
@@ -170,6 +232,7 @@ def test(env, folder):
     discovery(env, operator, viewer, run)
     registry(env, operator, viewer, run)
     budget(env, viewer, run)
+    runner(env, run, viewer, folder)
     browser = dict(
         os.environ,
         FACTORIUM_PORT=env["FACTORIUM_PORT"],

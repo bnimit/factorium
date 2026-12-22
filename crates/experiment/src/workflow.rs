@@ -25,6 +25,15 @@ fn options(id: &str, timeout: bool) -> ActivityOptions {
     .build()
 }
 
+fn job_options(id: &str) -> ActivityOptions {
+    ActivityOptions::with_close_timeouts(ActivityCloseTimeouts::ScheduleAndStartToClose {
+        schedule_to_close: Duration::from_secs(35),
+        start_to_close: Duration::from_secs(25),
+    })
+    .activity_id(id)
+    .build()
+}
+
 #[workflow_methods]
 impl PilotWorkflow {
     #[run]
@@ -48,7 +57,10 @@ impl PilotWorkflow {
             ..Run::default()
         };
         run.record("admitted", &pilot.owners.operator, &pilot.issue.id);
-        if let Some(case) = scenario.strip_prefix("discovery/") {
+        if let Some(case) = scenario
+            .strip_prefix("discovery/")
+            .or_else(|| scenario.strip_prefix("candidate/"))
+        {
             run.phase = "queued".into();
             run.record("discovery", "intake", "Read synthetic issue revision 1");
             ctx.state_mut(|s| s.run = run.clone());
@@ -117,7 +129,11 @@ impl PilotWorkflow {
             ctx.execute_activity(
                 FakeProvider::patch,
                 (id.clone(), role.to_owned(), scenario.clone()),
-                options(role, scenario == "timeout" && role == "backend"),
+                if scenario.starts_with("candidate/") {
+                    job_options(role)
+                } else {
+                    options(role, scenario == "timeout" && role == "backend")
+                },
             )
         };
         let (backend, frontend) =
@@ -138,7 +154,45 @@ impl PilotWorkflow {
                 r.transition("blocked", "incomplete independent results");
                 return false;
             }
-            let bytes = if r.discovery.is_empty() {
+            true
+        });
+        if !ready {
+            return Ok(ctx.state(|s| s.run.clone()));
+        }
+        if scenario.starts_with("candidate/") {
+            let patches = ctx.state_mut(|s| {
+                s.run.record(
+                    "verification",
+                    "automation",
+                    "Check the exact patch in fresh containers",
+                );
+                s.run.patches.clone()
+            });
+            let verified = ctx
+                .execute_activity(
+                    FakeProvider::verify,
+                    (id.clone(), patches),
+                    job_options("verify"),
+                )
+                .await;
+            match verified {
+                Ok(proof) if proof["verdict"] == "pass" => {
+                    ctx.state_mut(|s| s.run.manifest = Some(proof))
+                }
+                _ => {
+                    ctx.state_mut(|s| {
+                        s.run
+                            .transition("blocked", "Independent verification unavailable or failed")
+                    });
+                    return Ok(ctx.state(|s| s.run.clone()));
+                }
+            }
+        }
+        ctx.state_mut(|s| {
+            let r = &mut s.run;
+            let bytes = if let Some(proof) = &r.manifest {
+                serde_json::to_vec(&(&id, &profile, &r.patches, &r.discovery, proof))
+            } else if r.discovery.is_empty() {
                 serde_json::to_vec(&(&id, &profile, &r.patches))
             } else {
                 serde_json::to_vec(&(&id, &profile, &r.patches, &r.discovery))
@@ -146,9 +200,8 @@ impl PilotWorkflow {
             .expect("serializable patch manifest");
             r.subject = Some(format!("{:x}", Sha256::digest(bytes)));
             r.transition("waiting", "review simulated AC3 patch manifest");
-            true
         });
-        if ready {
+        {
             ctx.wait_condition(|s| s.run.phase != "waiting").await?;
             if ctx.state(|s| s.run.phase == "recording") {
                 let subject = ctx.state(|s| s.run.subject.clone().expect("reviewed manifest"));

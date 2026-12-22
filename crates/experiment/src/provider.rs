@@ -6,6 +6,8 @@ use std::sync::Arc;
 use temporalio_macros::activities;
 use temporalio_sdk::activities::{ActivityContext, ActivityError};
 
+static JOBS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 pub struct FakeProvider {
     pub path: PathBuf,
     pub crash: Option<String>,
@@ -70,13 +72,9 @@ impl FakeProvider {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             return Err(anyhow::anyhow!("fixture timed out").into());
         }
+        let _slot = JOBS.acquire().await.map_err(anyhow::Error::from)?;
         let managed = if run.starts_with("managed-") {
-            Some(
-                crate::broker::Permit::reserve(&run, &role, "sandbox.patch", &role)
-                    .await?
-                    .report("issue:1")
-                    .await?,
-            )
+            Some(crate::broker::Permit::reserve(&run, &role, "sandbox.patch", &role).await?)
         } else {
             None
         };
@@ -86,23 +84,51 @@ impl FakeProvider {
             _ => return Err(anyhow::anyhow!("unsupported assignment").into()),
         };
         let patch = Patch {
+            source: None,
             file: path.into(),
             check: (!(scenario == "missing" && role == "frontend")).then(|| check.into()),
             role,
         };
-        let patch = if let Some(output) = managed {
+        let mut patch = if let Some(permit) = &managed {
+            let output = permit.report("issue:1")?;
             let mut payload = output["payload"].clone();
             payload["role"] = serde_json::json!(patch.role);
             serde_json::from_value(payload).map_err(anyhow::Error::from)?
         } else {
             patch
         };
+        if scenario.starts_with("candidate/") {
+            let label = run.clone();
+            let role = patch.role.clone();
+            patch.source = Some(
+                tokio::task::spawn_blocking(move || crate::runner::build(&label, &role)).await??,
+            );
+        }
+        if let Some(permit) = managed {
+            permit.settle(&serde_json::json!(patch)).await?;
+        }
         let stored = patch.clone();
         tokio::task::spawn_blocking(move || {
             self.persist(&run, &stored.role, &serde_json::to_string(&stored)?)
         })
         .await??;
         Ok(patch)
+    }
+
+    #[activity]
+    pub async fn verify(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: (String, Vec<Patch>),
+    ) -> Result<serde_json::Value, ActivityError> {
+        let _slot = JOBS.acquire().await.map_err(anyhow::Error::from)?;
+        let (run, patches) = input;
+        let permit =
+            crate::broker::Permit::reserve(&run, "automation", "sandbox.test", "verify").await?;
+        let manifest =
+            tokio::task::spawn_blocking(move || crate::runner::verify(&run, &patches)).await??;
+        permit.settle(&manifest).await?;
+        Ok(manifest)
     }
 
     #[activity]
