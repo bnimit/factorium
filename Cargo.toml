@@ -13,3 +13,7 @@ serde_json = "1"
 
 [profile.dev]
 debug = 0
+
+# Preserve Mach-O symbol alignment for the SQLx proc macro on macOS.
+[profile.dev.package.sqlx-macros]
+strip = "none"
