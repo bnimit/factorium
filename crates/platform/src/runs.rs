@@ -15,6 +15,8 @@ pub struct Start {
     key: String,
     expected: i64,
     reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence: Option<String>,
 }
 
 pub async fn start(
@@ -26,6 +28,10 @@ pub async fn start(
     csrf(&headers)?;
     let mut a = access(&app, &headers, &project, &["operator"]).await?;
     if body.reason.trim().is_empty() || body.reason.len() > 512 {
+        return Err(Error::Invalid);
+    }
+    let evidence = body.evidence.as_deref().unwrap_or("complete");
+    if !matches!(evidence, "complete" | "missing" | "disputed") {
         return Err(Error::Invalid);
     }
     let request = json!({"start":body});
@@ -47,10 +53,10 @@ pub async fn start(
         return Err(Error::Conflict);
     }
     let id: String = sqlx::query_scalar(
-        "INSERT INTO runs(tenant,project,issue,revision,owner,pins)
-        SELECT tenant,project,issue,revision,$1,(SELECT jsonb_object_agg(role,active) FROM agent_heads) FROM work_items RETURNING id",
+        "INSERT INTO runs(tenant,project,issue,revision,owner,pins,evidence_case)
+        SELECT tenant,project,issue,revision,$1,(SELECT jsonb_object_agg(role,active) FROM agent_heads),$2 FROM work_items RETURNING id",
     )
-    .bind(&a.actor)
+    .bind(&a.actor).bind(evidence)
     .fetch_one(&mut *a.tx)
     .await?;
     let result = json!({"id":id,"url":format!("/v1/projects/{project}/runs/{id}")});
@@ -71,17 +77,17 @@ pub async fn scoped(db: &PgPool) -> Api<Tx> {
 
 async fn poll_once(db: &PgPool, client: &Client) -> Api<()> {
     let mut tx = scoped(db).await?;
-    let pending:Vec<(String,i64)>=sqlx::query_as("SELECT id,seq FROM runs WHERE (seq>0 OR EXISTS(SELECT 1 FROM projects WHERE open)) AND snapshot->>'phase' NOT IN ('completed','blocked','cancelled') ORDER BY observed NULLS FIRST")
+    let pending:Vec<(String,i64,String)>=sqlx::query_as("SELECT id,seq,evidence_case FROM runs WHERE (seq>0 OR EXISTS(SELECT 1 FROM projects WHERE open)) AND snapshot->>'phase' NOT IN ('completed','blocked','cancelled') ORDER BY observed NULLS FIRST")
         .fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    for (id, seq) in pending {
+    for (id, seq, evidence) in pending {
         // The stable ID reconciles an uncertain start against the same Temporal history.
         if seq == 0 {
             let _ = tokio::time::timeout(
                 Duration::from_secs(3),
                 client.start_workflow(
                     PilotWorkflow::run,
-                    (PROFILE.to_owned(), "ok".to_string()),
+                    (PROFILE.to_owned(), format!("discovery/{evidence}")),
                     WorkflowStartOptions::new(QUEUE, id.clone())
                         .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
                         .build(),
@@ -145,6 +151,14 @@ async fn project_run(db: &PgPool, run: &Run) -> Api<()> {
     if events.len() as i64 > seq
         && matches!(run.phase.as_str(), "completed" | "cancelled" | "blocked")
     {
+        if let Some(brief) = run
+            .discovery
+            .last()
+            .filter(|v| v["role"] == "product" && v["status"] == "blocked")
+        {
+            sqlx::query("INSERT INTO audit(tenant,project,actor,action,detail) VALUES($1,$2,'product','discovery.escalated',$3)")
+             .bind(TENANT).bind(PROJECT).bind(json!({"run":run.id,"owner":brief["owner"],"questions":brief["questions"],"refs":brief["evidence_refs"]})).execute(&mut *tx).await?;
+        }
         let action = if run.receipt.is_some() {
             "receipt.confirmed"
         } else {

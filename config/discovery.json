@@ -1,0 +1,7 @@
+{
+  "market:1": "Synthetic comparison. A request key prevents duplicate retries but needs durable storage.",
+  "repo:1": "Synthetic importer. Retry currently adds a layer without checking the prior attempt.",
+  "study:1": "No participants. Evidence is limited to the synthetic corrected retry.",
+  "trace:1": 2,
+  "trace:2": 1
+}

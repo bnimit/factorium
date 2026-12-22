@@ -13,6 +13,11 @@ try {
     await page.goto("about:blank");
     await page.goto(base + "#" + process.env[identity]);
     await page.locator('[data-connection="Live"]').waitFor();
+    await page.getByText("Discovery evidence", { exact: false }).click();
+    await page
+      .getByText("market:1 · Synthetic comparison", { exact: false })
+      .first()
+      .waitFor();
     await page.getByText("System prompt").click();
     await page.getByLabel("Prompt version").waitFor();
     await page

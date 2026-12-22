@@ -5,6 +5,13 @@ export const url =
 export type View = {
   id: string;
   role: string;
+  discovery?: {
+    role: string;
+    status: string;
+    summary: string;
+    owner?: string;
+    citations: { id: string; text: string; digest: string }[];
+  }[];
   cost: { settled: number; reserved: number; cap: number };
   pins: Record<string, number>;
   reason: string;
@@ -137,6 +144,7 @@ export function useLive() {
 }
 const known = new Set([
   "admitted",
+  "discovery",
   "building",
   "checked",
   "missing_check",

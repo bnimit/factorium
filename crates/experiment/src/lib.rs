@@ -1,4 +1,5 @@
 pub mod broker;
+pub mod discovery;
 pub mod provider;
 pub mod state;
 pub mod workflow;

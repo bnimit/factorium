@@ -125,12 +125,49 @@ def budget(env, viewer, run):
     )
 
 
+def discovery(env, operator, viewer, run):
+    normal = request(env, ROOT + "/runs/" + run, cookie=viewer)
+    assert [x["role"] for x in normal["discovery"]] == [
+        "intake",
+        "market",
+        "research",
+        "feasibility",
+        "product",
+    ]
+    assert all(x["citations"] and x["status"] == "pass" for x in normal["discovery"])
+    assert normal["discovery"][-1]["payload"]["acceptance"] == ["AC3"]
+    for case in ("disputed", "missing"):
+        body = dict(expected=1, key=case, reason="Test evidence", evidence=case)
+        run_id = request(env, ROOT + "/runs", body, operator, 202)["id"]
+        blocked = wait_phase(env, ROOT + "/runs/" + run_id, viewer, "blocked")
+        assert not blocked["subject"] and not blocked["patches"]
+        brief = blocked["discovery"][-1]
+        assert (
+            brief["owner"] == "fixture_product_owner" and brief["status"] == "blocked"
+        )
+        assert case in brief["questions"][0] and not brief.get("answer")
+        assert not any(e["kind"] == "building" for e in blocked["events"])
+        assert blocked["cost"]["settled"] == 1500000
+        assert (
+            sql(
+                env,
+                f"SELECT count(*) FROM audit WHERE action='discovery.escalated' AND detail->>'run'='{run_id}'",
+            )
+            == "1"
+        )
+    print(
+        "PASS F09 cited brief, disputed and missing claims routed before engineering",
+        flush=True,
+    )
+
+
 def test(env, folder):
     deliver(env)
     operator = login(env, "operator")
     viewer = login(env, "viewer")
     run = start(env, operator)
     wait_phase(env, ROOT + "/runs/" + run, viewer, "waiting")
+    discovery(env, operator, viewer, run)
     registry(env, operator, viewer, run)
     budget(env, viewer, run)
     browser = dict(

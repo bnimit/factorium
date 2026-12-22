@@ -50,6 +50,15 @@ impl FakeProvider {
 #[activities]
 impl FakeProvider {
     #[activity]
+    pub async fn discover(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: crate::discovery::Input,
+    ) -> Result<serde_json::Value, ActivityError> {
+        Ok(crate::discovery::produce(input).await?)
+    }
+
+    #[activity]
     pub async fn patch(
         self: Arc<Self>,
         _ctx: ActivityContext,

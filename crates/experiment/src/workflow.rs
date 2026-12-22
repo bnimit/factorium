@@ -48,6 +48,63 @@ impl PilotWorkflow {
             ..Run::default()
         };
         run.record("admitted", &pilot.owners.operator, &pilot.issue.id);
+        if let Some(case) = scenario.strip_prefix("discovery/") {
+            run.phase = "queued".into();
+            run.record("discovery", "intake", "Read synthetic issue revision 1");
+            ctx.state_mut(|s| s.run = run.clone());
+            let task = |role: &str, inputs: Vec<serde_json::Value>| {
+                ctx.execute_activity(
+                    FakeProvider::discover,
+                    (id.clone(), case.to_owned(), role.to_owned(), inputs),
+                    options(role, false),
+                )
+            };
+            let result = async {
+                let intake = task("intake", vec![]).await.ok()?;
+                run.discovery.push(intake.clone());
+                run.record(
+                    "discovery",
+                    "workflow",
+                    "Compare alternatives, user evidence and feasibility",
+                );
+                ctx.state_mut(|s| s.run = run.clone());
+                let (market, research, feasibility) = temporalio_sdk::workflows::join!(
+                    task("market", vec![intake.clone()]),
+                    task("research", vec![intake.clone()]),
+                    task("feasibility", vec![intake])
+                );
+                let reports = vec![market.ok()?, research.ok()?, feasibility.ok()?];
+                run.discovery.extend(reports.clone());
+                run.record(
+                    "discovery",
+                    "product",
+                    "Review the evidence and unresolved claims",
+                );
+                ctx.state_mut(|s| s.run = run.clone());
+                let brief = task("product", reports).await.ok()?;
+                let pass = brief["status"] == "pass";
+                run.discovery.push(brief);
+                Some(pass)
+            }
+            .await;
+            if result != Some(true) {
+                run.transition(
+                    "blocked",
+                    if result.is_none() {
+                        "Discovery unavailable · fixture_on_call"
+                    } else {
+                        "Evidence question · fixture_product_owner"
+                    },
+                );
+                ctx.state_mut(|s| s.run = run.clone());
+                return Ok(run);
+            }
+            run.record(
+                "discovery",
+                "workflow",
+                "Synthetic scope and build checkpoints accepted for AC3",
+            );
+        }
         // Check capacity for two synthetic 0.50 USD calls before scheduling either task.
         if run.budget_usd_micros < 1_000_000 {
             run.transition("blocked", "insufficient fixture budget");
@@ -81,8 +138,12 @@ impl PilotWorkflow {
                 r.transition("blocked", "incomplete independent results");
                 return false;
             }
-            let bytes = serde_json::to_vec(&(&id, &profile, &r.patches))
-                .expect("serializable patch manifest");
+            let bytes = if r.discovery.is_empty() {
+                serde_json::to_vec(&(&id, &profile, &r.patches))
+            } else {
+                serde_json::to_vec(&(&id, &profile, &r.patches, &r.discovery))
+            }
+            .expect("serializable patch manifest");
             r.subject = Some(format!("{:x}", Sha256::digest(bytes)));
             r.transition("waiting", "review simulated AC3 patch manifest");
             true

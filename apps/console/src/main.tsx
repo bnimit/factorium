@@ -61,6 +61,23 @@ function status(state: string) {
   }
 }
 function observed(id: string, v: View) {
+  const report = v.discovery?.find((item) => item.role === id);
+  if (report) return report.status === "pass" ? "complete" : "blocked";
+  if (
+    v.discovery?.at(-1)?.role === "product" &&
+    v.discovery.at(-1)?.status === "pass" &&
+    ["G1", "G2"].includes(id)
+  )
+    return "approved";
+  if (v.phase === "queued" && v.events.at(-1)?.kind === "discovery") {
+    const active =
+      v.discovery?.length === 4
+        ? ["product"]
+        : v.discovery?.length
+          ? ["research", "market", "feasibility"]
+          : ["intake"];
+    if (active.includes(id)) return "working";
+  }
   if (v.patches?.some((p) => p.role === id)) return "complete";
   if (v.phase === "building" && ["backend", "frontend"].includes(id))
     return "working";
@@ -202,13 +219,14 @@ function Console() {
     current = status(states[selected]),
     index = ids.indexOf(selected);
   const info = view
-    ? (view.patches?.find((p) => p.role === selected)?.check ??
+    ? (view.discovery?.find((report) => report.role === selected)?.summary ??
+      view.patches?.find((p) => p.role === selected)?.check ??
       (selected === "G3"
         ? view.subject
         : selected === "draft_pr_receipt"
           ? view.receipt?.id
           : undefined) ??
-      "No assignment recorded for this role in the two-engineer fixture.")
+      "No assignment recorded for this role in the local pilot.")
     : step === 1 && ["backend", "automation"].includes(selected)
       ? summary[step]
       : states[selected] === "waived"
@@ -230,6 +248,7 @@ function Console() {
       .filter((l) => l.from === id)
       .map((l) => name(l.to))
       .join(", ") || "Project owner";
+  const sizes = view ? [4, 1, 2, 0, 0] : [4, 4, 4, 4, 4];
   const totals = teams.map(
     (t) => t.roles.filter((id) => done(states[id])).length,
   );
@@ -271,7 +290,7 @@ function Console() {
         <div className="metrics group">
           <span>
             <b>
-              {totals.reduce((a, b) => a + b)}/{view ? 2 : 20}
+              {totals.reduce((a, b) => a + b)}/{view ? 7 : 20}
             </b>{" "}
             complete
           </span>
@@ -375,29 +394,21 @@ function Console() {
           <span
             key={t.key}
             aria-label={
-              view && i !== 2
+              !sizes[i]
                 ? t.label + " outside scope"
-                : t.label +
-                  " " +
-                  totals[i] +
-                  (view ? " of 2" : " of 4") +
-                  " delivered"
+                : t.label + " " + totals[i] + (" of " + sizes[i]) + " delivered"
             }
-            data-outside={!!view && i !== 2}
+            data-outside={!sizes[i]}
             style={
               {
                 "--team": t.color,
-                "--team-done": totals[i] * (view ? 50 : 25) + "%",
+                "--team-done": totals[i] * (100 / (sizes[i] || 1)) + "%",
               } as CSSProperties
             }
           >
             {t.label}
             <small className="team-tally">
-              {view
-                ? i === 2
-                  ? totals[i] + "/2"
-                  : "Outside scope"
-                : totals[i] + "/4"}
+              {sizes[i] ? totals[i] + "/" + sizes[i] : "Outside scope"}
             </small>
           </span>
         ))}
@@ -597,6 +608,28 @@ function Console() {
           </button>
         )}
       </div>
+      {view?.discovery?.length ? (
+        <details className="evidence" open={view.phase === "blocked"}>
+          <summary>
+            Discovery evidence · {view.discovery.length}/5 reports
+          </summary>
+          {view.discovery.map((item) => (
+            <article key={item.role}>
+              <strong>
+                {name(item.role)} · {item.status}
+              </strong>
+              <p>
+                {item.summary} {item.owner && " · Assigned to " + item.owner}
+              </p>
+              {item.citations.map((ref) => (
+                <p className="sub" title={ref.digest} key={ref.id}>
+                  {ref.id} · {ref.text}
+                </p>
+              ))}
+            </article>
+          ))}
+        </details>
+      ) : null}
       {view && <Controls view={view} frozen={frozen} />}
       <section id="inspector" tabIndex={-1} className="inspector">
         <div className="row">
@@ -680,7 +713,10 @@ function Console() {
         <summary>Text view · Teams, assignments and routes</summary>
         {teams.map((t, i) => (
           <p key={t.key}>
-            {t.label} · {totals[i]}/4 delivered
+            {t.label} ·{" "}
+            {sizes[i]
+              ? totals[i] + "/" + sizes[i] + " delivered"
+              : "Outside scope"}
           </p>
         ))}
         {replay.nodes.map(({ id }) => (

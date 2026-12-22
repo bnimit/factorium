@@ -110,3 +110,12 @@
 .versions textarea {
   margin: 10px 0;
 }
+
+.evidence article {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+#factorium-network .world [data-state="blocked"] .node-state {
+  color: #9c1630;
+  font-weight: 650;
+}

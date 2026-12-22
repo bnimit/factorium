@@ -60,6 +60,8 @@ pub struct Run {
     pub budget_usd_micros: u64,
     pub phase: String,
     pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discovery: Vec<serde_json::Value>,
     pub patches: Vec<Patch>,
     pub receipt: Option<Receipt>,
     pub events: Vec<serde_json::Value>,
