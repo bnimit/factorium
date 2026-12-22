@@ -123,6 +123,72 @@ def inspect_reference():
                 checkpoints=cases)
 
 
+def check_practices():
+    """Check the published design examples, without executing any workflow."""
+    p = read_json("config/practices.json")
+    catalog = read_json("config/agents.json")
+    workflow = read_json("config/visualizer-pilot.json")
+    roles = {a["id"]: a for a in catalog["agents"]}
+    limits = workflow["limits"]
+    require(p["design_version"] == "0.1" and p["schema"] == 1
+            and p["project"] == workflow["id"] and p["workflow_version"] == workflow["version"]
+            and p["catalog_version"] == catalog["catalog_version"]
+            and p["mode"] == "simulation" and p["network"] == "fixture_only"
+            and p["external_writes"] is False, "Practice fixture version or scope mismatch")
+    rules = p["constitution"]
+    require(rules["required_rules"] == [f"C{i}" for i in range(1, 7)]
+            and rules["on_conflict"] == "block" and rules["allow_self_approval"] is False,
+            "Invalid constitution example")
+    ctx = p["context"]
+    require(ctx["input_ceiling_tokens"] > 0 and ctx["reserved_output_tokens"] > 0
+            and ctx["required_overflow"] == "block" and ctx["share_builder_transcript"] is False,
+            "Invalid context example")
+    memory = p["memory"]
+    require(memory["scope"] == "tenant_project" and memory["retrievable_state"] == "active"
+            and memory["require_source"] is True and memory["require_expiry"] is True
+            and memory["auto_activate"] is False, "Invalid lesson scope")
+    verification = p["verification"]
+    checks = verification["checks_by_role"]
+    require(verification["require_independent_verdict"] is True
+            and verification["on_missing_evidence"] == "blocked"
+            and checks.keys() == roles.keys() and all(v.strip() for v in checks.values()),
+            "Expected an independent check for every role")
+    require(p["skills"]["auto_install"] is False and p["skills"]["examples"],
+            "Missing isolated skill example")
+    for skill in p["skills"]["examples"]:
+        require(skill["status"] == "draft" and skill["roles"]
+                and set(skill["criteria"]) <= set(workflow["criteria"]), "Invalid draft skill")
+        for name in skill["roles"]:
+            require(name in roles and set(skill["tools"]) <= set(roles[name]["tools"])
+                    and skill["output"] == roles[name]["output"]
+                    and 0 < skill["timeout_seconds"] <= roles[name]["timeout_seconds"],
+                    f"Skill incompatible with role {name}")
+    routing = p["routing"]
+    profiles = routing["profiles"]
+    require([t["id"] for t in profiles] == ["discovery", "feature", "defect"]
+            and routing["default"] == "feature" and routing["unresolved_risk"] == "park"
+            and profiles[2]["enabled"] is False, "Unexpected example routing")
+    steps = workflow["steps"]
+    ids = [next(s[k] for k in ("agent", "gate", "checkpoint") if k in s) for s in steps]
+    for profile, stop, count in zip(profiles[:2], ["G1", "draft_pr_receipt"], [5, 19]):
+        require(profile["source"] == "pilot_prefix" and profile["stop_after"] == stop
+                and profile["roles_in_scope"] == count
+                and len(set(ids[:ids.index(stop) + 1]) & roles.keys()) == count,
+                f"Invalid profile boundary at {stop}")
+    require(ids[ids.index("draft_pr_receipt") + 1:] == routing["observation_only"]
+            == ["G4", "G5", "insights"], "Observation steps must remain separate")
+    trial = p["experiments"]
+    require(trial["enabled"] is False and trial["allow_external_effects"] is False
+            and trial["on_inconclusive"] == "retain_baseline" and trial["wall_seconds"] > 0
+            and 0 < trial["max_parallel_jobs"] <= limits["concurrent_vms"]
+            and 0 < trial["budget_usd_micros"] <= limits["run_usd"] * 1_000_000,
+            "Experiment outside pilot limits")
+    change = p["improvement"]
+    require(change["auto_activate"] is False and change["shadow_external_effects"] is False
+            and change["activation_scope"] == "future_runs"
+            and change["minimum_trials_per_fixture"] >= 3, "Unsafe promotion example")
+
+
 def check_links():
     diagrams = 0
     for doc in ROOT.rglob("*.md"):
@@ -142,7 +208,7 @@ def check_links():
                 headings = re.findall(r"^#+ (.+)$", dest.read_text(encoding="utf-8"), re.M)
                 slugs = {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings}
                 require(anchor in slugs, f"Missing heading {link}")
-    require(diagrams >= 7, "Missing blueprint diagrams")
+    require(diagrams >= 13, "Missing blueprint diagrams")
     return diagrams
 
 
@@ -152,10 +218,12 @@ if __name__ == "__main__":
                         help="Rewrite design/replay.json after reviewing reference changes")
     args = parser.parse_args()
     data = inspect_reference()
+    check_practices()
     fixture = ROOT / "design/replay.json"
     if args.refresh_fixture:
         fixture.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     require(read_json("design/replay.json") == data, "Replay fixture differs from reference")
     diagrams = check_links()
-    print(f"Handoff OK. Minimal + Swiss / Vivid / light. 20 roles, 27 workflow steps, "
+    print(f"Handoff OK. Factorium v0.1, 8 practices. Minimal + Swiss / Vivid / light. "
+          f"20 roles, 27 workflow steps, "
           f"5 checkpoints, local links and {diagrams} diagram blocks.")

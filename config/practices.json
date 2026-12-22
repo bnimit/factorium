@@ -1,0 +1,96 @@
+{
+  "design_version": "0.1",
+  "schema": 1,
+  "project": "visualizer-import-pilot",
+  "workflow_version": 1,
+  "catalog_version": 1,
+  "mode": "simulation",
+  "network": "fixture_only",
+  "external_writes": false,
+  "constitution": {
+    "revision": 1,
+    "required_rules": ["C1", "C2", "C3", "C4", "C5", "C6"],
+    "on_conflict": "block",
+    "allow_self_approval": false
+  },
+  "context": {
+    "input_ceiling_tokens": 12000,
+    "reserved_output_tokens": 2000,
+    "required": ["rules", "scope", "acceptance", "role", "prerequisites", "limits"],
+    "optional_in_order": ["reviewed_lessons", "supporting_examples"],
+    "required_overflow": "block",
+    "share_builder_transcript": false
+  },
+  "memory": {
+    "scope": "tenant_project",
+    "retrievable_state": "active",
+    "require_source": true,
+    "require_expiry": true,
+    "auto_activate": false
+  },
+  "verification": {
+    "require_independent_verdict": true,
+    "on_missing_evidence": "blocked",
+    "checks_by_role": {
+      "intake": "Resolve the source revision, owner and reproduction or record what is missing.",
+      "market": "Check dated sources for two alternatives and compare with the current flow.",
+      "research": "Verify consent and distinguish observations from a proposed study.",
+      "product": "Trace each acceptance ID and non-goal to the agreed problem.",
+      "feasibility": "Check the affected component, alternatives, assumptions and estimate range.",
+      "design": "Walk success, error, retry, keyboard and narrow-screen states against the brief.",
+      "lead": "Check compatibility, file ownership, smallest reversible change and rollback.",
+      "qa": "Map every criterion to an independent check, fixtures and human evidence needs.",
+      "backend": "Reproduce the defect first, then run contract, retry and persistence checks.",
+      "frontend": "Compare the preview to the design and verify keyboard and error recovery.",
+      "integration": "Rebuild the combined patch on the pinned base and match its manifest.",
+      "review": "Trace findings to changed lines and examine scope, complexity and compatibility.",
+      "automation": "Reproduce on baseline and verify regression assertions on the exact candidate.",
+      "security": "Compare grants, data flows, redaction and dependency findings to the threat model.",
+      "performance": "Match runner, data and warmup, report p95 and variance against baseline.",
+      "uat": "Separate manual accessibility evidence, session observations and any authorized waiver.",
+      "docs": "Run examples on the candidate and confirm the described failure and recovery.",
+      "marketing": "Link each benefit to evidence and check that unreleased features are labeled.",
+      "release": "Match checks and rollback to the candidate and verify the proposed rollout limits.",
+      "insights": "Verify deployment receipt, cohort, denominator and uncertainty before attribution."
+    }
+  },
+  "skills": {
+    "auto_install": false,
+    "examples": [
+      {
+        "id": "verify-import-retry", "revision": 1, "owner": "qa_lead",
+        "roles": ["automation"], "tools": ["evidence.read", "sandbox.test"],
+        "inputs": ["candidate", "qa_plan", "synthetic_import"],
+        "output": "regression.v1", "criteria": ["AC3"],
+        "tests": ["no_partial_layer", "one_layer_after_retry", "duplicate_must_fail"],
+        "timeout_seconds": 120, "status": "draft"
+      }
+    ]
+  },
+  "routing": {
+    "default": "feature",
+    "unresolved_risk": "park",
+    "profiles": [
+      {"id": "discovery", "source": "pilot_prefix", "stop_after": "G1", "roles_in_scope": 5},
+      {"id": "feature", "source": "pilot_prefix", "stop_after": "draft_pr_receipt", "roles_in_scope": 19},
+      {"id": "defect", "source": "separate_graph_required", "enabled": false}
+    ],
+    "observation_only": ["G4", "G5", "insights"]
+  },
+  "experiments": {
+    "enabled": false,
+    "max_variants_excluding_baseline": 2,
+    "max_parallel_jobs": 2,
+    "budget_usd_micros": 3000000,
+    "wall_seconds": 900,
+    "on_inconclusive": "retain_baseline",
+    "allow_external_effects": false
+  },
+  "improvement": {
+    "auto_activate": false,
+    "minimum_trials_per_fixture": 3,
+    "shadow_external_effects": false,
+    "activation_scope": "future_runs",
+    "rollback_target": "last_approved_revision"
+  }
+}
