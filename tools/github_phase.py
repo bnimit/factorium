@@ -1,6 +1,7 @@
 """Exercise the actual HTTP connector against a loopback GitHub double only."""
 import base64
 import hashlib
+import hmac
 import json
 import subprocess
 import tempfile
@@ -13,6 +14,15 @@ from phase2 import cluster, request, process, await_port, b64, sql, login
 
 class GitHub(BaseHTTPRequestHandler):
     challenge = ""
+    issue = dict(
+        id=77,
+        number=7,
+        state="open",
+        title="Fix retry",
+        updated_at="2026-01-01T00:00:00Z",
+        body="UNTRUSTED BODY",
+        repository_url="https://api.github.com/repos/example/widgets",
+    )
     repo_id = 42
     repo_name = "example/widgets"
     permissions = {"issues": "read", "metadata": "read"}
@@ -30,7 +40,16 @@ class GitHub(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path)
-        if route.path == "/installation/repositories":
+        if route.path.startswith("/repos/example/widgets/issues"):
+            assert self.headers["Authorization"] == "Bearer repo-token"
+            if route.path.endswith("/7"):
+                self.reply(self.issue)
+            else:
+                assert parse_qs(route.query)["state"] == ["all"]
+                self.reply(
+                    [self.issue, dict(self.issue, pull_request={}, number=8, id=78)]
+                )
+        elif route.path == "/installation/repositories":
             assert self.headers["Authorization"] == "Bearer repo-token"
             self.reply(
                 dict(
@@ -157,6 +176,66 @@ def onboarding(env):
     )
 
 
+def issues(env):
+    operator = login(env, "operator")
+    editor = login(env, "editor")
+    p = "/v1/github/repositories/42/issues"
+
+    def items():
+        return request(env, p, cookie=editor)
+
+    request(env, p, {}, editor, 403)
+    assert request(env, p, {}, operator)["changed"] == 0
+    GitHub.repo_id = 55
+    request(env, p, cookie=editor, expected=409)
+    GitHub.repo_id = 42
+    assert len(items()) == 1 and items()[0]["number"] == 7 and "body" not in items()[0]
+    event = dict(
+        installation=dict(id=73),
+        repository=dict(id=42),
+        action="closed",
+        issue=dict(GitHub.issue, title="Forged"),
+    )
+
+    def deliver(key, expected=200, bad=False):
+        raw = json.dumps(event).encode()
+        sig = hmac.digest(
+            b"fixture webhook secret for loopback only", raw, "sha256"
+        ).hex()
+        headers = {
+            "X-GitHub-Event": "issues",
+            "X-GitHub-Delivery": key,
+            "X-Hub-Signature-256": "sha256=" + ("bad" if bad else sig),
+        }
+        return request(
+            env, "/v1/github/webhook", event, headers=headers, expected=expected
+        )
+
+    deliver("bad", 403, True)
+    event["installation"]["id"] = 10
+    deliver("foreign", 403)
+    event["installation"]["id"] = 73
+    GitHub.issue.update(state="closed", updated_at="2026-01-02T00:00:00Z")
+    assert deliver("close")["changed"] == 1
+    assert deliver("close")["duplicate"]
+    event["action"] = "edited"
+    deliver("close", 409)
+    assert items()[0]["state"] == "closed" and items()[0]["title"] == "Fix retry"
+    GitHub.issue.update(state="open", updated_at="2026-01-01T00:00:00Z")
+    assert (
+        request(env, p, {}, operator)["changed"] == 0
+        and items()[0]["state"] == "closed"
+    )
+    GitHub.issue.update(state="open", updated_at="2026-01-03T00:00:00Z")
+    assert deliver("open")["changed"] == 1 and items()[0]["revision"] == 3
+    assert sql(env, "SELECT count(*) FROM github_issues") == "3"
+    assert sql(env, "SELECT count(*) FROM work_items") == "0"
+    print(
+        "PASS GH3 signed events, replay, independent refetch, PR exclusion, stale updates and reopening",
+        flush=True,
+    )
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="gh-") as tmp, cluster(
         Path(tmp)
@@ -183,3 +262,4 @@ if __name__ == "__main__":
             await_port(api, int(env["FACTORIUM_PORT"]))
             check(env)
             onboarding(env)
+            issues(env)

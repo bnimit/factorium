@@ -4,10 +4,19 @@ use intake::{PROJECT, TENANT};
 use reqwest::{Client, RequestBuilder};
 use std::time::Duration;
 mod identity;
+mod issues;
 mod repos;
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .route(
+            "/v1/github/repositories/{repo}/issues",
+            get(issues::list).post(issues::sync),
+        )
+        .route(
+            "/v1/github/webhook",
+            post(issues::webhook).layer(axum::extract::DefaultBodyLimit::max(512 * 1024)),
+        )
         .route(
             "/v1/github/repositories",
             get(repos::list).post(repos::change),
@@ -22,6 +31,7 @@ pub fn routes() -> Router<App> {
 pub struct Connector {
     installation: Option<repos::Installation>,
     http: Client,
+    hook: Option<String>,
     web: String,
     api: String,
     realm: String,
@@ -61,6 +71,13 @@ impl Connector {
             .retry(reqwest::retry::never())
             .build()?;
         Ok(Some(Self {
+            hook: if mode == "test" {
+                Some("fixture webhook secret for loopback only".to_string())
+            } else {
+                env::var("FACTORIUM_GH_WEBHOOK_SECRET")
+                    .ok()
+                    .filter(|s| s.len() >= 32)
+            },
             installation: repos::Installation::load(&mode)?,
             http,
             realm: format!("{web}/{client_id}"),

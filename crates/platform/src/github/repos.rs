@@ -36,7 +36,7 @@ impl Installation {
 }
 
 pub(super) struct Verified {
-    _token: String,
+    pub token: String,
     pub name: String,
     pub base: String,
 }
@@ -99,7 +99,7 @@ impl Connector {
             return Err(Error::Upstream);
         }
         Ok(Verified {
-            _token: token,
+            token,
             name: name.to_string(),
             base: r["default_branch"]
                 .as_str()
@@ -167,4 +167,13 @@ pub(super) async fn change(
     let result = json!({"id":b.repository,"name":name,"base":base,"version":version,"active":active,"installation":i.id});
     a.audit("github.repository", result.clone()).await?;
     a.finish(&b.key, req, result).await
+}
+
+pub(super) async fn bound(tx: &mut Tx, app: &App, id: i64) -> Api<(String, String, i64)> {
+    let (g, i) = connector(app)?;
+    if !i.allowed.contains(&id) {
+        return Err(Error::Forbidden);
+    }
+    sqlx::query_as("SELECT name,base,version FROM github_repositories WHERE realm=$1 AND installation=$2 AND repository=$3 AND active FOR UPDATE")
+ .bind(&g.realm).bind(i.id).bind(id).fetch_optional(&mut **tx).await?.ok_or(Error::Forbidden)
 }

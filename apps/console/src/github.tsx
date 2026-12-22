@@ -180,9 +180,72 @@ export function Workspace() {
                 </div>
               )}
             </div>
+            {r?.active && <Issues key={r.version} repo={r} role={data.role} />}
           </section>
         );
       })}
+    </div>
+  );
+}
+
+type Issue = {
+  title: string;
+  state: string;
+  number: number;
+  url: string;
+  revision: number;
+};
+function Issues({ repo, role }: { repo: Repo; role: string }) {
+  const path = "/repositories/" + repo.id + "/issues";
+  const [items, set] = useState<Issue[]>([]),
+    [busy, lock] = useState(false),
+    [note, say] = useState("");
+  async function refresh(sync = false) {
+    lock(true);
+    try {
+      const result = sync ? await github(path, {}) : null;
+      set(await github(path));
+      say(result ? result.changed + " revisions saved" : "");
+    } catch (e) {
+      set([]);
+      say((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  useEffect(() => {
+    void refresh();
+  }, [path]);
+  return (
+    <div className="gh-inbox">
+      <div className="account-links">
+        <strong>Issues · {items.length}</strong>
+        <div className="group">
+          <button disabled={busy} onClick={() => void refresh()}>
+            Refresh
+          </button>
+          {["admin", "operator"].includes(role) && (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => void refresh(true)}
+            >
+              Sync issues
+            </button>
+          )}
+        </div>
+      </div>
+      <p role="status">{busy ? "Loading…" : note}</p>
+      {items.map((item) => (
+        <div key={item.number} className="run-link">
+          <a href={item.url} rel="noreferrer" target="_blank">
+            #{item.number} {item.title}
+          </a>
+          <span>
+            {item.state} · v{item.revision}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

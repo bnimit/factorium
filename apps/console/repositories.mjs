@@ -14,6 +14,8 @@ try {
   await page.getByRole("button", { name: "Connect repository" }).click();
   await page.getByText("example/widgets", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Disconnect" }).waitFor();
+  await page.getByRole("button", { name: "Sync issues" }).click();
+  await page.getByRole("link", { name: "#7 Fix retry" }).waitFor();
 } finally {
   await browser.close();
 }
