@@ -1,0 +1,157 @@
+mod auth;
+use auth::{access, csrf};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{
+    PgPool, Postgres, Transaction,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+use std::env;
+
+type Tx = Transaction<'static, Postgres>;
+type Api<T> = Result<T, Error>;
+enum Error {
+    Unauthorized,
+    Forbidden,
+    Invalid,
+    Conflict,
+    Internal,
+}
+impl From<sqlx::Error> for Error {
+    fn from(err: sqlx::Error) -> Self {
+        eprintln!(
+            "database operation failed, SQLSTATE {:?}",
+            err.as_database_error().and_then(|e| e.code())
+        );
+        Self::Internal
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> axum::response::Response {
+        let status = match self {
+            Error::Unauthorized => StatusCode::UNAUTHORIZED,
+            Error::Forbidden => StatusCode::FORBIDDEN,
+            Error::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
+            Error::Conflict => StatusCode::CONFLICT,
+            Error::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (status, Json(json!({"error":status.canonical_reason()}))).into_response()
+    }
+}
+#[derive(Clone)]
+struct App {
+    db: PgPool,
+    issuer: String,
+}
+
+async fn project(
+    State(app): State<App>,
+    Path(project): Path<String>,
+    headers: HeaderMap,
+) -> Api<Json<Value>> {
+    let mut a = access(&app, &headers, &project, &[]).await?;
+    let (version, open): (i64, bool) = sqlx::query_as("SELECT version,open FROM projects")
+        .fetch_one(&mut *a.tx)
+        .await?;
+    Ok(Json(
+        json!({"version":version,"open":open,"actor":a.actor,"role":a.role,"simulation":true}),
+    ))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    expected: i64,
+    key: String,
+    reason: String,
+    open: bool,
+}
+
+async fn change(
+    State(app): State<App>,
+    Path(project): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Change>,
+) -> Api<Json<Value>> {
+    csrf(&headers)?;
+    let mut a = access(&app, &headers, &project, &["operator", "admin"]).await?;
+    if body.reason.trim().is_empty() || body.reason.len() > 512 {
+        return Err(Error::Invalid);
+    }
+    let request = json!({"change":body});
+    if let Some(result) = a.previous(&body.key, &request).await? {
+        return Ok(Json(result));
+    }
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE projects SET open=$1,version=version+1 WHERE version=$2 RETURNING version",
+    )
+    .bind(body.open)
+    .bind(body.expected)
+    .fetch_optional(&mut *a.tx)
+    .await?
+    .ok_or(Error::Conflict)?;
+    let result = json!({"version":version,"open":body.open});
+    a.audit(
+        "admission.changed",
+        json!({"change":body,"version":version}),
+    )
+    .await?;
+    a.emit("admission.changed", result.clone()).await?;
+    a.finish(&body.key, request, result).await
+}
+
+fn secret(name: &str) -> anyhow::Result<String> {
+    let value = env::var(name)?;
+    anyhow::ensure!(value.len() >= 32, "missing or short local key");
+    Ok(value)
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let migrate = match env::args().nth(1).as_deref() {
+        Some("migrate") => true,
+        Some("serve") => false,
+        _ => anyhow::bail!("usage: factorium migrate|serve"),
+    };
+    let socket = env::var("FACTORIUM_SOCKET")?;
+    anyhow::ensure!(
+        std::path::Path::new(&socket).is_absolute(),
+        "local socket required"
+    );
+    let opts = PgConnectOptions::new()
+        .socket(socket)
+        .port(5432)
+        .username(if migrate { "postgres" } else { "factorium_app" })
+        .database("postgres");
+    let db = PgPoolOptions::new().connect_with(opts).await?;
+    if migrate {
+        sqlx::migrate!("../../migrations").run(&db).await?;
+        sqlx::raw_sql(include_str!("../../../config/local-seed.sql"))
+            .execute(&db)
+            .await?;
+        return Ok(());
+    }
+    let app = App {
+        db,
+        issuer: secret("FACTORIUM_ISSUER_KEY")?,
+    };
+    let router = Router::new()
+        .route("/v1/session", post(auth::login))
+        .route("/v1/projects/{project}", get(project).post(change))
+        .layer(axum::extract::DefaultBodyLimit::max(65536))
+        .with_state(app);
+    let port: u16 = env::var("FACTORIUM_PORT")?.parse()?;
+    axum::serve(
+        tokio::net::TcpListener::bind(("127.0.0.1", port)).await?,
+        router,
+    )
+    .await?;
+    Ok(())
+}
