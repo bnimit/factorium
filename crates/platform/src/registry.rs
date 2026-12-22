@@ -9,6 +9,13 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         let role = a["id"].as_str().unwrap();
         let prompt = a["system_prompt"].as_str().unwrap();
         let evaluation = catalog::evaluate(role, prompt)?;
+        sqlx::query("INSERT INTO fixture_policy VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
+            .bind(role)
+            .bind(&a["tools"])
+            .bind(a["max_calls"].as_i64().unwrap() as i32)
+            .bind(a["model_profile"].as_str().unwrap())
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "INSERT INTO agent_versions VALUES($1,$2,$3,1,'seed',$4,$5) ON CONFLICT DO NOTHING",
         )

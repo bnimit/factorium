@@ -1,9 +1,12 @@
 """Phase 3 fixture acceptance. Isolated from running demos."""
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 import subprocess
 import tempfile
 import time
+from phase2 import sql
 from phase2 import (
     identity,
     cluster,
@@ -50,12 +53,74 @@ def registry(env, operator, viewer, run):
     other = start(env, operator, "changed")
     request(env, path, edit("rollback", 4, "activate", version=1), reviewer)
     assert request(env, path, cookie=viewer)["active"] == 1
+    wait_phase(env, ROOT + "/runs/" + other, viewer, "waiting")
     for rid, version in [(run, 1), (other, 3)]:
         view = request(env, ROOT + "/runs/" + rid, cookie=viewer)
         assert len(view["pins"]) == 20 and view["pins"]["backend"] == version
     request(env, path, cookie=login(env, "outsider"), expected=403)
     print(
         "PASS F07 invalid draft, replay, independent activation, pinning and rollback",
+        flush=True,
+    )
+
+
+def budget(env, viewer, run):
+    view = request(env, ROOT + "/runs/" + run, cookie=viewer)
+    assert view["cost"]["settled"] >= 600000 and view["cost"]["reserved"] == 0
+    assert (
+        sql(
+            env,
+            "SELECT count(*) FROM calls WHERE role='backend' AND version=3 AND billed=300000",
+        )
+        == "1"
+    )
+    sql(
+        env,
+        """INSERT INTO runs(tenant,project,id,issue,revision,owner,pins,cap,seq,snapshot)
+          SELECT tenant,project,'probe',issue,revision,owner,pins,1000000,1,'{"phase":"building"}'
+          FROM runs LIMIT 1""",
+    )
+
+    def reserve(i, tool="sandbox.patch"):
+        return json.loads(
+            sql(
+                env,
+                f"SELECT reserve_call('probe','task-{i}','backend','{tool}')",
+                "factorium_broker",
+            )
+        )
+
+    assert reserve(0, "publish")["error"] == "denied"
+    with ThreadPoolExecutor(10) as pool:
+        replies = list(pool.map(reserve, range(10)))
+    winners = [i for i, r in enumerate(replies) if r.get("status") == "reserved"]
+    assert len(winners) == 2 and sum(r.get("error") == "budget" for r in replies) == 8
+    i = winners[0]
+    assert reserve(i)["status"] == "reserved"
+    assert reserve(i, "repo.read")["error"] in ("conflict", "denied")
+
+    def finish(cost):
+        return sql(
+            env,
+            f"SELECT settle_call('probe','task-{i}',{cost},'proof')",
+            "factorium_broker",
+        )
+
+    assert (
+        finish(500001) == "f"
+        and finish(300000) == "t"
+        and finish(300000) == "t"
+        and finish(200000) == "f"
+    )
+    assert reserve(99)["error"] == "budget"
+    sql(env, "UPDATE calls SET deadline=now()-interval '1 second' WHERE id='probe'")
+    assert reserve(winners[1])["error"] == "uncertain"
+    assert (
+        sql(env, "SELECT sum(coalesce(billed,maximum)) FROM calls WHERE id='probe'")
+        == "800000"
+    )
+    print(
+        "PASS F08 scoped broker, ten contenders, two reservations, timeout hold and exact settlement",
         flush=True,
     )
 
@@ -67,6 +132,7 @@ def test(env, folder):
     run = start(env, operator)
     wait_phase(env, ROOT + "/runs/" + run, viewer, "waiting")
     registry(env, operator, viewer, run)
+    budget(env, viewer, run)
     browser = dict(
         os.environ,
         FACTORIUM_PORT=env["FACTORIUM_PORT"],

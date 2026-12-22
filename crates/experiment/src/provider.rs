@@ -61,6 +61,16 @@ impl FakeProvider {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             return Err(anyhow::anyhow!("fixture timed out").into());
         }
+        let managed = if run.starts_with("managed-") {
+            Some(
+                crate::broker::Permit::reserve(&run, &role, "sandbox.patch", &role)
+                    .await?
+                    .report("issue:1")
+                    .await?,
+            )
+        } else {
+            None
+        };
         let (path, check) = match role.as_str() {
             "backend" => ("fixture/import.rs", "retry persists one layer"),
             "frontend" => ("fixture/retry.tsx", "retry control restores keyboard focus"),
@@ -70,6 +80,13 @@ impl FakeProvider {
             file: path.into(),
             check: (!(scenario == "missing" && role == "frontend")).then(|| check.into()),
             role,
+        };
+        let patch = if let Some(output) = managed {
+            let mut payload = output["payload"].clone();
+            payload["role"] = serde_json::json!(patch.role);
+            serde_json::from_value(payload).map_err(anyhow::Error::from)?
+        } else {
+            patch
         };
         let stored = patch.clone();
         tokio::task::spawn_blocking(move || {

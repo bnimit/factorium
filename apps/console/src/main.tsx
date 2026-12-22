@@ -282,8 +282,11 @@ function Console() {
           <span>
             {view ? (
               <b>
-                {view.budget_usd_micros
-                  ? "$" + view.budget_usd_micros / 1e6 + " cap"
+                {view.cost
+                  ? "$" +
+                    (view.cost.settled / 1e6).toFixed(2) +
+                    " / $" +
+                    view.cost.cap / 1e6
                   : "Budget pending"}
               </b>
             ) : (
@@ -650,6 +653,12 @@ function Console() {
       {view && (
         <details open>
           <summary>Run evidence and events</summary>
+          {view.cost && (
+            <p>
+              Fixture budget · ${view.cost.settled / 1e6} settled · $
+              {view.cost.reserved / 1e6} reserved
+            </p>
+          )}
           <p>{view.documentation_impact}</p>
           {view.patches?.map((p) => (
             <p key={p.role}>

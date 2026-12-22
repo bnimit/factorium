@@ -5,6 +5,7 @@ export const url =
 export type View = {
   id: string;
   role: string;
+  cost: { settled: number; reserved: number; cap: number };
   pins: Record<string, number>;
   reason: string;
   owner: string;
