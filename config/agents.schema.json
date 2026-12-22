@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object", "additionalProperties": false,
+  "required": ["catalog_version", "shared_instruction", "agents"],
+  "properties": {
+    "catalog_version": {"type":"integer","minimum":1},
+    "shared_instruction": {"type":"string","minLength":50},
+    "agents": {
+      "type":"array", "minItems":1,
+      "items": {
+        "type":"object", "additionalProperties":false,
+        "required":["id","name","team","version","system_prompt","model_profile","tools","output","max_calls","timeout_seconds"],
+        "properties":{
+          "id":{"type":"string","pattern":"^[a-z][a-z_]*$"},
+          "name":{"type":"string","minLength":3},
+          "team":{"enum":["Discover","Define","Build","Verify","Release"]},
+          "version":{"type":"integer","minimum":1},
+          "system_prompt":{"type":"string","minLength":80,"maxLength":12000},
+          "model_profile":{"enum":["standard","advanced","independent"]},
+          "tools":{"type":"array","uniqueItems":true,"items":{"enum":["issue.read","evidence.read","web.public","repo.read","design.preview","sandbox.patch","sandbox.assemble","sandbox.test","preview.inspect","checks.read","metrics.read"]}},
+          "output":{"type":"string","pattern":"^[a-z_]+[.]v[1-9][0-9]*$"},
+          "max_calls":{"type":"integer","minimum":1,"maximum":20},
+          "timeout_seconds":{"type":"integer","minimum":30,"maximum":3600}
+        }
+      }
+    }
+  }
+}

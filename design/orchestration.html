@@ -1,0 +1,708 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Factorium · Minimal + Swiss · Vivid</title>
+<meta name="color-scheme" content="only light">
+<style>
+body{margin:0 auto;max-width:1240px;background:#fff;color-scheme:only light}
+[hidden]{display:none!important}
+#factorium-network{position:relative;isolation:isolate;container-type:inline-size;overflow:hidden;text-align:left;font:400 13px/1.45 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.16px}
+#factorium-network .frame{position:relative;display:flex;flex-direction:column}
+#factorium-network .graph{position:relative;isolation:isolate;overflow:hidden;touch-action:none;cursor:grab;user-select:none}
+#factorium-network .node{position:absolute;display:flex;align-items:center;text-align:left;white-space:nowrap;line-height:1.14}
+#factorium-network .symbol{display:grid;place-items:center;flex:none}
+#factorium-network *{box-sizing:border-box}
+#factorium-network .bar,#factorium-network .row,#factorium-network .group,#factorium-network .title,#factorium-network .tools,#factorium-network .legend,#factorium-network .line,#factorium-network .node-title,#factorium-network .node-state{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+#factorium-network .row,#factorium-network .bar,#factorium-network .title,#factorium-network .tools{justify-content:space-between}
+#factorium-network button,#factorium-network textarea{font:inherit;color:inherit}
+#factorium-network button{background:var(--paper);border:1px solid #ffffff38;border-radius:9px;padding:7px 12px;font-weight:550;cursor:pointer}
+#factorium-network :focus-visible{outline:2px solid var(--hot);outline-offset:3px}
+#factorium-network .bar{padding:12px 19px;border-bottom:1px solid var(--line);justify-content:flex-start;gap:14px;background:var(--paper)}
+#factorium-network .brand{font-size:16px;letter-spacing:-.6px;font-weight:650}
+#factorium-network .sub,#factorium-network .legend{color:var(--low);font-size:12px}
+#factorium-network :is(h2,h3,p){margin:0}
+#factorium-network h2{font-size:clamp(19px,2.6cqw,25px);font-weight:550;letter-spacing:-.7px;line-height:1.3}
+#factorium-network h3{font-size:15px;letter-spacing:-.25px;font-weight:600}
+#factorium-network .metrics{font-variant-numeric:tabular-nums;gap:16px}
+#factorium-network .metrics b{font-size:15px;font-weight:600}
+#factorium-network .toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#factorium-network .toolbar button,#factorium-network .tools select{background:var(--paper);color:var(--type);padding:6px 10px;border:1px solid #ffffff4d;border-radius:8px;font:550 12px/1.4 system-ui;cursor:pointer}
+#factorium-network .tools select{max-width:100%;min-width:0}
+#factorium-network .toolbar button:disabled{opacity:.5;cursor:default}
+#factorium-network #fm3-zoom{font-size:12px;font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
+#factorium-network .toolbar :is(#fm3-plus,#fm3-minus){font-size:18px;line-height:1;width:34px;padding:6px 0}
+#factorium-network .graph.dragging,#factorium-network .graph.dragging button{cursor:grabbing}
+#factorium-network .world{position:absolute;inset:0 auto auto 0;transform-origin:0 0;isolation:isolate}
+#factorium-network .links{position:absolute;inset:0;height:100%;width:100%;pointer-events:none;z-index:-1}
+#factorium-network .node .node-title{display:block;font-size:13px;font-weight:600;letter-spacing:-.21px}
+#factorium-network .node-state{font-size:11.5px;gap:4px;color:var(--type);font-weight:500;margin-top:2px}
+#factorium-network .node-state i{font-style:normal;font-size:11px}
+#factorium-network .route{fill:none;stroke:var(--rail);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+#factorium-network .pulse{fill:none;stroke:#fff;stroke-width:3.6;stroke-linecap:round;stroke-dasharray:5 95;animation:fm3travel 2s linear infinite}
+@keyframes fm3travel{to{stroke-dashoffset:-100}}
+#factorium-network.still .pulse{display:none}
+#factorium-network .mapkey{position:absolute;display:flex;flex-wrap:wrap;gap:7px;max-width:38%;left:14px;bottom:9px;font-size:11px;color:#f3f2fa;padding:5px;background:var(--paper);border-radius:10px}
+#factorium-network .mapkey span{display:flex;align-items:center;gap:6px}
+#factorium-network .mapkey span:before{content:"";width:12px;border-top:2px solid var(--rail)}
+#factorium-network .mapkey span:nth-child(2):before{border-color:var(--hot)}
+#factorium-network .mapkey span:last-child:before{border-top:1px dashed var(--rail)}
+#factorium-network .inspector .sub{overflow-wrap:anywhere}
+#factorium-network .inspector .info{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#factorium-network .inspector .info p{font-size:12px;color:var(--low)}
+#factorium-network .inspector .info b{color:var(--type);font-weight:550}
+#factorium-network .timeline{display:flex;flex-wrap:wrap;padding:9px 15px;align-items:center;gap:4px;background:var(--paper)}
+#factorium-network .timeline button{display:flex;align-items:center;gap:6px;font-size:12px}
+#factorium-network .notice{background:var(--paper);padding:13px 19px;border-block:1px solid var(--line);gap:12px}
+#factorium-network .notice>div{flex:1 1 320px}
+#factorium-network .notice strong{font-size:14px;color:var(--hot);font-weight:600}
+#factorium-network .notice p{margin-top:3px;font-size:12.5px}
+#factorium-network .inspector p{margin-top:6px;color:var(--low);width:fit-content;background:var(--paper);border-radius:4px;padding-right:4px}
+#factorium-network .inspector button,#factorium-network .foot button{font-size:12px}
+#factorium-network textarea{display:block;width:100%;resize:vertical;padding:9px;border:1px solid #ffffff59;background:var(--paper);border-radius:9px;margin:7px 0}
+@media(prefers-reduced-motion:reduce){#factorium-network .pulse,#fm3-motion{display:none}}
+@media(pointer:coarse){#factorium-network button,#factorium-network .tools select{min-height:44px}#factorium-network textarea{font-size:16px}}
+@container(max-width:610px){#factorium-network .inspector .info{grid-template-columns:1fr;gap:0}#factorium-network .tools{justify-content:flex-start}#factorium-network .tools select{width:100%;font-size:14px}#factorium-network .node{min-height:0}}
+#factorium-network .peek{position:absolute;z-index:4;width:min(280px,calc(100% - 18px));border:1px solid var(--type);border-radius:13px;background:var(--paper);padding:12px 14px;box-shadow:0 10px 35px #08061096;cursor:auto;font-size:12.5px}
+#factorium-network .peek strong{color:var(--type);display:block;margin-right:26px;font-size:13px}
+#factorium-network .peek p{margin-top:5px}
+#factorium-network .peek button{position:absolute;top:5px;right:5px;padding:2px 7px;border:none;font-size:17px;color:#fff;background:transparent;min-height:30px}
+#factorium-network .graph{overflow:clip}
+
+#factorium-network[data-skin=hybrid] .frame{background:none;border:0;box-shadow:none;border-radius:0;margin:0;display:flex;flex-direction:column;overflow:visible}
+#factorium-network[data-skin=hybrid] :is(.bar,.title,.foot,.tools,.inspector,.timeline,.notice,.graph){background:transparent;border:0}
+#factorium-network[data-skin=hybrid] .bar{padding:13px 92px 13px 18px;gap:12px}
+#factorium-network[data-skin=hybrid] .sub,#factorium-network[data-skin=hybrid] .foot .sub{color:var(--low)}
+#factorium-network[data-skin=hybrid] button,#factorium-network[data-skin=hybrid] .tools select{box-shadow:none;border:1px solid var(--line);background:var(--paper);color:var(--type);font-family:inherit;font-weight:500;border-radius:6px;cursor:pointer}
+#factorium-network[data-skin=hybrid] button:focus-visible,#factorium-network[data-skin=hybrid] select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#factorium-network[data-skin=hybrid] button:hover{filter:none;border-color:var(--type)}
+#factorium-network[data-skin=hybrid] .node{box-shadow:none;gap:7px;padding:4px 8px}
+#factorium-network[data-skin=hybrid] .node .node-title{font-weight:550;letter-spacing:-.24px}
+#factorium-network[data-skin=hybrid] .node .node-state{color:var(--low);font-size:11px;gap:4px;font-weight:450}
+#factorium-network[data-skin=hybrid] .compact .node{padding-inline:4px;gap:4px}
+#factorium-network[data-skin=hybrid] .small .node{justify-content:center;padding-inline:2px}
+#factorium-network[data-skin=hybrid] .route{stroke:var(--rail);stroke-width:1.25;filter:none}
+#factorium-network[data-skin=hybrid] .route.future{stroke:var(--rail);stroke-dasharray:3 5}
+#factorium-network[data-skin=hybrid] .route.related{stroke:var(--support);stroke-width:1.9}
+#factorium-network[data-skin=hybrid] .route.active{stroke:var(--hot);stroke-width:2.7}
+#factorium-network[data-skin=hybrid] .pulse{filter:none;stroke:var(--paper);stroke-width:3}
+#factorium-network[data-skin=hybrid] .mapkey{font-size:11px;color:var(--low);padding-inline:0}
+#factorium-network[data-skin=hybrid] .peek{background:var(--paper);border:1px solid var(--line);color:var(--type);box-shadow:0 3px 20px #0c11181c}
+#factorium-network[data-skin=hybrid] .peek strong{color:var(--type)}
+#factorium-network[data-skin=hybrid] .peek button{background:none;color:var(--low);border:none}
+#factorium-network[data-skin=hybrid] #fm3-role,#factorium-network[data-skin=hybrid] .inspector .info b{color:var(--type)}
+#factorium-network[data-skin=hybrid] .inspector p{background:none;color:var(--low);padding-right:0}
+#factorium-network[data-skin=hybrid] .timeline button:before{display:none}
+#factorium-network[data-skin=hybrid] textarea{background:var(--paper);color:var(--type);border-color:var(--low)}
+#factorium-network[data-skin=hybrid] .notice strong{color:var(--focus)}
+#factorium-network[data-skin=hybrid] .metrics{font-size:12px;color:var(--low);gap:17px}
+#factorium-network[data-skin=hybrid] .metrics b{color:var(--type)}
+#factorium-network[data-skin=hybrid] .tag{color:var(--low);background:var(--wash);border:0;font-size:11px;border-radius:5px}
+#factorium-network[data-skin=hybrid] .tools select{font-weight:450;background:var(--wash);border-color:transparent;color:var(--type);font-size:12px}
+#factorium-network[data-skin=hybrid] .toolbar{gap:1px}
+#factorium-network[data-skin=hybrid] .toolbar button{background:transparent;border:0;font-weight:500;color:var(--low)}
+#factorium-network[data-skin=hybrid] .toolbar #fm3-focus{color:var(--focus)}
+#factorium-network[data-skin=hybrid] .toolbar :is(#fm3-minus,#fm3-plus){font-weight:400;width:28px}
+#factorium-network[data-skin=hybrid] .toolbar #fm3-fit{border-left:1px solid var(--line);border-radius:0;margin-left:4px}
+#factorium-network[data-skin=hybrid] .foot button{border:0;color:var(--low)}
+#factorium-network[data-skin=hybrid] .frame{margin-inline:clamp(10px,2.3cqw,27px)}
+#factorium-network[data-skin=hybrid] .brand{font-size:21px;letter-spacing:-1px;font-weight:700;gap:6px}
+#factorium-network[data-skin=hybrid] .brand svg{color:var(--signal)}
+#factorium-network[data-skin=hybrid] .bar .sub{color:var(--type);font-weight:550;font-size:13px}
+#factorium-network[data-skin=hybrid] .title{display:grid;grid-template-columns:18% minmax(0,1fr) auto;gap:15px;align-items:start;padding:16px 0 20px}
+#factorium-network[data-skin=hybrid] .swiss-id{display:block;color:var(--signal);font-size:clamp(40px,7.6cqw,83px);font-weight:700;letter-spacing:-.075em;line-height:.85;font-variant-numeric:tabular-nums}
+#factorium-network[data-skin=hybrid] .swiss-id small{display:block;color:var(--type);font-size:12px;line-height:1.1;letter-spacing:-.1px;margin-top:9px;font-weight:550}
+#factorium-network[data-skin=hybrid] .title .sub{display:none}
+#factorium-network[data-skin=hybrid] h2{font-weight:700;font-size:clamp(25px,4.5cqw,48px);line-height:.97;letter-spacing:-.055em;max-width:9.8em;text-wrap:balance}
+#factorium-network[data-skin=hybrid] .metrics{display:grid;grid-template-columns:1fr;row-gap:3px;font-size:13px;color:var(--type);font-weight:500;min-width:145px;line-height:1.3}
+#factorium-network[data-skin=hybrid] .metrics span{border-top:1px solid var(--line);padding-top:3px}
+#factorium-network[data-skin=hybrid] .metrics b{display:inline-block;width:62px;font-weight:700;font-size:14px}
+#factorium-network[data-skin=hybrid] .timeline{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:0;gap:0;border-block:1px solid var(--type);counter-reset:step;order:1}
+#factorium-network[data-skin=hybrid] .timeline button{counter-increment:step;display:flex;justify-content:flex-start;gap:9px;padding:8px 9px;color:var(--type);font-size:13px;background:var(--paper);font-weight:600;letter-spacing:-.2px;border:0;border-left:1px solid var(--line);min-width:0}
+#factorium-network[data-skin=hybrid] .timeline button:first-child{border-left:0}
+#factorium-network[data-skin=hybrid] .timeline button:before{display:inline;content:counter(step,decimal-leading-zero);font-weight:400;font-size:11px;line-height:1;text-align:left;align-self:flex-start;color:var(--low);width:auto;height:auto;background:transparent;border:none}
+#factorium-network[data-skin=hybrid] .timeline button[aria-pressed=true],#factorium-network[data-skin=hybrid] .timeline button:hover{color:var(--paper);background:var(--type);border-color:var(--type)}
+#factorium-network[data-skin=hybrid] .timeline button:is([aria-pressed=true],:hover):before{color:var(--paper)}
+#factorium-network[data-skin=hybrid] .notice button{background:var(--type);color:var(--paper);border:0;font-weight:600;padding:11px 18px}
+#factorium-network[data-skin=hybrid] .inspector{order:5;padding:14px 0}
+#factorium-network[data-skin=hybrid] .inspector h3{letter-spacing:-.35px;font-weight:700}
+#factorium-network[data-skin=hybrid] .foot{order:6;border-top:1px solid var(--line);padding:10px 0}
+#factorium-network[data-skin=hybrid] .peek strong{font-weight:700;font-size:15px;letter-spacing:-.25px}
+@container(max-width:610px){
+ #factorium-network[data-skin=hybrid] .title{grid-template-columns:20% minmax(0,1fr);gap:10px;padding-block:12px}
+ #factorium-network[data-skin=hybrid] .metrics{grid-column:1/-1;display:flex;justify-content:space-between;gap:5px;font-size:11px}
+ #factorium-network[data-skin=hybrid] .metrics span{border:none}
+ #factorium-network[data-skin=hybrid] .metrics b{display:inline;width:auto;font-size:12px}
+ #factorium-network[data-skin=hybrid] .swiss-id{font-size:clamp(29px,9cqw,47px)}
+ #factorium-network[data-skin=hybrid] .swiss-id small{font-size:10px;line-height:1.1}
+ #factorium-network[data-skin=hybrid] .timeline button{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;font-size:11px;padding:6px 3px;line-height:1.15}
+ #factorium-network[data-skin=hybrid] .timeline button:before{font-size:10px}
+ #factorium-network[data-skin=hybrid] .bar{gap:8px;padding-right:10px}
+ #factorium-network[data-skin=hybrid] .bar .sub{order:4;flex-basis:100%;border-left:none;padding-left:0}
+}
+@media(pointer:coarse){#factorium-network[data-skin=hybrid] :is(.timeline button,.toolbar button,.tools select,.inspector button,.notice button,.foot button){min-height:44px}}
+@media(forced-colors:active){#factorium-network[data-skin=hybrid] .node[aria-pressed=true]{outline:2px solid Highlight}}
+#factorium-network[data-skin=hybrid] .node.failed[aria-pressed=true]{border-color:var(--fault)}
+#factorium-network[data-skin=hybrid] .bar{border-bottom:1px solid var(--line);padding:10px 16px 10px 0}
+#factorium-network[data-skin=hybrid] .brand{font-size:18px}
+#factorium-network[data-skin=hybrid] .bar .sub{font-size:12px;color:var(--low);font-weight:450;padding-inline:6px}
+#factorium-network[data-skin=hybrid] .title{align-items:center;grid-template-columns:15% minmax(0,1fr) auto;padding:16px 0;gap:12px}
+#factorium-network[data-skin=hybrid] .swiss-id{font-size:clamp(40px,6.5cqw,70px)}
+#factorium-network[data-skin=hybrid] .swiss-id small{font-size:11px;color:var(--low)}
+#factorium-network[data-skin=hybrid] h2{font-size:clamp(25px,4.25cqw,44px);max-width:11em;line-height:1.01}
+#factorium-network[data-skin=hybrid] .metrics{font-size:12px;color:var(--low);min-width:125px}
+#factorium-network[data-skin=hybrid] .metrics span:first-child{border:0;padding-top:0}
+#factorium-network[data-skin=hybrid] .metrics b{font-size:13px;width:56px}
+#factorium-network[data-skin=hybrid] .timeline{border-color:var(--line)}
+#factorium-network[data-skin=hybrid] .timeline button{border-radius:0;padding-block:10px}
+#factorium-network[data-skin=hybrid] .tools{order:2;padding:10px 0}
+#factorium-network[data-skin=hybrid] .toolbar #fm3-focus{color:var(--type);background:var(--wash)}
+#factorium-network[data-skin=hybrid] .team-strip{order:3;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:9px 0 12px;border-top:1px solid var(--line)}
+#factorium-network[data-skin=hybrid] .team-strip span{display:flex;align-items:center;gap:7px;font-weight:550;font-size:12px}
+#factorium-network[data-skin=hybrid] .team-strip span:before{content:"";width:24px;height:11px;background:var(--team);border-radius:2px}
+#factorium-network[data-skin=hybrid] .graph{order:3;background:var(--paper)}
+#factorium-network[data-skin=hybrid] .world .node{background:var(--team, var(--wash));border:0;border-radius:6px;box-shadow:none;color:var(--type);gap:8px;justify-content:flex-start;padding-inline:9px}
+#factorium-network[data-skin=hybrid] .node .symbol{display:grid;width:23px;height:23px;background:rgb(255 255 255 / 28%);color:inherit;border-radius:4px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+#factorium-network[data-skin=hybrid] .node .node-title{font-size:14px;font-weight:700;letter-spacing:-.45px}
+#factorium-network[data-skin=hybrid] .world .node .node-state{font-weight:500;letter-spacing:-.1px;color:inherit;flex-wrap:nowrap}
+#factorium-network[data-skin=hybrid] .world .node.gate{color:var(--type);border-radius:24px;background:var(--wash);border:1px solid var(--rail);justify-content:center}
+#factorium-network[data-skin=hybrid] .world .node.gate.wait{border-style:dashed;background:var(--paper)}
+#factorium-network[data-skin=hybrid] .world.compact .node{gap:5px;padding-inline:6px}
+#factorium-network[data-skin=hybrid] .compact .node .node-title{font-size:13px}
+#factorium-network[data-skin=hybrid] .compact .node .symbol{width:18px;height:21px;font-size:10.5px}
+#factorium-network[data-skin=hybrid] .world.small .node{gap:4px;padding-inline:4px}
+#factorium-network[data-skin=hybrid] .small .node .node-title{font-size:12px;letter-spacing:-.3px}
+#factorium-network[data-skin=hybrid] .small .node .symbol{width:14px;background:transparent;font-size:10px}
+#factorium-network[data-skin=hybrid] .small .node .node-state{font-size:10.5px;gap:2px}
+#factorium-network[data-skin=hybrid] .route.active{stroke-width:3.5}
+#factorium-network[data-skin=hybrid] .peek{border-radius:7px}
+#factorium-network[data-skin=hybrid] .notice{order:4;border-block:1px solid var(--line);padding:14px 0}
+#factorium-network[data-skin=hybrid] .notice strong{font-size:16px;font-weight:650;letter-spacing:-.4px}
+#factorium-network[data-skin=hybrid] .inspector{order:5}
+@container(max-width:610px){
+ #factorium-network[data-skin=hybrid] .title{grid-template-columns:21% minmax(0,1fr);gap:9px;padding-block:12px}
+ #factorium-network[data-skin=hybrid] .swiss-id{font-size:clamp(28px,9cqw,44px)}
+ #factorium-network[data-skin=hybrid] .swiss-id small{font-size:10px}
+ #factorium-network[data-skin=hybrid] .metrics{font-size:11px}
+ #factorium-network[data-skin=hybrid] .metrics span{padding-top:0}
+ #factorium-network[data-skin=hybrid] .metrics b{width:auto;font-size:12px}
+ #factorium-network[data-skin=hybrid] .timeline button{padding:6px 3px}
+ #factorium-network[data-skin=hybrid] .team-strip{justify-content:flex-start;gap:7px 11px}
+ #factorium-network[data-skin=hybrid] .team-strip span{font-size:11px;gap:4px}
+ #factorium-network[data-skin=hybrid] .team-strip span:before{width:12px}
+}
+
+/* Minimal + Swiss is light-only. Vivid separates team, state and focus. */
+#factorium-network[data-skin=hybrid]{color-scheme:only light;--paper:#fff;--type:#141821;--line:#e3e6ed;--low:#535e70;--wash:#f4f6f9;--signal:#f13e24;--focus:#b12713;--fault:#bf1836;--hot:#ef3d1f;--rail:#9099aa;--support:#364258}
+#factorium-network[data-skin=hybrid] .bar{padding:12px 0;gap:12px}
+#factorium-network[data-skin=hybrid] .brand{font-size:19px;font-weight:750;letter-spacing:-.8px}
+#factorium-network[data-skin=hybrid] .brand svg{width:22px;height:22px}
+#factorium-network[data-skin=hybrid] .bar .sub{border-left:1px solid var(--line);padding:1px 0 1px 14px;color:var(--low);font-weight:500}
+#factorium-network[data-skin=hybrid] .bar .tag{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#4a566a;background:#f3f5f9;padding:4px 9px;border-radius:5px}
+#factorium-network[data-skin=hybrid] .tag:before{content:"";width:6px;height:6px;border-radius:100%;background:#627188}
+#factorium-network[data-skin=hybrid] .title{grid-template-columns:15% minmax(0,1fr) auto;gap:12px;padding:17px 0}
+#factorium-network[data-skin=hybrid] .swiss-id{font-size:clamp(38px,6.85cqw,76px);font-weight:710}
+#factorium-network[data-skin=hybrid] .swiss-id small{letter-spacing:0;font-size:11.5px;font-weight:500}
+#factorium-network[data-skin=hybrid] h2{font-size:clamp(26px,4.05cqw,39px);letter-spacing:-.05em;line-height:1.04;font-weight:710;text-wrap:balance}
+#factorium-network[data-skin=hybrid] .metrics{gap:4px;font-size:12px}
+#factorium-network[data-skin=hybrid] .metrics b{font-size:14px;letter-spacing:-.32px}
+#factorium-network[data-skin=hybrid] .timeline button{padding:11px 12px;letter-spacing:-.22px}
+#factorium-network[data-skin=hybrid] .timeline button[aria-pressed=true]{background:var(--type);color:white}
+#factorium-network[data-skin=hybrid] .timeline button[aria-pressed=true]:before{color:white}
+#factorium-network[data-skin=hybrid] .timeline button:not([aria-pressed=true]):hover{background:var(--wash);color:var(--type);border-color:var(--line)}
+#factorium-network[data-skin=hybrid] .timeline button:not([aria-pressed=true]):hover:before{color:var(--low)}
+#factorium-network[data-skin=hybrid] .tools{padding:11px 0}
+#factorium-network[data-skin=hybrid] .tools select{font-size:12.5px;background:white;border:1px solid #d8dee8;padding:7px 11px;color:#25334b;font-weight:560}
+#factorium-network[data-skin=hybrid] .toolbar{gap:4px}
+#factorium-network[data-skin=hybrid] .toolbar button{color:#304059;padding-inline:12px;font-weight:580}
+#factorium-network[data-skin=hybrid] .toolbar #fm3-zoom{font-weight:600;color:var(--type)}
+#factorium-network[data-skin=hybrid] .toolbar #fm3-focus{color:#1e2c42;background:#eff2f8}
+#factorium-network[data-skin=hybrid] .toolbar :is(#fm3-minus,#fm3-plus){width:29px;padding:5px 0;color:var(--type);font-weight:500}
+#factorium-network[data-skin=hybrid] .toolbar button:hover,#factorium-network[data-skin=hybrid] .toolbar #fm3-focus:hover{background:#e5eaf2}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:2px 0 13px;border:0;gap:clamp(10px,2.2cqw,27px)}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip span{position:relative;display:flex;align-items:center;padding-top:11px;gap:5px;font-size:12.5px;font-weight:620;letter-spacing:-.2px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip span:before{content:"";position:absolute;top:0;left:0;width:100%;border-radius:2px;height:5px;background:linear-gradient(90deg,var(--team) var(--team-done),color-mix(in srgb,var(--team) 23%,white) var(--team-done));mask:repeating-linear-gradient(90deg,#000 0 calc(25% - 2px),transparent calc(25% - 2px) 25%)}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip span:after{content:"";width:8px;height:8px;order:-1;flex:none;background:var(--team);border-radius:50%}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip .team-tally{display:inline;margin-left:auto;color:#555e70;font-size:11.5px;font-variant-numeric:tabular-nums;font-weight:520}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .graph{background:radial-gradient(circle,#d6dce8 .75px,transparent .93px) 0 0/18px 18px,#fcfdff;border:1px solid #e2e6ee;border-radius:12px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node:not(.gate){background:color-mix(in srgb,var(--team) 15%,white);border:1px solid color-mix(in srgb,var(--team) 40%,white);color:#111d33;box-shadow:0 1px 2px #182b4810;gap:8px;padding:5px 7px;border-radius:9px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.wait:not(.gate){background:color-mix(in srgb,var(--team) 8%,white);border-color:color-mix(in srgb,var(--team) 35%,white)}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node:not(.gate) .symbol{display:grid;place-items:center;color:white;width:29px;height:29px;border-radius:7px;background:color-mix(in srgb,var(--team) 92%,#141435);box-shadow:inset 0 -1px 0 #18204412}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .node .symbol:before{display:none}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .node .symbol svg{display:block;width:17px;height:17px;stroke-width:2}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node[data-role="8"] .symbol,#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node[data-role="9"] .symbol,#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node[data-role="10"] .symbol,#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node[data-role="11"] .symbol{background:#e85a00}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node .node-title{font:680 14px/1.12 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.38px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node .node-state{font-size:11.5px;line-height:1.1;letter-spacing:-.06px;gap:4px;font-weight:500;color:#435168;margin-top:3px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .node .node-state i{font:700 11px/1 "Helvetica Neue",Helvetica,Arial,sans-serif}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .node.done .node-state i{color:#047053}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.gate{color:#303b50;background:#fff;border-radius:32px;box-shadow:0 1px 2px #1927450a;border:1px solid #a3adbf;gap:6px;padding-inline:4px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.gate.wait{background:#fff;border-style:dashed}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.gate .symbol{display:grid;background:transparent;width:17px;height:18px;color:#52617a}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.gate .node-title{font-size:13px;letter-spacing:-.24px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.hot{border-color:#2458e5;box-shadow:inset 0 0 0 .5px #2458e5,0 2px 5px #1849e21c}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.hot .node-state{font-weight:620;color:#1844b3}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.hot .node-state i{display:inline-grid;place-items:center}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.gate.hot{background:#fff4ce;color:#4d3100;border-color:#d28407}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.gate.hot :is(.node-state,.symbol){color:#764000}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.failed{border-color:#e2203a;background:#fff1f2}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.failed .node-state{font-weight:700;color:var(--fault)}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.failed .node-state i{background:var(--fault);display:grid;place-items:center;color:white;border-radius:50%;width:11px;height:11px;font-size:9px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node[aria-pressed=true]{outline:2px solid #19283e;outline-offset:2px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node.failed[aria-pressed=true]{outline-color:#d41e38}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world .node:is(:hover,:focus-visible){outline:2px solid #36425b;outline-offset:2px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.compact .node:not(.gate){padding-inline:5px;gap:5px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.compact .node:not(.gate) .symbol{width:24px;height:26px;border-radius:6px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.compact .node .node-title{font-size:13px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.compact .node .node-state{font-size:11.3px;gap:3px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.compact .node .symbol svg{width:15px;height:15px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.small .node:not(.gate){padding-inline:4px 2px;gap:4px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.small .node:not(.gate) .symbol{width:20px;height:23px;border-radius:5px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.small .node .node-title{font-size:12px;letter-spacing:-.38px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.small .node .node-state{font-size:11px;gap:2px;letter-spacing:-.18px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.small .node.gate .symbol{display:none}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.tight .node:not(.gate) .symbol{width:19px;height:22px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.tight .node .symbol svg{width:14px;height:14px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.tight .node .node-title{font-size:12px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.tight .node .node-state{font-size:11px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .world.tight .node:not(.gate){padding-inline:4px 1px;gap:4px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .route{stroke-width:1.4}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .route.related{stroke-width:1.95}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .route.active{stroke-width:3;stroke:var(--hot)}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .route.future:not(.related){stroke:#a3adbd;stroke-dasharray:3 4}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .handoff-glow{stroke:#ffddd4;stroke-width:7;fill:none;stroke-linejoin:round}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .mapkey{padding:5px;background:#fafbfd}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .peek{border:1px solid #dce1eb;border-top:3px solid var(--peek-team);border-radius:10px;padding:14px;box-shadow:0 10px 30px #18233824}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .peek p{font-size:13px;color:#354258}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .notice{border-top:0;padding-block:17px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .notice p{color:#47546b;font-size:13px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .notice strong{font-size:17px;font-weight:670;color:var(--type)}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .notice button{border-radius:7px}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .inspector{padding:15px 0}
+#factorium-network[data-skin=hybrid][data-palette=vivid] .inspector h3{font-size:16px}
+@container(max-width:670px){
+ #factorium-network[data-skin=hybrid] .title{grid-template-columns:20% minmax(0,1fr);padding-block:12px;gap:9px}
+ #factorium-network[data-skin=hybrid] .metrics{display:flex;grid-column:1/-1;justify-content:space-between;font-size:11px}
+ #factorium-network[data-skin=hybrid] .metrics span{border:0;padding:0}
+ #factorium-network[data-skin=hybrid] .metrics b{display:inline;font-size:12px;width:auto}
+ #factorium-network[data-skin=hybrid] .bar{gap:7px}
+ #factorium-network[data-skin=hybrid] .bar .sub{border:none;padding-left:0;order:4;flex-basis:100%}
+ #factorium-network[data-skin=hybrid] .timeline button{font-size:11.5px;gap:4px;padding:8px 4px}
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip span{font-size:11.5px;gap:4px}
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip .team-tally{display:none}
+}
+@container(max-width:550px){
+ #factorium-network[data-skin=hybrid] .swiss-id{font-size:clamp(27px,9cqw,44px)}
+ #factorium-network[data-skin=hybrid] .swiss-id small{font-size:10px}
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:7px 12px;padding-block:4px 10px}
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip span{padding:0}
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip span:before{display:none}
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .team-strip span:after{width:10px;height:10px}
+}
+@container(max-width:722px){
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .world.tight .node:not(.gate) .symbol{width:16px}
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .world.tight .node:not(.gate){padding-left:3px;gap:3px}
+ #factorium-network[data-skin=hybrid][data-palette=vivid] .world.tight .node .node-title{font-size:11.5px;letter-spacing:-.36px}
+}
+</style>
+</head>
+<body>
+<div id="factorium-network" data-skin="hybrid" data-palette="vivid" data-theme="light">
+<div class="frame">
+ <div class="bar"><span class="brand group"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M2 4H21L17 9H2ZM2 11H16L12 16H2ZM2 18H11L7 23H2Z"/></svg>Factorium</span><span class="sub">Re:Earth / Visualizer</span><span class="tag">Simulation</span></div>
+ <div class="title"><div class="swiss-id" aria-label="Run 042 · 20 agents">042<small>Run / 20 agents</small></div><div><div class="sub">Run 042 · 20 agents</div><h2>GeoJSON import recovery</h2></div><div class="metrics group" id="fm3-totals"></div></div>
+ <div class="tools">
+  <select id="fm3-picker" aria-label="Inspect agent or gate"></select>
+  <div class="toolbar" role="group" aria-label="Canvas controls">
+   <button id="fm3-minus" type="button" aria-label="Zoom out">−</button>
+   <output id="fm3-zoom" aria-label="Zoom level">100%</output>
+   <button id="fm3-plus" type="button" aria-label="Zoom in">+</button>
+   <button id="fm3-fit" type="button">Fit all</button>
+   <button id="fm3-focus" type="button">Focus</button>
+  </div>
+ </div>
+ <div class="team-strip" role="group" aria-label="Agent teams"></div>
+ <div id="fm3-graph" class="graph" role="group" aria-label="All agent handoffs. Drag to pan. Use the zoom controls or pinch.">
+  <div class="world" id="fm3-world">
+   <svg id="fm3-links" class="links" aria-hidden="true"></svg>
+   <div class="mapkey" aria-hidden="true"><span>Delivered</span><span>Handoff</span><span>Pending</span></div>
+  </div>
+  <div id="fm3-peek" class="peek" hidden><strong></strong><p></p><button type="button" aria-label="Dismiss agent summary">×</button></div>
+ </div>
+ <div class="inspector">
+  <div class="row"><h3 id="fm3-role"></h3><button type="button" id="fm3-mode">System prompt</button></div>
+  <div id="fm3-content" aria-live="polite"></div>
+ </div>
+ <div class="timeline" id="fm3-steps" role="group" aria-label="Replay checkpoint"></div>
+ <div class="notice row" id="fm3-alert" aria-live="polite"></div>
+ <div class="foot row"><span id="fm3-health" class="sub"></span><div class="group"><button type="button" id="fm3-motion">Pause motion</button></div></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('factorium-network'),el=id=>root.querySelector('#fm3-'+id)
+const roles=[["intake","Intake analyst","Read the authorized source revision. Extract the user problem, affected version, reproduction steps and owner. Link duplicates and flag unsupported assumptions or sensitive content. Ask one precise question if the request cannot be scoped.","evidence.read · issue.read","intake.v1",5],["market","Market analyst","Compare two relevant alternatives and the current workflow. Record a dated source, product version and limitation for each claim. Distinguish observed behavior from marketing language. Identify one reason to retain the current design.","evidence.read · web.public","comparison.v1",5],["research","User researcher","Use consented observations only. Separate direct observations, hypotheses and contradictions. Propose a neutral session task and recruitment criteria. Mark missing user evidence explicitly. Never simulate a quote, contact a participant or infer consent.","evidence.read","user_evidence.v1",5],["product","Product manager","Synthesize the user problem, evidence quality, alternatives and feasibility. Define non-goals, acceptance IDs, a measurable user outcome and guardrails. Recommend fund, defer or close with rationale. Route unresolved material questions to the owner.","evidence.read · issue.read","brief.v1",5],["feasibility","Feasibility engineer","Trace the existing implementation at the pinned revision. Compare a minimal change, a larger change and doing nothing. Estimate a range, identify dependencies, migration and performance risks, and specify the cheapest experiment that could change the decision.","evidence.read · repo.read","feasibility.v1",5],["design","UX/UI designer","Map the approved user story to a responsive, accessible flow. Specify empty, pending, error, retry and success states, keyboard movement, live announcements and design tokens. Attach a preview and connect states to acceptance IDs.","evidence.read · design.preview","ux_spec.v1",5],["lead","Technical lead","Define the smallest reversible implementation. Specify API compatibility, data boundaries, file ownership for parallel work, integration order, rollout and rollback. Flag sensitive paths and unclear contracts before assigning any work.","evidence.read · repo.read","technical_plan.v1",5],["qa","Senior QA lead","Create independent test oracles for every acceptance ID before implementation. Define fixtures, negative and boundary cases, accessibility checks, performance budgets and mandatory human checks. Identify risks that would prevent release.","evidence.read · repo.read","test_plan.v1",5],["backend","Senior backend engineer","Work only in the assigned backend paths. Begin with a failing regression test. Implement the approved contract with explicit error handling, compatibility, privacy and idempotency. Return the minimal patch, commands and observed results. Escalate contract changes.","evidence.read · repo.read · sandbox.patch · sandbox.test","backend_patch.v1",12],["frontend","Senior frontend engineer","Implement the approved UI flow against contract fixtures. Cover keyboard, focus, error recovery, narrow screens and reduced motion. Include component tests, preview evidence and a minimal patch. Report any mismatch with the design or server contract.","evidence.read · repo.read · sandbox.patch · sandbox.test · preview.inspect","frontend_patch.v1",12],["integration","Integration engineer","Assemble approved patches on the pinned base in a fresh tree. Detect conflicting ownership and incompatible contracts. Rebuild with locked dependencies and return the candidate digest, manifest and smoke results. Return semantic conflicts to the authors.","evidence.read · repo.read · sandbox.assemble · sandbox.test","candidate.v1",5],["review","Independent reviewer","Review the diff and acceptance criteria independently. Check correctness, compatibility, concurrency, maintainability and missing tests. Attach a location, failure scenario and severity for each material finding. Never modify the candidate or authorize merge.","evidence.read · repo.read · checks.read","code_review.v1",5],["automation","Senior QA automation engineer","Run the independent test plan on the exact integrated candidate. Compare with baseline and include negative paths, retries and accessibility checks. Attach repro steps, expected and observed results and trace IDs. Preserve flaky failures and never weaken assertions.","evidence.read · repo.read · sandbox.test · preview.inspect · checks.read","regression.v1",12],["security","Security and privacy reviewer","Review changed data flows, permissions, retention, dependency reports and log redaction against the approved threat model. Document evidence and remediation for each gap. Escalate unresolved sensitive changes to the security owner.","evidence.read · repo.read · checks.read","security_review.v1",5],["performance","Performance engineer","Compare baseline and candidate with identical fixtures, resource limits and warmup. Report sample size, tail latency, memory, throughput and variability. Link traces. Mark noisy runs inconclusive and identify the smallest useful follow-up measurement.","evidence.read · sandbox.test · metrics.read · checks.read","performance_report.v1",5],["uat","User acceptance coordinator","Walk the approved scenario on the preview. Label synthetic results separately. Summarize only consented human observations against each criterion, including failures and accommodations. If required evidence is missing, block for human action or a recorded authorized waiver.","evidence.read · preview.inspect · checks.read","acceptance.v1",5],["docs","Technical writer","Write a task-oriented user guide with prerequisites, verified steps, common errors and recovery. Include contract changes and migration notes when applicable. Test examples on the candidate, link each claim to evidence and mark unverified steps.","evidence.read · repo.read · preview.inspect · checks.read","guide.v1",5],["marketing","Product marketing specialist","Draft audience-specific release copy grounded in verified benefits. Include availability, limits and a short support FAQ. Link claims to approved evidence, flag missing substantiation and label the copy unpublished. Never send or publish.","evidence.read","launch_copy.v1",5],["release","Release and reliability engineer","Verify candidate identity, required evidence and unresolved issues. Prepare a staged rollout with measurable stop thresholds, rollback steps, monitoring links and named owners. Report missing checks as blockers. Do not merge or deploy.","evidence.read · checks.read · metrics.read","release_plan.v1",5],["insights","Product and support analyst","Compare eligible pre-release and exposed cohorts. Report denominators, outcome and guardrail changes, support themes and uncertainty. Distinguish observations from causal claims. Recommend monitoring, follow-up or closure without filing anything externally.","evidence.read · metrics.read · issue.read","outcome.v1",5]]
+const labels=['Intake','Market','Research','Product lead','Feasibility','UX / UI','Tech lead','QA lead','Backend','Frontend','Integration','Code review','QA tests','Security','Performance','User testing','Docs','Marketing','Release / SRE','Insights']
+// Minimal line icons drawn locally for the offline design reference.
+const glyphs=[
+'M3 5H21V19H3Z M3 12H8L10 15H14L16 12H21',
+'M3 3V21H21 M8 16V11 M13 16V5 M18 16V8',
+'M3 4H17V14H9L5 18V14H3Z M17 8H21V20L17 17H13',
+'M7 5H4V21H20V5H17 M8 3H16V7H8Z M8 12H16 M8 16H14',
+'M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2 M16 8L13 13L8 16L11 11Z',
+'M3 4H21V20H3Z M3 9H21 M10 9V20',
+'M9 2H15V8H9Z M12 8V12 M5 16V12H19V16 M2 16H8V22H2Z M16 16H22V22H16Z',
+'M3 7L5 9L9 4 M12 7H21 M3 16L5 18L9 13 M12 16H21',
+'M3 6C3 1 21 1 21 6V18C21 23 3 23 3 18Z M3 6C3 11 21 11 21 6 M3 12C3 17 21 17 21 12',
+'M7 6L2 12L7 18 M17 6L22 12L17 18 M14 3L10 21',
+'M6 3V21 M18 3V7Q18 12 6 12 M3 18L6 21L9 18',
+'M9 5L2 12L9 19 M15 5L22 12L15 19 M10 12L12 14L16 10',
+'M8 3H16 M10 3V10L4 21H20L14 10V3 M8 14H16',
+'M12 2L20 5V12Q20 17 12 22Q4 17 4 12V5Z M8 11L11 14L16 9',
+'M3 18A10 10 0 1 1 21 18Z M12 15L18 8',
+'M3 20Q3 13 10 13T17 20 M10 3A4 4 0 1 0 10 11A4 4 0 1 0 10 3 M16 12Q22 12 22 19',
+'M12 6Q8 3 2 4V18Q8 17 12 20Q16 17 22 18V4Q16 3 12 6V20',
+'M3 9H9L20 3V19L9 14H3Z M7 14L9 21H12L10 15',
+'M6 12L13 5L21 3L19 11L12 18Z M7 17L3 21 M9 20L7 22 M4 15L2 17',
+'M3 3V21H21 M6 16L11 10L14 13L21 5']
+function symbol(i){
+ const d=glyphs[i]||(i===23?'M5 2H19V22L15 19L12 22L9 19L5 22Z M9 9H15 M9 13H15':'M4 21Q4 14 10 14T16 21 M10 3A4 4 0 1 0 10 11A4 4 0 1 0 10 3 M15 10L17 12L22 6')
+ return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'
+}
+
+const details=['Mapped one import report to a synthetic fixture.','Compared two public import workflows.','Prepared the study protocol and recorded evidence gaps.','Defined six acceptance criteria and a recovery metric.','Traced the validator and estimated a minimal change.','Specified error focus, retry and safe feature numbers.','Separated API and interface ownership.','Mapped AC1–AC6 to fixtures and review steps.','Ensure a retry creates exactly one layer.','Display a safe feature number and restore keyboard focus.','Assemble both patches against the pinned base.','Inspect compatibility and retry handling independently.','AC3 checks layer count after correction and retry.','Check logs for sensitive source data.','Compare p95 import latency with baseline.','Keep human observations separate from synthetic checks.','Verify the recovery guide against the candidate.','Draft release copy with verified limitations.','Check the rollback plan and stage the review packet.','Measure successful retries after an observed rollout.']
+const frames=[
+['Build','ddddddddbbqqqqqqqqqq',8,'busy','Two engineers are building against one contract','Integration waits for both patches. Work is isolated from the target repository.','View QA failure','4.20','02:18'],
+['QA failure','ddddddddddddfdbqbqqq',12,'fail','AC3 failed · Retry created two layers','Candidate 4 is blocked. The backend engineer owns the repair. One repair round remains.','View retest','7.80','02:31'],
+['Retest','dddddddddddbbbbqdqqq',12,'busy','Candidate 5 · Independent checks running','A revised patch invalidated the previous verdicts. User acceptance waits for four checks.','View PR review','9.15','02:44'],
+['PR review','dddddddddddddddddddq',18,'hold','G3 · Maintainer decision required','Six criteria have a recorded disposition, including a simulated AC5 waiver. Only a draft PR is in scope.','Simulate approval','11.60','03:02'],
+['Receipt','dddddddddddddddddddq',18,'done','Draft PR receipt recorded in simulation','No external action occurred. Merge, deployment and publication remain with the project owners.','Replay build','11.60','03:03']]
+const states={d:['done','✓','Complete'],q:['queue','○','Queued'],b:['busy','','Working'],f:['fail','!','Failed']}
+const gates=[
+ ['G1 · Scope','Product owner','The product owner accepts the research and funds design.'],
+ ['G2 · Build','Engineering lead','The engineering lead approves the defined test plan and isolated build.'],
+ ['G3 · Draft PR','Maintainer','A maintainer must approve the exact branch, candidate and pull request text.'],
+ ['Draft receipt','Git host','The broker records a verified draft receipt before tracking any release.'],
+ ['G4 · Deploy','Release owner','Merge and deployment require human approval and separate receipts.'],
+ ['G5 · Publish','Comms owner','The communications owner reviews the exact public copy and channel.']
+]
+const routes=['Build approval → Backend and frontend','QA automation → Backend','Integration → Four independent checks','Release and marketing → Maintainer','Maintainer → Draft receipt']
+const summary=['Both engineers receive the approved API contract. Integration waits for both patches.','AC3 failed. Retry created two layers. The backend engineer receives the failing test and trace for one last repair.','Candidate 5 replaces candidate 4. The new checks must pass before user testing can begin.','The maintainer reviews the exact draft. The simulated user-study waiver is recorded separately.','The simulated draft was recorded. Deployment and publication still require human action.']
+
+const inputs=[[],[0],[0],[1,2,4],[0],[20],[5,4],[6,5,3],[21],[21],[8,9],[10],[10,7],[10],[10],[11,12,13,14,2],[10,5],[16,15],[11,12,13,14,15,16],[24],[3],[7],[18,17],[22],[23],[24,17]]
+const layout=[[0,83],[1,30],[1,83],[2,83],[1,136],[4,83],[4,228],[3,228],[1,258],[1,198],[0,228],[1,392],[1,332],[1,448],[1,504],[2,404],[0,420],[3,359],[3,451],[2,530],[3,83],[2,228],[4,404],[4,562],[3,562],[2,589]]
+const order=[0,1,2,4,3,20,5,6,7,21,9,8,10,12,11,13,14,16,15,17,18,22,23,24,19,25]
+const vivid=["#7641F4","#087DF5","#FF8315","#00B782","#EF3288"]
+const teams=["Discovery","Definition","Engineering","Verification","Release"]
+vivid.forEach((color,i)=>root.style.setProperty('--team-'+i,color))
+const key=root.querySelector('.team-strip')
+teams.forEach((team,id)=>{
+ const label=document.createElement('span')
+ label.style.setProperty('--team','var(--team-'+id+')')
+ label.textContent=team
+ const tally=document.createElement('small')
+ tally.className='team-tally'
+ label.append(tally)
+ key.append(label)
+})
+const canvas=el('graph'),world=el('world'),links=el('links')
+const height=624, drafts={},nodes=[],points=new Map()
+let step=1,selected=12,editing=false,still=false
+let width=900,w=144,slot=180,scale=1,ox=0,oy=0,minimum=1,maximum=2.5
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
+// This local reference resets when reloaded. No session or service is required.
+function name(i){return i<20?labels[i]:gates[i-20][0]}
+function state(i){
+ if(i>=20){
+  if(i<22||step===4&&i<=23)return ['done','✓',i===23?'Recorded':'Approved']
+  if(i===22&&step===3)return ['hot','◇','Needs review']
+  return ['wait','◇',i===23?'Pending':'Human gate']
+ }
+ if(i===15&&step>=3)return ['done','◇','Waiver']
+ if(i===8&&step===1)return ['hot','↩','Fix requested']
+ return {d:['done','✓','Complete'],q:['wait','○','Queued'],b:['hot','◉','Working'],f:['failed','!','AC3 failed']}[frames[step][1][i]]
+}
+
+function transfer(a,b){
+ if(a===12&&b===8||step===0&&a===21||step===2&&a===10&&b!==16||step===3&&b===22||step===4&&b===23)return 'active'
+ return state(a)[0]==='done'||step===1&&a===8?'past':'future'
+}
+function activity(i){
+ if(i===12&&step===1)return 'AC3 failed on candidate 4. A retry created two layers. Sent the failing test and trace to Backend for the last repair.'
+ if(i===8&&step===1)return 'Received the AC3 regression from QA. The next patch must prevent duplicate layers on retry. One repair remains.'
+ if(i===15&&step>=3)return 'The simulated reviewer recorded an AC5 waiver. No human study was conducted.'
+ if(i>=20){
+  const status=state(i)[2]
+  return (status==='Approved'||status==='Recorded'?'Recorded in this simulation. ':status==='Needs review'?'Waiting for the maintainer. ':'Pending. ')+gates[i-20][2]
+ }
+ const pending=inputs[i].filter(j=>state(j)[0]!=='done').map(name)
+ if(state(i)[0]==='wait')return 'Waiting for '+(pending.join(', ')||'a worker slot')+'. '+details[i]
+ if(i<8)return details[i]
+ if(state(i)[0]==='hot')return ['Implementing safe retries for the approved API contract.','Building and testing the keyboard-accessible error state.',null,'Reviewing the retry diff and its compatibility with existing clients.','Repeating the corrected import and checking the stored layer count.','Inspecting failure logs for accidental source data.','Comparing valid-import p95 with baseline on the same fixtures.',null,'Verifying the recovery instructions against the preview.'][i-8]||details[i]
+ return ['Delivered the backend patch and contract tests.','Delivered the retry UI and keyboard tests.','Assembled candidate '+(step===1?'4':'5')+' from both patches and sent it to independent checks.','Returned a code review with no blocking findings.','Confirmed one layer after correcting the file and retrying.','Reviewed the logs and confirmed fixture data stayed out of telemetry.','Recorded the candidate latency comparison within the pilot budget.','Reported the acceptance disposition.','Prepared the task guide and recovery steps.','Prepared release copy for review. Nothing was published.','Prepared the release packet and rollback plan. No deployment occurred.'][i-8]||details[i]
+}
+function inspect(){
+ const r=roles[selected],box=el('content'),mode=el('mode'),tag=state(selected)
+ el('role').textContent=(r?r[1]:name(selected)+' · '+gates[selected-20][1])+' · '+tag[2]
+ mode.hidden=!r;mode.textContent=editing?'Assignment':'System prompt'
+ if(!editing||!r){
+  const deps=inputs[selected].map(name),next=order.filter(n=>inputs[n].includes(selected)).map(name)
+  if(step===1&&selected===8)deps.push('QA tests (AC3)')
+  if(step===1&&selected===12)next.splice(0,next.length,'Backend for repair')
+  box.innerHTML='<p>'+activity(selected)+'</p><div class="info"><p><b>From</b> &nbsp;'+(deps.join(', ')||'Approved issue')+'</p><p><b>To</b> &nbsp;'+(next.join(', ')||(selected===19?'Product owner':'Publication record'))+'</p></div>'+(r?'<p class="sub">Output · '+r[4]+' &nbsp; / &nbsp; '+r[5]+' calls max</p>':'')
+  return
+ }
+ box.innerHTML='<p class="sub">Local draft for a future run · '+r[3]+'</p><textarea id="fm3-draft" aria-label="Draft system prompt" rows="5" maxlength="2000"></textarea><div class="row"><span class="sub" id="fm3-change"></span><button type="button" id="fm3-undo">Restore v1</button></div>'
+ const field=el('draft');field.value=drafts[selected]??r[2]
+ function diff(){el('change').textContent=field.value===r[2]?'Matches v1':'Draft changed · review required'}
+ field.oninput=()=>{drafts[selected]=field.value;diff()}
+ el('undo').onclick=()=>{delete drafts[selected];field.value=r[2];diff()}
+ diff()
+}
+
+function x(c){return 16+w/2+c*slot}
+function pose(i){const [c,y]=layout[i];return {x:x(c),y}}
+function paths(){
+ const ns='http://www.w3.org/2000/svg'
+ links.innerHTML='<defs>'+['past','future','active','related'].map((k,i)=>'<marker id="fm3marker-'+k+'" markerWidth="7" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 4 L0 8Z" fill="'+['var(--rail)','var(--rail)','var(--hot)','var(--support, #faf9ff)'][i]+'"/></marker>').join('')+'</defs>'
+ const paths=[]
+ function edge(a,b,d,optional=false){
+  const related=a===selected||b===selected
+  if(optional&&(!related||step===1&&a===12))return
+  const kind=transfer(a,b)
+  paths.push({d,kind,related,a,b})
+ }
+ function connect(a,b){
+  const A=pose(a),B=pose(b)
+  if(A.x===B.x){
+   const sign=Math.sign(B.y-A.y)
+   edge(a,b,'M'+A.x+' '+(A.y+sign*22)+' V'+(B.y-sign*28))
+  }else{
+   const sign=Math.sign(B.x-A.x),u=A.x+sign*w/2,v=B.x-sign*(w/2+5),m=(u+v)/2
+   edge(a,b,'M'+u+' '+A.y+' C'+m+' '+A.y+' '+m+' '+B.y+' '+(v-sign*6)+' '+B.y+' L'+v+' '+B.y)
+  }
+ }
+ for(const [a,b] of [[0,1],[0,2],[0,4],[1,3],[2,3],[4,3],[3,20],[20,5],[5,6],[6,7],[7,21],[21,8],[21,9],[8,10],[9,10],[10,16],[12,15],[11,15],[13,15],[14,15],[15,17],[15,18],[17,22],[18,22],[22,23],[23,24],[24,19],[24,25]])connect(a,b)
+ const left=x(0)+slot/2,mid=x(1)+slot/2,right=x(2)+slot/2,far=x(3)+slot/2
+ for(const i of [12,11,13,14]){
+  const y=pose(i).y
+  edge(10,i,'M'+x(0)+' 250 V283 Q'+x(0)+' 296 '+(x(0)+13)+' 296 H'+(left-10)+' Q'+left+' 296 '+left+' 306 V'+(y-10)+' Q'+left+' '+y+' '+(left+9)+' '+y+' H'+(x(1)-w/2-5))
+  edge(i,18,'M'+(x(1)+w/2)+' '+y+' H'+mid+' V465 H'+right+' V459 H'+(x(3)-w/2-5),true)
+ }
+ for(const i of [17,18]){
+  const y=pose(i).y+10
+  edge(16,i,'M'+x(0)+' 442 V537 Q'+x(0)+' 549 '+(x(0)+12)+' 549 H'+(mid-10)+' Q'+mid+' 549 '+mid+' 539 V482 Q'+mid+' 470 '+(mid+12)+' 470 H'+(right-9)+' Q'+right+' 470 '+right+' 461 V'+y+' H'+(x(3)-w/2-5))
+ }
+ edge(4,6,'M'+x(1)+' 158 V167 H'+x(4)+' V200',true)
+ edge(5,7,'M'+x(4)+' 105 V154 H'+x(3)+' V200',true)
+ edge(3,7,'M'+x(2)+' 105 V144 H'+x(3)+' V200',true)
+ if(step!==1)edge(7,12,'M'+x(3)+' 250 V296 H'+x(1)+' V304',true)
+ edge(2,15,'M'+(x(1)+w/2)+' 74 H'+mid+' V308 H'+x(2)+' V376',true)
+ edge(5,16,'M'+x(4)+' 105 V172 H8 V420 H'+(x(0)-w/2-4),true)
+ edge(17,25,'M'+x(3)+' 337 V304 H'+far+' V610 H'+(x(2)+w/2+12)+' V589 H'+(x(2)+w/2+5),true)
+ if(step===1){
+  const X=x(1),tip=X+w/2+4
+  edge(12,8,'M'+(X+w/2)+' 332 H'+(mid+8)+' Q'+(mid+20)+' 332 '+(mid+20)+' 320 V270 Q'+(mid+20)+' 258 '+(mid+8)+' 258 H'+tip)
+ }
+ paths.sort((a,b)=>(a.kind==='active'?2:+a.related)-(b.kind==='active'?2:+b.related))
+ for(const {d,kind,related,a,b} of paths){
+  const p=document.createElementNS(ns,'path')
+  p.setAttribute('d',d);p.setAttribute('class','route '+kind+(related&&kind!=='active'?' related':''))
+  p.setAttribute('marker-end','url(#fm3marker-'+(related&&kind!=='active'?'related':kind)+')')
+  p.dataset.from=a;p.dataset.to=b
+  if(kind==='active'){
+   const glow=p.cloneNode()
+   glow.removeAttribute('marker-end');glow.setAttribute('class','handoff-glow')
+   glow.removeAttribute('data-from');glow.removeAttribute('data-to')
+   links.insertBefore(glow,links.querySelector('.route.active'))
+  }
+  links.append(p)
+  if(kind==='active'){const pulse=p.cloneNode();pulse.removeAttribute('marker-end');pulse.setAttribute('class','pulse');pulse.setAttribute('pathLength','100');links.append(pulse)}
+ }
+}
+const peek=el('peek')
+function dismiss(){peek.hidden=true}
+function preview(){
+ peek.hidden=false;peek.style.setProperty('--peek-team',selected<20?'var(--team-'+Math.floor(selected/4)+')':'var(--rail)')
+ peek.querySelector('strong').textContent=(roles[selected]?.[1]||name(selected))+' · '+state(selected)[2]
+ peek.querySelector('p').textContent=activity(selected)
+ const pos=pose(selected),X=ox+pos.x*scale,Y=oy+pos.y*scale
+ const ph=peek.offsetHeight,pw=peek.offsetWidth,limit=canvas.clientWidth
+ const left=X-(w*scale/2+16)-pw,right=X+w*scale/2+16
+ const beside=right+pw<limit-6||left>=6
+ peek.style.left=clamp(beside?(right+pw<limit-6?right:left):X-pw/2,6,limit-pw-6)+'px'
+ peek.style.top=clamp(beside?Y-ph/2:Y>ph+24*scale+15?Y-24*scale-ph-10:Y+24*scale+10,6,canvas.clientHeight-ph-6)+'px'
+}
+peek.querySelector('button').onclick=()=>{dismiss();nodes[selected].focus({preventScroll:true})}
+function transform(){
+ dismiss()
+ ox=clamp(ox,Math.min(0,canvas.clientWidth-width*scale),Math.max(0,canvas.clientWidth-width*scale))
+ oy=clamp(oy,Math.min(0,canvas.clientHeight-height*scale),Math.max(0,canvas.clientHeight-height*scale))
+ if(canvas.clientWidth>=width*scale)ox=(canvas.clientWidth-width*scale)/2
+ if(canvas.clientHeight>=height*scale)oy=(canvas.clientHeight-height*scale)/2
+ world.style.transform='translate('+ox+'px,'+oy+'px) scale('+scale+')'
+ const level=Math.round(scale/minimum*100)
+ el('zoom').textContent=level+'%'
+ el('minus').disabled=scale<=minimum*.65+.001
+ el('plus').disabled=scale>=maximum-.001
+}
+function fit(){
+ scale=minimum;ox=0;oy=0;transform()
+}
+function center(i){
+ const P=pose(i);ox=canvas.clientWidth/2-P.x*scale;oy=canvas.clientHeight/2-P.y*scale;transform()
+}
+function focus(){
+ scale=Math.min(maximum,Math.max(scale,1.5,minimum*1.6));center(selected)
+}
+function reveal(i){
+ const p=pose(i),x=ox+p.x*scale,y=oy+p.y*scale
+ if(x-w/2*scale<0||x+w/2*scale>canvas.clientWidth||y-24*scale<0||y+24*scale>canvas.clientHeight)center(i)
+}
+function zoom(target,cx,cy){
+ const s=clamp(target,minimum*.65,maximum)
+ ox=cx-(cx-ox)*s/scale;oy=cy-(cy-oy)*s/scale;scale=s;transform()
+}
+function zoomSelected(factor){
+ const P=pose(selected)
+ zoom(scale*factor,clamp(ox+P.x*scale,0,canvas.clientWidth),clamp(oy+P.y*scale,0,canvas.clientHeight))
+}
+function size(){
+ const cw=canvas.clientWidth||940
+ width=clamp(cw,650,1100)
+ w=clamp((width-32-4*34)/5,98,174);slot=(width-32-w)/4
+ world.style.width=width+'px';world.style.height=height+'px'
+ world.classList.toggle('tight',w<111);world.classList.toggle('compact',w<148);world.classList.toggle('small',w<126)
+ minimum=Math.min(1,cw/width)
+ maximum=Math.max(2.4,minimum*3)
+ canvas.style.height=(Math.max(320,Math.round(height*minimum))+2)+'px'
+ order.forEach(i=>{
+  const b=nodes[i],p=pose(i)
+  Object.assign(b.style,{width:w+'px',height:'44px',left:(p.x-w/2)+'px',top:(p.y-22)+'px'})
+ })
+ paths();fit()
+}
+function select(i){
+ selected=i;editing=false
+ nodes.forEach((b,id)=>b.setAttribute('aria-pressed',String(i===id)))
+ el('picker').value=String(i);inspect();paths();reveal(i);preview()
+}
+function paintNodes(){
+ order.forEach(i=>{
+  const b=nodes[i],s=state(i)
+  b.className='node '+s[0]+(i>=20?' gate':'')
+  if(i<20){
+   const team=Math.floor(i/4)
+   b.style.setProperty('--team','var(--team-'+team+')')
+  }
+  b.setAttribute('aria-pressed',String(i===selected))
+  b.setAttribute('aria-label',(roles[i]?.[1]||name(i))+', '+s[2]+(i<20?', '+teams[Math.floor(i/4)]:''))
+  b.innerHTML='<span class="symbol" aria-hidden="true">'+symbol(i)+'</span><span><span class="node-title">'+name(i)+'</span><span class="node-state"><i aria-hidden="true">'+s[1]+'</i>'+(s[2]==='Fix requested'?'Needs fix':s[2])+'</span></span>'
+ })
+
+ el('picker').value=String(selected)
+}
+function prefs(){
+ root.classList.toggle('still',still)
+ el('motion').textContent=still?'Resume motion':'Pause motion'
+}
+function draw(){
+ dismiss()
+ const f=frames[step],count=c=>[...f[1]].filter(a=>a===c).length
+ key.querySelectorAll('.team-tally').forEach((counter,i)=>{
+  const n=Array.from(f[1].slice(i*4,i*4+4)).filter(status=>status==='d').length
+  counter.textContent=n+'/4'
+  counter.setAttribute('aria-label',n+' of 4 assignments delivered')
+  counter.parentElement.style.setProperty('--team-done',n*25+'%')
+ })
+ el('totals').innerHTML='<span><b>'+count('d')+'/20</b> complete</span><span><b>'+count('b')+'</b> working</span><span><b>$'+f[7]+'</b> / $15</span>'
+ Array.from(el('steps').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===step)))
+ paintNodes();paths();inspect();prefs()
+ el('alert').innerHTML='<div><strong>'+routes[step]+'</strong><p>'+summary[step]+'</p></div><button type="button">'+f[6]+'</button>'
+ el('alert').querySelector('button').onclick=()=>{move((step+1)%5);el('alert').querySelector('button').focus({preventScroll:true})}
+ el('health').textContent='Elapsed '+f[8]+' h · Event lag 0.4 s · Simulated data'
+}
+function move(i){
+ step=i;selected=[21,12,10,22,23][i];editing=false;draw();reveal(selected)
+}
+let down=null,pinch=null,cancelClick=false
+function distance(){const [a,b]=[...points.values()];return Math.hypot(a.x-b.x,a.y-b.y)}
+function midpoint(){const [a,b]=[...points.values()];return {x:(a.x+b.x)/2,y:(a.y+b.y)/2}}
+function locate(e){const rect=canvas.getBoundingClientRect();return {x:e.clientX-rect.left,y:e.clientY-rect.top}}
+canvas.addEventListener('pointerdown',e=>{
+ if(e.button!==0||peek.contains(e.target))return
+ dismiss()
+ if(!e.target.closest('button')&&canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId)
+ const p=locate(e)
+ points.set(e.pointerId,p)
+ if(points.size===1){cancelClick=false;down={...p,ox,oy}}
+ if(points.size===2){cancelClick=true;pinch={dist:Math.max(1,distance()),...midpoint(),scale,ox,oy}}
+})
+canvas.addEventListener('pointermove',e=>{
+ if(!points.has(e.pointerId))return
+ const p=locate(e);points.set(e.pointerId,p)
+ if(points.size===2&&pinch){
+  const mid=midpoint()
+  scale=clamp(pinch.scale*distance()/pinch.dist,minimum*.65,maximum)
+  ox=mid.x-(pinch.x-pinch.ox)*scale/pinch.scale
+  oy=mid.y-(pinch.y-pinch.oy)*scale/pinch.scale
+  transform()
+ }else if(points.size===1&&down){
+  const dx=p.x-down.x,dy=p.y-down.y
+  if(!cancelClick&&Math.hypot(dx,dy)<5)return
+  cancelClick=true;canvas.classList.add('dragging')
+  if(canvas.setPointerCapture&&e.buttons)canvas.setPointerCapture(e.pointerId)
+  ox=down.ox+dx;oy=down.oy+dy;transform()
+ }
+})
+function end(e){
+ if(!points.has(e.pointerId))return
+ if(e.type==='pointerup'&&points.size===1&&down){
+  const p=locate(e),dx=p.x-down.x,dy=p.y-down.y
+  if(Math.hypot(dx,dy)>5){ox=down.ox+dx;oy=down.oy+dy;cancelClick=true;transform()}
+ }
+ points.delete(e.pointerId)
+ pinch=null;down=points.size===1?{...[...points.values()][0],ox,oy}:null
+ if(!points.size)canvas.classList.remove('dragging')
+}
+for(const ev of ['pointerup','pointercancel'])canvas.addEventListener(ev,end)
+canvas.addEventListener('lostpointercapture',e=>{if(e.target===canvas)end(e)})
+canvas.addEventListener('pointerleave',e=>{if(!canvas.hasPointerCapture(e.pointerId))end(e)})
+canvas.addEventListener('wheel',e=>{
+ if(!e.ctrlKey&&!e.metaKey)return
+ e.preventDefault();const p=locate(e);zoom(scale*Math.exp(clamp(-e.deltaY*.008,-.4,.4)),p.x,p.y)
+},{passive:false})
+canvas.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey)return
+ const k=e.key
+ if(k==='Escape')dismiss()
+ else if(k==='+'||k==='=')zoomSelected(1.25)
+ else if(k==='-')zoomSelected(.8)
+ else if(k==='0')fit()
+ else if(k.startsWith('Arrow')){ox+=k==='ArrowRight'?-52:k==='ArrowLeft'?52:0;oy+=k==='ArrowDown'?-52:k==='ArrowUp'?52:0;transform()}
+ else return
+ e.preventDefault()
+})
+for(const i of order){
+ const b=document.createElement('button');b.type='button';b.dataset.role=i
+ b.onclick=e=>{if(cancelClick&&e.detail)return;select(i)}
+ b.onfocus=()=>{if(!points.size){dismiss();reveal(i)}}
+ world.append(b);nodes[i]=b
+ const option=document.createElement('option');option.textContent=roles[i]?.[1]||name(i);option.value=i;el('picker').append(option)
+}
+frames.forEach((f,i)=>{const b=document.createElement('button');b.type='button';b.textContent=f[0];b.onclick=()=>move(i);el('steps').append(b)})
+el('picker').onchange=e=>{select(Number(e.target.value));if(scale<.82){focus();preview()}}
+el('mode').onclick=()=>{dismiss();editing=!editing;inspect()}
+el('motion').onclick=()=>{still=!still;prefs()}
+el('plus').onclick=()=>zoomSelected(1.25)
+el('minus').onclick=()=>zoomSelected(.8)
+el('fit').onclick=fit
+el('focus').onclick=focus
+draw();size()
+let previous=canvas.clientWidth
+if(window.ResizeObserver)new ResizeObserver(()=>{if(canvas.clientWidth>0&&Math.abs(previous-canvas.clientWidth)>2){previous=canvas.clientWidth;size()}}).observe(canvas)
+})()
+</script>
+</div>
+</body>
+</html>

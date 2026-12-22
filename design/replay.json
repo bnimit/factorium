@@ -1,0 +1,377 @@
+{
+  "schema": 1,
+  "simulation": true,
+  "project": "visualizer-import-pilot",
+  "run": "r42",
+  "initial_checkpoint": "QA failure",
+  "initial_selection": "automation",
+  "nodes": [
+    {
+      "id": "intake",
+      "column": 0,
+      "center_y": 83
+    },
+    {
+      "id": "market",
+      "column": 1,
+      "center_y": 30
+    },
+    {
+      "id": "research",
+      "column": 1,
+      "center_y": 83
+    },
+    {
+      "id": "feasibility",
+      "column": 1,
+      "center_y": 136
+    },
+    {
+      "id": "product",
+      "column": 2,
+      "center_y": 83
+    },
+    {
+      "id": "G1",
+      "column": 3,
+      "center_y": 83
+    },
+    {
+      "id": "design",
+      "column": 4,
+      "center_y": 83
+    },
+    {
+      "id": "lead",
+      "column": 4,
+      "center_y": 228
+    },
+    {
+      "id": "qa",
+      "column": 3,
+      "center_y": 228
+    },
+    {
+      "id": "G2",
+      "column": 2,
+      "center_y": 228
+    },
+    {
+      "id": "frontend",
+      "column": 1,
+      "center_y": 198
+    },
+    {
+      "id": "backend",
+      "column": 1,
+      "center_y": 258
+    },
+    {
+      "id": "integration",
+      "column": 0,
+      "center_y": 228
+    },
+    {
+      "id": "automation",
+      "column": 1,
+      "center_y": 332
+    },
+    {
+      "id": "review",
+      "column": 1,
+      "center_y": 392
+    },
+    {
+      "id": "security",
+      "column": 1,
+      "center_y": 448
+    },
+    {
+      "id": "performance",
+      "column": 1,
+      "center_y": 504
+    },
+    {
+      "id": "docs",
+      "column": 0,
+      "center_y": 420
+    },
+    {
+      "id": "uat",
+      "column": 2,
+      "center_y": 404
+    },
+    {
+      "id": "marketing",
+      "column": 3,
+      "center_y": 359
+    },
+    {
+      "id": "release",
+      "column": 3,
+      "center_y": 451
+    },
+    {
+      "id": "G3",
+      "column": 4,
+      "center_y": 404
+    },
+    {
+      "id": "draft_pr_receipt",
+      "column": 4,
+      "center_y": 562
+    },
+    {
+      "id": "G4",
+      "column": 3,
+      "center_y": 562
+    },
+    {
+      "id": "insights",
+      "column": 2,
+      "center_y": 530
+    },
+    {
+      "id": "G5",
+      "column": 2,
+      "center_y": 589
+    }
+  ],
+  "checkpoints": [
+    {
+      "label": "Build",
+      "elapsed_hh_mm": "02:18",
+      "spent_usd": "4.20",
+      "completed_assignments": 8,
+      "working": 2,
+      "agents": {
+        "intake": "complete",
+        "market": "complete",
+        "research": "complete",
+        "product": "complete",
+        "feasibility": "complete",
+        "design": "complete",
+        "lead": "complete",
+        "qa": "complete",
+        "backend": "working",
+        "frontend": "working",
+        "integration": "queued",
+        "review": "queued",
+        "automation": "queued",
+        "security": "queued",
+        "performance": "queued",
+        "uat": "queued",
+        "docs": "queued",
+        "marketing": "queued",
+        "release": "queued",
+        "insights": "queued"
+      },
+      "checkpoints": {
+        "G1": "approved",
+        "G2": "approved",
+        "G3": "waiting",
+        "draft_pr_receipt": "pending",
+        "G4": "waiting",
+        "G5": "waiting"
+      },
+      "transfers": [
+        {
+          "from": "G2",
+          "to": "backend"
+        },
+        {
+          "from": "G2",
+          "to": "frontend"
+        }
+      ]
+    },
+    {
+      "label": "QA failure",
+      "elapsed_hh_mm": "02:31",
+      "spent_usd": "7.80",
+      "completed_assignments": 13,
+      "working": 2,
+      "agents": {
+        "intake": "complete",
+        "market": "complete",
+        "research": "complete",
+        "product": "complete",
+        "feasibility": "complete",
+        "design": "complete",
+        "lead": "complete",
+        "qa": "complete",
+        "backend": "repair_requested",
+        "frontend": "complete",
+        "integration": "complete",
+        "review": "complete",
+        "automation": "failed",
+        "security": "complete",
+        "performance": "working",
+        "uat": "queued",
+        "docs": "working",
+        "marketing": "queued",
+        "release": "queued",
+        "insights": "queued"
+      },
+      "checkpoints": {
+        "G1": "approved",
+        "G2": "approved",
+        "G3": "waiting",
+        "draft_pr_receipt": "pending",
+        "G4": "waiting",
+        "G5": "waiting"
+      },
+      "transfers": [
+        {
+          "from": "automation",
+          "to": "backend"
+        }
+      ]
+    },
+    {
+      "label": "Retest",
+      "elapsed_hh_mm": "02:44",
+      "spent_usd": "9.15",
+      "completed_assignments": 12,
+      "working": 4,
+      "agents": {
+        "intake": "complete",
+        "market": "complete",
+        "research": "complete",
+        "product": "complete",
+        "feasibility": "complete",
+        "design": "complete",
+        "lead": "complete",
+        "qa": "complete",
+        "backend": "complete",
+        "frontend": "complete",
+        "integration": "complete",
+        "review": "working",
+        "automation": "working",
+        "security": "working",
+        "performance": "working",
+        "uat": "queued",
+        "docs": "complete",
+        "marketing": "queued",
+        "release": "queued",
+        "insights": "queued"
+      },
+      "checkpoints": {
+        "G1": "approved",
+        "G2": "approved",
+        "G3": "waiting",
+        "draft_pr_receipt": "pending",
+        "G4": "waiting",
+        "G5": "waiting"
+      },
+      "transfers": [
+        {
+          "from": "integration",
+          "to": "automation"
+        },
+        {
+          "from": "integration",
+          "to": "review"
+        },
+        {
+          "from": "integration",
+          "to": "security"
+        },
+        {
+          "from": "integration",
+          "to": "performance"
+        }
+      ]
+    },
+    {
+      "label": "PR review",
+      "elapsed_hh_mm": "03:02",
+      "spent_usd": "11.60",
+      "completed_assignments": 19,
+      "working": 0,
+      "agents": {
+        "intake": "complete",
+        "market": "complete",
+        "research": "complete",
+        "product": "complete",
+        "feasibility": "complete",
+        "design": "complete",
+        "lead": "complete",
+        "qa": "complete",
+        "backend": "complete",
+        "frontend": "complete",
+        "integration": "complete",
+        "review": "complete",
+        "automation": "complete",
+        "security": "complete",
+        "performance": "complete",
+        "uat": "waived",
+        "docs": "complete",
+        "marketing": "complete",
+        "release": "complete",
+        "insights": "queued"
+      },
+      "checkpoints": {
+        "G1": "approved",
+        "G2": "approved",
+        "G3": "needs_review",
+        "draft_pr_receipt": "pending",
+        "G4": "waiting",
+        "G5": "waiting"
+      },
+      "transfers": [
+        {
+          "from": "marketing",
+          "to": "G3"
+        },
+        {
+          "from": "release",
+          "to": "G3"
+        }
+      ]
+    },
+    {
+      "label": "Receipt",
+      "elapsed_hh_mm": "03:03",
+      "spent_usd": "11.60",
+      "completed_assignments": 19,
+      "working": 0,
+      "agents": {
+        "intake": "complete",
+        "market": "complete",
+        "research": "complete",
+        "product": "complete",
+        "feasibility": "complete",
+        "design": "complete",
+        "lead": "complete",
+        "qa": "complete",
+        "backend": "complete",
+        "frontend": "complete",
+        "integration": "complete",
+        "review": "complete",
+        "automation": "complete",
+        "security": "complete",
+        "performance": "complete",
+        "uat": "waived",
+        "docs": "complete",
+        "marketing": "complete",
+        "release": "complete",
+        "insights": "queued"
+      },
+      "checkpoints": {
+        "G1": "approved",
+        "G2": "approved",
+        "G3": "approved",
+        "draft_pr_receipt": "recorded",
+        "G4": "waiting",
+        "G5": "waiting"
+      },
+      "transfers": [
+        {
+          "from": "G3",
+          "to": "draft_pr_receipt"
+        }
+      ]
+    }
+  ]
+}

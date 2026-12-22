@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "status": "approved",
+  "style": "Minimal + Swiss",
+  "palette": "Vivid",
+  "mode": "light",
+  "themeSwitch": false,
+  "paletteSwitch": false,
+  "teams": [
+    {"key":"Discover","label":"Discovery","color":"#7641F4","roles":["intake","market","research","product"]},
+    {"key":"Define","label":"Definition","color":"#087DF5","roles":["feasibility","design","lead","qa"]},
+    {"key":"Build","label":"Engineering","color":"#FF8315","roles":["backend","frontend","integration","review"]},
+    {"key":"Verify","label":"Verification","color":"#00B782","roles":["automation","security","performance","uat"]},
+    {"key":"Release","label":"Release","color":"#EF3288","roles":["docs","marketing","release","insights"]}
+  ],
+  "colors": {
+    "paper":"#FFFFFF","ink":"#141821","secondary":"#535E70","rule":"#E3E6ED",
+    "run":"#F13E24","canvas":"#FCFDFF","grid":"#D6DCE8","title":"#111D33","status":"#435168",
+    "working":"#2458E5","workingText":"#1844B3","failure":"#BF1836","failureFill":"#FFF1F2",
+    "reviewFill":"#FFF4CE","reviewText":"#764000","selection":"#19283E","focus":"#36425B",
+    "delivered":"#9099AA","pending":"#A3ADBD","related":"#364258","handoff":"#EF3D1F","halo":"#FFDDD4"
+  },
+  "typography": {
+    "family":["Helvetica Neue","Helvetica","Arial","sans-serif"],
+    "titlePx":14,"statusPx":11.5,"compactTitlePx":13,"compactStatusPx":11.3,"smallTitlePx":12,"smallStatusPx":11
+  },
+  "geometryPx": {
+    "canvasHeight":624,"canvasMinWidth":650,"canvasMaxWidth":1100,"canvasRadius":12,
+    "gridPitch":18,"columns":5,"inset":16,"gap":34,"nodeMinWidth":98,"nodeMaxWidth":174,
+    "nodeHeight":44,"nodeRadius":9,"iconTile":29,"compactBelow":148,"smallBelow":126,"tightBelow":111
+  },
+  "teamMixPercent":{"fill":15,"border":40,"queuedFill":8,"queuedBorder":35,"icon":92,"progressTrack":23},
+  "iconMixBase":"#141435",
+  "engineeringIcon":"#E85A00",
+  "edgePx":{"normal":1.4,"related":1.95,"active":3,"halo":7,"pendingDash":[3,4]},
+  "motion":{"replayLoopMs":2000,"liveTransferMs":400,"respectReducedMotion":true},
+  "replayTeamDeliveries":{
+    "Build":[4,4,0,0,0],
+    "QA failure":[4,4,4,1,0],
+    "Retest":[4,4,3,0,1],
+    "PR review":[4,4,4,4,3],
+    "Receipt":[4,4,4,4,3]
+  }
+}
