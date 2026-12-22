@@ -1,0 +1,22 @@
+{
+  "intake.v1":{"problem":"Retry duplicates a layer","criterion":"AC3"},
+  "comparison.v1":{"alternative":"Idempotent retry","tradeoff":"Stores a request key"},
+  "user_evidence.v1":{"observation":"Synthetic retry only","participants":0},
+  "brief.v1":{"goal":"One layer after retry","acceptance":["AC3"]},
+  "feasibility.v1":{"approach":"Atomic retry","risk":"Partial state"},
+  "ux_spec.v1":{"interaction":"Correct and retry","focus":"Retry control"},
+  "technical_plan.v1":{"components":["import","retry"],"rollback":"Restore the base"},
+  "test_plan.v1":{"cases":["invalid import","corrected retry"]},
+  "backend_patch.v1":{"file":"fixture/import.rs","check":"retry persists one layer"},
+  "frontend_patch.v1":{"file":"fixture/retry.tsx","check":"retry control restores keyboard focus"},
+  "candidate.v1":{"files":["fixture/import.rs","fixture/retry.tsx"]},
+  "code_review.v1":{"finding":"Check retry idempotence"},
+  "regression.v1":{"steps":["Correct","Retry"],"expected_layers":1,"actual_layers":1},
+  "security_review.v1":{"boundary":"Synthetic records","risk":"Unredacted errors"},
+  "performance_report.v1":{"metric":"Synthetic retry","milliseconds":1},
+  "acceptance.v1":{"criterion":"AC3","observed_layers":1},
+  "guide.v1":{"instructions":["Correct invalid input","Retry once"]},
+  "launch_copy.v1":{"claim":"Fixture recovery","limitation":"Synthetic data only"},
+  "release_plan.v1":{"rollback":"Restore the pinned base","checks":["AC3"]},
+  "outcome.v1":{"metric":"Corrected retries","observations":0}
+}

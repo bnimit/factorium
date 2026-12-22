@@ -1,6 +1,7 @@
 mod auth;
 mod control;
 mod intake;
+mod registry;
 mod runs;
 use auth::{access, csrf};
 use axum::{
@@ -146,6 +147,7 @@ async fn main() -> anyhow::Result<()> {
         sqlx::raw_sql(include_str!("../../../config/local-seed.sql"))
             .execute(&db)
             .await?;
+        registry::seed(&db).await?;
         return Ok(());
     }
     let app = App {
@@ -187,6 +189,10 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/v1/projects/{project}/commands/{key}",
             get(control::status),
+        )
+        .route(
+            "/v1/projects/{project}/agents/{id}/versions",
+            get(registry::list).post(registry::edit),
         )
         .layer(axum::extract::DefaultBodyLimit::max(65536))
         .with_state(app);

@@ -94,3 +94,19 @@
   opacity: 0.55;
   cursor: default;
 }
+
+.versions pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f5f7fb;
+  padding: 12px;
+}
+.versions :is(input, select) {
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid #8592a6;
+  border-radius: 5px;
+}
+.versions textarea {
+  margin: 10px 0;
+}

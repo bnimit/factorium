@@ -1,3 +1,4 @@
+import { Registry } from "./registry";
 import { Controls } from "./controls";
 import {
   useLayoutEffect,
@@ -605,7 +606,14 @@ function Console() {
             </button>
           )}
         </div>
-        {editing && role ? (
+        {editing && role && view ? (
+          <Registry
+            key={selected + view.role}
+            role={role}
+            view={view}
+            frozen={frozen}
+          />
+        ) : editing && role ? (
           <>
             <p>Local draft for a future run · {role.model_profile}</p>
             <textarea

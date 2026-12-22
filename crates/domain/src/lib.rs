@@ -1,4 +1,5 @@
-//! Only the synthetic AC3 pilot is supported. No connectors or credentials.
+pub mod catalog;
+// Only the synthetic AC3 pilot is supported. No connectors or credentials.
 use serde::Deserialize;
 
 pub const PROFILE: &str = include_str!("../../../config/local-pilot.json");

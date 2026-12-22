@@ -513,7 +513,7 @@ def run(binary, folder):
                     run_id = start(env, login(env, "operator"))
                     base = "http://127.0.0.1:" + env["FACTORIUM_PORT"]
                     print("Replay", base, flush=True)
-                    for actor in ["viewer", "operator", "maintainer", "admin"]:
+                    for actor in ["viewer", "operator", "editor", "maintainer", "admin"]:
                         print(
                             actor,
                             base + "/?run=" + run_id + "#" + identity(env, actor),

@@ -5,6 +5,7 @@ export const url =
 export type View = {
   id: string;
   role: string;
+  pins: Record<string, number>;
   reason: string;
   owner: string;
   acted_by?: string;

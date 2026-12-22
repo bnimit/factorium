@@ -47,8 +47,8 @@ pub async fn start(
         return Err(Error::Conflict);
     }
     let id: String = sqlx::query_scalar(
-        "INSERT INTO runs(tenant,project,issue,revision,owner)
-        SELECT tenant,project,issue,revision,$1 FROM work_items RETURNING id",
+        "INSERT INTO runs(tenant,project,issue,revision,owner,pins)
+        SELECT tenant,project,issue,revision,$1,(SELECT jsonb_object_agg(role,active) FROM agent_heads) FROM work_items RETURNING id",
     )
     .bind(&a.actor)
     .fetch_one(&mut *a.tx)
@@ -190,7 +190,7 @@ pub async fn relay(db: PgPool) {
 
 async fn read(app: &App, h: &HeaderMap, p: &str, id: &str) -> Api<Value> {
     let mut a = access(app, h, p, &[]).await?;
-    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
+    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'pins',pins,'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
       'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND cap>=1000000 AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
       'fresh',coalesce(observed>now()-interval '30 seconds',false) OR snapshot->>'phase' IN ('completed','blocked','cancelled'))
        FROM runs r JOIN projects p USING(tenant,project) WHERE id=$1")

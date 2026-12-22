@@ -1,0 +1,41 @@
+import { chromium } from "playwright-core";
+import assert from "node:assert/strict";
+const browser = await chromium.launch({ channel: "chrome" });
+try {
+  const base =
+    "http://127.0.0.1:" +
+    process.env.FACTORIUM_PORT +
+    "/?run=" +
+    process.env.RUN;
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  for (const identity of ["EDITOR", "REVIEWER"]) {
+    await page.goto("about:blank");
+    await page.goto(base + "#" + process.env[identity]);
+    await page.locator('[data-connection="Live"]').waitFor();
+    await page.getByText("System prompt").click();
+    await page.getByLabel("Prompt version").waitFor();
+    await page
+      .getByLabel("Prompt change reason")
+      .fill("Check the local contract");
+    if (identity === "EDITOR") {
+      const prompt = page.getByLabel("Versioned system prompt");
+      await prompt.fill(
+        (await prompt.inputValue()) + "\nPreserve independent checks.",
+      );
+      await page.getByText("Save and evaluate").click();
+      await page.getByText("Saved v4 for review").waitFor();
+    } else {
+      assert.equal(await page.getByLabel("Prompt version").inputValue(), "4");
+      await page.getByText("Activate for future runs").click();
+      await page.getByText("Run v1 · Active v4").waitFor();
+      await page.getByLabel("Prompt version").selectOption("1");
+      await page.getByLabel("Prompt change reason").fill("Rollback");
+      await page.getByText("Activate for future runs").click();
+      await page.getByText("Run v1 · Active v1").waitFor();
+    }
+  }
+  console.log("PASS browser registry draft, review and rollback");
+} finally {
+  await browser.close();
+}
