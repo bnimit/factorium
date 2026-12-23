@@ -1,10 +1,11 @@
 """Phase 7 local intake and workflow checks."""
+import time
 import json
 import tempfile
 import subprocess
 from pathlib import Path
 from phase2 import cluster, request, login, sql
-from test_phase1 import await_port, process
+from test_phase1 import await_port, process, port
 
 ROOT = "/v1/factory"
 BINARY = "target/debug/factorium"
@@ -41,6 +42,7 @@ def intake(env):
         dict(repository="org/../repo"),
         dict(repository="https://example.test/org/repo"),
         dict(problem=" "),
+        dict(criteria="one\n" * 33),
         dict(synthetic=False),
         dict(onboarding={}),
         dict(notes="-----BEGIN PRIVATE KEY-----"),
@@ -71,15 +73,124 @@ def intake(env):
     return operator, saved
 
 
+def execution(env, operator, saved, worker):
+    reviewer = login(env, "maintainer")
+
+    def launch(key, project):
+        body = dict(
+            key=key, brief=project["id"], digest=project["digest"], generation=1
+        )
+        path = ROOT + "/runs"
+        request(env, path, body, reviewer, 403)
+        request(env, path, dict(body, digest="bad"), operator, 409)
+        run = request(env, path, body, operator)
+        assert run == request(env, path, body, operator)
+        request(env, path, dict(body, key=key + "-again"), operator, 409)
+        return run["id"]
+
+    def wait(run, gate):
+        deadline = time.monotonic() + 50
+        while time.monotonic() < deadline:
+            v = request(
+                env, "/v1/projects/visualizer-import-pilot/runs/" + run, cookie=operator
+            )
+            if v["phase"] == gate or (v["phase"] == "waiting" and v["gate"] == gate):
+                return v
+            assert v["phase"] != "blocked", v["events"][-1]
+            time.sleep(0.16)
+        raise RuntimeError((gate, v["phase"], v["events"][-2:]))
+
+    def act(view, action):
+        body = dict(
+            key=view["id"] + view["gate"],
+            run=view["id"],
+            expected=view["version"],
+            subject=view["subject"],
+            action=action,
+            reason="Checked the current output",
+        )
+        path = ROOT + "/decision"
+        if action == "cancel":
+            request(env, path, body, reviewer, 403)
+            request(env, path, body, operator)
+            return
+        request(env, path, body, operator, 403)
+        request(env, path, dict(body, subject="wrong"), reviewer, 409)
+        reply = request(env, path, body, reviewer)
+        assert reply == request(env, path, body, reviewer)
+
+    run = launch("delivery", saved)
+    first = wait(run, "G1")
+    request(
+        env,
+        "/v1/projects/visualizer-import-pilot/runs/" + run,
+        cookie=login(env, "viewer"),
+        expected=403,
+    )
+    assert len(first["reports"]) == 5 and first["brief"]["title"] == "Search latency"
+    worker.terminate()
+    worker.wait(timeout=8)
+    act(first, "approve")
+    with process(worker.args, env, None) as restarted:
+        second = wait(run, "G2")
+        assert len(second["reports"]) == 8
+        act(second, "approve")
+        third = wait(run, "G3")
+        assert len(third["reports"]) == 19
+        assert third["packet"]["brief"]["criteria"] == brief()["criteria"]
+        assert third["cost"]["settled"] == 9500000
+        act(third, "approve")
+        done = wait(run, "completed")
+        assert done["receipt"]["subject"] == third["subject"]
+        assert restarted.poll() is None
+        for action in ["approve", "reject", "cancel"]:
+            item = request(
+                env,
+                ROOT,
+                dict(brief(action), profile="discovery", cap=2500000),
+                operator,
+            )
+            run = launch("run-" + action, item)
+            act(wait(run, "G1"), action)
+            wait(run, "completed" if action == "approve" else "cancelled")
+        assert sql(env, "SELECT count(*) FROM calls") == "34"
+        print(
+            "PASS scoped run, three independent gates, worker restart, delivery, discovery, rejection and billing",
+            flush=True,
+        )
+
+
 def main():
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="f7-") as tmp, cluster(
         Path(tmp)
     ) as env:
         for _ in range(2):
             subprocess.run([BINARY, "migrate"], env=env, check=True)
-        with process([BINARY, "serve"], env, None) as app:
+        env["FACTORIUM_TEMPORAL_PORT"] = str(port())
+        server = [
+            ".factorium/bin/temporal",
+            "server",
+            "start-dev",
+            "--headless",
+            "--ip",
+            "127.0.0.1",
+            "--port",
+            env["FACTORIUM_TEMPORAL_PORT"],
+            "--db-filename",
+            tmp + "/history.db",
+        ]
+        with process(server, env, subprocess.DEVNULL) as temporal, process(
+            [BINARY, "serve"], env, None
+        ) as app:
+            await_port(temporal, int(env["FACTORIUM_TEMPORAL_PORT"]))
             await_port(app, int(env["FACTORIUM_PORT"]))
-            intake(env)
+            operator, saved = intake(env)
+            with process(
+                ["target/debug/factorium-experiment", "worker", tmp + "/effects.db"],
+                env,
+                None,
+            ) as worker:
+                execution(env, operator, saved, worker)
 
 
 if __name__ == "__main__":

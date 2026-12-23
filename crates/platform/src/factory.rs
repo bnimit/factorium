@@ -4,7 +4,10 @@ use factorium_domain::catalog::{self, hash};
 use intake::{PROJECT, TENANT};
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/v1/factory", get(index).post(create))
+    Router::new()
+        .route("/v1/factory", get(index).post(create))
+        .route("/v1/factory/runs", post(launch))
+        .route("/v1/factory/decision", post(decide))
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -63,7 +66,10 @@ fn ready(brief: &Value) -> Api<()> {
         .flat_map(|g| g["fields"].as_array().unwrap())
         .collect();
     let items = &brief["onboarding"];
-    if brief["synthetic"] != true
+    if brief["criteria"]
+        .as_str()
+        .is_none_or(|v| v.lines().filter(|c| !c.trim().is_empty()).count() > 32)
+        || brief["synthetic"] != true
         || items.as_object().is_none_or(|m| m.len() != fields.len())
         || fields.iter().any(|f| {
             items[f["id"].as_str().unwrap()]
@@ -177,4 +183,152 @@ async fn create(
     let reply = json!({"id":id,"digest":digest});
     a.audit("factory.intake", reply.clone()).await?;
     a.finish(&key, request, reply).await
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Launch {
+    key: String,
+    brief: String,
+    digest: String,
+    generation: i64,
+}
+async fn launch(State(app): State<App>, h: HeaderMap, Json(b): Json<Launch>) -> Api<Json<Value>> {
+    csrf(&h)?;
+    let mut a = access(&app, &h, PROJECT, &["operator"]).await?;
+    let request = json!({"launch":b});
+    if let Some(v) = a.previous(&b.key, &request).await? {
+        return Ok(Json(v));
+    }
+    let brief:Value=sqlx::query_scalar("SELECT snapshot FROM factory_projects JOIN revisions USING(tenant,project,issue,revision) WHERE issue=$1 AND digest=$2").bind(&b.brief).bind(&b.digest).fetch_optional(&mut *a.tx).await?.ok_or(Error::Conflict)?;
+    ready(&brief)?;
+    let src = &brief["source"];
+    if !src.is_null() {
+        let checked = github::intake_source(
+            &app,
+            &mut a.tx,
+            src["repo"].as_i64().ok_or(Error::Invalid)?,
+            brief["repository"].as_str().ok_or(Error::Invalid)?,
+            src["number"].as_i64().ok_or(Error::Invalid)?,
+            src["revision"].as_i64().ok_or(Error::Invalid)?,
+        )
+        .await?;
+        if &checked != src {
+            return Err(Error::Conflict);
+        }
+    }
+    let generation: Option<i64> =
+        sqlx::query_scalar("SELECT version FROM projects WHERE open FOR UPDATE")
+            .fetch_optional(&mut *a.tx)
+            .await?;
+    if a.tenant != TENANT || generation != Some(b.generation) || hash(brief.to_string()) != b.digest
+    {
+        return Err(Error::Conflict);
+    }
+    let policy = policy::active(&mut a.tx).await?;
+    let cap = brief["cap"].as_i64().ok_or(Error::Invalid)?;
+    if cap > policy["cap"].as_i64().ok_or(Error::Internal)? {
+        return Err(Error::Conflict);
+    }
+    let pins: Value = sqlx::query_scalar("SELECT jsonb_object_agg(role,active) FROM agent_heads")
+        .fetch_one(&mut *a.tx)
+        .await?;
+    let inputs = json!({"factory":b.digest,"cap":cap,"roles":pins,"policy":policy["digest"],"generation":generation});
+    let plan = catalog::plan(
+        &catalog::GRAPH,
+        brief["profile"].as_str().ok_or(Error::Invalid)?,
+        "isolated_fixture",
+        inputs,
+    )
+    .map_err(|_| Error::Invalid)?;
+    let id:String=sqlx::query_scalar("INSERT INTO runs(tenant,project,id,issue,revision,owner,pins,policy,cap,plan) VALUES($1,$2,'factory-'||gen_random_uuid()::text,$3,1,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id")
+ .bind(TENANT).bind(PROJECT).bind(&b.brief).bind(&a.actor).bind(&pins).bind(&policy).bind(cap).bind(&plan).fetch_optional(&mut *a.tx).await?.ok_or(Error::Conflict)?;
+    let result = json!({"id":id,"brief":b.brief,"plan":plan["digest"]});
+    a.audit("factory.launched", result.clone()).await?;
+    a.emit("run.requested", result.clone()).await?;
+    a.finish(&b.key, request, result).await
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    key: String,
+    run: String,
+    subject: String,
+    expected: i64,
+    action: String,
+    reason: String,
+}
+async fn decide(State(app): State<App>, h: HeaderMap, Json(b): Json<Review>) -> Api<Json<Value>> {
+    csrf(&h)?;
+    let cancel = b.action == "cancel";
+    if !matches!(b.action.as_str(), "approve" | "reject" | "cancel")
+        || b.reason.trim().is_empty()
+        || b.reason.len() > 512
+    {
+        return Err(Error::Invalid);
+    }
+    let mut a = access(
+        &app,
+        &h,
+        PROJECT,
+        if cancel {
+            &["admin", "operator"]
+        } else {
+            &["approver"]
+        },
+    )
+    .await?;
+    let request = json!({"review":hash(json!(b).to_string())});
+    if let Some(v) = a.previous(&b.key, &request).await? {
+        return Ok(Json(v));
+    }
+    let (open, generation): (bool, i64) =
+        sqlx::query_as("SELECT open,version FROM projects FOR SHARE")
+            .fetch_one(&mut *a.tx)
+            .await?;
+    let row:Value=sqlx::query_scalar("SELECT jsonb_build_object('gate',snapshot->'gate','generation',plan#>'{inputs,generation}','owner',owner,'author',author,'valid',expires>clock_timestamp() AND observed>now()-interval '30 seconds','packet',snapshot->'packet','reports',snapshot->'reports')
+ FROM runs r JOIN factory_projects USING(tenant,project,issue) WHERE id=$1 AND version=$2 AND snapshot->>'phase'='waiting' AND snapshot->>'subject'=$3 FOR UPDATE OF r")
+ .bind(&b.run).bind(b.expected).bind(&b.subject).fetch_optional(&mut *a.tx).await?.ok_or(Error::Conflict)?;
+    if !cancel && (row["owner"] == a.actor || row["author"] == a.actor) {
+        return Err(Error::Forbidden);
+    }
+    let gate = row["gate"].as_str().ok_or(Error::Conflict)?;
+    if b.action == "approve" {
+        if row["packet"]["gate"] != gate
+            || row["packet"]["reports"] != row["reports"]
+            || hash(json!([b.run, row["packet"]]).to_string()) != b.subject
+            || !open
+            || row["valid"] != true
+            || row["generation"] != generation
+        {
+            return Err(Error::Conflict);
+        }
+        let reports = row["reports"].as_array().ok_or(Error::Conflict)?;
+        let proofs: Vec<(String, String)> =
+            sqlx::query_as("SELECT role,proof FROM calls WHERE id=$1 AND billed IS NOT NULL")
+                .bind(&b.run)
+                .fetch_all(&mut *a.tx)
+                .await?;
+        if reports.len()
+            != match gate {
+                "G1" => 5,
+                "G2" => 8,
+                "G3" => 19,
+                _ => return Err(Error::Conflict),
+            }
+            || proofs.len() != reports.len()
+            || !reports.iter().all(|r| {
+                proofs
+                    .iter()
+                    .any(|(role, proof)| r["role"] == *role && hash(r.to_string()) == *proof)
+            })
+        {
+            return Err(Error::Conflict);
+        }
+    }
+    sqlx::query_scalar::<_,String>("INSERT INTO factory_reviews(tenant,project,id,subject,gate,actor,generation,action,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id")
+ .bind(TENANT).bind(PROJECT).bind(&b.run).bind(&b.subject).bind(gate).bind(&a.actor).bind(generation).bind(&b.action).bind(&b.reason).fetch_optional(&mut *a.tx).await?.ok_or(Error::Conflict)?;
+    let reply = json!({"run":b.run,"subject":b.subject,"gate":gate,"action":b.action});
+    a.audit("factory.review", reply.clone()).await?;
+    a.finish(&b.key, request, reply).await
 }

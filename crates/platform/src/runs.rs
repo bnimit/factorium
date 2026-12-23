@@ -108,7 +108,7 @@ pub async fn scoped(db: &PgPool) -> Api<Tx> {
 
 async fn poll_once(db: &PgPool, client: &Client) -> Api<()> {
     let mut tx = scoped(db).await?;
-    let pending:Vec<(String,i64,String)>=sqlx::query_as("SELECT id,seq,CASE WHEN plan IS NULL THEN 'repair/'||evidence_case ELSE 'plan/'||(plan->>'profile')||'/'||(plan->>'digest')||'/'||evidence_case END FROM runs WHERE (seq>0 OR EXISTS(SELECT 1 FROM projects WHERE open)) AND snapshot->>'phase' NOT IN ('completed','blocked','cancelled') ORDER BY observed NULLS FIRST")
+    let pending:Vec<(String,i64,String)>=sqlx::query_as("SELECT id,seq,CASE WHEN id LIKE 'factory-%' THEN CASE WHEN seq=0 THEN 'factory/'||jsonb_build_object('brief',(SELECT v.snapshot FROM revisions v WHERE v.issue=runs.issue AND v.revision=runs.revision),'issue',issue,'plan',plan)::text ELSE '' END WHEN plan IS NULL THEN 'repair/'||evidence_case ELSE 'plan/'||(plan->>'profile')||'/'||(plan->>'digest')||'/'||evidence_case END FROM runs WHERE (seq>0 OR EXISTS(SELECT 1 FROM projects WHERE open)) AND snapshot->>'phase' NOT IN ('completed','blocked','cancelled') ORDER BY observed NULLS FIRST")
         .fetch_all(&mut *tx).await?;
     tx.commit().await?;
     for (id, seq, evidence) in pending {
@@ -212,7 +212,7 @@ async fn project_run(db: &PgPool, run: &Run) -> Api<()> {
         .await?;
     }
     sqlx::query("UPDATE runs SET version=version+CASE WHEN seq<>$2 THEN 1 ELSE 0 END,
-        expires=CASE WHEN $3::jsonb->>'phase'='waiting' THEN coalesce(expires,now()+interval '15 minutes') ELSE expires END,
+        expires=CASE WHEN $3::jsonb->>'phase'='waiting' THEN CASE WHEN snapshot->>'subject' IS DISTINCT FROM $3::jsonb->>'subject' THEN now()+interval '15 minutes' ELSE coalesce(expires,now()+interval '15 minutes') END ELSE expires END,
         changed=CASE WHEN seq<>$2 THEN now() ELSE changed END, seq=$2,snapshot=$3,observed=now() WHERE id=$1")
         .bind(&run.id).bind(events.len() as i64).bind(json!(run)).execute(&mut *tx).await?;
     if run.phase == "waiting" && run.manifest.is_some() {
@@ -240,11 +240,14 @@ pub async fn relay(db: PgPool) {
 
 async fn read(app: &App, h: &HeaderMap, p: &str, id: &str) -> Api<Value> {
     let mut a = access(app, h, p, &[]).await?;
-    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object('id',id,'pins',pins,'plan',r.plan,'policy',r.policy,'skill',r.skill,'checks',(SELECT coalesce(jsonb_agg(verdict ORDER BY operation),'[]') FROM calls WHERE id=r.id AND verdict IS NOT NULL),'contexts',(SELECT coalesce(jsonb_agg(context ORDER BY operation),'[]') FROM calls WHERE id=r.id AND context IS NOT NULL),'cost',(SELECT jsonb_build_object('settled',coalesce(sum(billed),0)+coalesce((SELECT spent FROM trials WHERE id=r.id),0),'reserved',coalesce(sum(maximum) FILTER(WHERE billed IS NULL),0)+coalesce((SELECT committed-spent FROM trials WHERE id=r.id),0),'cap',r.cap) FROM calls c WHERE c.id=r.id),'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
+    let mut view:Value=sqlx::query_scalar("SELECT snapshot || jsonb_build_object( 'id',id,'brief',(SELECT v.snapshot FROM revisions v JOIN factory_projects USING(tenant,project,issue,revision) WHERE v.issue=r.issue),'reviews',(SELECT coalesce(jsonb_agg(jsonb_build_object('gate',gate,'actor',actor,'action',action,'reason',reason,'created',created) ORDER BY created),'[]') FROM factory_reviews WHERE id=r.id),'pins',pins,'plan',r.plan,'policy',r.policy,'skill',r.skill,'checks',(SELECT coalesce(jsonb_agg(verdict ORDER BY operation),'[]') FROM calls WHERE id=r.id AND verdict IS NOT NULL),'contexts',(SELECT coalesce(jsonb_agg(context ORDER BY operation),'[]') FROM calls WHERE id=r.id AND context IS NOT NULL),'cost',(SELECT jsonb_build_object('settled',coalesce(sum(billed),0)+coalesce((SELECT spent FROM trials WHERE id=r.id),0),'reserved',coalesce(sum(maximum) FILTER(WHERE billed IS NULL),0)+coalesce((SELECT committed-spent FROM trials WHERE id=r.id),0),'cap',r.cap) FROM calls c WHERE c.id=r.id),'seq',seq,'changed',changed,'version',r.version,'control',control,'reason',reason,'acted_by',acted_by,'expires',expires,'owner',owner,
       'documents',(SELECT report->>'digest' FROM documents WHERE id=r.id ORDER BY version DESC LIMIT 1),'open',p.open,'generation',p.version,'eligible',expires>clock_timestamp() AND verified_candidate(r) AND EXISTS(SELECT 1 FROM work_items w WHERE w.issue=r.issue AND w.revision=r.revision),
       'fresh',coalesce(observed>now()-interval '30 seconds',false) OR snapshot->>'phase' IN ('completed','blocked','cancelled'))
        FROM runs r JOIN projects p USING(tenant,project) WHERE id=$1")
         .bind(id).fetch_optional(&mut *a.tx).await?.ok_or(Error::NotFound)?;
+    if !view["brief"].is_null() && a.role == "viewer" {
+        return Err(Error::Forbidden);
+    }
     view["role"] = json!(a.role);
     Ok(view)
 }

@@ -61,6 +61,10 @@ pub struct Run {
     pub rules: Vec<String>,
     pub budget_usd_micros: u64,
     pub phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packet: Option<serde_json::Value>,
     pub subject: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub discovery: Vec<serde_json::Value>,

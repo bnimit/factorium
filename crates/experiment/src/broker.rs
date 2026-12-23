@@ -24,7 +24,7 @@ impl Permit {
     pub async fn reserve(run: &str, role: &str, tool: &str, op: &str) -> Result<Self> {
         let mut db = connection().await?;
         let mut tx = db.begin().await?;
-        let binding: Value = sqlx::query_scalar("SELECT reserve_call($1,$2,$3,$4)")
+        let mut binding: Value = sqlx::query_scalar("SELECT reserve_call($1,$2,$3,$4)")
             .bind(run)
             .bind(op)
             .bind(role)
@@ -72,7 +72,13 @@ impl Permit {
             refs.len() == dependencies.as_array().unwrap().len(),
             "unsettled prerequisite"
         );
-        let manifest = crate::context::assemble(role, &binding, &data)?;
+        let manifest = if run.starts_with("factory-") {
+            let (manifest, output) = crate::factory::compile(role, &binding, &data)?;
+            binding["factory"] = output;
+            manifest
+        } else {
+            crate::context::assemble(role, &binding, &data)?
+        };
         let saved: bool = sqlx::query_scalar("SELECT pin_context($1,$2,$3)")
             .bind(run)
             .bind(op)
@@ -88,6 +94,25 @@ impl Permit {
             role: role.into(),
             binding,
         })
+    }
+    pub async fn deliver(mut self, digest: &str) -> Result<Value> {
+        let output = self.binding["factory"].take();
+        ensure!(
+            self.run.starts_with("factory-")
+                && output["role"] == self.role
+                && output["source"] == digest
+                && output["summary"].is_string()
+                && output["payload"].is_object(),
+            "invalid planning output"
+        );
+        let ok: bool = sqlx::query_scalar("SELECT settle_call($1,$2,500000,$3)")
+            .bind(&self.run)
+            .bind(&self.op)
+            .bind(catalog::hash(output.to_string()))
+            .fetch_one(&mut self.db)
+            .await?;
+        ensure!(ok, "conflicting delivery");
+        Ok(output)
     }
     pub async fn settle(mut self, result: &Value) -> Result<()> {
         match self.role.as_str() {

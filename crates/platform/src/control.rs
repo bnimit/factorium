@@ -51,6 +51,9 @@ async fn apply(
 ) -> Reply {
     csrf(h)?;
     let mut a = access(app, h, p, roles).await?;
+    if id.starts_with("factory-") {
+        return Err(Error::Invalid);
+    }
     if body.reason.trim().is_empty()
         || body.reason.len() > 512
         || !body
@@ -151,8 +154,15 @@ pub async fn status(
 // subject check and the worker's one-use grant are independent backstops.
 pub async fn dispatch(db: &PgPool, client: &Client, id: &str, subject: &str) -> Api<()> {
     let mut tx = runs::scoped(db).await?;
-    let action: Option<(String, String, bool)> = sqlx::query_as(
-        "SELECT control,acted_by,EXISTS(
+    let action: Option<(String, String, bool)> = if id.starts_with("factory-") {
+        sqlx::query_as("SELECT f.action, f.actor, coalesce(p.open AND p.version=f.generation AND m.role='approver' AND r.owner<>f.actor AND r.expires>clock_timestamp(),false)
+    FROM factory_reviews f JOIN runs r USING(tenant,project,id) JOIN projects p USING(tenant,project)
+    LEFT JOIN memberships m ON m.tenant=f.tenant AND m.project=f.project AND m.actor=f.actor
+    WHERE f.id=$1 AND f.subject=$2 AND r.snapshot->>'subject'=f.subject")
+    .bind(id).bind(subject).fetch_optional(&mut *tx).await?
+    } else {
+        sqlx::query_as(
+            "SELECT control,acted_by,EXISTS(
         SELECT 1 FROM grants g JOIN projects p USING(tenant,project)
         JOIN memberships m USING(tenant,project,actor)
         JOIN work_items w USING(tenant,project)
@@ -160,11 +170,12 @@ pub async fn dispatch(db: &PgPool, client: &Client, id: &str, subject: &str) -> 
         AND g.project_version=p.version AND p.open AND m.role='approver'
         AND w.issue=r.issue AND w.revision=r.revision AND verified_candidate(r))
         FROM runs r WHERE id=$1 AND control IN ('approve','cancel','reject')",
-    )
-    .bind(id)
-    .bind(subject)
-    .fetch_optional(&mut *tx)
-    .await?;
+        )
+        .bind(id)
+        .bind(subject)
+        .fetch_optional(&mut *tx)
+        .await?
+    };
     tx.commit().await?;
     let Some((action, actor, valid)) = action else {
         return Ok(());
@@ -176,7 +187,13 @@ pub async fn dispatch(db: &PgPool, client: &Client, id: &str, subject: &str) -> 
     };
     let cmd = Decision {
         tenant: intake::TENANT.into(),
-        actor: if action == "approve" && !valid {
+        actor: if id.starts_with("factory-") {
+            if action == "approve" && valid {
+                "fixture_maintainer".into()
+            } else {
+                "fixture_relay".into()
+            }
+        } else if action == "approve" && !valid {
             "fixture_relay".into()
         } else {
             // Registered operators can cancel only after the database role check.

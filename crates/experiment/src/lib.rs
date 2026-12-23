@@ -1,6 +1,7 @@
 pub mod broker;
 mod context;
 pub mod discovery;
+mod factory;
 pub mod provider;
 mod runner;
 pub use runner::{evaluator, test_skill, verify};

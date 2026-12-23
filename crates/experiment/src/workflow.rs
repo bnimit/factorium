@@ -13,10 +13,10 @@ use temporalio_sdk::{
 #[workflow]
 #[derive(Default)]
 pub struct PilotWorkflow {
-    run: Run,
+    pub(crate) run: Run,
 }
 
-fn options(id: &str, timeout: bool) -> ActivityOptions {
+pub(crate) fn options(id: &str, timeout: bool) -> ActivityOptions {
     ActivityOptions::with_close_timeouts(ActivityCloseTimeouts::ScheduleAndStartToClose {
         schedule_to_close: Duration::from_secs(if timeout { 3 } else { 30 }),
         start_to_close: Duration::from_secs(3),
@@ -75,6 +75,9 @@ impl PilotWorkflow {
         input: (String, String),
     ) -> WorkflowResult<Run> {
         let (profile, scenario) = input;
+        if let Some(packet) = scenario.strip_prefix("factory/") {
+            return crate::factory::execute(ctx, packet).await;
+        }
         let (scenario, plan_digest, discovery_only) = match scenario
             .split('/')
             .collect::<Vec<_>>()

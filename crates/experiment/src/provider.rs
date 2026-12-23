@@ -52,6 +52,24 @@ impl FakeProvider {
 #[activities]
 impl FakeProvider {
     #[activity]
+    pub async fn factory_report(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: (String, String, String),
+    ) -> Result<serde_json::Value, ActivityError> {
+        let (run, role, digest) = input;
+        let tool = match role.as_str() {
+            "intake" => "issue.read",
+            "feasibility" => "repo.read",
+            "backend" | "frontend" => "sandbox.patch",
+            "automation" => "sandbox.test",
+            _ => "evidence.read",
+        };
+        let permit = crate::broker::Permit::reserve(&run, &role, tool, &role).await?;
+        Ok(permit.deliver(&digest).await?)
+    }
+
+    #[activity]
     pub async fn discover(
         self: Arc<Self>,
         _ctx: ActivityContext,
