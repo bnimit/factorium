@@ -65,3 +65,39 @@
     }
   }
 }
+
+#factory-root .ideas .idea-scope {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+  .scope-choice {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    margin: 10px 0;
+    padding: 14px;
+    background: white;
+    border-radius: 10px;
+    border: 1px solid #dbe2f0;
+    cursor: pointer;
+  }
+  .scope-choice:has(:checked) {
+    border-color: #8caeff;
+    background: #f4f7ff;
+  }
+  .scope-choice input {
+    width: 18px;
+    height: 18px;
+    margin: 1px 0;
+    flex: none;
+    accent-color: #2458e5;
+  }
+  .scope-choice span span {
+    display: block;
+    font-size: 13px;
+    font-weight: 400;
+    margin-top: 5px;
+    line-height: 1.5;
+    color: #394864;
+  }
+}

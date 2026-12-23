@@ -1,6 +1,7 @@
 import { useState } from "react";
 import reference from "../../../config/idea-studio.json";
 import "./studio.css";
+import { matchPreview, type Mode } from "./idea-match";
 
 const modes = {
   loan: {
@@ -28,7 +29,7 @@ const modes = {
     outcome: "See overdue items and mark them complete",
   },
 };
-type Mode = keyof typeof modes;
+
 export type Task = {
   mode: Mode;
   record: string;
@@ -51,29 +52,20 @@ type Props = {
   own: boolean;
   act: (action: string, data?: object) => Promise<void>;
 };
-function suggest(note: string): Mode | undefined {
-  if (/\b(lend\w*|loan\w*|borrow\w*|check out|rent\w*)\b/i.test(note))
-    return "loan";
-  if (
-    /\b(book\w*|reserv\w*|appointments?|schedul\w*|time slots?)\b/i.test(note)
-  )
-    return "reserve";
-  if (/\b(track\w*|lists?|record\w*|tasks?|complete\w*|items?)\b/i.test(note))
-    return "track";
-}
 function needsAlternative(note: string) {
   return /\b(pay\w*|charg\w*|emails?|remind\w*|notifications?|send\w*|text messages?|accounts?|logins?|share\w*|sms|invit\w*)\b/i.test(
     note,
   );
 }
 export function Studio({ note, answers, outline: o, stage, own, act }: Props) {
-  const suggested = suggest(note);
+  const match = matchPreview(note);
+  const suggested = match?.mode;
   const sample =
     note === reference.sample.note && Object.keys(answers).length === 0;
   const [step, go] = useState(o ? 2 : 0);
   const [mode, choose] = useState<Mode | undefined>(o?.task.mode ?? suggested);
   const [record, name] = useState(
-    o?.task.record ?? (mode ? modes[mode].record : ""),
+    o?.task.record ?? match?.record ?? (mode ? modes[mode].record : ""),
   );
   const [rule, limit] = useState(o?.task.rule ?? "");
   const [audience, who] = useState(
@@ -107,8 +99,10 @@ export function Studio({ note, answers, outline: o, stage, own, act }: Props) {
           <h3>What should your app do?</h3>
           <p>
             {suggested
-              ? "A starting point based on your note. Change any suggestion."
-              : "Choose the closest task. You can change the names and goal."}
+              ? "“" +
+                match?.action +
+                "” suggests a possible match. Check the task and change any defaults."
+              : "These are optional sample workflows. Only choose one if its rules fit your idea."}
           </p>
           {needsAlternative(note) && (
             <p className="studio-warning">
@@ -128,7 +122,7 @@ export function Studio({ note, answers, outline: o, stage, own, act }: Props) {
                     choose(k);
                     name(modes[k].record);
                     limit("");
-                    goal(modes[k].outcome);
+                    goal(answers.success || modes[k].outcome);
                   }
                 }}
               >

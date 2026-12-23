@@ -132,7 +132,17 @@ try {
     await page.getByLabel("Borrower").fill(name);
     await page.getByLabel("Due date").fill("2026-05-" + day);
     await click("Lend item");
-    await preview.getByText(name, { exact: true }).waitFor();
+    await preview
+      .getByRole("heading", { name: "Catalog", exact: true })
+      .waitFor();
+    const borrowers = await preview
+      .locator(".trial-row div span:first-of-type")
+      .allTextContents();
+    assert.equal(
+      borrowers.filter((text) => text === name).length,
+      1,
+      JSON.stringify(borrowers),
+    );
   }
   async function checkWeek() {
     await click("Due this week");
@@ -281,6 +291,69 @@ try {
   await click("Reviewed Markdown");
   assert((await reviewed).suggestedFilename().endsWith(".md"));
   console.log("PASS independent Studio handoff and reviewed download");
+  const saveNote = async (note) => {
+    await page.goto("http://127.0.0.1:" + process.argv[2] + "/?page=ideas");
+    await page.getByLabel("Idea note").fill(note);
+    await click("Save idea");
+    await page.locator(".idea-scope").waitFor();
+    assert.equal(await page.locator(".studio-modes").isVisible(), false);
+  };
+  await page.setViewportSize({ width: 375, height: 850 });
+  await saveNote("Android audio diary with automatic tagging and grouping");
+  assert.deepEqual(
+    await page.locator(".scope-choice strong").allTextContents(),
+    [
+      "Capture voice notes on Android",
+      "Keep a daily journal",
+      "Automatically label entries",
+      "Automatically group entries",
+    ],
+  );
+  await page.getByLabel(/Automatically group entries/).uncheck();
+  await click("Draft a plan from this idea");
+  const criteria = await page.getByLabel("What should work").inputValue();
+  assert.match(criteria, /recording on Android/);
+  assert.match(criteria, /relevant label/);
+  assert.doesNotMatch(criteria, /unrelated|overdue|booking/);
+  await click("Return to saved idea");
+  assert(!(await page.getByLabel(/Automatically group entries/).isChecked()));
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= 375),
+  );
+  await saveNote("Compare recipes from cookbooks and books about food");
+  await page.getByLabel("Who needs this most?").fill("Home cooks");
+  await click("Next question");
+  await page
+    .getByLabel("How will you know it helped?")
+    .fill("Compare two alternatives side by side");
+  await click("Save answers");
+  await click("Draft a plan from this idea");
+  assert.equal(
+    await page.getByLabel("What should work").inputValue(),
+    "Compare two alternatives side by side",
+  );
+  assert.equal(
+    await page.getByLabel("Who is this for?").inputValue(),
+    "Home cooks",
+  );
+  await saveNote(
+    "Track voice recordings of interviews without sharing or reminders",
+  );
+  assert.equal(await page.locator(".scope-choice").count(), 1);
+  await click("Set a privacy preference");
+  await page
+    .getByLabel("What should we avoid?")
+    .fill("Keep audio on the device");
+  await click("Save answers");
+  await click("Draft a plan from this idea");
+  assert.equal(
+    await page.getByLabel("Anything to leave out?").inputValue(),
+    "Keep audio on the device",
+  );
+  await saveNote("Lend tools and reserve rooms");
+  console.log(
+    "PASS planning from a note, scope selection, manual outcomes, unrelated and ambiguous ideas",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "PASS mobile note to limited trial, clarification, consent and reviewer controls",

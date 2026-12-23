@@ -5,7 +5,8 @@ import catalog from "../../../config/agents.json";
 import vivid from "../../../design/vivid.json";
 import graph from "../../../config/visualizer-pilot.json";
 import "./factory.css";
-import { Ideas, saveIdea } from "./ideas";
+import { Ideas, saveIdea, type Note } from "./ideas";
+import { proposeChecks } from "./idea-match";
 
 export type Brief = {
   title: string;
@@ -39,7 +40,7 @@ type Entry = {
   outcome?: string;
   issue?: string;
 };
-type Workspace = {
+export type Workspace = {
   ideas: boolean;
   engineering: boolean;
   role: string;
@@ -215,7 +216,7 @@ export function Factory() {
               </p>
             )}
             {page === "ideas" && data.ideas ? (
-              <Ideas />
+              <Ideas workspace={data} />
             ) : page === "new" ? (
               data.role === "operator" ? (
                 <Intake data={data} />
@@ -357,43 +358,60 @@ const initial: Brief = {
   synthetic: false,
   onboarding: {},
 };
-function proposeChecks(note: string) {
-  const checks: string[] = [];
-  if (/search|filter|find/i.test(note))
-    checks.push(
-      "A matching search returns the relevant items. A search with no matches offers a way to clear the filter.",
-    );
-  if (/remind|notif|alert/i.test(note))
-    checks.push(
-      "A reminder arrives once at the chosen time. Turning it off stops future reminders.",
-    );
-  if (/save|track|list|record|add/i.test(note))
-    checks.push(
-      "After adding an item, the person can reopen the list and see the saved item exactly once.",
-    );
-  if (/share|invite|team/i.test(note))
-    checks.push(
-      "An invited person can access the shared item. A person without access cannot open it.",
-    );
-  if (/upload|import/i.test(note))
-    checks.push(
-      "A valid file imports once. Invalid input identifies the problem and leaves existing data unchanged.",
-    );
-  if (!checks.length)
-    checks.push(
-      "A first-time user can complete the main task and verify the result without help.",
-    );
-  checks.push(
-    "An interrupted attempt can be retried without losing progress or duplicating work.",
-  );
-  return checks.join("\n");
+function quickDraft(note: Note, checks?: string[]) {
+  const answer = (k: string) =>
+    note.answers[k]?.trim().toLowerCase() === "unsure"
+      ? ""
+      : note.answers[k]?.trim();
+  const success = answer("success");
+  return {
+    ...initial,
+    problem: note.note,
+    repository: "example/idea",
+    title:
+      Array.from(note.summary || note.note.trim().split(/[.!?\n]/)[0])
+        .slice(0, 34)
+        .join("") || "New idea",
+    criteria: [
+      success,
+      checks
+        ? checks.join("\n")
+        : success
+          ? undefined
+          : proposeChecks(note.note),
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    constraints: answer("constraints") || "",
+    onboarding: Object.fromEntries(
+      fields.map((f) => [
+        f.id,
+        (f.id === "users"
+          ? answer("audience")
+          : f.id === "success"
+            ? success
+            : "") || f.example,
+      ]),
+    ),
+  };
 }
-function Intake({ data }: { data: Workspace }) {
+export function Intake({
+  data,
+  from,
+  checks,
+}: {
+  data: Workspace;
+  from?: Note;
+  checks?: string[];
+}) {
   const [guided, guide] = useState(true),
-    [ready, review] = useState(false);
-  const [suggested, remember] = useState({ title: "", criteria: "" });
-  const [b, set] = useState(initial),
-    [step, go] = useState(0),
+    [ready, review] = useState(!!from);
+  const [b, set] = useState(() => (from ? quickDraft(from, checks) : initial));
+  const [suggested, remember] = useState({
+    title: from?.summary ? "" : b.title,
+    criteria: from ? "" : b.criteria,
+  });
+  const [step, go] = useState(0),
     [error, say] = useState(""),
     [busy, lock] = useState(false);
   const [repos, list] = useState<Repo[]>([]),
@@ -656,8 +674,8 @@ function Intake({ data }: { data: Workspace }) {
               <>
                 <h2>Does this capture your idea?</h2>
                 <p>
-                  These are suggested checks from local templates. Edit them
-                  before you start.
+                  Review these local checks before starting. Refresh suggestions
+                  replaces the checks with defaults based on the current note.
                 </p>
                 <label>
                   Project name

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./factory";
+import { api, Intake, type Workspace as FactoryWorkspace } from "./factory";
+import { matchPreview, billExample, capabilities } from "./idea-match";
 import catalog from "../../../config/agents.json";
 import vivid from "../../../design/vivid.json";
 import "./ideas.css";
@@ -7,7 +8,7 @@ import { PackagePanel } from "./package";
 import { Preview } from "./preview";
 import { Studio, type Task, type Outline } from "./studio";
 
-type Note = {
+export type Note = {
   note: string;
   kind: string;
   summary: string;
@@ -165,7 +166,7 @@ export async function saveIdea(input: Note, item?: Idea) {
   });
   location.assign(url(saved.id));
 }
-export function Ideas() {
+export function Ideas({ workspace }: { workspace: FactoryWorkspace }) {
   const [ws, set] = useState<Workspace>(),
     [error, say] = useState("");
   useEffect(() => {
@@ -214,7 +215,7 @@ export function Ideas() {
             {!item && ws.role === "operator" && (
               <ImportPreview key={ws.actor} />
             )}
-            <Editor key={ws.actor} ws={ws} item={item} />
+            <Editor key={ws.actor} ws={ws} item={item} workspace={workspace} />
           </fieldset>
         ) : (
           <h2>Shared for review</h2>
@@ -238,7 +239,15 @@ export function Ideas() {
     </div>
   );
 }
-function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
+function Editor({
+  ws,
+  item,
+  workspace,
+}: {
+  ws: Workspace;
+  item?: Idea;
+  workspace: FactoryWorkspace;
+}) {
   const [base] = useState(item),
     [input, set] = useState(item?.state.input ?? empty),
     [all, expand] = useState(false),
@@ -253,7 +262,30 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       i.state.input.note.trim().toLowerCase() ===
         input.note.trim().toLowerCase(),
   );
-  const next = prompts.find(([key]) => !input.answers[key]?.trim());
+  const [planning, prepare] = useState(false);
+  const [excluded, exclude] = useState<string[]>([]);
+  const [manual, changePath] = useState(false);
+  const features = capabilities(item?.state.input.note ?? "");
+  const selected = features.filter((f) => !excluded.includes(f.title));
+  const general =
+    own &&
+    item?.state.stage === "draft" &&
+    !item.state.outline &&
+    (manual ||
+      (!matchPreview(item.state.input.note) &&
+        !billExample(item.state.input.note)));
+  const questions = general
+    ? [
+        "audience",
+        "success",
+        "constraints",
+        "pain",
+        "workaround",
+        "access",
+        "business",
+      ].map((key) => prompts.find(([k]) => key === k)!)
+    : prompts;
+  const next = questions.find(([key]) => !input.answers[key]?.trim());
   async function act(action: string, data?: object) {
     if (busy) return;
     if (
@@ -286,6 +318,98 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
   const [question, ask] = useState(next?.[0]);
   const dirty =
     JSON.stringify(input) !== JSON.stringify(base?.state.input ?? empty);
+  const clarify = (
+    <section>
+      <div className="line">
+        <h3>Clarify your idea</h3>
+        <button onClick={() => expand(!all)}>
+          {all ? "One at a time" : "All questions"}
+        </button>
+      </div>
+      {questions
+        .filter(([k]) => all || k === question)
+        .map(([k, q, why]) => (
+          <div key={k}>
+            <label>
+              {q}
+              <input
+                id={"idea-" + k}
+                value={input.answers[k] ?? ""}
+                onChange={(e) =>
+                  set({
+                    ...input,
+                    answers: {
+                      ...input.answers,
+                      [k]: e.target.value,
+                    },
+                  })
+                }
+              />
+            </label>
+            <details>
+              <summary>Why this matters</summary>
+              {why}
+            </details>
+            {!all && (
+              <div className="line">
+                <button
+                  onClick={() => {
+                    set({
+                      ...input,
+                      answers: { ...input.answers, [k]: "Unsure" },
+                    });
+                    ask(
+                      questions.find(
+                        ([x]) => x !== k && !input.answers[x]?.trim(),
+                      )?.[0],
+                    );
+                  }}
+                >
+                  I’m unsure
+                </button>
+                <button
+                  onClick={() => ask(next?.[0])}
+                  disabled={!input.answers[k]?.trim()}
+                >
+                  Next question
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      {!all && !question && <p>Review your answers under All questions.</p>}
+    </section>
+  );
+  if (
+    planning &&
+    general &&
+    item &&
+    workspace.role === "operator" &&
+    ws.actor === item.author &&
+    !stale
+  ) {
+    return (
+      <>
+        <button onClick={() => prepare(false)}>Return to saved idea</button>
+        <Intake
+          data={workspace}
+          from={input}
+          checks={features.length ? selected.map((f) => f.check) : undefined}
+        />
+      </>
+    );
+  }
+  const studio = item && (
+    <Studio
+      key={"studio" + item.version}
+      note={item.state.input.note}
+      answers={item.state.input.answers}
+      outline={item.state.outline}
+      stage={item.state.stage}
+      own={own}
+      act={act}
+    />
+  );
   return (
     <>
       <p>
@@ -315,6 +439,91 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
           <a href={url(item!.id)}>open the latest revision</a>.
         </p>
       )}
+      {general && (
+        <fieldset disabled={busy || stale} className="studio">
+          <section className="idea-scope">
+            <div className="line">
+              <small>Product Studio</small>
+              <span className="studio-tag">Local planning · $0</span>
+            </div>
+            <h3>What should your app do?</h3>
+            {features.length ? (
+              <>
+                <p>
+                  Choose what belongs in the first version. These suggestions
+                  come from words in your note. You can edit each check in the
+                  plan.
+                </p>
+                {features.map((f) => (
+                  <label className="scope-choice" key={f.title}>
+                    <input
+                      type="checkbox"
+                      checked={!excluded.includes(f.title)}
+                      onChange={(e) =>
+                        exclude(
+                          e.target.checked
+                            ? excluded.filter((v) => v !== f.title)
+                            : [...excluded, f.title],
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>{f.title}</strong>
+                      <span>{f.check}</span>
+                    </span>
+                  </label>
+                ))}
+              </>
+            ) : (
+              <p>
+                There’s no clear match with a runnable preview. Describe the
+                intended user and the result they need before drafting your
+                plan.
+              </p>
+            )}
+            {features.length > 0 &&
+              /\b(voice|audio|dictation|speech)\b/i.test(input.note) && (
+                <p>
+                  <b>Privacy question</b> Should recordings stay on the device?
+                  <button
+                    type="button"
+                    onClick={() => {
+                      expand(false);
+                      ask("constraints");
+                      requestAnimationFrame(() =>
+                        document.getElementById("idea-constraints")?.focus(),
+                      );
+                    }}
+                  >
+                    Set a privacy preference
+                  </button>
+                </p>
+              )}
+            <p>
+              This path creates a plan. A working preview for this combination
+              is unavailable.
+            </p>
+            <div className="line">
+              {dirty ? (
+                <button className="primary" onClick={() => act("save")}>
+                  Save answers
+                </button>
+              ) : (
+                <button
+                  className="primary"
+                  onClick={() => {
+                    prepare(true);
+                    window.scrollTo(0, 0);
+                  }}
+                >
+                  Draft a plan from this idea
+                </button>
+              )}
+            </div>
+          </section>
+          {clarify}
+        </fieldset>
+      )}
       {item && (
         <fieldset disabled={busy || dirty || stale}>
           {ws.role === "approver" &&
@@ -338,17 +547,24 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
               />
             )}
 
-          {(item.state.stage === "draft" || item.state.outline) && (
-            <Studio
-              key={"studio" + item.version}
-              note={item.state.input.note}
-              answers={item.state.input.answers}
-              outline={item.state.outline}
-              stage={item.state.stage}
-              own={own}
-              act={act}
-            />
-          )}
+          {(item.state.stage === "draft" || item.state.outline) &&
+            (!item.state.outline &&
+            (general || !matchPreview(item.state.input.note)) ? (
+              <details>
+                <summary>Browse optional sample previews</summary>
+                {studio}
+              </details>
+            ) : (
+              studio
+            ))}
+          {own &&
+            !general &&
+            item.state.stage === "draft" &&
+            !item.state.outline && (
+              <button onClick={() => changePath(true)}>
+                None of these fit · Plan my idea
+              </button>
+            )}
           {!item.state.outline && (
             <Handoff
               key={"export" + item.version}
@@ -381,9 +597,19 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
               act={act}
             />
           )}
-          {(!item.state.outline || item.state.stage !== "draft") && (
-            <Research item={item} own={own} act={act} />
-          )}
+          {(!item.state.outline || item.state.stage !== "draft") &&
+            (general ? (
+              <details>
+                <summary>Try the checklist discovery simulation</summary>
+                <p>
+                  This example uses a fixed checklist workflow. It does not
+                  analyze your idea.
+                </p>
+                <Research item={item} own={own} act={act} />
+              </details>
+            ) : (
+              <Research item={item} own={own} act={act} />
+            ))}
         </fieldset>
       )}
       {own && (
@@ -437,67 +663,7 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
                   </button>
                 ))}
               </div>
-              <section>
-                <div className="line">
-                  <h3>Clarify your idea</h3>
-                  <button onClick={() => expand(!all)}>
-                    {all ? "One at a time" : "All questions"}
-                  </button>
-                </div>
-                {prompts
-                  .filter(([k]) => all || k === question)
-                  .map(([k, q, why]) => (
-                    <div key={k}>
-                      <label>
-                        {q}
-                        <input
-                          value={input.answers[k] ?? ""}
-                          onChange={(e) =>
-                            set({
-                              ...input,
-                              answers: {
-                                ...input.answers,
-                                [k]: e.target.value,
-                              },
-                            })
-                          }
-                        />
-                      </label>
-                      <details>
-                        <summary>Why this matters</summary>
-                        {why}
-                      </details>
-                      {!all && (
-                        <div className="line">
-                          <button
-                            onClick={() => {
-                              set({
-                                ...input,
-                                answers: { ...input.answers, [k]: "Unsure" },
-                              });
-                              ask(
-                                prompts.find(
-                                  ([x]) => x !== k && !input.answers[x]?.trim(),
-                                )?.[0],
-                              );
-                            }}
-                          >
-                            I’m unsure
-                          </button>
-                          <button
-                            onClick={() => ask(next?.[0])}
-                            disabled={!input.answers[k]?.trim()}
-                          >
-                            Next question
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                {!all && !question && (
-                  <p>Review your answers under All questions.</p>
-                )}
-              </section>
+              {!general && clarify}
             </>
           )}
           <div className="line">
@@ -705,7 +871,7 @@ function Research({
   act: Action;
 }) {
   const s = item.state;
-  const bills = /bill/i.test(s.input.note);
+  const bills = billExample(s.input.note);
   const [choice, choose] = useState("missing"),
     [consent, agree] = useState(false);
   if (s.stage === "draft")

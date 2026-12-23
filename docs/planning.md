@@ -4,7 +4,11 @@ Use **Ideas** to explore whether to build something. Choose [Quick plans](#quick
 
 ## Define a task in Product Studio
 
-Choose **Save idea**. In **Product Studio**, choose **Lend & return**, **Book a time** or **Track progress**. Suggestions are based on words in your note. You can choose another task and rename the record. Resolve the conflict rule, then enter the intended user and outcome. Select **Review task** to save a private outline with three expected results. Edit it before sharing if the examples do not match your goal.
+Choose **Save idea**. Studio uses local word matching. Adding an AI key does not change the suggestions or send the note to a provider.
+
+If the note has no clear preview match, review any suggested features and keep the ones you want. Use **Clarify your idea** to describe the audience, intended result and constraints. Save your answers, then choose **Draft a plan from this idea**. Check the editable acceptance criteria before starting a simulated run. Feature selections are temporary until you start or save the plan. The original idea stays separate. **Browse optional sample previews** opens the examples.
+
+For supported workflows, Studio suggests **Lend & return**, **Book a time** or **Track progress**. You can change the task, rename the record or choose **None of these fit** to plan another workflow. Resolve the conflict rule, then enter the intended user and outcome. Select **Review task** to save a private outline with three expected results. Edit it before sharing if the examples do not match your goal.
 
 Select the confirmation box and **Start discovery**. This shares the current idea and answers with workspace reviewers. The local service compares fictional alternatives. No API key or repository is required. The trial is for one operator using fictional records. Real reminders, payments, shared accounts and external integrations are unavailable.
 
@@ -14,7 +18,7 @@ To try a simulated funding decision, save this exact note in a fresh project and
 
 > I lend tools to neighbors. I want to know who has each tool and when it is due back.
 
-The observation applies only to this sample. For the original planning exercise below, use **Plan only** on a draft without a saved Studio task.
+The observation applies only to this sample. For the original checklist exercise below, use **Plan only** on a draft without a saved Studio task. For general ideas, expand **Try the checklist discovery simulation** to see it.
 
 ## Try a working preview
 
