@@ -125,15 +125,23 @@ impl App {
         test: bool,
         generation: i64,
     ) -> Api<(Value, Provider, i64)> {
+        if factorium_domain::catalog::role(agent).is_err() {
+            return Err(S::BAD_REQUEST);
+        }
         if test && !self.policy.allow_agent_tests {
             return Err(S::FORBIDDEN);
         }
-        if !test && !matches!(agent, "intake" | "feasibility") {
+        let edit = !test && agent == "backend" && self.policy.engineering.is_some();
+        if !test && !edit && !matches!(agent, "intake" | "feasibility") {
             return Err(S::BAD_REQUEST);
         }
         let (tariff, transport) = settings.route(self, agent, name, model)?;
         let src = if test {
             json!({"test":true,"evidence":SAMPLE})
+        } else if edit {
+            let mut source = self.inspect().await?;
+            source["evidence"]=json!({"untrusted_issue":source["evidence"],"path":source["inspection"]["source"],"untrusted_module":source["inspection"]["content"]}).to_string().into();
+            source
         } else {
             let _permit = self.reads.try_acquire().map_err(|_| S::TOO_MANY_REQUESTS)?;
             tokio::time::timeout(
@@ -148,7 +156,10 @@ impl App {
             .map_err(|_| S::CONFLICT)?
         };
         let request = transport
-            .digest(agent, field(&src, "evidence")?)
+            .digest(
+                if edit { "backend_edit" } else { agent },
+                field(&src, "evidence")?,
+            )
             .map_err(|_| S::UNPROCESSABLE_ENTITY)?;
         let mut value = json!({"agent":agent,"tariff":tariff,"policy":self.pin,"generation":generation,"request":request});
         value
@@ -283,7 +294,7 @@ pub async fn handle(
             "valid_for":actor.exp.min(actor.auth_time+300).saturating_sub(now()),
             "enabled":enabled, "generation":generation, "actor":who, "role":role,
             "project":p.project, "repository":p.name, "issue":p.issue,
-            "share_body":p.share_body, "cap":settings.cap(p), "committed":spent.values().sum::<i64>(), "routing":routing,
+            "engineering":p.engineering.is_some(),"share_body":p.share_body, "cap":settings.cap(p), "committed":spent.values().sum::<i64>(), "routing":routing,
             "providers":p.tariffs, "jobs":jobs
             })))
         }
@@ -401,7 +412,11 @@ pub async fn handle(
             tx.commit().await.map_err(offline)?;
             let receipt = transport
                 .invoke(
-                    agent,
+                    if subject["inspection"].is_object() {
+                        "backend_edit"
+                    } else {
+                        agent
+                    },
                     field(&subject, "evidence")?,
                     field(&subject, "request")?,
                 )

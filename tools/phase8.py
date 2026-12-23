@@ -3,6 +3,7 @@ import json
 import hashlib
 import base64
 import http.client
+from concurrent.futures import ThreadPoolExecutor
 from phase6 import Remote, fixture, token, APP
 from test_phase1 import process, await_port
 
@@ -34,6 +35,61 @@ class Forge(Remote):
     truncated = False
     source = BASE
     calls = []
+    answer = FIX
+
+    def do_POST(self):
+        if self.path not in ["/v1/messages", "/v1/responses"]:
+            return super().do_POST()
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        ai = self.path == "/v1/responses"
+        if ai:
+            assert (
+                self.headers["Authorization"] == "Bearer test-only"
+                and data["store"] is False
+            )
+        else:
+            assert self.headers["x-api-key"] == "test-only"
+        body = json.loads(data["input"] if ai else data["messages"][0]["content"])
+        assert body == dict(
+            untrusted_issue=self.title, path=scope["source"], untrusted_module=BASE
+        )
+        assert "tools" not in data and "PRIVATE BODY" not in str(data)
+        schema = data["text"]["format"] if ai else data["output_config"]["format"]
+        assert schema["schema"]["required"] == ["replacement", "rationale"]
+        self.calls.append(self.path)
+        text = json.dumps(
+            dict(replacement=self.answer, rationale="Handle negative numbers.")
+        )
+        usage = dict(input_tokens=25, output_tokens=18)
+        if ai:
+            return self.reply(
+                dict(
+                    object="response",
+                    id="resp_fix",
+                    model=data["model"],
+                    status="completed",
+                    usage=usage,
+                    output=[
+                        dict(
+                            type="message",
+                            role="assistant",
+                            status="completed",
+                            content=[dict(type="output_text", text=text)],
+                        )
+                    ],
+                )
+            )
+        self.reply(
+            dict(
+                id="msg_fix",
+                model=data["model"],
+                type="message",
+                role="assistant",
+                stop_reason="end_turn",
+                usage=usage,
+                content=[dict(type="text", text=text)],
+            )
+        )
 
     def do_GET(self):
         if not self.path.startswith(ROOT + "/git/"):
@@ -120,6 +176,46 @@ def main():
         assert not Forge.calls
         print(
             "PASS pinned source and tests, symlink, truncated tree, drift and scope denial",
+            flush=True,
+        )
+
+        def generate(provider):
+            req = call("request", agent="backend", provider=provider)
+            assert req["state"] == "review" and "expected" not in req["evidence"]
+            key = req["digest"]
+            call("approve", expected=403, digest=key)
+            Forge.source = FIX
+            call("approve", "reviewer", 409, digest=key)
+            Forge.source = BASE
+            with ThreadPoolExecutor(2) as pool:
+                list(
+                    pool.map(
+                        lambda _: call("approve", "reviewer", digest=key), range(2)
+                    )
+                )
+            return call("approve", "reviewer", digest=key)
+
+        call(
+            "request",
+            agent="backend_edit",
+            test=True,
+            provider="anthropic",
+            expected=400,
+        )
+        a = generate("anthropic")
+        assert a["result"]["answer"]["replacement"] == FIX
+        b = generate("openai")
+        assert b["result"]["answer"]["replacement"] == FIX
+        assert Forge.calls == ["/v1/messages", "/v1/responses"]
+        assert call("list")["committed"] == 690
+        Forge.title = "Ineligible output"
+        Forge.answer = "\x60\x60\x60js\\nmodule.exports = x => x;"
+        assert generate("openai")["state"] == "uncertain"
+        assert len(Forge.calls) == 3 and call("list")["committed"] == 61362
+        Forge.title = "Calculate absolute values"
+        Forge.answer = FIX
+        print(
+            "PASS coding routes, held-out cases, stale source, concurrent approval and cost",
             flush=True,
         )
 
