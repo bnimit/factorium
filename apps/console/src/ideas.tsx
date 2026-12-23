@@ -3,8 +3,9 @@ import { api } from "./factory";
 import catalog from "../../../config/agents.json";
 import vivid from "../../../design/vivid.json";
 import "./ideas.css";
+import { PackagePanel } from "./package";
 import { Preview } from "./preview";
-import { Studio, type Outline } from "./studio";
+import { Studio, type Task, type Outline } from "./studio";
 
 type Note = {
   note: string;
@@ -210,6 +211,9 @@ export function Ideas() {
         )}
         {item || ws.role === "operator" ? (
           <fieldset disabled={!!error}>
+            {!item && ws.role === "operator" && (
+              <ImportPreview key={ws.actor} />
+            )}
             <Editor key={ws.actor} ws={ws} item={item} />
           </fieldset>
         ) : (
@@ -313,6 +317,11 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       )}
       {item && (
         <fieldset disabled={busy || dirty || stale}>
+          {ws.role === "approver" &&
+            item.state.outline &&
+            item.state.stage === "funded" && (
+              <PackagePanel key={item.version} id={item.id} />
+            )}
           {own &&
             item.state.outline &&
             ["experiment", "funded"].includes(item.state.stage) && (
@@ -1325,5 +1334,67 @@ function Handoff({
         </details>
       )}
     </>
+  );
+}
+
+function ImportPreview() {
+  const [copy, set] = useState<{ id: string; file: object; task: Task }>(),
+    [error, warn] = useState(""),
+    [busy, wait] = useState(false);
+  async function open(f: File) {
+    wait(true);
+    warn("");
+    try {
+      if (f.size > 96 * 1024) throw Error();
+      const file = JSON.parse(await f.text()),
+        id = crypto.randomUUID();
+      const s = await api("/ideas/replay", {
+        file,
+        workspace: id,
+        actions: [],
+      });
+      set({ file, id, task: s.definition.task });
+    } catch {
+      warn(
+        "Unable to verify this preview. Check your session and download a fresh compatible Studio JSON file.",
+      );
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <details>
+      <summary>Open a Studio JSON copy</summary>
+      <p>
+        Unreviewed local replay · Fresh samples · No permissions transfer.
+        Closing or reloading discards this copy. Up to 100 actions.
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {copy ? (
+        <>
+          <button onClick={() => set(undefined)}>Close local copy</button>
+          <Preview
+            key={copy.id}
+            id={copy.id}
+            task={copy.task}
+            replay={copy.file}
+          />
+        </>
+      ) : (
+        <label>
+          Preview file
+          <input
+            disabled={busy}
+            type="file"
+            accept=".json"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void open(f);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      )}
+    </details>
   );
 }

@@ -18,6 +18,15 @@ pub fn routes() -> Router<App> {
         .route("/v1/factory/ideas", get(list).post(change))
         .route("/v1/factory/ideas/export", post(handoff::export))
         .route(
+            "/v1/factory/ideas/{id}/package",
+            post(preview::package::handle).layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/v1/factory/ideas/replay",
+            post(preview::package::replay)
+                .layer(axum::extract::DefaultBodyLimit::max(runtime::MAX_BYTES)),
+        )
+        .route(
             "/v1/factory/ideas/{id}/previews",
             get(preview::read)
                 .post(preview::write)

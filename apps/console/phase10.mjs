@@ -168,7 +168,7 @@ try {
   );
   await preview.getByText("Behavior checks · Untested").click();
   await click("Run behavior checks");
-  await preview.getByText("Behavior checks · Passed").click();
+  await preview.getByText("Behavior checks · Passed").waitFor();
   await preview.getByLabel("Save my simulated").check();
   await click("Start practice");
   await click("Show a hint");
@@ -176,7 +176,6 @@ try {
     .getByRole("dialog")
     .getByRole("button", { name: "Record return" })
     .click();
-  await preview.getByText("Behavior checks · Passed").click();
   await preview.getByText(/Completed with help/).waitFor();
   await click("Withdraw simulation");
   await preview.getByText("Behavior checks · Untested").waitFor();
@@ -219,10 +218,69 @@ try {
   await preview.getByLabel("Due date").fill("2020-10-15");
   await click("Add item");
   await preview.getByText("Read chapter 1").waitFor();
-  await click("Overdue");
+  await preview
+    .getByRole("group", { name: "Preview screens" })
+    .getByRole("button", { name: "Overdue", exact: true })
+    .click();
   await click("Complete");
   await preview.getByText("Nothing overdue.").waitFor();
   console.log("PASS booking and task tracking across all three screens");
+  await preview.getByText("Preview handoff & downloads").click();
+  await click("Inspect handoff");
+  await preview.getByText("Unreviewed draft", { exact: true }).waitFor();
+  assert.equal(await button("Reviewed JSON").count(), 0);
+  const download = page.waitForEvent("download");
+  await click("Draft JSON");
+  const file = await (await download).path();
+  await page.goto("http://127.0.0.1:" + process.argv[2] + "/?page=ideas");
+  await page.getByText("Open a Studio JSON copy").click();
+  await page.getByLabel("Preview file").setInputFiles(file);
+  await preview.getByText("Unreviewed copy · Temporary").waitFor();
+  await preview.getByText(/AC2 passed/).waitFor();
+  await click("New item");
+  await preview.getByLabel("Item name").fill("New isolated entry");
+  await preview.getByLabel("Due date").fill("2026-05-01");
+  await click("Add item");
+  await preview.getByText("New isolated entry").waitFor();
+  await click("Close local copy");
+  console.log(
+    "PASS unreviewed download, compatible fresh replay and isolated interaction",
+  );
+  await page.goto(
+    "http://127.0.0.1:" +
+      process.argv[2] +
+      "/?page=ideas&idea=" +
+      encodeURIComponent(process.argv[3]),
+  );
+  await preview.getByText("Behavior checks · Untested").click();
+  await click("Run behavior checks");
+  await preview.getByText("Behavior checks · Passed").waitFor();
+  await preview.getByText("Preview handoff & downloads").click();
+  await click("Inspect handoff");
+  await page.getByLabel("I checked this scope").check();
+  await click("Submit for handoff review");
+  await preview
+    .getByText("Waiting for independent review", { exact: true })
+    .waitFor();
+  await click("Switch to demo reviewer");
+  await page.getByText("Review Studio handoff", { exact: true }).click();
+  await click("Inspect handoff");
+  await page
+    .getByLabel("Handoff reason")
+    .fill("Fictional task and capacity checked");
+  await page.getByLabel("I checked this scope").check();
+  await click("Approve handoff");
+  await page
+    .getByText("Decision recorded. Return to the operator.", { exact: true })
+    .waitFor();
+  await click("Switch to demo operator");
+  await preview.getByText("Preview handoff & downloads").click();
+  await click("Inspect handoff");
+  await preview.getByText(/Current receipt/).waitFor();
+  const reviewed = page.waitForEvent("download");
+  await click("Reviewed Markdown");
+  assert((await reviewed).suggestedFilename().endsWith(".md"));
+  console.log("PASS independent Studio handoff and reviewed download");
   assert.deepEqual(errors, []);
   console.log(
     "PASS mobile note to limited trial, clarification, consent and reviewer controls",

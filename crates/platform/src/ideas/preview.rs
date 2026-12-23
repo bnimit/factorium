@@ -1,4 +1,5 @@
 //! Trial rows never enter discovery, the idea list, or shared command receipts.
+pub(super) mod package;
 use super::{
     outline::Task,
     runtime::{self, Action, Layout, Row},
@@ -36,18 +37,23 @@ pub(super) struct Command {
     action: Action,
 }
 struct Context {
+    owner: String,
+    generation: i64,
+    funded: bool,
+    expires: i64,
+    now: i64,
     run: String,
     revision: String,
     spec: Value,
     task: Task,
 }
 
-async fn scope(a: &mut auth::Access, run: &str) -> Api<()> {
+async fn scope(a: &mut auth::Access, run: &str, owner: Option<&str>) -> Api<()> {
     sqlx::query(
         "SELECT set_config('factorium.preview_owner',$1,true),
                 set_config('factorium.preview_run',$2,true)",
     )
-    .bind(&a.actor)
+    .bind(owner.unwrap_or(&a.actor))
     .bind(run)
     .execute(&mut *a.tx)
     .await?;
@@ -55,7 +61,7 @@ async fn scope(a: &mut auth::Access, run: &str) -> Api<()> {
 }
 
 pub(super) async fn discard(a: &mut auth::Access, id: &str, run: &str) -> Api<()> {
-    scope(a, run).await?;
+    scope(a, run, None).await?;
     sqlx::query("DELETE FROM studio_previews WHERE idea=$1 AND run=$2 AND owner=$3")
         .bind(id)
         .bind(run)
@@ -66,7 +72,17 @@ pub(super) async fn discard(a: &mut auth::Access, id: &str, run: &str) -> Api<()
 }
 
 async fn authorized(a: &mut auth::Access, id: &str) -> Api<Context> {
-    if a.role != "operator" {
+    context(a, id, false).await
+}
+fn studio_enabled() -> Api<()> {
+    if env::var("FACTORIUM_STUDIO").as_deref() == Ok("off") {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+async fn context(a: &mut auth::Access, id: &str, review: bool) -> Api<Context> {
+    studio_enabled()?;
+    if a.role != "operator" && !(review && a.role == "approver") {
         return Err(Error::Forbidden);
     }
     let generation: i64 = sqlx::query_scalar("SELECT version FROM projects WHERE open FOR SHARE")
@@ -74,10 +90,11 @@ async fn authorized(a: &mut auth::Access, id: &str) -> Api<Context> {
         .await?
         .ok_or(Error::Conflict)?;
     // Serialize approval changes, withdrawal, and data writes on the parent row.
-    let mut s: Value =
-        sqlx::query_scalar("SELECT state FROM ideas WHERE id=$1 AND author=$2 FOR UPDATE")
+    let (owner,mut s):(String,Value) =
+        sqlx::query_as("SELECT author,state FROM ideas WHERE id=$1 AND ((author=$2 AND NOT $3) OR (author<>$2 AND $3)) FOR UPDATE")
             .bind(id)
             .bind(&a.actor)
+            .bind(a.role=="approver")
             .fetch_optional(&mut *a.tx)
             .await?
             .ok_or(Error::NotFound)?;
@@ -92,7 +109,7 @@ async fn authorized(a: &mut auth::Access, id: &str) -> Api<Context> {
             (s["stage"].as_str(), s["g1"]["choice"].as_str()),
             (Some("funded"), Some("fund")) | (Some("experiment"), Some("experiment"))
         )
-        || s["g1"]["actor"] == a.actor
+        || s["g1"]["actor"] == owner
         || s["brief"] != outline::brief(&s)
         || !s["reports"]
             .as_array()
@@ -113,8 +130,13 @@ async fn authorized(a: &mut auth::Access, id: &str) -> Api<Context> {
     let task = Task::parse(&s["outline"]["task"])?;
     let spec = runtime::definition(&task);
     let revision = hash(json!([TENANT, PROJECT, id, run, generation, decision, spec]).to_string());
-    scope(a, &run).await?;
+    scope(a, &run, Some(&owner)).await?;
     Ok(Context {
+        generation,
+        owner,
+        funded: decision["choice"] == "fund",
+        expires: s["expires"].as_i64().ok_or(Error::Conflict)?,
+        now,
         run,
         revision,
         spec,
@@ -189,13 +211,14 @@ impl Snapshot {
 }
 async fn snapshot(a: &mut auth::Access, id: &str, c: &Context) -> Api<Option<Snapshot>> {
     let record: Option<(String, Value, i64, Value, Value,Value)> = sqlx::query_as(
-        "SELECT revision, definition, data_version, records,layouts,
-         jsonb_build_object('checks',check_results,'practice',practice,'version',evidence_version,'repeat',repeat_task) FROM studio_previews
+        "SELECT revision, definition, data_version, CASE WHEN $4 THEN records ELSE '[]'::jsonb END,layouts,
+         jsonb_build_object('checks',check_results,'practice',CASE WHEN $4 THEN practice END,'version',evidence_version,'repeat',repeat_task) FROM studio_previews
          WHERE idea=$1 AND run=$2 AND owner=$3",
     )
     .bind(id)
     .bind(&c.run)
-    .bind(&a.actor)
+    .bind(&c.owner)
+    .bind(a.actor==c.owner)
     .fetch_optional(&mut *a.tx)
     .await?;
     if let Some((revision, spec, version, records, layouts, evidence)) = record {
@@ -346,7 +369,7 @@ pub(super) async fn write(
         }
         let n = sqlx::query(
             "UPDATE studio_previews SET data_version=$1,records=$2,layouts=$8,check_results=$9,practice=$10,
-          evidence_version=$11,repeat_task=$12
+          review=CASE WHEN evidence_version=$11 THEN review END,evidence_version=$11,repeat_task=$12
          WHERE idea=$3 AND run=$4 AND revision=$5 AND data_version=$6 AND owner=$7",
         )
         .bind(version)

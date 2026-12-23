@@ -21,7 +21,14 @@ flowchart TD
     S --> T[Confirm rules and expected results]
     T --> U{Discovery and independent review}
     U -->|Limited experiment or funded definition| V[Run a local app with fictional data]
-    V --> W[Refresh, test conflicts and record changes]
+    V --> W[Edit, compare and run behavior checks]
+    W -->|Revise or restore| V
+    W -->|Experiment| X[Save unreviewed draft]
+    W -->|Funded and passing| Y{Independent handoff review}
+    Y -->|Request changes| V
+    Y -->|Approve| K
+    X --> Z[Replay as unreviewed local copy]
+    K -->|Studio JSON| Z
     W -->|Reopen discovery| T
     U -->|Investigate| F
     U -->|Keep or stop| E
@@ -39,7 +46,7 @@ flowchart TD
     J -->|Approve| K[Download Markdown and JSON]
 ```
 
-**Product Studio** runs a private local preview. Reopening discovery clears its sample records. The planning workflow ends at the handoff. The package includes the product brief, evidence, prioritized features, technical tasks, acceptance checks and review history. You can also export an unreviewed draft. Neither export spends money or starts a build.
+**Product Studio** runs a private local preview. [Compare layouts, run behavior checks and replay a handoff](docs/planning.md#change-a-working-preview). Reopening discovery clears its sample records. The planning workflow ends at the handoff. The package includes the product brief, evidence, prioritized features, technical tasks, acceptance checks and review history. You can also export an unreviewed draft. Neither export spends money or starts a build.
 
 ## Quick start
 

@@ -253,6 +253,97 @@ def preview_tests(env, user, reviewer, sample):
     post(sample, practice(), 409)
     assess(sample, "practice", consent=True, success=True, assisted=False, issue="none")
     assert not get(sample)["evidence"]["repeat"]
+
+    def package(i, action="inspect", info=None, actor=user, status=200, **changes):
+        body = dict(
+            action=action,
+            confirmed=True,
+            key=str(uuid4()),
+            reason="Checked recovery and capacity",
+        )
+        if info:
+            body.update(subject=info["subject"], request=info["request"])
+        return request(
+            env, f"{ROOT}/{i['id']}/package", {**body, **changes}, actor, status
+        )
+
+    def replay(file, status=200, actions=None):
+        return request(
+            env,
+            ROOT + "/replay",
+            dict(file=file, workspace=str(uuid4()), actions=actions or []),
+            user,
+            status,
+        )
+
+    def approve():
+        owner = package(sample)
+        assert owner["ready"]
+        package(sample, "submit", owner)
+        info = package(sample, actor=reviewer)
+        assert "FictionalSam" not in json.dumps(info) and "practice" not in json.dumps(
+            info
+        )
+        package(sample, "approve", info, status=409)
+        package(sample, "approve", info, reviewer, 409, confirmed=False)
+        package(sample, "approve", info, reviewer)
+        return package(sample)
+
+    incomplete = package(sample)
+    package(sample, "submit", incomplete, status=409)
+    package(sample, actor=reviewer, status=404)
+    assess(sample, "check")
+    owner = package(sample)
+    package(sample, "submit", owner)
+    old = package(sample, actor=reviewer)
+    package(sample, "revise", old, reviewer)
+    package(sample, "submit", package(sample))
+    package(sample, "approve", old, reviewer, 409)
+    package(sample, "approve", package(sample, actor=reviewer), reviewer)
+    authorized = package(sample)
+    file = package(sample, "download", authorized)
+    assert file == package(sample, "download", authorized)
+    assert "Fictional" + "Sam" not in json.dumps(
+        file
+    ) and "FictionalMax" not in json.dumps(file)
+    from verify_preview import verify
+
+    assert verify(file) == authorized["receipt"]
+    copy = replay(file)
+    assert copy["records"] == file["manifest"]["material"]["seeds"]
+    assert (
+        copy["revision"] != replay(file)["revision"]
+        and len(copy["evidence"]["checks"]) == 4
+    )
+    assert len(replay(file, actions=[dict(type="add", name="Later")])["records"]) == 3
+    replay(dict(file, markdown="tampered"), 422)
+    from verify_package import digest
+
+    for mutate in ["tasks", "definition"]:
+        bad = json.loads(json.dumps(file))
+        m = bad["manifest"]
+        if mutate == "tasks":
+            m["material"]["tasks"][0]["after"] = "T1"
+        else:
+            m["material"]["source"]["definition"]["format"] = "unknown"
+        m["subject"] = m["g2"]["subject"] = digest(m["material"])
+        bad["digest"] = digest(m)
+        replay(bad, 422)
+    assess(sample, "withdraw")
+    package(sample, "download", authorized, status=409)
+    assess(sample, "check")
+    accepted = approve()
+    sql(
+        env,
+        f"""UPDATE studio_previews SET review=jsonb_set(review,'{{expires}}','0') WHERE idea='{sample["id"]}'""",
+    )
+    package(sample, "download", accepted, status=409)
+    accepted = approve()
+    post(sample, edit(get(sample), base))
+    package(sample, "download", accepted, status=409)
+    print(
+        "PASS draft guard, revise, stale submission, approval, clean replay, corruption, expiry, withdrawal and edits"
+    )
     bookings = trial("reserve", "overlap")
     book_view = get(bookings)
     initial = book_view["history"][0]
@@ -292,6 +383,12 @@ def preview_tests(env, user, reviewer, sample):
     for case in [track, bookings]:
         assess(case, "check")
         assert [r["status"] for r in get(case)["evidence"]["checks"]] == ["passed"] * 3
+    experiment = package(track)
+    package(track, "submit", experiment, status=409)
+    package(track, "download", experiment, status=409)
+    draft = package(track, "draft", experiment)
+    assert verify(draft) == draft["digest"]
+    assert draft["manifest"]["g2"] is None and replay(draft)["records"] == []
     post(track, body(get(track), "reset", confirm=False), 422)
     post(track, body(get(track), "reset", confirm=True))
     assert get(track)["records"] == [] and len(get(bookings)["records"]) == 6
@@ -363,13 +460,25 @@ def main(browser):
         sample_url = preview_tests(env, user, reviewer, sample)
         server.terminate()
         server.wait(timeout=10)
+        with process(
+            [BINARY, "serve"], dict(env, FACTORIUM_STUDIO="off"), None
+        ) as disabled:
+            await_port(disabled, int(env["FACTORIUM_PORT"]))
+            request(env, sample_url, cookie=user, expected=404)
+            assert read(env, user, sample)["state"]["stage"] == "funded"
         restarted = stack.enter_context(process([BINARY, "serve"], env, None))
         await_port(restarted, int(env["FACTORIUM_PORT"]))
         assert request(env, sample_url, cookie=user)["data_version"] == 2
         print("PASS server restart with preserved preview", flush=True)
         if browser:
             subprocess.run(
-                ["node", "apps/console/phase10.mjs", env["FACTORIUM_PORT"]], check=True
+                [
+                    "node",
+                    "apps/console/phase10.mjs",
+                    env["FACTORIUM_PORT"],
+                    sample["id"],
+                ],
+                check=True,
             )
 
 

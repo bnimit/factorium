@@ -49,7 +49,7 @@ impl Task {
         Ok(task)
     }
 
-    fn checks(&self) -> Value {
+    pub(super) fn checks(&self) -> Value {
         let r = &self.record;
         let (action, pass, conflict, view, filter) = match self.mode {
             Mode::Loan => (

@@ -68,6 +68,20 @@ Expand **Behavior checks** and choose **Run behavior checks**. Factorium runs fi
 
 **Practice task** simulates a single closing action on a fresh example. Keep the signed-in device with the owner. Choose whether to save the simulated outcome, then try the task with or without a hint. **Withdraw simulation** deletes the observation and clears the checks. A failed attempt leaves a repeat requirement. Retry after reviewing your layout. Simulations never establish real user validation or demand.
 
+## Export and replay a Studio preview
+
+Open **Preview handoff & downloads** and select **Inspect handoff**. An experiment can export **Draft JSON** and **Draft Markdown** even with missing checks. The package contains your confirmed task, layout, fictional starting records and check status. Check the labels and task for private information. Current sample entries and practice observations stay in the original workspace.
+
+A funded fictional study with all required checks passing can also use **Submit for handoff review**. Review the owner, planned work, dependencies, sample estimates, capacity and recovery. Switch to a reviewer and open **Review Studio handoff**. Inspect the exact submission, record a reason and either request changes or approve. Return to the operator and inspect again for **Reviewed JSON** and **Reviewed Markdown**. Approval ends at the earlier of the research deadline and 24 hours from review. Edits, a reset, new checks or changed practice evidence invalidate it.
+
+The JSON includes the Markdown and a receipt. Verify the file locally and compare the digest with a fresh inspection on the server.
+
+```sh
+python3 -B tools/verify_preview.py /path/to/studio-copy.json
+```
+
+An offline receipt cannot establish authority or detect later withdrawal. Open **Ideas** without selecting an idea, choose **Open a Studio JSON copy** and load the file. Factorium rechecks the format and content against the installed runtime and reruns the seed examples. Replay starts as an unreviewed, temporary workspace with fresh fictional records and no inherited permissions. Reloading or closing discards the copy. Use the original workspace for changes and new reviews. Limit files to 96 KiB and replay to 100 actions. No package authorizes code execution, repository changes or deployment.
+
 ## Quick plans
 
 On **New project**, describe one fictional idea. **Draft my plan** derives a name and editable acceptance checks from local templates. Edit the checks, add an audience and exclusions if helpful, and confirm the use of synthetic data. The default uses the example/idea reference, sample onboarding answers and a feature plan with $9.50 in simulated credit. Expand **Project settings** to open **Detailed setup** for repository, issue, requirements, profile and cap. Both routes use the same validation, durable run, 20-role canvas, review gates and handoff. The planning demo uses no paid services.

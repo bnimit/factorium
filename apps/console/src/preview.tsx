@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import library from "../../../config/studio-runtime.json";
 import type { Task } from "./studio";
 import "./preview.css";
+import { PackagePanel } from "./package";
 import { Checks, type Evidence } from "./checks";
 import { LayoutEditor, type Layout } from "./layout";
 
@@ -85,11 +86,14 @@ export function Preview({
   id,
   task,
   fork,
+  replay,
 }: {
   id: string;
   task: Task;
-  fork: () => void;
+  fork?: () => void;
+  replay?: object;
 }) {
+  const log = useRef<Action[]>([]);
   const endpoint = "/v1/factory/ideas/" + encodeURIComponent(id) + "/previews";
   const [state, set] = useState<Snapshot>(),
     [busy, lock] = useState(false),
@@ -121,7 +125,8 @@ export function Preview({
         cache: "no-store" as const,
         headers: { "Content-Type": "application/json", "X-Factorium": "local" },
       };
-      if (cmd) {
+      const events = cmd ? [...log.current, cmd.action] : log.current;
+      if (cmd && !replay) {
         const res = await fetch(endpoint, {
           ...init,
           method: "POST",
@@ -147,9 +152,26 @@ export function Preview({
         saved = true;
         pending(undefined);
       }
-      const res = await fetch(endpoint, init);
+      const res = replay
+        ? await fetch("/v1/factory/ideas/replay", {
+            ...init,
+            method: "POST",
+            body: JSON.stringify({
+              workspace: id,
+              file: replay,
+              actions: events,
+            }),
+          })
+        : await fetch(endpoint, init);
       if (token !== seq.current) return;
       if (!res.ok) {
+        if (replay && res.status === 422 && cmd) {
+          pending(undefined);
+          warn(
+            "Invalid replay action. Check dates, duplicates and sample limits.",
+          );
+          return;
+        }
         set(undefined);
         pending(undefined);
         warn(
@@ -169,12 +191,15 @@ export function Preview({
         warn("Preview format changed. Reload this page before continuing.");
         return;
       }
+      if (replay) log.current = events;
       const changed = s.revision !== state?.revision;
       if (changed) select(s.history.at(-1)!.first);
       set(s);
       pending(undefined);
       if (cmd) {
-        if (cmd.action.type !== "close") {
+        if (
+          !["close", "check", "practice", "withdraw"].includes(cmd.action.type)
+        ) {
           next(changed ? s.history.at(-1)!.first : "list");
           rename("");
           who("");
@@ -188,7 +213,9 @@ export function Preview({
             ? "Sample restored."
             : cmd.action.type === "open"
               ? "Preview ready."
-              : "Saved.",
+              : replay
+                ? "Replayed locally."
+                : "Saved.",
         );
       }
     } catch {
@@ -299,14 +326,16 @@ export function Preview({
   return (
     <section className="trial" aria-label="Working preview">
       <div className="line">
-        <small>Product Studio · Private</small>
+        <small>
+          {replay ? "Unreviewed copy · Temporary" : "Product Studio · Private"}
+        </small>
         <span className="trial-status">
           {busy
             ? "Syncing…"
             : retry
               ? "Unconfirmed"
               : state?.opened
-                ? "Saved · v" + state.data_version
+                ? (replay ? "Replay · " : "Saved · v") + state.data_version
                 : "Local"}
         </span>
       </div>
@@ -542,22 +571,38 @@ export function Preview({
                 )}
               </>
             )}
-            <Checks
-              key={state.revision + "-" + state.evidence.version}
-              evidence={state.evidence}
-              mode={task.mode}
-              commit={commit}
-            />
-            <LayoutEditor
-              key={state.revision + ":" + state.data_version}
-              history={state.history}
-              dates={!book}
-              total={rows.length}
-              fork={fork}
-              apply={(layout) =>
-                commit({ type: "edit", layout, confirm: true })
-              }
-            />
+            {replay ? (
+              <p>
+                Seed replay ·{" "}
+                {state.evidence.checks
+                  .map((c) => c.id + " " + c.status)
+                  .join(" · ")}
+              </p>
+            ) : (
+              <>
+                <PackagePanel
+                  key={"handoff" + state.revision + state.evidence.version}
+                  id={id}
+                  revision={state.revision}
+                />
+                <Checks
+                  key={state.revision}
+                  evidence={state.evidence}
+                  mode={task.mode}
+                  commit={commit}
+                />
+                <LayoutEditor
+                  key={state.revision + ":" + state.data_version}
+                  history={state.history}
+                  dates={!book}
+                  total={rows.length}
+                  fork={fork!}
+                  apply={(layout) =>
+                    commit({ type: "edit", layout, confirm: true })
+                  }
+                />
+              </>
+            )}
             <div className="line trial-foot">
               <span>{state.today} · UTC</span>
               <button onClick={() => void sync()}>Refresh preview</button>
@@ -581,7 +626,7 @@ export function Preview({
           </>
         )}
       </fieldset>
-      {state?.opened && (
+      {!replay && state?.opened && (
         <details>
           <summary>Optional model advice · Starting view</summary>
           <p>

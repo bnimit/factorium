@@ -32,6 +32,7 @@ export function Checks({
       : "Complete";
   function finish(success: boolean) {
     dialog.current?.close();
+    agree(false);
     commit({
       type: "practice",
       evidence: e.version,
