@@ -1,0 +1,69 @@
+# Developing Factorium
+
+Follow the [quick start](../README.md#create-a-project-locally) to install dependencies and build the workspace. Run commands from the repository root. The offline replay, local planning workspace and pilot review service can each be tested independently.
+
+## Components and APIs
+
+| Component | What it does |
+|---|---|
+| [Console](../apps/console/src) | React and TypeScript workspace at `/`. The [offline replay](../design/orchestration.html) uses synthetic events. |
+| [Platform](../crates/platform/src) | Rust and Axum service for sessions, projects, approvals, audit and workflow events. [PostgreSQL migrations](../migrations) define persistent state. |
+| [Ideas](../crates/platform/src/ideas.rs) | GET and POST `/v1/factory/ideas` for discovery and review. POST `/v1/factory/ideas/export` for [downloads and verification](planning.md#verify-an-idea-package). |
+| [Project runs](../crates/platform/src/factory.rs) | GET and POST `/v1/factory` for the workspace and briefs. POST `/v1/factory/runs` to launch and `/v1/factory/decision` to record a review. |
+| [Workflow worker](../crates/experiment/src) | Temporal workflows and activities for the local examples. Keep external effects disabled in simulations. |
+| [Identity](accounts.md) and [GitHub](github.md) | Local accounts under `/v1/accounts` and opt-in GitHub App operations under `/v1/github`. |
+| [Pilot](../crates/pilot/src) | Separate service for [model settings](ai.md), [issue review](operations.md#issue-review-api) and [restricted code changes](engineering.md). It has its own identities and spending controls. |
+
+### Configuration
+
+The [catalog](../config/agents.json) defines 20 roles and their prompts. Validate edits against the [catalog schema](../config/agents.schema.json) and keep dependencies in the [workflow](../config/visualizer-pilot.json) aligned with role IDs and review gates. The [local profile](../config/local-pilot.json) and [practice examples](../config/practices.json) use synthetic data. They cannot authorize external writes.
+
+The [Vivid tokens](../design/vivid.json) and [replay fixture](../design/replay.json) describe the light-mode console. After an intentional change to the offline reference, use `python3 tools/check_handoff.py --refresh-fixture` and review the resulting fixture diff before committing.
+
+## Local checks
+
+After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target"
+python3 tools/check_handoff.py
+python3 tools/check_deployment.py
+cargo fmt --all --check
+cargo build --workspace --locked
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+npm --prefix apps/console run build
+npm --prefix apps/console test
+```
+
+For integration tests use a non-root account, PostgreSQL 17 tools on PATH, OpenSSL and Chrome. Some tests expect the Temporal CLI at `.factorium/bin/temporal`. If absent, link your installed CLI once.
+
+```sh
+mkdir -p .factorium/bin
+ln -s "$(command -v temporal)" .factorium/bin/temporal
+```
+
+Run the tests that cover the behavior you changed. Use a disposable environment without real credentials. These scripts start local services.
+
+| Area | Command |
+|---|---|
+| Workflow recovery | `python3 -B tools/test_phase1.py --temporal .factorium/bin/temporal` |
+| Platform and browser reconnect | `python3 -B tools/phase2.py --browser` |
+| Account lifecycle | `python3 -B tools/accounts.py` |
+| GitHub sign-in, issues and drafts | `python3 -B tools/github_phase.py` |
+| Managed runs and controls | `python3 -B tools/phase3.py` and `python3 -B tools/phase5.py` with both worker images |
+| Provider settings and receipts | `python3 -B tools/phase6.py --browser` |
+| Project launch and reviews | `python3 -B tools/phase7.py --browser` |
+| Engineering and simulated delivery | `python3 -B tools/phase8.py --browser --demo-browser` with the Node image |
+| Idea discovery and verified downloads | `python3 -B tools/phase9.py` |
+
+## Worker images
+
+The engineering example requires the pinned Node image. The managed GeoJSON workflow also requires the Rust image. Use a dedicated development machine with a trusted Docker daemon available at `/var/run/docker.sock`. Keep the socket away from untrusted code.
+
+```sh
+docker pull node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+docker pull rust@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08
+```
+
+See [pilot operations](operations.md#release-and-infrastructure) for the build artifacts, deployment requirements and incident procedures.

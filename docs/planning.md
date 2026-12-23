@@ -1,0 +1,50 @@
+# Planning with Factorium
+
+Use **Ideas** to explore whether to build something. Choose [Quick plans](#quick-plans) when you already have a feature in mind. Both paths work with fictional data in the [local workspace](../README.md#create-a-project-locally). Keep the printed links private. Role changes affect other tabs in the same session. Stopping the disposable demo clears your data.
+
+## Walkthrough
+
+1. Open the printed Factory URL and start a local session. Use **Save idea** with “Help my parents track bills”. Set **New product** and try “Monthly tracker” as a summary. Give the audience, current method and success condition or leave them unknown. Save changes.
+2. Select **Favorable observation** for the synthetic bill example. This explicitly chooses a sample dataset. Confirm sharing and start discovery. Review the evidence and cost. No live model, outside search or paid service is involved.
+3. Switch to the demo reviewer. Enter a reason and fund definition. Switch back to the operator. Try the prototype, simulated failure, retry and undo. Enter a fictional observation, confirm simulation and record pass. Prepare the technical plan with seven days available and no delay.
+4. Check each planned task and the privacy and rollback details. Switch to the reviewer, confirm the readiness checks, give a reason and approve the handoff. Switch to the operator and expand **Download reviewed handoff**. Keep the independently displayed **Verification receipt** to check both downloads. A solo creator can also export an unreviewed draft.
+5. Repeat with the existing-option or disputed scenario. Try “Family sharing” under access to trigger the independent administrator review. The disposable role switch intentionally exposes only operator and reviewer. The automated drill uses an isolated third administrator session. A normal workspace needs a separately authenticated administrator to authorize that scope.
+
+Only the author can edit or delete the saved idea. Save before switching pages. Discovery shares the current input with reviewers and uses [sample research](../config/idea-research.json). Other notes may lead to a limited experiment when user evidence is missing. Only the favorable bill scenario supports the full example.
+
+Pause stops new scheduling while work already in progress may finish. Withdrawal clears derived reports and blocks outstanding results. Changing the note or answers requires a new review. The evidence expires after 48 hours.
+
+## Verify an idea package
+
+At the final review an independent reviewer can request a revision or accept the current plan. A changed plan clears its security decision. The fixture maps security review for shared access to the administrator. An operator can retrieve a current package only after another access and evidence check. An unreviewed download has no approval. Reviewed downloads expire at the earlier of the research expiry and 24 hours after approval. Withdrawal or editing invalidates the server version.
+
+Use [the verifier](../tools/verify_idea.py) from the checkout with the current receipt shown in the authenticated workspace, obtained independently from the downloaded files. Replace the filenames and the placeholder below. Omit both optional arguments to check the internal consistency of a draft.
+
+```sh
+python3 -B tools/verify_idea.py idea.json --markdown idea.md --receipt CURRENT_WORKSPACE_DIGEST
+```
+
+The JSON contains a Markdown copy and the SHA-256 of its exact UTF-8 bytes. The receipt covers the canonical JSON manifest. The offline checker cannot observe a later withdrawal, revoked membership or policy change. Confirm the current server record each time. Previously downloaded copies remain with the recipient. Keep them private. No receipt authorizes an engineering action.
+
+## Quick plans
+
+On **New project**, describe one fictional idea. **Draft my plan** derives a name and editable acceptance checks from local templates. Edit the checks, add an audience and exclusions if helpful, and confirm the use of synthetic data. The default uses the example/idea reference, sample onboarding answers and a feature plan with $9.50 in simulated credit. Expand **Project settings** to open **Detailed setup** for repository, issue, requirements, profile and cap. Both routes use the same validation, durable run, 20-role canvas, review gates and handoff. The planning demo uses no paid services.
+
+1. For manual control, choose **Detailed setup** on **New project**. Enter a synthetic reference such as `example/widgets`, a title, the problem, and one criterion per line. Optional notes accept plain text or a .txt or .md file up to 16 KiB. In a separately configured [GitHub workspace](github.md), select a synced issue instead. Sync requires the existing installation controls.
+2. Fill all onboarding sections. **Fill empty fields with local examples** preserves existing answers. Review them before confirming. Choose discovery or feature planning and set a simulated budget.
+3. Save an immutable brief for later or choose **Start factory**. Reopen it in **Projects**. **Approvals** lists runs at review gates. **Audit log** shows recent scoped events. These lists refresh every six seconds and are limited to the latest 100 projects, runs and events respectively. Export or investigate historical events using approved archive access.
+4. Open **Replay** for the standalone simulation. Serving the app opens intake at `/` and replay at `/?demo=1`. Direct file opening retains offline replay.
+
+### Review a run and verify its handoff
+
+Open the selected run. The worker stream shows project-specific activity, budget and the 20-role map. Select a role to see its report and inspect the brief, pinned plan and review history above the canvas. The map retains all roles. Discovery stops at G1 after five reports. A feature plan has five reports at G1, eight at G2 and nineteen at G3. Insights waits for a separate post-deployment observation. Decisions apply only to this local planning workflow.
+
+Use **Switch to demo reviewer** in the disposable session or an independent seeded approver in the normal local app. Inspect the package and record a reason at each gate. G1 reviews scope, evidence gaps and intended outcomes. G2 reviews design, architecture and the proposed test matrix. G3 reviews all planning outputs, untested criteria, documentation and operational responsibilities. Operators may cancel while waiting. Rejection and cancellation close the run without a receipt. On a frozen connection, wait for the worker to reconnect. Open **Projects** to resume a run after reload.
+
+Choose **Download handoff** after final acceptance. The JSON includes the synthetic brief and notes, plan, role reports, input references, review history, event history, costs and receipt. Keep this file private to the workspace. Use the standard-library verifier with the file path.
+
+```sh
+python3 -B tools/verify_package.py /path/to/factory-run.json
+```
+
+The verifier checks internal consistency of the plan, role versions, dependencies, brief and per-gate subjects. Compare the displayed subject with the trusted run record. The receipt covers the run ID and package. Ancillary metadata such as reasons, timestamps, cost and event listings is outside that digest. This check cannot authenticate a signer or establish live readiness.

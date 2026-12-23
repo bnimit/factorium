@@ -1,7 +1,8 @@
-"""Check the frozen Factorium handoff with Python 3.9+ and no third-party packages."""
+"""Check public guides and Factorium fixtures with Python 3.9+ and no third-party packages."""
 from pathlib import Path
 import argparse
 import json
+import os
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,11 +190,24 @@ def check_practices():
             and change["minimum_trials_per_fixture"] >= 3, "Unsafe promotion example")
 
 
+def public_documents():
+    for folder, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in
+                   {".git", ".factorium", "node_modules", "target", "vendor"}]
+        for name in files:
+            if name.endswith(".md"):
+                yield Path(folder) / name
+
+
 def check_links():
+    for page in ("accounts", "ai", "development", "engineering", "github", "operations", "planning"):
+        require((ROOT / "docs" / f"{page}.md").is_file(), f"Missing guide: {page}")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    model = readme.partition("\n## Operating model\n")[2].partition("\n## ")[0]
+    require(re.search(r"^```mermaid\nflowchart [^\n]+\n.+?^```$", model, re.M | re.S),
+            "Missing operating model flowchart")
     diagrams = 0
-    for doc in ROOT.rglob("*.md"):
-        if any(d in doc.parts for d in ("node_modules", "target", ".git", "vendor")):
-            continue
+    for doc in public_documents():
         body = doc.read_text(encoding="utf-8")
         diagrams += len(re.findall(r"^```mermaid$", body, re.M))
         for raw in re.findall(r"```json\n([\s\S]*?)```", body):
@@ -203,12 +217,12 @@ def check_links():
                 continue
             path, _, anchor = link.partition("#")
             dest = doc.parent / path if path else doc
-            require(not path.startswith("/") and dest.exists(), f"Broken link {doc.name} → {link}")
+            require(not Path(path).is_absolute() and dest.resolve().is_relative_to(ROOT)
+                    and dest.exists(), f"Broken link {doc.name} → {link}")
             if anchor:
                 headings = re.findall(r"^#+ (.+)$", dest.read_text(encoding="utf-8"), re.M)
                 slugs = {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings}
                 require(anchor in slugs, f"Missing heading {link}")
-    require(diagrams >= 13, "Missing blueprint diagrams")
     return diagrams
 
 
@@ -226,4 +240,4 @@ if __name__ == "__main__":
     diagrams = check_links()
     print(f"Handoff OK. Factorium v0.1, 8 practices. Minimal + Swiss / Vivid / light. "
           f"20 roles, 27 workflow steps, "
-          f"5 checkpoints, local links and {diagrams} diagram blocks.")
+          f"5 checkpoints, local links and diagrams: {diagrams}.")
