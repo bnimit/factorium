@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./factory";
 import catalog from "../../../config/agents.json";
 import vivid from "../../../design/vivid.json";
@@ -62,6 +62,15 @@ type Idea = {
     scope?: string;
     brief?: Brief;
     g1?: Decision;
+    journey?: {
+      label: string;
+      revision: number;
+      status: string;
+      script: string;
+      rule: string;
+    };
+    studies?: { revision: number; observation: string; result: string }[];
+    waiver?: { risk: string };
     expires?: number;
     run?: string;
   };
@@ -246,6 +255,14 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       )}
       {item && (
         <fieldset disabled={busy || dirty || stale}>
+          {item.state.g1 && (
+            <Journey
+              key={item.version}
+              item={item}
+              reviewer={ws.role === "approver"}
+              act={act}
+            />
+          )}
           {item.state.brief && (
             <Strategy
               key={item.version}
@@ -440,6 +457,7 @@ function Team({ item }: { item?: Idea }) {
   const [focus, select] = useState("intake");
   const findings: Record<string, string | undefined> = {
     product: item?.state.brief?.reason,
+    design: item?.state.journey?.status,
   };
   const agent = catalog.agents.find((a) => a.id === focus)!;
   return (
@@ -691,6 +709,168 @@ function Strategy({ item, reviewer, act }: Props) {
         <p>
           Waiting for an independent reviewer to decide whether to fund
           definition, investigate or close.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Journey({ item, reviewer, act }: Props) {
+  const s = item.state,
+    j = s.journey;
+  const [phase, move] = useState("empty"),
+    [failure, fail] = useState(false),
+    [note, write] = useState(""),
+    [consent, agree] = useState(false),
+    [risk, setRisk] = useState("");
+  useEffect(() => {
+    if (phase !== "pending") return;
+    const timer = setTimeout(() => move(failure ? "error" : "success"), 400);
+    return () => clearTimeout(timer);
+  }, [phase, failure]);
+  const prototype = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (phase !== "empty" && phase !== "pending")
+      prototype.current?.querySelector("button")?.focus();
+  }, [phase]);
+  const revise = s.stage === "revise";
+  if (!j)
+    return (
+      <section>
+        {["funded", "experiment"].includes(s.stage) ? (
+          reviewer ? (
+            <p>Return to the operator to open the preview.</p>
+          ) : (
+            <button className="primary" onClick={() => act("preview")}>
+              Open prototype
+            </button>
+          )
+        ) : (
+          <p>
+            {s.stage === "closed"
+              ? "Decision recorded. No further work scheduled."
+              : "Collect more evidence and resubmit the idea."}
+          </p>
+        )}
+      </section>
+    );
+  return (
+    <section>
+      <small>
+        UX1 · Revision {j.revision} · {j.status}
+      </small>
+      <h3>Can someone reverse a change?</h3>
+      <p>{j.script}</p>
+      <p>{j.rule}</p>
+      <div className="prototype" ref={prototype}>
+        <b>Fictional records · {phase === "empty" ? "AC1" : "AC2"}</b>
+        <p role="status">
+          {phase === "empty"
+            ? "Nothing outstanding"
+            : phase === "pending"
+              ? "Saving…"
+              : phase === "error"
+                ? "Save interrupted. Both records are intact."
+                : phase === "success"
+                  ? "1 remaining · Water"
+                  : "2 remaining · Electricity, Water"}
+        </p>
+        {phase === "empty" ? (
+          <button onClick={() => move("added")}>Add two examples</button>
+        ) : phase === "success" ? (
+          <button onClick={() => move("added")}>Undo</button>
+        ) : (
+          <>
+            <button
+              className="primary"
+              disabled={phase === "pending"}
+              onClick={() => {
+                fail(false);
+                move("pending");
+              }}
+            >
+              {phase === "error" ? "Retry" : j.label + " · Electricity"}
+            </button>
+            {phase === "added" && (
+              <button
+                onClick={() => {
+                  fail(true);
+                  move("pending");
+                }}
+              >
+                Simulate interruption
+              </button>
+            )}
+          </>
+        )}
+        {j.revision > 1 && (
+          <p>Only Electricity changes. Use Undo to put it back on this list.</p>
+        )}
+      </div>
+      {s.studies?.map((r) => (
+        <p key={r.revision}>
+          v{r.revision} · {r.result} · {r.observation}
+        </p>
+      ))}
+      {s.waiver && <p>Optional study waived · {s.waiver.risk}</p>}
+      {revise &&
+        !reviewer &&
+        (j.revision < 3 ? (
+          <button onClick={() => act("preview")}>Revise and retry</button>
+        ) : (
+          <p>Revision limit reached. Update the idea and repeat discovery.</p>
+        ))}
+      {s.stage === "preview" &&
+        (!reviewer ? (
+          <>
+            <label>
+              Fictional observation
+              <input value={note} onChange={(e) => write(e.target.value)} />
+            </label>
+            <label className="option">
+              <input
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => agree(e.target.checked)}
+              />
+              Simulation only. No real participant data.
+            </label>
+            <div className="line">
+              {["fail", "pass"].map((result) => (
+                <button
+                  key={result}
+                  disabled={!consent || !note.trim()}
+                  onClick={() =>
+                    act("study", { result, observation: note, consent })
+                  }
+                >
+                  Record {result}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : s.g1?.choice === "fund" && s.scope !== "shared" && !s.studies ? (
+          <details>
+            <summary>Waive optional session</summary>
+            <label>
+              Rationale
+              <input value={note} onChange={(e) => write(e.target.value)} />
+            </label>
+            <label>
+              Remaining risk
+              <input value={risk} onChange={(e) => setRisk(e.target.value)} />
+            </label>
+            <button
+              disabled={!note.trim() || !risk.trim()}
+              onClick={() => act("waive", { risk, reason: note })}
+            >
+              Record waiver
+            </button>
+          </details>
+        ) : null)}
+      {s.stage === "investigate" && (
+        <p>
+          Experiment finished. Submit a revised note for a new funding decision.
         </p>
       )}
     </section>

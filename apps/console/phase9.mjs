@@ -28,6 +28,39 @@ try {
   assert(
     await page.evaluate(() => document.documentElement.scrollWidth <= 375),
   );
+  await page.getByLabel("Bill tracker simulation").selectOption("supported");
+  await page.getByLabel("I used fictional").check();
+  await click("Start discovery");
+  await page
+    .getByText("Test a first release", { exact: true })
+    .waitFor({ timeout: 18000 });
+  await click("Switch to demo reviewer");
+  await page
+    .getByLabel("Product decision reason")
+    .fill("One bounded experiment");
+  await click("Fund definition");
+  await page.getByText("Return to the operator", { exact: false }).waitFor();
+  await click("Switch to demo operator");
+  await click("Open prototype");
+  const key = async (name) => {
+    const b = page.getByRole("button", { name, exact: true });
+    await b.focus();
+    await b.press("Enter");
+  };
+  await key("Add two examples");
+  await key("Simulate interruption");
+  await page.getByText(/Save interrupted/).waitFor();
+  await key("Retry");
+  await page.getByText(/1 remaining/).waitFor();
+  await key("Undo");
+  await page.getByText(/2 remaining/).waitFor();
+  await page.getByLabel("Fictional observation").fill("Both records restored");
+  await page.getByLabel("Simulation only").check();
+  await click("Record pass");
+  await page
+    .getByText(/Simulated pass/)
+    .first()
+    .waitFor();
   assert.deepEqual(errors, []);
   console.log("PASS mobile, 20 roles, resume and guided answers");
 } finally {

@@ -1,4 +1,5 @@
 //! Private idea drafts and versioned local planning decisions.
+mod journey;
 mod product;
 use super::*;
 use factorium_domain::catalog::hash;
@@ -162,7 +163,21 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
         .fetch_one(&mut *a.tx)
         .await?;
     let reviewer = a.role == "approver" && owner != a.actor;
+    if old["g1"].is_object() && !matches!(b.action.as_str(), "save" | "withdraw" | "delete") {
+        journey::current(&mut a.tx, &old, now).await?;
+    }
     let mut next = match b.action.as_str() {
+        "preview"
+            if own
+                && matches!(
+                    old["stage"].as_str(),
+                    Some("funded" | "experiment" | "revise")
+                ) =>
+        {
+            journey::start(old, &id, version, now)?
+        }
+        "study" if own && old["stage"] == "preview" => journey::study(old, &b, now)?,
+        "waive" if reviewer && old["stage"] == "preview" => journey::waive(old, &b, &a.actor, now)?,
         "g1" if reviewer && old["stage"] == "evidence" => product::decide(old, &b, &a.actor, now)?,
         "save" if own => edit(&mut a, &b, &old).await?,
         "research" if own && old["stage"] == "draft" => {

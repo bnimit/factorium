@@ -153,6 +153,30 @@ def planning(env, user):
         shared["state"]["scope"] == "shared"
         and "5–11 days" in shared["state"]["brief"]["options"]
     )
+    decision(env, reviewer, shared, "g1", "fund")
+    change(env, user, read(env, user, item), "preview")
+    preview = read(env, user, item)
+    decision(env, reviewer, preview, "waive", "skip", 409, risk="uncertain")
+    sample = dict(result="fail", observation="Missed the second item")
+    change(env, user, preview, "study", sample, 422)
+    change(env, user, preview, "study", dict(sample, consent=True))
+    failed = read(env, user, item)
+    assert failed["state"]["stage"] == "revise"
+    change(env, user, failed, "preview")
+    second = read(env, user, item)
+    assert second["state"]["journey"]["revision"] == 2
+    change(
+        env,
+        user,
+        second,
+        "study",
+        dict(result="pass", observation="Restored both", consent=True),
+    )
+    passed = read(env, user, item)
+    assert (
+        passed["state"]["stage"] == "validated" and len(passed["state"]["studies"]) == 2
+    )
+    print("PASS failed session, revision, waiver denial and retry", flush=True)
     print(
         "PASS evidence changes recommendation, G1 stop, funding, stale and self denial",
         flush=True,

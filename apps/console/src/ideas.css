@@ -22,3 +22,12 @@
     gap: 20px;
   }
 }
+#factory-root .prototype {
+  padding: 24px;
+  background: #f4f7ff;
+  border-left: 4px solid #2458e5;
+  margin: 20px 0;
+}
+#factory-root .prototype button {
+  margin: 4px 6px 4px 0;
+}
