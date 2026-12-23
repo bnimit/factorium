@@ -103,6 +103,168 @@ def briefs(env, user, reviewer):
     return read(env, user, sample)
 
 
+def preview_tests(env, user, reviewer, sample):
+    from concurrent.futures import ThreadPoolExecutor
+    from phase2 import sql
+
+    def url(i):
+        return f"{ROOT}/{i['id']}/previews"
+
+    def get(i):
+        return request(env, url(i), cookie=user)
+
+    def body(v, op, **values):
+        return dict(
+            key=str(uuid4()),
+            revision=v["revision"],
+            data_version=v["data_version"],
+            action=dict(type=op, **values),
+        )
+
+    def post(i, b, status=200):
+        return request(env, url(i), b, user, status)
+
+    def trial(mode, rule):
+        task = dict(SAMPLE["task"], mode=mode, rule=rule, record="Example")
+        i = create(env, user, "Test an original workflow", task)
+        request(env, url(i), cookie=user, expected=409)
+        evidence = submit(env, user, i)
+        decision(env, reviewer, evidence, "g1", "experiment")
+        item = read(env, user, i)
+        post(item, body(get(item), "open"))
+        return item
+
+    for actor in [reviewer, login(env, "viewer"), login(env, "outsider")]:
+        request(env, url(sample), cookie=actor, expected=403)
+    start = get(sample)
+    assert start["actions"] == ["open"]
+    post(sample, body(start, "open"))
+    v = get(sample)
+    assert v["records"][0]["name"] == "Drill"
+
+    def lend(person):
+        return body(v, "lend", person=person, resource="s0", due="2026-05-12")
+
+    cmds = [lend("FictionalSam"), lend("FictionalMax")]
+
+    def send(cmd):
+        try:
+            return post(sample, cmd)
+        except AssertionError as err:
+            assert err.args[0][2] == 409
+
+    with ThreadPoolExecutor(2) as workers:
+        results = list(workers.map(send, cmds))
+    assert results.count(None) == 1
+    n = 1 - results.index(None)
+    assert post(sample, cmds[n]) == results[n]
+    assert post(sample, cmds[1 - n], 409)["reason"] == "stale_data"
+    state = get(sample)
+    assert len(state["records"]) == 3 and state["data_version"] == 1
+    assert (
+        post(sample, dict(cmds[1 - n], data_version=1), 409)["reason"] == "already_lent"
+    )
+    assert "records" not in read(env, reviewer, sample)["state"]
+    assert (
+        post(sample, body(state, "add", name="<script>"), 422)["reason"]
+        == "invalid_label"
+    )
+    assert (
+        post(sample, body(state, "add", name="Example", script="forbidden"), 422)[
+            "reason"
+        ]
+        == "invalid_command"
+    )
+    assert post(sample, dict(cmds[n], revision="old"), 409)["reason"] == "stale_review"
+    sql(
+        env,
+        "UPDATE memberships SET role='viewer' WHERE actor='maintainer' AND project='visualizer-import-pilot'",
+    )
+    try:
+        request(env, url(sample), cookie=user, expected=409)
+        post(sample, cmds[n], 409)
+    finally:
+        sql(
+            env,
+            "UPDATE memberships SET role='approver' WHERE actor='maintainer' AND project='visualizer-import-pilot'",
+        )
+    for label in ["FictionalSam", "FictionalMax"]:
+        assert label not in json.dumps(read(env, reviewer, sample))
+        assert label not in sql(env, "SELECT request::text||result::text FROM commands")
+        assert label not in sql(env, "SELECT detail FROM audit")
+    scoped = "SET ROLE factorium_app; SET factorium.tenant='fixture_tenant'; SET factorium.project='visualizer-import-pilot';"
+    for who, run in [("editor", state["run"]), ("operator", "wrong")]:
+        assert (
+            sql(
+                env,
+                scoped
+                + f" SET factorium.preview_owner='{who}'; SET factorium.preview_run='{run}'; SELECT count(*) FROM studio_previews",
+            )
+            == "0"
+        )
+    sql(env, "REVOKE INSERT ON audit FROM factorium_app")
+    try:
+        post(sample, body(state, "close", id="r1"), 500)
+    finally:
+        sql(env, "GRANT INSERT ON audit TO factorium_app")
+    assert get(sample) == state
+    post(sample, body(state, "close", id="r1"))
+    assert get(sample)["records"][-1]["closed"]
+    bookings = trial("reserve", "overlap")
+
+    def book(a, b, status=200, room="s0"):
+        return post(
+            bookings,
+            body(
+                get(bookings),
+                "reserve",
+                person="Guest",
+                resource=room,
+                start="2026-05-13T" + a,
+                end="2026-05-13T" + b,
+            ),
+            status,
+        )
+
+    book("10:00:00Z", "11:00:00Z")
+    book("11:00:00Z", "12:00:00Z")
+    assert book("11:30:00+01:00", "11:30:00Z", 409)["reason"] == "overlap"
+    book("10:30:00Z", "11:30:00Z", room="s1")
+    book("12:00:00Z", "11:00:00Z", 422)
+    book("12:30:00", "13:00:00", 422)
+    post(bookings, body(get(bookings), "close", id="r1"))
+    book("10:00:00Z", "11:00:00Z")
+    track = trial("track", "unique")
+    post(track, body(get(track), "add", name="Report", due="2026-02-29"), 422)
+    post(track, body(get(track), "add", name="Report", due="2026-05-14"))
+    post(track, body(get(track), "add", name="REPORT", due="2026-05-14"), 409)
+    post(track, body(get(track), "reset", confirm=False), 422)
+    post(track, body(get(track), "reset", confirm=True))
+    assert get(track)["records"] == [] and len(get(bookings)["records"]) == 6
+    change(env, user, bookings, "withdraw")
+    request(env, url(bookings), cookie=user, expected=409)
+    assert (
+        sql(env, f"SELECT count(*) FROM studio_previews WHERE idea='{bookings['id']}'")
+        == "0"
+    )
+    change(env, user, track, "delete")
+    assert sql(env, "SELECT count(*) FROM studio_previews") == "1"
+    sql(
+        env,
+        "UPDATE projects SET open=false WHERE tenant='fixture_tenant' AND project='visualizer-import-pilot'",
+    )
+    post(sample, cmds[n], 409)
+    sql(
+        env,
+        "UPDATE projects SET open=true WHERE tenant='fixture_tenant' AND project='visualizer-import-pilot'",
+    )
+    print(
+        "PASS isolation, race, exact retries, rollback, intervals, reset, revocation and deletion",
+        flush=True,
+    )
+    return url(sample)
+
+
 def main(browser):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="studio-") as tmp, cluster(
         Path(tmp)
@@ -143,7 +305,14 @@ def main(browser):
         await_port(server, int(env["FACTORIUM_PORT"]))
         user = login(env, "operator")
         reviewer = login(env, "maintainer")
-        briefs(env, user, reviewer)
+        sample = briefs(env, user, reviewer)
+        sample_url = preview_tests(env, user, reviewer, sample)
+        server.terminate()
+        server.wait(timeout=10)
+        restarted = stack.enter_context(process([BINARY, "serve"], env, None))
+        await_port(restarted, int(env["FACTORIUM_PORT"]))
+        assert request(env, sample_url, cookie=user)["data_version"] == 2
+        print("PASS server restart with preserved preview", flush=True)
         if browser:
             subprocess.run(
                 ["node", "apps/console/phase10.mjs", env["FACTORIUM_PORT"]], check=True

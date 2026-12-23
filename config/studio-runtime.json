@@ -1,0 +1,143 @@
+{
+  "version": "studio.preview.v1",
+  "templates": {
+    "loan": {
+      "records": [
+        {
+          "id": "resource",
+          "fields": {
+            "id": "id",
+            "name": "text"
+          }
+        },
+        {
+          "id": "loan",
+          "fields": {
+            "id": "id",
+            "resource": "ref:resource",
+            "person": "text",
+            "due": "date",
+            "status": "enum:open,closed"
+          }
+        }
+      ],
+      "screens": [
+        {
+          "id": "list",
+          "title": "Catalog"
+        },
+        {
+          "id": "form",
+          "title": "New loan"
+        },
+        {
+          "id": "filtered",
+          "title": "Overdue"
+        }
+      ],
+      "actions": [
+        "add",
+        "lend",
+        "close",
+        "reset"
+      ],
+      "rules": [
+        "uniqueName",
+        "oneActive"
+      ],
+      "filter": "overdue",
+      "seed": [
+        "Drill",
+        "Ladder"
+      ]
+    },
+    "reserve": {
+      "records": [
+        {
+          "id": "resource",
+          "fields": {
+            "id": "id",
+            "name": "text"
+          }
+        },
+        {
+          "id": "booking",
+          "fields": {
+            "id": "id",
+            "resource": "ref:resource",
+            "person": "text",
+            "start": "instant",
+            "end": "instant",
+            "status": "enum:open,closed"
+          }
+        }
+      ],
+      "screens": [
+        {
+          "id": "list",
+          "title": "Catalog"
+        },
+        {
+          "id": "form",
+          "title": "New booking"
+        },
+        {
+          "id": "filtered",
+          "title": "Schedule"
+        }
+      ],
+      "actions": [
+        "add",
+        "reserve",
+        "close",
+        "reset"
+      ],
+      "rules": [
+        "uniqueName",
+        "noOverlap"
+      ],
+      "filter": "scheduled",
+      "seed": [
+        "North",
+        "South"
+      ]
+    },
+    "track": {
+      "records": [
+        {
+          "id": "resource",
+          "fields": {
+            "id": "id",
+            "name": "text",
+            "due": "date",
+            "status": "enum:open,closed"
+          }
+        }
+      ],
+      "screens": [
+        {
+          "id": "list",
+          "title": "All items"
+        },
+        {
+          "id": "form",
+          "title": "New item"
+        },
+        {
+          "id": "filtered",
+          "title": "Overdue"
+        }
+      ],
+      "actions": [
+        "add",
+        "close",
+        "reset"
+      ],
+      "rules": [
+        "uniqueName"
+      ],
+      "filter": "overdue",
+      "seed": []
+    }
+  }
+}

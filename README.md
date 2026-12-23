@@ -2,7 +2,7 @@
 
 [![Factorium build](https://github.com/bnimit/factorium/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/bnimit/factorium/actions/workflows/build.yml)
 
-Turn a rough idea into a first release plan you can review with your team. Factorium shows what each agent found, which features made the cut, and what still needs a human decision.
+Turn a rough idea into a working local preview or a first release plan you can review with your team. Factorium shows what each agent found, which features made the cut, and what still needs a human decision.
 
 **v0.1 · Local preview** · [Try the demo](#quick-start) · [How it works](#operating-model) · [Explore the engineering pilot](docs/engineering.md)
 
@@ -17,6 +17,14 @@ Start in **Ideas** with one sentence. You can save a private draft without a rep
 ```mermaid
 flowchart TD
     A[Save a private idea] --> B[Clarify the audience and goal]
+    A --> S[Choose a Product Studio task]
+    S --> T[Confirm rules and expected results]
+    T --> U{Discovery and independent review}
+    U -->|Limited experiment or funded definition| V[Run a local app with fictional data]
+    V --> W[Refresh, test conflicts and record changes]
+    W -->|Reopen discovery| T
+    U -->|Investigate| F
+    U -->|Keep or stop| E
     B -->|Start discovery| C[Review alternatives, user evidence and feasibility]
     C --> D{What does the evidence support?}
     D -->|Keep or stop| E[Record the decision]
@@ -31,7 +39,7 @@ flowchart TD
     J -->|Approve| K[Download Markdown and JSON]
 ```
 
-**Planning ends at the handoff.** The package includes the product brief, evidence, prioritized features, technical tasks, acceptance checks and review history. You can also export an unreviewed draft. Neither export spends money or starts a build.
+**Product Studio** runs a private local preview. Reopening discovery clears its sample records. The planning workflow ends at the handoff. The package includes the product brief, evidence, prioritized features, technical tasks, acceptance checks and review history. You can also export an unreviewed draft. Neither export spends money or starts a build.
 
 ## Quick start
 
@@ -66,11 +74,16 @@ Open the printed **Factory** URL and select **Start local session**. Use fiction
 
 Try **Conflicting observations** or **Existing option wins** to see how the recommendation changes. The [full walkthrough](docs/planning.md#walkthrough) covers review roles and [package verification](docs/planning.md#verify-an-idea-package).
 
+### Try a working app
+
+Enter “I lend tools to neighbors and want to see what’s overdue.” Save the idea, choose **Lend & return** in **Product Studio**, and confirm one active loan per item. Review the task and start discovery. As the demo reviewer, enter a reason and choose **Test the idea**. Switch back to the operator and choose **Open working preview**. [Try a loan, booking or task list](docs/planning.md#try-a-working-preview).
+
 ## What you can try today
 
 | Goal | Where to start |
 |---|---|
-| Explore an idea | **Save idea** uses synthetic research and a checklist prototype. The favorable bill tracker scenario supports the complete handoff. Other notes can reach a limited experiment. |
+| Try an app | [Product Studio](docs/planning.md#define-a-task-in-product-studio) supports local lending, booking and task tracking with saved fictional records. |
+| Explore an idea | **Plan only** uses synthetic research and a checklist prototype. The favorable bill tracker scenario supports the complete planning handoff. |
 | Plan a feature | [**Draft my plan** or **Detailed setup**](docs/planning.md#quick-plans) opens the planning workflow with editable acceptance criteria, 20 visible roles and human reviews. |
 | Choose models and manage spend | [**AI settings**](docs/ai.md) supports Anthropic and OpenAI, automatic model selection, per-role overrides and spending limits in the separate pilot. |
 | Test a repository change | The [engineering walkthrough](docs/engineering.md#local-walkthrough) tests a change to one CommonJS function in Docker. Branch creation and a draft pull request each require approval. |

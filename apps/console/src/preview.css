@@ -1,0 +1,137 @@
+#factory-root .ideas .trial {
+  border: 1px solid #cdd8ed;
+  border-top: 4px solid #2458e5;
+  padding: clamp(12px, 2vw, 24px);
+  border-radius: 14px;
+  box-shadow: 0 6px 24px #22486a0b;
+  .line {
+    justify-content: space-between;
+    gap: 8px;
+  }
+  h3 {
+    font-size: 26px;
+    margin: 14px 0;
+  }
+  h4 {
+    margin: 18px 0 9px;
+    font-size: 16px;
+  }
+  .trial-announce {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .trial-status {
+    background: #d6faee;
+    color: #065c48;
+    border-radius: 20px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .trial-counts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 18px 0;
+  }
+  .trial-counts div {
+    background: #e8efff;
+    color: #173b9a;
+    padding: 12px;
+    border-radius: 9px;
+    font-weight: 550;
+    font-size: 12px;
+  }
+  .trial-counts div:nth-child(2) {
+    background: #efe6ff;
+    color: #6122ac;
+  }
+  .trial-counts div:nth-child(3) {
+    background: #ffe9df;
+    color: #962e0b;
+  }
+  .trial-counts b {
+    display: block;
+    font-size: 26px;
+    letter-spacing: -1px;
+  }
+  .trial-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    border-bottom: 1px solid #dbe2f0;
+    padding-bottom: 10px;
+  }
+  .trial-nav button {
+    padding: 8px;
+    border: 0;
+    font-size: 13px;
+  }
+  .trial-nav button[aria-pressed="true"] {
+    color: white;
+    background: #2458e5;
+  }
+  .trial-row,
+  .trial-add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    justify-content: space-between;
+    border-bottom: 1px solid #e2e7ef;
+    padding: 12px 0;
+  }
+  .trial-row > div {
+    min-width: 0;
+    flex: 1 1 110px;
+  }
+  .trial-row span {
+    display: block;
+    font-size: 13px;
+  }
+  .trial-row .late,
+  .trial-alert {
+    color: #af2f17;
+  }
+  .trial-add {
+    align-items: end;
+  }
+  .trial-add label {
+    margin: 0;
+    flex: 1 1 120px;
+  }
+  .trial-foot {
+    margin-top: 18px;
+  }
+  .trial-foot span {
+    margin-right: auto;
+    font-size: 12px;
+  }
+  .trial-foot button {
+    padding: 5px;
+    font-size: 12px;
+    border: 0;
+    color: #1844b3;
+  }
+  p:last-child {
+    font-size: 12px;
+    margin: 10px 0 0;
+  }
+  @media (max-width: 480px) {
+    .trial-counts div {
+      padding: 7px;
+      font-size: 11px;
+    }
+    .trial-row button {
+      font-size: 12px;
+      padding: 8px;
+    }
+    .trial-nav button {
+      font-size: 12px;
+      padding: 6px;
+    }
+  }
+}

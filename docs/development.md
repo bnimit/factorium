@@ -9,6 +9,7 @@ Follow the [quick start](../README.md#create-a-project-locally) to install depen
 | [Console](../apps/console/src) | React and TypeScript workspace at `/`. The [offline replay](../design/orchestration.html) uses synthetic events. |
 | [Platform](../crates/platform/src) | Rust and Axum service for sessions, projects, approvals, audit and workflow events. [PostgreSQL migrations](../migrations) define persistent state. |
 | [Ideas](../crates/platform/src/ideas.rs) | GET and POST `/v1/factory/ideas` for discovery and review. POST `/v1/factory/ideas/export` for [downloads and verification](planning.md#verify-an-idea-package). |
+| [Product Studio](../crates/platform/src/ideas/preview.rs) | GET and POST `/v1/factory/ideas/{id}/previews` operate on a reviewed task. Use the current revision, data version and a unique UUID per command. Only retry an identical command with the same key. |
 | [Project runs](../crates/platform/src/factory.rs) | GET and POST `/v1/factory` for the workspace and briefs. POST `/v1/factory/runs` to launch and `/v1/factory/decision` to record a review. |
 | [Workflow worker](../crates/experiment/src) | Temporal workflows and activities for the local examples. Keep external effects disabled in simulations. |
 | [Identity](accounts.md) and [GitHub](github.md) | Local accounts under `/v1/accounts` and opt-in GitHub App operations under `/v1/github`. |
@@ -70,6 +71,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Project launch and reviews | `python3 -B tools/phase7.py --browser` |
 | Engineering and simulated delivery | `python3 -B tools/phase8.py --browser --demo-browser` with the Node image |
 | Idea discovery and verified downloads | `python3 -B tools/phase9.py` |
+| Guided tasks and working previews | `python3 -B tools/phase10.py --browser` |
 
 ## Worker images
 

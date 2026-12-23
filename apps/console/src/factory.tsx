@@ -189,8 +189,8 @@ export function Factory() {
             <section className="welcome">
               <h2>Start with an idea.</h2>
               <p>
-                {error} Use synthetic data only. The local workflow produces a
-                planning package for review.
+                {error} Use fictional data only. Try a local app in Product
+                Studio or prepare a plan for review.
               </p>
               <div className="line">
                 <LocalRole />

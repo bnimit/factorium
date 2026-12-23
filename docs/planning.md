@@ -16,6 +16,22 @@ To try a simulated funding decision, save this exact note in a fresh project and
 
 The observation applies only to this sample. For the original planning exercise below, use **Plan only** on a draft without a saved Studio task.
 
+## Try a working preview
+
+After discovery, have the reviewer enter a reason and choose **Test the idea**. Return to the operator and select **Open working preview**. This runs the selected task locally with fictional records. It does not generate a standalone codebase or grant permission to deploy.
+
+| Task | What to try |
+|---|---|
+| Lend & return | Choose **Lend** beside Drill, enter a fictional borrower and yesterday’s date, then **Lend item**. Reload, open **Overdue** and **Record return**. Check that the drill is available in **Catalog**. |
+| Book a time | Book a room from 10 to 11 UTC. Try another booking from 10:30 to 11:30 for the same room. Only adjacent or non-overlapping bookings are accepted. Open **Schedule** to cancel. |
+| Track progress | Use **New item** to add a named task and a due date. Duplicate names are refused. Mark a task complete to clear it from **Overdue**. |
+
+- **Dates** use UTC. An item due today becomes overdue tomorrow if still open. The date shown is from the last refresh.
+- **Recovery** uses a version for each save. Use **Retry save** after a missed response to check the same request. If another tab changed the data, use **Refresh preview**, inspect the records and decide whether the change is still needed.
+- **Privacy** applies to the creator’s workspace identity. Reviewers see the task, rules and results expected from the app. Trial rows stay with the creator. Anyone with access to the disposable demo can switch roles, so keep it on localhost and avoid real data.
+- **Lifetime** is limited to the running disposable demo. Reloading keeps saved data. Stopping the launcher clears it. Reset restores just the current sample. Reopening discovery, withdrawing, saving edits to the original idea or deleting the idea clears its preview. Expired or revoked approvals block preview access.
+- **Limits** are 500 rows per preview, counting catalog entries and closed transactions. Each preview supports one of the three task types and a single operator. An experiment gives you a preview and does not qualify an idea for an engineering handoff.
+
 ## Walkthrough
 
 1. Open the printed Factory URL and start a local session. Use **Save idea** with “Help my parents track bills”. Set **New product** and try “Monthly tracker” as a summary. Give the audience, current method and success condition or leave them unknown. Save changes.

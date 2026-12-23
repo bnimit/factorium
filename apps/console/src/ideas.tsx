@@ -3,6 +3,7 @@ import { api } from "./factory";
 import catalog from "../../../config/agents.json";
 import vivid from "../../../design/vivid.json";
 import "./ideas.css";
+import { Preview } from "./preview";
 import { Studio, type Outline } from "./studio";
 
 type Note = {
@@ -251,6 +252,15 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
   const next = prompts.find(([key]) => !input.answers[key]?.trim());
   async function act(action: string, data?: object) {
     if (busy) return;
+    if (
+      item?.state.outline &&
+      ["experiment", "funded"].includes(item.state.stage) &&
+      ["reconsider", "withdraw", "save"].includes(action) &&
+      !confirm(
+        "This will clear the working preview and its fictional records. Continue?",
+      )
+    )
+      return;
     lock(true);
     try {
       if (action === "save") await saveIdea(input, item);
@@ -277,7 +287,11 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       <p>
         <a href="/?page=ideas">All ideas</a> /{" "}
         {item ? "Revision " + item.version : "New draft"} ·{" "}
-        {own ? "Private until submitted" : "Reviewer"}
+        {!own
+          ? "Reviewer"
+          : item && item.state.stage !== "draft"
+            ? "Idea shared for review"
+            : "Private until submitted"}
       </p>
       <h2>
         {item?.state.input.summary ||
@@ -299,6 +313,16 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       )}
       {item && (
         <fieldset disabled={busy || dirty || stale}>
+          {own &&
+            item.state.outline &&
+            ["experiment", "funded"].includes(item.state.stage) && (
+              <Preview
+                key={item.version}
+                id={item.id}
+                task={item.state.outline.task}
+              />
+            )}
+
           {(item.state.stage === "draft" || item.state.outline) && (
             <Studio
               key={"studio" + item.version}
@@ -547,7 +571,7 @@ function Team({ item }: { item?: Idea }) {
     evidence: "Product review",
     investigate: "More evidence needed",
     closed: "Decision recorded",
-    experiment: "Run an experiment",
+    experiment: s?.outline ? "Limited experiment" : "Run an experiment",
     funded: "Definition funded",
     preview: "Try the prototype",
     revise: "Revise the prototype",
@@ -561,7 +585,7 @@ function Team({ item }: { item?: Idea }) {
     ["Idea", true],
     ["Discovery", !!s?.reports],
     ["Product review", !!s?.g1],
-    ["Prototype", !!s?.journey],
+    [s?.outline ? "Working preview" : "Prototype", !!s?.journey],
     ["QA plan", !!s?.technical],
     ["Handoff", !!s?.g2],
   ] as const;

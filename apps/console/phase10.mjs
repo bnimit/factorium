@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width: 375, height: 850 },
     reducedMotion: "reduce",
   });
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(12000);
@@ -44,6 +45,120 @@ try {
   assert(
     await page.evaluate(() => document.documentElement.scrollWidth <= 375),
   );
+  await click("Open working preview");
+  const preview = page.getByRole("region", { name: "Working preview" });
+  await preview.getByText("Drill", { exact: true }).waitFor();
+  const stale = await page.context().newPage();
+  await stale.goto(page.url());
+  await stale
+    .getByRole("button", { name: "Lend", exact: true })
+    .first()
+    .click();
+  await stale.getByLabel("Borrower").fill("Alex");
+  await stale.getByLabel("Due date").fill("2026-05-13");
+  await button("Lend").first().press("Enter");
+  await page.getByLabel("Borrower").fill("Sam");
+  await page.getByLabel("Due date").fill("2026-05-12");
+  await page.route(
+    "**/previews",
+    async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const res = await route.fetch();
+      assert.equal(res.status(), 200);
+      await route.abort("failed");
+    },
+    { times: 1 },
+  );
+  await click("Lend item");
+  await click("Retry save");
+  await preview.getByText("Sam", { exact: true }).waitFor();
+  await stale.getByRole("button", { name: "Lend item" }).click();
+  await stale.getByText(/A newer save exists/).waitFor();
+  await stale.close();
+  // Fix the display clock independently of the machine running the API.
+  await page.route("**/previews", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), today: "2026-05-13" },
+    });
+  });
+  await page.reload();
+  await preview.getByText("Sam", { exact: true }).waitFor();
+  await button("Lend").click();
+  await page.getByLabel("Borrower").fill("Today");
+  await page.getByLabel("Due date").fill("2026-05-13");
+  await click("Lend item");
+  await preview.getByText("Today", { exact: true }).waitFor();
+  await click("Overdue");
+  await preview.getByText("Sam", { exact: true }).waitFor();
+  assert.equal(await preview.getByText("Ladder", { exact: true }).count(), 0);
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= 375),
+  );
+  await click("Record return");
+  await preview.getByText("Nothing overdue.").waitFor();
+  await click("Catalog");
+  assert.equal(await button("Lend").count(), 1);
+  await click("Record return");
+  await preview
+    .getByText("Today", { exact: true })
+    .waitFor({ state: "hidden" });
+  assert.equal(await button("Lend").count(), 2);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByLabel("New Tool").fill("Saw");
+  await click("Add to catalog");
+  await preview.getByText("Saw", { exact: true }).waitFor();
+  page.once("dialog", (d) => d.accept());
+  await click("Reset sample");
+  await preview.getByText("Sample restored.").waitFor();
+  assert.equal(await preview.getByText("Saw", { exact: true }).count(), 0);
+  console.log(
+    "PASS working preview, lost response, conflicting tabs, reload, keyboard, mobile, overdue, return and reset",
+  );
+  const startTrial = async (note, rule) => {
+    await page.goto("http://127.0.0.1:" + process.argv[2] + "/?page=ideas");
+    await page.getByLabel("Idea note").fill(note);
+    await click("Save idea");
+    await page.getByLabel("Which rule").selectOption(rule);
+    await click("Continue with this task");
+    await click("Review task");
+    await page.getByLabel("I confirm the rules").check();
+    await click("Start discovery");
+    await page
+      .getByText("Gather more evidence", { exact: true })
+      .waitFor({ timeout: 22000 });
+    await click("Switch to demo reviewer");
+    await page
+      .getByLabel("Product decision reason")
+      .fill("Bounded local usability check");
+    await click("Test the idea");
+    await page.getByText(/Return to the operator/).waitFor();
+    await click("Switch to demo operator");
+    await click("Open working preview");
+  };
+  await startTrial("Reserve a meeting room for the workshop", "overlap");
+  await button("Book").first().click();
+  await preview.getByLabel("Guest").fill("Robin");
+  await preview.getByLabel("Start · UTC").fill("2026-05-13T10:00");
+  await preview.getByLabel("End · UTC").fill("2026-05-13T11:00");
+  await click("Book time");
+  await preview.getByText("1 scheduled").waitFor();
+  await click("Schedule");
+  await preview.getByText("Robin").waitFor();
+  await click("Cancel booking");
+  await preview.getByText("No bookings yet.").waitFor();
+  await startTrial("Track homework deadlines", "unique");
+  await click("New item");
+  await preview.getByLabel("Item name").fill("Read chapter 1");
+  await preview.getByLabel("Due date").fill("2020-10-15");
+  await click("Add item");
+  await preview.getByText("Read chapter 1").waitFor();
+  await click("Overdue");
+  await click("Complete");
+  await preview.getByText("Nothing overdue.").waitFor();
+  console.log("PASS booking and task tracking across all three screens");
   assert.deepEqual(errors, []);
   console.log(
     "PASS mobile note to limited trial, clarification, consent and reviewer controls",

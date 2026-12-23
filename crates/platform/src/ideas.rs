@@ -2,7 +2,9 @@
 mod handoff;
 mod journey;
 mod outline;
+mod preview;
 mod product;
+mod runtime;
 mod technical;
 use super::*;
 use factorium_domain::catalog::hash;
@@ -15,6 +17,12 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/v1/factory/ideas", get(list).post(change))
         .route("/v1/factory/ideas/export", post(handoff::export))
+        .route(
+            "/v1/factory/ideas/{id}/previews",
+            get(preview::read)
+                .post(preview::write)
+                .layer(axum::extract::DefaultBodyLimit::max(runtime::MAX_BYTES)),
+        )
 }
 async fn member(app: &App, h: &HeaderMap) -> Api<auth::Access> {
     if !enabled() {
@@ -177,6 +185,16 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
         )
     {
         journey::current(&mut a.tx, &old, now).await?;
+    }
+    if own
+        && old["outline"].is_object()
+        && matches!(
+            b.action.as_str(),
+            "save" | "reconsider" | "withdraw" | "delete"
+        )
+        && let Some(run) = old["run"].as_str()
+    {
+        preview::discard(&mut a, &id, run).await?;
     }
     let mut next = match b.action.as_str() {
         "outline" if own && old["stage"] == "draft" => outline::draft(old, &b)?,
