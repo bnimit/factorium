@@ -61,6 +61,13 @@ try {
     .getByText(/Simulated pass/)
     .first()
     .waitFor();
+  await click("Prepare technical plan");
+  await page
+    .getByText(/2–5 days/)
+    .first()
+    .waitFor();
+  await page.getByText(/W-F1/).click();
+  await page.getByText(/QA · AC1/).waitFor();
   assert.deepEqual(errors, []);
   console.log("PASS mobile, 20 roles, resume and guided answers");
 } finally {

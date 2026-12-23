@@ -50,6 +50,29 @@ type Brief = {
   questions: string[];
 };
 type Decision = { choice: string; actor: string; reason: string };
+type Plan = {
+  source?: { path: string; digest: string; contract: string };
+  architecture: string;
+  flow: string[];
+  contract: string;
+  privacy: string;
+  quality: string;
+  operations: string;
+  capacity: number;
+  delay: number;
+  range: number[];
+  blockers: string[];
+  tasks: {
+    id: string;
+    title: string;
+    owner: string;
+    path: string;
+    ac: string;
+    after: string[];
+    days: number[];
+    test: Record<string, string>;
+  }[];
+};
 type Idea = {
   id: string;
   version: number;
@@ -59,6 +82,7 @@ type Idea = {
     input: Note;
     versions?: Note[];
     reports?: Report[];
+    technical?: Plan;
     scope?: string;
     brief?: Brief;
     g1?: Decision;
@@ -255,6 +279,14 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       )}
       {item && (
         <fieldset disabled={busy || dirty || stale}>
+          {item.state.journey && (
+            <Technical
+              key={"plan" + item.version}
+              item={item}
+              own={own}
+              act={act}
+            />
+          )}
           {item.state.g1 && (
             <Journey
               key={item.version}
@@ -458,6 +490,10 @@ function Team({ item }: { item?: Idea }) {
   const findings: Record<string, string | undefined> = {
     product: item?.state.brief?.reason,
     design: item?.state.journey?.status,
+    lead: item?.state.technical?.architecture,
+    qa: item?.state.technical
+      ? "Two test cases planned. No tests have run."
+      : undefined,
   };
   const agent = catalog.agents.find((a) => a.id === focus)!;
   return (
@@ -872,6 +908,123 @@ function Journey({ item, reviewer, act }: Props) {
         <p>
           Experiment finished. Submit a revised note for a new funding decision.
         </p>
+      )}
+    </section>
+  );
+}
+
+function Technical({
+  item,
+  own,
+  act,
+}: {
+  item: Idea;
+  own: boolean;
+  act: Action;
+}) {
+  const s = item.state,
+    p = s.technical,
+    existing = s.input.kind === "change";
+  const [capacity, cap] = useState(p?.capacity ?? 7),
+    [delay, wait] = useState(p?.delay ?? 0),
+    [fixture, allow] = useState(false);
+  if (!p && s.stage !== "validated") return null;
+  return (
+    <section>
+      <small>Technical lead → QA lead</small>
+      <h3>Implementation plan</h3>
+      {p && (
+        <>
+          <p>{p.architecture}</p>
+          {p.source && (
+            <p>
+              {p.source.path} · {p.source.contract}
+              <br />
+              {p.source.digest}
+            </p>
+          )}
+          <div className="prototype">{p.flow.join(" → ")}</div>
+          <p>
+            <b>{p.range.join("–")} days</b> including {p.delay} days of delay ·{" "}
+            {p.capacity} available
+          </p>
+          {p.blockers.map((b) => (
+            <p key={b}>
+              <b>{b}</b>
+            </p>
+          ))}
+          {p.tasks.map((t) => (
+            <details key={t.id}>
+              <summary>
+                {t.id} · {t.title} · {t.days.join("–")} days
+              </summary>
+              <p>
+                {t.owner} · {t.path} ·{" "}
+                {t.after.length
+                  ? "After " + t.after.join(", ")
+                  : "First increment"}
+              </p>
+              <b>QA · {t.ac} · Planned, unexecuted</b>
+              {["positive", "negative", "boundary", "abuse", "fixture"].map(
+                (k) => (
+                  <p key={k}>{t.test[k]}</p>
+                ),
+              )}
+            </details>
+          ))}
+          <details>
+            <summary>Contracts, privacy, quality and rollout</summary>
+            {[p.contract, p.privacy, p.quality, p.operations].map((v) => (
+              <p key={v}>{v}</p>
+            ))}
+          </details>
+        </>
+      )}
+      {own && ["validated", "planned"].includes(s.stage) && (
+        <>
+          <div className="line">
+            <label>
+              Available days
+              <input
+                type="number"
+                min={0}
+                max={365}
+                value={capacity}
+                onChange={(e) => cap(Number(e.target.value))}
+              />
+            </label>
+            <label>
+              Dependency delay in days
+              <input
+                type="number"
+                min={0}
+                max={365}
+                value={delay}
+                onChange={(e) => wait(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          {existing && (
+            <label className="option">
+              <input
+                type="checkbox"
+                checked={fixture}
+                onChange={(e) => allow(e.target.checked)}
+              />
+              Compare only the synthetic v1 checklist source. No repository
+              access.
+            </label>
+          )}
+          <button
+            className="primary"
+            disabled={existing && !fixture}
+            onClick={() =>
+              act("plan", { capacity, delay, use_fixture: fixture })
+            }
+          >
+            {p ? "Recalculate plan" : "Prepare technical plan"}
+          </button>
+        </>
       )}
     </section>
   );

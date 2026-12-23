@@ -144,7 +144,9 @@ def planning(env, user):
     decision(env, reviewer, supported, "g1", "fund", 409)
     funded = read(env, user, item)
     assert funded["state"]["stage"] == "funded"
-    updated = dict(funded["state"]["input"], answers={"access": "Family sharing"})
+    updated = dict(
+        funded["state"]["input"], kind="change", answers={"access": "Family sharing"}
+    )
     change(env, user, funded, "save", updated)
     revised = read(env, user, item)
     assert "g1" not in revised["state"]
@@ -176,6 +178,16 @@ def planning(env, user):
     assert (
         passed["state"]["stage"] == "validated" and len(passed["state"]["studies"]) == 2
     )
+    params = dict(capacity=3, delay=2)
+    change(env, user, passed, "plan", params, 403)
+    change(env, user, passed, "plan", dict(params, use_fixture=True))
+    short = read(env, user, item)
+    p = short["state"]["technical"]
+    assert p["range"] == [5, 9] and len(p["blockers"]) == 2 and p["source"]["digest"]
+    change(env, user, short, "plan", dict(capacity=10, delay=0, use_fixture=True))
+    planned = read(env, user, item)
+    assert len(planned["state"]["technical"]["blockers"]) == 1
+    print("PASS pinned fixture, capacity, delay and security blockers", flush=True)
     print("PASS failed session, revision, waiver denial and retry", flush=True)
     print(
         "PASS evidence changes recommendation, G1 stop, funding, stale and self denial",

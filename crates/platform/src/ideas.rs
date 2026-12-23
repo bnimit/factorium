@@ -1,6 +1,7 @@
 //! Private idea drafts and versioned local planning decisions.
 mod journey;
 mod product;
+mod technical;
 use super::*;
 use factorium_domain::catalog::hash;
 use intake::{PROJECT, TENANT};
@@ -167,6 +168,9 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
         journey::current(&mut a.tx, &old, now).await?;
     }
     let mut next = match b.action.as_str() {
+        "plan" if own && matches!(old["stage"].as_str(), Some("validated" | "planned")) => {
+            technical::generate(old, &b)?
+        }
         "preview"
             if own
                 && matches!(
