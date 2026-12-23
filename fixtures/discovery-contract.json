@@ -1,0 +1,7 @@
+[
+ {"valid":true,"draft":{"note":"Sketch constellations","goal":"","features":[],"excluded":[],"answers":[],"evidence":[]}},
+ {"valid":true,"draft":{"note":"Watch birds","goal":"Learn songs","features":["Replay"],"excluded":["Sharing"],"answers":[{"question":"Where?","answer":"Outside"}],"evidence":[{"source":"Fictional demo","observation":"Replay helped"}]}},
+ {"valid":false,"draft":{"note":"Watch birds","goal":"","features":["Replay"],"excluded":[" replay "],"answers":[],"evidence":[]}},
+ {"valid":false,"draft":{"note":"Watch birds","goal":"","features":[],"excluded":[],"answers":[],"evidence":[],"owner":"other"}},
+ {"valid":false,"draft":{"note":"  ","goal":"","features":[],"excluded":[],"answers":[],"evidence":[]}}
+]

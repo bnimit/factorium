@@ -73,3 +73,22 @@
     background: #d9e8ff;
   }
 }
+#factory-root .discovery {
+  margin: 18px 0;
+}
+#factory-root .discovery fieldset:has(textarea) {
+  padding: 18px;
+  border-left: 4px solid #2458e5;
+  background: #f5f7ff;
+}
+#factory-root .discovery .line {
+  padding: 10px 0;
+  border-bottom: 1px solid #dbe2f0;
+  gap: 8px;
+}
+#factory-root .discovery strong {
+  margin-right: auto;
+}
+#factory-root .discovery .actions {
+  margin: 16px 0;
+}

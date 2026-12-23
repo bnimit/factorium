@@ -1,3 +1,4 @@
+import { Discovery } from "./discovery";
 import { useEffect, useRef, useState } from "react";
 import { api, Intake, type Workspace as FactoryWorkspace } from "./factory";
 import { matchPreview, billExample, capabilities } from "./idea-match";
@@ -115,7 +116,12 @@ type Idea = {
     digest: string;
   }[];
 };
-type Workspace = { actor: string; role: string; ideas: Idea[] };
+type Workspace = {
+  discovery: boolean;
+  actor: string;
+  role: string;
+  ideas: Idea[];
+};
 const empty: Note = { note: "", kind: "unsure", summary: "", answers: {} };
 const url = (id: string) => "/?page=ideas&idea=" + encodeURIComponent(id);
 const id = new URLSearchParams(location.search).get("idea");
@@ -439,6 +445,7 @@ function Editor({
           <a href={url(item!.id)}>open the latest revision</a>.
         </p>
       )}
+      {ws.discovery && ws.role === "operator" && <Discovery source={item} />}
       {general && (
         <fieldset disabled={busy || stale} className="studio">
           <section className="idea-scope">

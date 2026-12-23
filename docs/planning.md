@@ -2,6 +2,18 @@
 
 Use **Ideas** to explore whether to build something. Choose [Quick plans](#quick-plans) when you already have a feature in mind. Both paths work with fictional data in the [local workspace](../README.md#create-a-project-locally). Keep the printed links private. Role changes affect other tabs in the same session. Stopping the disposable demo clears your data.
 
+## Private discovery
+
+For a free-form draft, start the local workspace with the optional discovery editor enabled.
+
+```sh
+FACTORIUM_DISCOVERY=visualizer-import-pilot python3 -B tools/phase2.py --demo --factory --temporal temporal
+```
+
+In Ideas, choose **Open private discovery** as the operator. Start on the blank page or open a saved idea to copy its note. Set an outcome, include or exclude local suggestions, or add your own capability. Choose **Save discovery**. The history keeps up to 100 revisions. Reopen the same idea to resume, or use the blank page for standalone drafts. Changes stay separate from Studio, research and reviews. If another tab saved first, copy your edits before loading its version.
+
+This editor makes no AI calls. Drafts belong to the local operator. Anyone who can switch into that role can see them. Use fictional content only. Delete a discovery to remove its history. Deleting a linked idea removes its discovery too. Drafts expire 30 days after the last save. The local server removes expired drafts at startup and hourly. Stopping a disposable demo removes all drafts. Unset the flag and restart to hide the editor.
+
 ## Define a task in Product Studio
 
 Choose **Save idea**. Studio uses local word matching. Adding an AI key does not change the suggestions or send the note to a provider.

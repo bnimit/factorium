@@ -1,4 +1,5 @@
 //! Private idea drafts and versioned local planning decisions.
+mod discovery;
 mod handoff;
 mod journey;
 mod outline;
@@ -15,6 +16,7 @@ pub fn enabled() -> bool {
 }
 pub fn routes() -> Router<App> {
     Router::new()
+        .merge(discovery::routes())
         .route("/v1/factory/ideas", get(list).post(change))
         .route("/v1/factory/ideas/export", post(handoff::export))
         .route(
@@ -51,7 +53,7 @@ async fn list(State(app): State<App>, h: HeaderMap) -> Api<impl IntoResponse> {
  .bind(&a.actor).bind(a.role!="operator").fetch_all(&mut *a.tx).await?;
     Ok((
         [("cache-control", "no-store")],
-        Json(json!({"ideas":items,"actor":a.actor,"role":a.role})),
+        Json(json!({"discovery":discovery::enabled(),"ideas":items,"actor":a.actor,"role":a.role})),
     ))
 }
 #[derive(Deserialize, Serialize)]

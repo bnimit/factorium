@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+const browser = await chromium.launch({ channel: "chrome" });
+try {
+  const origin = "http://127.0.0.1:" + process.argv[2];
+  const page = await browser.newPage({ viewport: { width: 375, height: 860 } });
+  const external = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).origin !== origin) external.push(r.url());
+  });
+  page.setDefaultTimeout(6000);
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.goto(origin);
+  await click("Start local session");
+  await page.getByLabel("Your idea").fill("Voice diary for birdwatchers");
+  await click("Save idea");
+  await click("Open private discovery");
+  await click("Exclude Keep a daily journal");
+  await page.getByLabel("Custom capability").fill("Recognize birdsong");
+  await click("Add capability");
+  await click("Save discovery");
+  await page.getByText("Saved revision 1").waitFor();
+  await page.reload();
+  await click("Open private discovery");
+  await page.getByText("Recognize birdsong", { exact: true }).waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Include Keep a daily journal" })
+      .count(),
+    0,
+  );
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= 375),
+  );
+  await click("Delete discovery");
+  await click("Confirm deletion");
+  await page.getByText("Discovery deleted").waitFor();
+  assert.deepEqual(external, []);
+  console.log("PASS manual discovery on mobile with no external requests");
+} finally {
+  await browser.close();
+}

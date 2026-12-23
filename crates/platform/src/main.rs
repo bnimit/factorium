@@ -215,6 +215,19 @@ async fn main() -> anyhow::Result<()> {
         webhook: secret("FACTORIUM_WEBHOOK_KEY")?,
         issuer: secret("FACTORIUM_ISSUER_KEY")?,
     };
+    let cleanup = app.db.clone();
+    tokio::spawn(async move {
+        loop {
+            if sqlx::query("SELECT purge_expired_discoveries()")
+                .execute(&cleanup)
+                .await
+                .is_err()
+            {
+                eprintln!("Discovery expiry cleanup failed");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
+    });
     if ideas::enabled() {
         tokio::spawn(ideas::relay(app.db.clone()));
     }
