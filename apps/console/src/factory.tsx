@@ -5,6 +5,7 @@ import catalog from "../../../config/agents.json";
 import vivid from "../../../design/vivid.json";
 import graph from "../../../config/visualizer-pilot.json";
 import "./factory.css";
+import { Ideas, saveIdea } from "./ideas";
 
 export type Brief = {
   title: string;
@@ -39,6 +40,7 @@ type Entry = {
   issue?: string;
 };
 type Workspace = {
+  ideas: boolean;
   engineering: boolean;
   role: string;
   open: boolean;
@@ -109,6 +111,7 @@ export function LocalRole({ role }: { role?: string }) {
 }
 const nav = [
   ["new", "New project"],
+  ["ideas", "Ideas"],
   ["projects", "Projects"],
   ["approvals", "Approvals"],
   ["audit", "Audit log"],
@@ -155,15 +158,17 @@ export function Factory() {
           Factorium
         </a>
         <nav>
-          {nav.map(([id, label]) => (
-            <a
-              aria-current={page === id ? "page" : undefined}
-              key={id}
-              href={"/?page=" + id}
-            >
-              {label}
-            </a>
-          ))}
+          {nav
+            .filter(([key]) => key !== "ideas" || data?.ideas)
+            .map(([id, label]) => (
+              <a
+                aria-current={page === id ? "page" : undefined}
+                key={id}
+                href={"/?page=" + id}
+              >
+                {label}
+              </a>
+            ))}
         </nav>
         <a href="/?demo=1">Replay</a>
         <a href="/settings" target="_blank" rel="noreferrer">
@@ -204,7 +209,9 @@ export function Factory() {
                 Workspace stopped. New runs and approvals are disabled.
               </p>
             )}
-            {page === "new" ? (
+            {page === "ideas" && data.ideas ? (
+              <Ideas />
+            ) : page === "new" ? (
               data.role === "operator" ? (
                 <Intake data={data} />
               ) : (
@@ -582,6 +589,27 @@ function Intake({ data }: { data: Workspace }) {
                   <button className="primary" onClick={draftIdea}>
                     Draft my plan →
                   </button>
+                  {data.ideas && (
+                    <button
+                      disabled={!b.problem.trim()}
+                      onClick={async () => {
+                        lock(true);
+                        try {
+                          await saveIdea({
+                            note: b.problem,
+                            kind: "unsure",
+                            summary: "",
+                            answers: {},
+                          });
+                        } catch (e) {
+                          say((e as Error).message);
+                          lock(false);
+                        }
+                      }}
+                    >
+                      Save idea
+                    </button>
+                  )}
                 </div>
                 <p>
                   Local examples only. Use made-up data and leave out passwords

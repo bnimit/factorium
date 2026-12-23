@@ -524,6 +524,7 @@ def run(binary, folder):
         if args.demo:
             if args.factory:
                 api_env["FACTORIUM_FACTORY_DEMO"] = "ephemeral"
+                api_env["FACTORIUM_IDEAS"] = PROJECT
             if (
                 not api_env.get("FACTORIUM_PILOT_ORIGIN")
                 and Path("target/debug/factorium-pilot").is_file()

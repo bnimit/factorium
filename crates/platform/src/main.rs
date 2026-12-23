@@ -37,6 +37,7 @@ mod control;
 mod documents;
 mod factory;
 mod github;
+mod ideas;
 mod improvements;
 mod intake;
 mod lessons;
@@ -234,6 +235,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .merge(github::routes())
         .merge(factory::routes())
+        .merge(ideas::routes())
         .route(
             "/v1/projects/{project}/runs/{id}/investigation",
             post(cases::handle),

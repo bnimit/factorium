@@ -1,0 +1,24 @@
+#factory-root .ideas {
+  grid-template-columns: minmax(0, 3fr) minmax(305px, 2fr);
+  section {
+    margin: 24px 0;
+    border-top: 1px solid #dbe2f0;
+    padding-top: 22px;
+  }
+  aside {
+    position: static;
+  }
+  .squad {
+    margin-top: 14px;
+  }
+  .squad button {
+    font-size: 12px;
+    padding: 5px 8px;
+    margin: 4px 4px 0 0;
+    border-left: 4px solid;
+  }
+  @media (max-width: 800px) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+}
