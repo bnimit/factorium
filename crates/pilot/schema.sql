@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS pilot_audit(
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at timestamptz NOT NULL DEFAULT clock_timestamp(),
  actor text NOT NULL, event text NOT NULL, subject text NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS research_once ON pilot_audit(subject) WHERE event='research.read';
 REVOKE ALL ON pilot_control,pilot_jobs,pilot_audit FROM PUBLIC,pilot_api;
 GRANT SELECT,UPDATE(enabled,generation,settings) ON pilot_control TO pilot_api;
 GRANT SELECT,INSERT(digest,subject,requested_by,maximum,kind),UPDATE(state,reviewer,result,charged) ON pilot_jobs TO pilot_api;

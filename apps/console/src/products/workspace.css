@@ -229,3 +229,26 @@ pre {
     display: none;
   }
 }
+article details {
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+}
+article summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+article input:not([type="checkbox"]),
+article select {
+  font: inherit;
+  padding: 0.65rem;
+  width: 100%;
+  border: 1px solid #bebec8;
+  background: white;
+  border-radius: 6px;
+  color: inherit;
+}
+article blockquote {
+  margin: 12px 0;
+  padding: 8px 16px;
+  border-left: 4px solid #653dda;
+}

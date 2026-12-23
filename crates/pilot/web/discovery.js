@@ -859,7 +859,7 @@ function research(panel, d, data, results) {
     "Use fictional, permitted excerpts. Changing evidence retires previous revisions, suggestions and approvals. No search or interviews are performed.",
   );
   const cards = d.cards || [];
-  const clean = cards.map(({ id, ...card }) => card);
+  const clean = cards.map(({ id, provenance, ...card }) => card);
   cards.forEach((card, i) => {
     add(
       box,

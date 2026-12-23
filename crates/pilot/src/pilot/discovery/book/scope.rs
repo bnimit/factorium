@@ -122,6 +122,7 @@ pub fn apply(d: &mut Value, s: &Value) -> Api<()> {
         let supported = d["cards"].as_array().is_some_and(|v| {
             v.iter().any(|x| {
                 x["branch"] == k
+                    && x["provenance"]["classification"] != "synthetic"
                     && x["id"] == r["reference"]
                     && match k {
                         "research" => x["kind"] == "observation",

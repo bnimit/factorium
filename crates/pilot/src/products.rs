@@ -1,5 +1,7 @@
 //! Product drafts share the encrypted discovery revision log, never local sessions.
 use super::*;
+#[path = "products/research.rs"]
+mod research;
 use axum::{
     Router,
     extract::{Path, RawQuery},
@@ -14,9 +16,14 @@ use serde::Serialize;
 #[derive(Default)]
 pub struct Policy {
     pub workspace: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
 }
 impl Policy {
     pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.sources.len() <= 8 && self.sources.iter().all(|s| research::endpoint(s).is_some())
+        );
         Ok(())
     }
 }
@@ -94,7 +101,7 @@ impl<'a> Session<'a> {
 async fn index(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
     let items = s.book(json!({"op":"index"})).await?;
-    let out = json!({"items":items,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
+    let out = json!({"items":items,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
     s.finish(out).await
 }
 async fn read(
@@ -159,7 +166,16 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
     let key = field(&a, "command_id")?;
     let op = field(&a, "action")?;
     let version = a["expected_revision"].as_i64().ok_or(BAD)?;
-    if !uuid(key) || !matches!((target, op), (None, "create") | (Some(_), "edit")) {
+    if !uuid(key)
+        || !matches!(
+            (target, op),
+            (None, "create")
+                | (
+                    Some(_),
+                    "edit" | "record" | "collect" | "withdraw_sources" | "research_plan"
+                )
+        )
+    {
         return Err(BAD);
     }
     let fingerprint = hash(json!([target, a]).to_string());
@@ -184,6 +200,41 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
         Value::Null
     };
     let doc = match op {
+        "record" | "collect" | "withdraw_sources" | "research_plan" => {
+            let mut d = current;
+            check(d["confirmed"] == true && version < 100)?;
+            let mut page = None;
+            if op == "collect" {
+                let url = field(&a, "url")?;
+                check(
+                    app.policy
+                        .products
+                        .as_ref()
+                        .unwrap()
+                        .sources
+                        .iter()
+                        .any(|s| s == url),
+                )?;
+                research::rights(&a)?;
+                check(
+                    a["classification"] == "reported"
+                        && d["cards"].as_array().is_none_or(|v| v.len() < 9),
+                )?;
+                let generation = s.generation;
+                let claim = hash(format!("{}:{}:{key}", app.pin, app.policy.operator));
+                let rows=sqlx::query("INSERT INTO pilot_audit(actor,event,subject) VALUES($1,'research.read',$2) ON CONFLICT DO NOTHING").bind(&app.policy.operator).bind(&claim).execute(&mut *s.tx).await.map_err(offline)?;
+                check(rows.rows_affected() == 1)?;
+                s.tx.commit().await.map_err(offline)?;
+                page = Some(research::retrieve(url).await?);
+                s = Session::begin(app, &h).await?;
+                d = s.snapshot(target.ok_or(BAD)?).await?;
+                check(
+                    generation == s.generation && d["revision"] == version && d["expired"] != true,
+                )?;
+            }
+            research::update(&mut d, &a, page, &app.policy.operator)?;
+            book::replace_research(app, &mut s.tx, d, op != "research_plan").await?
+        }
         "edit" | "create" => {
             let note = field(&a, "note")?;
             let goal = field(&a, "goal")?;

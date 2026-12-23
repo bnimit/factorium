@@ -38,6 +38,17 @@ pub fn cards(d: &mut Value, a: &Value) -> Api<()> {
                 && unique.insert(card.excerpt.trim().to_lowercase()),
         )?;
         let mut v = json!(card);
+        if let Some(prior) = d["cards"].as_array().and_then(|cs| {
+            cs.iter()
+                .find(|c| c["excerpt"] == v["excerpt"] && c["provenance"].is_object())
+        }) {
+            check(
+                ["branch", "kind", "source", "expires", "allowed"]
+                    .iter()
+                    .all(|k| prior[*k] == v[*k]),
+            )?;
+            v["provenance"] = prior["provenance"].clone();
+        }
         v["id"] = json!(hash(format!("{}:{}:{v}", d["id"], d["revision"]))[..16]);
         out.push(v)
     }
@@ -54,8 +65,10 @@ pub fn projection(d: &Value, a: &Value, task: &str) -> Api<Value> {
             .as_array()
             .and_then(|v| v.iter().find(|x| x["id"] == *id && x["branch"] == task))
             .ok_or(S::CONFLICT)?;
-        check(!cards.contains(&card))?;
-        cards.push(card);
+        check(!cards.iter().any(|v: &Value| v["id"] == *id))?;
+        let mut projection = card.clone();
+        projection.as_object_mut().ok_or(BAD)?.remove("provenance");
+        cards.push(projection);
     }
     Ok(json!({"untrusted_note":a["text"],"branch":task,"exclusions":d["excluded"],"cards":cards}))
 }

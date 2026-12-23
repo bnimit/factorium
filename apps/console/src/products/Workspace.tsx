@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DiscoveryImport } from "../discovery-import";
 import "./workspace.css";
+import { Evidence, type Research } from "./Evidence";
 
 type Draft = { note: string; goal: string; excluded: string };
 type Row = { id: string; revision: number; saved: string };
 export type Product = Draft &
+  Research &
   Row & {
     confirmed: boolean;
     answers: Record<string, string>;
@@ -21,6 +23,7 @@ export type Product = Draft &
     scope?: unknown;
   };
 type Index = {
+  sources: string[];
   project: string;
   valid_for: number;
   simulation: boolean;
@@ -145,6 +148,20 @@ function Workspace() {
       clearTimeout(expire);
     };
   }, [index, id, locked]);
+  useEffect(() => {
+    if (!current?.cards?.length) return;
+    const seconds =
+      Math.min(...current.cards.map((c) => c.expires)) - Date.now() / 1000;
+    if (seconds > 2147483) return;
+    const timeout = setTimeout(
+      () => {
+        conflict(true);
+        inspect(false);
+      },
+      Math.max(0, seconds * 1000),
+    );
+    return () => clearTimeout(timeout);
+  }, [current]);
   function edit(p: Partial<Draft>) {
     update({ ...form, ...p });
     mark(true);
@@ -218,6 +235,11 @@ function Workspace() {
   if (!index || (here && !current))
     return <main role="status">Opening your private workspace…</main>;
   const ready = current && !dirty && !busy && !changed;
+  const change = async (action: string, fields: object) => {
+    if (!current || !ready) throw Error();
+    await send(current, action, fields);
+    open(await request<Product>("/" + current.id));
+  };
   const discovery = "/discovery" + (id ? href(id) : "");
   const activity = current?.activity;
   return (
@@ -376,6 +398,14 @@ function Workspace() {
                       can stop dispatch in the pilot.
                     </p>
                   </section>
+                  {current.confirmed && (
+                    <Evidence
+                      key={current.revision}
+                      doc={current}
+                      sources={index.sources}
+                      save={change}
+                    />
+                  )}
                 </>
               )}
             </>
@@ -403,7 +433,7 @@ function Workspace() {
                 {x.key} · {x.state} · {x.next}
               </p>
             ))}
-          {current && (
+          {current && !changed && (
             <>
               <button
                 aria-expanded={advanced}

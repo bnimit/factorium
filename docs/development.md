@@ -80,6 +80,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Guided discovery and review | `python3 -B tools/discovery_pilot.py --conversation` |
 | Provider recovery and authentication | `python3 -B tools/discovery_pilot.py --release --browser` |
 | Workspace continuity | `python3 -B tools/product_flow.py --case workspace_resume --browser --faults` also checks the fixed offline starter with Temporal and the pinned Node image. |
+| Research consent, provenance and withdrawal | `python3 -B tools/product_flow.py --case research_rights` |
 | Local pilot read and save timings | `python3 -B tools/discovery_pilot.py --load` |
 
 ### Comparing first actions

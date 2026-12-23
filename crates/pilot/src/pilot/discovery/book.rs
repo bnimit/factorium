@@ -56,6 +56,27 @@ async fn save(app: &App, c: &mut PgConnection, mut doc: Value) -> Api<Value> {
     .await?;
     read(app, c, id).await
 }
+pub(in crate::pilot) async fn replace_research(
+    app: &App,
+    c: &mut PgConnection,
+    mut d: Value,
+    changed: bool,
+) -> Api<Value> {
+    let id = field(&d, "id")?;
+    cancel(c, id).await?;
+    if changed {
+        sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2")
+            .bind(id)
+            .bind(&app.policy.operator)
+            .execute(&mut *c)
+            .await
+            .map_err(offline)?;
+        d["reports"] = Value::Null;
+        d["feedback"] = Value::Null;
+    }
+    scope::invalidate(&mut d);
+    save(app, c, d).await
+}
 async fn cancel(c: &mut PgConnection, id: &str) -> Api<()> {
     let keys:Vec<String>=sqlx::query_scalar("SELECT digest FROM pilot_jobs j JOIN pilot_discovery USING(digest) WHERE kind='discovery' AND subject->>'book'=$1 AND phase IN ('review','queued','sending','complete')").bind(id).fetch_all(&mut *c).await.map_err(offline)?;
     for k in keys {
@@ -447,9 +468,11 @@ pub(in crate::pilot) async fn handle(
             d["confirmed"] = json!(false);
         }
         "sources" | "join" => {
-            check(d["confirmed"] == true)?;
+            check(d["confirmed"] == true || (op == "sources" && a["cards"] == json!([])))?;
             if op == "sources" {
                 evidence::cards(&mut d, a)?;
+                d["research"] = Value::Null;
+                d["feedback"] = Value::Null;
                 sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2 AND revision <= $3").bind(id).bind(owner).bind(d["revision"].as_i64().unwrap()).execute(&mut *c).await.map_err(offline)?;
             } else {
                 evidence::join(&mut d, a)?;
@@ -457,6 +480,7 @@ pub(in crate::pilot) async fn handle(
             cancel(c, id).await?;
         }
         "edit" => {
+            d["research"] = Value::Null;
             if let Some(note) = a.get("note") {
                 check(note.as_str().is_some_and(|s| safe(s, 4096)))?;
                 if *note != d["note"] {

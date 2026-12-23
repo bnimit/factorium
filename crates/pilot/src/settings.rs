@@ -299,7 +299,7 @@ impl Settings {
             .iter()
             .map(|t| json!({"provider":t.provider,"model":t.model,"maximum":t.maximum().unwrap(),"class":app.policy.tier(t)}))
             .collect();
-        json!({"cap":self.cap(&app.policy),"ceiling":app.policy.cap_micros,"agents":self.agents,"keys":keys,"can_store_keys":app.vault.key.is_some(),"catalog":catalog,"models":models,"spent":spent,"agent_tests":app.policy.allow_agent_tests,"issues":app.github.is_some()})
+        json!({"cap":self.cap(&app.policy),"ceiling":app.policy.cap_micros,"agents":self.agents,"keys":keys,"can_store_keys":app.vault.key.is_some(),"catalog":catalog,"models":models,"spent":spent,"research_sources":app.policy.products.as_ref().map(|p|p.sources.len()).unwrap_or(0),"agent_tests":app.policy.allow_agent_tests,"issues":app.github.is_some()})
     }
     pub fn apply(
         &mut self,

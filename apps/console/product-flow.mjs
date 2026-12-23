@@ -48,6 +48,14 @@ try {
         document.documentElement.scrollWidth <= 375,
     ),
   );
+  await page.getByText("Add evidence", { exact: true }).click();
+  await page.getByLabel("Source name").fill("Trial");
+  await page.getByLabel("Exact excerpt").fill("Local chart saved");
+  for (const k of ["claim", "opposition", "uncertainty"])
+    await page.getByLabel(k, { exact: true }).fill("Check " + k);
+  await page.getByLabel(/I authorize/).check();
+  await page.getByText("Save manual evidence").click();
+  await page.getByText("market · reported · Trial").waitFor();
   await page.getByRole("link", { name: "Open discovery" }).click();
   await page
     .getByText("Map tide pools by moon phase", { exact: true })
