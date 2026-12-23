@@ -60,6 +60,12 @@ Confirm an understanding, then open **Evidence**. Grant a fictional excerpt to o
 
 A manual assessment works without a provider. State a claim, opposition, limitation and method for each branch. Copy an exact quotation with its excerpt ID or leave both empty for an unverified claim. Never treat a scripted reply as evidence. Withdraw stale cards and reassess. These steps do not contact customers or fetch competitors’ websites.
 
+## Define a release
+
+Confirm all three assessments. You can compare release options manually or preview a separate Product request containing the goal, exclusions and assessment text. Check for sensitive information in the summaries. The original source cards and quotes are omitted.
+
+Complete the comparison and enter steps in dependency order. Give each a short unique ID using letters, digits or hyphens. A first-release step needs proposed success, failure and recovery checks. Moving it to later or excluded removes the checks on save. Update dependent steps first. **Save proposed release** creates a brief and lists evidence gaps. A commercial proposal needs observed use, alternatives and measured feasibility. A personal tool still needs feasibility evidence. A complete brief does not establish demand or authorize implementation.
+
 ## Review one discovery request
 
 Use the [private discovery launch command](planning.md#private-discovery) after building the Rust workspace and console. The local launcher prints separate pilot operator and reviewer links. Both use a disposable simulation. The simulated response repeats a short excerpt and asks a fixed question. No real provider key is needed.

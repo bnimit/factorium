@@ -183,6 +183,61 @@ def conversation(call, wait):
     reports["market"]["quote"] = card["excerpt"]
     update("join", reports=reports)
     print("PASS role-scoped evidence, opposing claims, and manual join")
+    step = dict(
+        id="record",
+        action="Record a note",
+        benefit="Keep memories",
+        priority="first",
+        depends=[],
+        success="Recording saved",
+        failure="Mic denied",
+        recovery="Try again",
+    )
+    scope = dict(
+        personal=False,
+        items=[step],
+        recommendation="Investigate",
+        alternative="Keep existing recorder",
+        tradeoff="Less speed",
+        counter="Existing tool may suffice",
+        experiment="Compare with recorder",
+        stop="No improvement",
+        estimates="Unknown until measured",
+        owner="Creator",
+        platform="Android",
+        access="TalkBack",
+        data="Local",
+        risk="Mic permission",
+        metric="Save time",
+        unit="seconds",
+        condition="Offline",
+        method="Phone clock",
+        objections="Unknown demand",
+        critical=False,
+    )
+    call(
+        "book",
+        op="scope",
+        expected=409,
+        **ref,
+        scope=dict(scope, items=[dict(step, depends=["record"])]),
+    )
+    call(
+        "book",
+        op="scope",
+        expected=409,
+        **ref,
+        scope=dict(scope, items=[dict(step, recovery="")]),
+    )
+    args.update(**ref, task="product", key=str(uuid4()), refs=[])
+    p = book("preview", **args)
+    assert card["excerpt"] not in str(p)
+    book("send", **args, consent=True, digest=p["digest"])
+    call("approve", "reviewer", digest=p["digest"])
+    assert wait(p["digest"], "complete")["candidate"]["counter"]
+    result = update("scope", scope=scope)
+    assert "demand" in result["blockers"] and "Mic denied" in result["brief"]
+    print("PASS product synthesis, scope graph and missing demand guard")
     book("delete", **ref)
     call("book", expected=404, op="read", **ref)
     print("PASS private revisions and one approval for three metered requests")

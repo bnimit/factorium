@@ -491,6 +491,7 @@ async function editor(data) {
   if (d.confirmed)
     add(panel, "strong", "Understanding confirmed · review evidence next");
   if (d.confirmed) research(panel, d, data, results);
+  if (d.reports) releaseEditor(panel, d, data, results);
   const history = fold(panel, "Revision history");
   button(history, "Show saved versions", async () => {
     const rows = await book("history");
@@ -520,6 +521,134 @@ function tick(panel, label) {
   checkbox.type = "checkbox";
   l.prepend(checkbox);
   return checkbox;
+}
+function releaseEditor(panel, d, data, results) {
+  add(panel, "h3", "Define your smallest release");
+  const s = d.scope || {};
+  if (d.brief) {
+    add(
+      panel,
+      "p",
+      "Definition blockers · " +
+        (d.blockers.join(", ") || "Independent decision required"),
+    );
+    add(fold(panel, "Trace goals to proposed checks"), "pre", d.brief);
+  }
+  if (data.enabled) {
+    const vendor = choice(panel, "Product advisor", data.providers);
+    const preview = add(panel, "div", "");
+    vendor.oninput = () => preview.replaceChildren();
+    button(panel, "Compare release options with AI", () =>
+      guided(preview, "product", vendor.value, d.goal),
+    );
+  }
+  const candidate = results.find(
+    (x) => x.agent === "product" && x.candidate,
+  )?.candidate;
+  if (candidate) {
+    add(
+      panel,
+      "p",
+      data.simulation ? "Scripted example" : "Unconfirmed proposal",
+    );
+    add(panel, "pre", JSON.stringify(candidate, null, 2));
+  }
+  const personal = tick(panel, "Personal tool · no commercial demand claim");
+  personal.checked = !!s.personal;
+  const critical = tick(panel, "Open critical issue · blocks funding");
+  critical.checked = s.critical ?? true;
+  const fields = {};
+  for (const [k, name] of Object.entries({
+    recommendation: "Why build, investigate or stop?",
+    alternative: "No-change option",
+    tradeoff: "Rank options by value, uncertainty and effort",
+    counter: "Strongest objection",
+    experiment: "Cheapest disproof",
+    stop: "When to stop",
+    estimates: "Cost range and assumptions or Unknown",
+    owner: "Responsible owner",
+    platform: "Platform",
+    access: "Accessibility needs",
+    data: "Data handling",
+    risk: "Operational risk",
+    metric: "Performance target",
+    unit: "Unit",
+    condition: "Measurement conditions",
+    method: "Measurement method",
+    objections: "Unresolved decisions for review",
+  }))
+    fields[k] = input(panel, name, s[k] || "", 1);
+  if (candidate)
+    button(panel, "Copy comparison for editing", async () => {
+      for (const k of Object.keys(fields))
+        if (candidate[k]) fields[k].value = candidate[k];
+    });
+  add(panel, "h3", "Ordered steps · proposed checks");
+  add(
+    panel,
+    "p",
+    "Use short unique IDs. Each dependency must refer to an earlier included step. Moving a step out of the release removes its checks on save.",
+  );
+  const rows = [];
+  function step(item = {}) {
+    const group = add(steps, "fieldset", "");
+    add(group, "legend", "Capability");
+    const fields = {};
+    for (const k of ["id", "action", "benefit"])
+      fields[k] = input(group, k, item[k] || "", 1);
+    const priority = choice(group, "Priority", ["first", "later", "excluded"]);
+    priority.value = item.priority || "first";
+    const tests = add(group, "div", "");
+    const depends = input(
+      tests,
+      "Depends on · comma separated IDs",
+      item.depends?.join(", ") || "",
+      1,
+    );
+    for (const k of ["success", "failure", "recovery"])
+      fields[k] = input(tests, k, item[k] || "", 1);
+    priority.onchange = () => (tests.hidden = priority.value !== "first");
+    priority.onchange();
+    button(group, "Remove step", async () => group.remove());
+    rows.push(() =>
+      group.isConnected
+        ? {
+            ...Object.fromEntries(
+              Object.entries(fields).map(([k, f]) => [
+                k,
+                tests.contains(f) && tests.hidden ? "" : f.value,
+              ]),
+            ),
+            priority: priority.value,
+            depends: tests.hidden
+              ? []
+              : depends.value
+                  .split(",")
+                  .map((x) => x.trim())
+                  .filter(Boolean),
+          }
+        : null,
+    );
+  }
+  const steps = add(panel, "div", "");
+  for (const item of s.items || [{}]) step(item);
+  button(panel, "Add step", async () => step());
+  button(
+    panel,
+    "Save proposed release",
+    () =>
+      change("scope", {
+        scope: {
+          ...Object.fromEntries(
+            Object.entries(fields).map(([k, f]) => [k, f.value]),
+          ),
+          personal: personal.checked,
+          critical: critical.checked,
+          items: rows.map((fn) => fn()).filter(Boolean),
+        },
+      }),
+    true,
+  );
 }
 function research(panel, d, data, results) {
   const roles = ["market", "research", "feasibility"];

@@ -1,6 +1,7 @@
 //! Authenticated, immutable owner revisions. All writes run under the project lock.
 use super::*;
 mod evidence;
+mod scope;
 use std::collections::HashSet;
 const BAD: S = S::UNPROCESSABLE_ENTITY;
 const FIELDS: [&str; 6] = [
@@ -124,6 +125,9 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
     {
         return false;
     }
+    if p.subject["agent"] == "product" {
+        return v["counter"].is_string();
+    }
     if p.subject["agent"] != "intake" {
         return evidence::citation(
             &input["cards"],
@@ -202,7 +206,11 @@ async fn request(
         json!({"input":{"untrusted_note":text,"answers":doc["answers"],"round":doc["round"]}});
     if task != "intake" {
         check(doc["excluded"] == "" || permitted(field(doc, "excluded")?))?;
-        payload["input"] = evidence::projection(doc, a, task)?;
+        payload["input"] = if task == "product" {
+            scope::projection(doc, a)?
+        } else {
+            evidence::projection(doc, a, task)?
+        };
     } else {
         check(doc["confirmed"] == false)?;
     }
@@ -334,7 +342,12 @@ pub(super) async fn handle(
         ));
     }
     check(d["revision"] == a["revision"])?;
+    scope::invalidate(&mut d);
     match op {
+        "scope" => {
+            scope::apply(&mut d, &a["scope"])?;
+            cancel(c, id).await?;
+        }
         "delete" => {
             cancel(c, id).await?;
             sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2")

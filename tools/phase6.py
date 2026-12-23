@@ -21,6 +21,21 @@ APP = "target/debug/factorium-pilot"
 def guided_reply(data):
     src = json.loads(data.get("input") or data["messages"][0]["content"])
     note = src["untrusted_note"]
+    if "reports" in src:
+        return dict.fromkeys(
+            [
+                "recommendation",
+                "alternative",
+                "tradeoff",
+                "counter",
+                "experiment",
+                "stop",
+                "estimates",
+                "steps",
+                "excluded",
+            ],
+            "Compare with the current approach",
+        )
     if "branch" in src:
         role = src["branch"]
         card = next(iter(src["cards"]), {})

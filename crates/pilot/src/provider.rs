@@ -93,6 +93,17 @@ fn fields(agent: &str) -> Option<&'static [&'static str]> {
             "limitation",
             "method",
         ]),
+        "discover_product" => Some(&[
+            "recommendation",
+            "alternative",
+            "tradeoff",
+            "counter",
+            "experiment",
+            "stop",
+            "estimates",
+            "steps",
+            "excluded",
+        ]),
         "discover_intake" => Some(&[
             "understanding",
             "quote",
@@ -134,7 +145,11 @@ fn request(model: &str, agent: &str, evidence: &str) -> Result<Value> {
                 | "discovery_intake"
         ) || matches!(
             agent,
-            "discover_intake" | "discover_market" | "discover_research" | "discover_feasibility"
+            "discover_product"
+                | "discover_intake"
+                | "discover_market"
+                | "discover_research"
+                | "discover_feasibility"
         ) || evidence == SAMPLE,
         "unsupported assignment"
     );
@@ -170,6 +185,9 @@ fn request(model: &str, agent: &str, evidence: &str) -> Result<Value> {
             }
             "discover_feasibility" => {
                 "Give assumptions, risks and a measurable reversible feasibility spike."
+            }
+            "discover_product" => {
+                "Rank reversible options by value, uncertainty and effort. Compare no change. State exclusions, counterargument, estimate assumptions, cheapest disproof and stop condition. Give ordered independent steps with success, failure and recovery examples. Do not invent demand."
             }
             _ => anyhow::bail!("unknown task"),
         };
