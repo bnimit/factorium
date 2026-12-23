@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from phase2 import cluster, sql
+from phase2 import PROJECT, cluster, sql
 from test_phase1 import port, process, await_port
 
 APP = "target/debug/factorium-pilot"
@@ -87,6 +87,14 @@ class Remote(BaseHTTPRequestHandler):
                 201,
             )
             return
+        suggestion = None
+        if self.demo and "untrusted_note" in str(data):
+            evidence = json.loads(data.get("input") or data["messages"][0]["content"])
+            assert list(evidence) == ["untrusted_note"]
+            suggestion = dict(
+                understanding="Simulation · " + evidence["untrusted_note"][:200],
+                question="What would a successful first attempt look like?",
+            )
         studio = "Suggest the first screen" in str(data)
         if studio:
             prompt = data.get("input") or data["messages"][0]["content"]
@@ -95,7 +103,8 @@ class Remote(BaseHTTPRequestHandler):
                 self.sent.set()
                 self.release.wait(10)
         assert (
-            studio
+            suggestion
+            or studio
             or "PRIVATE BODY" not in str(data)
             and (self.title in str(data) or "Synthetic exercise." in str(data))
         )
@@ -123,8 +132,8 @@ class Remote(BaseHTTPRequestHandler):
                         dict(
                             type="text",
                             text=json.dumps(
-                                dict(first="filtered")
-                                if studio
+                                suggestion or dict(first="filtered")
+                                if studio or suggestion
                                 else dict(problem="Slow search", criterion="100ms")
                                 if "problem"
                                 in data["output_config"]["format"]["schema"][
@@ -161,8 +170,8 @@ class Remote(BaseHTTPRequestHandler):
                                 dict(
                                     type="output_text",
                                     text=json.dumps(
-                                        dict(first="filtered")
-                                        if studio
+                                        suggestion or dict(first="filtered")
+                                        if studio or suggestion
                                         else dict(
                                             approach="Profile", risk="No baseline"
                                         )
@@ -450,6 +459,8 @@ def fixture(demo=False, remote=Remote, engineering=None):
             profile["engineering"] = engineering
         if demo:
             profile["cap_micros"] = 5000000
+            if os.environ.get("FACTORIUM_DISCOVERY") == PROJECT:
+                profile["discovery"] = dict(cap_micros=500000, live=False)
             Remote.demo = True
         (folder / "policy.json").write_text(json.dumps(profile))
         (folder / "settings.key").write_bytes(os.urandom(32))
@@ -498,6 +509,9 @@ def preview(engineering=False):
                     "/pilot.js",
                     "/settings.css",
                     "/settings.js",
+                    "/discovery",
+                    "/discovery.js",
+                    "/v1/discoveries",
                 ):
                     return self.send_error(404)
                 headers = {}
@@ -506,7 +520,7 @@ def preview(engineering=False):
                     if (
                         self.headers.get("Origin") != "http://" + expected
                         or self.headers.get("X-Factorium") != "pilot"
-                        or self.path != "/pilot"
+                        or self.path not in ("/pilot", "/v1/discoveries")
                     ):
                         return self.send_error(403)
                     size = int(self.headers.get("Content-Length", "0"))

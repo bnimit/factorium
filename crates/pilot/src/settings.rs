@@ -24,7 +24,7 @@ pub struct Vault {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Sealed {
+pub(crate) struct Sealed {
     nonce: [u8; 12],
     data: Vec<u8>,
 }
@@ -65,7 +65,7 @@ impl Vault {
     fn aad(&self, name: &str) -> Aad<Vec<u8>> {
         Aad::from(format!("{}/{name}", self.scope).into_bytes())
     }
-    fn seal(&self, name: &str, secret: &str) -> Api<Sealed> {
+    pub(crate) fn seal(&self, name: &str, secret: &str) -> Api<Sealed> {
         let mut nonce = [0; 12];
         SystemRandom::new()
             .fill(&mut nonce)
@@ -82,7 +82,7 @@ impl Vault {
             .map_err(|_| UNAVAILABLE)?;
         Ok(Sealed { nonce, data })
     }
-    fn open(&self, name: &str, blob: &Sealed) -> Api<Zeroizing<String>> {
+    pub(crate) fn open(&self, name: &str, blob: &Sealed) -> Api<Zeroizing<String>> {
         let mut data = Zeroizing::new(blob.data.clone());
         let plain = self
             .key

@@ -6,6 +6,8 @@ use std::{env, path::Path, sync::Arc};
 pub async fn ready(State(app): State<Arc<App>>) -> StatusCode {
     const CHECK: &str = "SELECT EXISTS(SELECT 1 FROM pilot_control WHERE policy=$1)
       AND to_regclass('pilot_jobs') IS NOT NULL AND to_regclass('pilot_audit') IS NOT NULL
+      AND to_regclass('pilot_discovery') IS NOT NULL
+      AND has_column_privilege('pilot_jobs','kind','INSERT')
       AND has_column_privilege('pilot_audit','actor','INSERT')
       AND has_column_privilege('pilot_audit','event','INSERT')
       AND has_column_privilege('pilot_audit','subject','INSERT')";

@@ -95,6 +95,6 @@ Enter “I lend tools to neighbors and want to see what’s overdue.” Save the
 | Choose models and manage spend | [**AI settings**](docs/ai.md) supports Anthropic and OpenAI, automatic model selection, per-role overrides and spending limits in the separate pilot. |
 | Test a repository change | The [engineering walkthrough](docs/engineering.md#local-walkthrough) tests a change to one CommonJS function in Docker. Branch creation and a draft pull request each require approval. |
 
-The demo uses simulated AI responses and GitHub operations. Live services require separate configuration and authorization. Factorium does not yet generate or deploy an entire application from a note.
+For open-ended ideas, try the optional [private discovery editor](docs/planning.md#private-discovery) and the separate [AI request review](docs/ai.md#review-one-discovery-request). The demo uses simulated AI responses and GitHub operations. Live services require separate configuration and authorization. Factorium does not yet generate or deploy an entire application from a note.
 
 [Accounts](docs/accounts.md) · [GitHub integration](docs/github.md) · [Pilot operations](docs/operations.md) · [Developer documentation](docs/development.md)

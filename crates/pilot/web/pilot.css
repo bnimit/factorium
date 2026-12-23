@@ -314,3 +314,35 @@ nav {
 #idea:not(:empty){border-left:4px solid #7641f4;background:#f7f7ff;padding:24px;margin:26px 0}
 #idea p{color:var(--muted);margin-top:8px}
 #idea textarea{font:inherit;display:block;width:100%;min-height:88px;border:1px solid #bac4d4;border-radius:8px;padding:12px;margin:12px 0}
+
+.discovery {
+  overflow-wrap: anywhere;
+  padding-bottom: 48px;
+}
+.discovery section + section {
+  margin-top: 32px;
+}
+.discovery #compose {
+  max-width: 740px;
+  border-top: 4px solid #7641f4;
+  padding-top: 18px;
+}
+.discovery textarea {
+  width: 100%;
+  border: 1px solid #8795b2;
+  padding: 14px;
+  font: inherit;
+  resize: vertical;
+}
+.discovery p,
+.discovery .row,
+.discovery label {
+  margin: 12px 0;
+}
+.discovery article:not(:empty) {
+  border-top: 1px solid #dbe2f0;
+  padding: 18px 0;
+}
+.discovery button {
+  margin: 4px 6px 4px 0;
+}

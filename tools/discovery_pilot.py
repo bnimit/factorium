@@ -1,0 +1,383 @@
+"""Local-only model dispatch tests using throwaway gateway identities."""
+from concurrent.futures import ThreadPoolExecutor
+import http.client
+import hashlib
+import json
+import subprocess
+import io
+import sys
+import os
+import time
+from uuid import uuid4
+
+from phase2 import sql, identity
+from phase6 import APP, fixture, token, preview
+from phase8 import Forge, scope
+from test_phase1 import await_port, process
+
+
+class Models(Forge):
+    calls = []
+    mode = "100644"
+    scenario = "valid"
+
+    def do_POST(self):
+        if not self.path.startswith("/v1/"):
+            return super().do_POST()
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        data = json.loads(raw)
+        if "untrusted_note" not in str(data):
+            if self.scenario == "engineering":
+                self.sent.set()
+                self.release.wait(10)
+            self.rfile = io.BytesIO(raw)
+            return super().do_POST()
+        assert len(raw) <= 8192
+        assert "untrusted_note" in str(data)
+        assert "repository_url" not in str(data)
+        self.calls.append(data)
+        if self.scenario == "delay":
+            self.sent.set()
+            self.release.wait(10)
+            if self.scenario == "disconnected":
+                return
+        if self.scenario == "unknown":
+            return self.reply({}, 502)
+        answer = json.dumps(
+            dict(understanding="Record bird calls", question="Must it work offline?")
+            if self.scenario != "bad"
+            else dict(unexpected="Injected")
+        )
+        common = dict(
+            model=data["model"], usage=dict(input_tokens=25, output_tokens=18)
+        )
+        if self.path == "/v1/messages":
+            assert self.headers["x-api-key"] == "test-only"
+            self.reply(
+                dict(
+                    **common,
+                    id="msg_01",
+                    type="message",
+                    role="assistant",
+                    stop_reason="end_turn",
+                    content=[dict(type="text", text=answer)],
+                )
+            )
+        else:
+            assert (
+                self.path == "/v1/responses"
+                and self.headers["Authorization"] == "Bearer test-only"
+            )
+            self.reply(
+                dict(
+                    **common,
+                    id="resp_02",
+                    object="response",
+                    status="completed",
+                    output=[
+                        dict(
+                            type="message",
+                            role="assistant",
+                            status="completed",
+                            content=[dict(type="output_text", text=answer)],
+                        )
+                    ],
+                )
+            )
+
+
+def main():
+    with fixture(remote=Models, engineering=scope) as (folder, cfg, env, policy):
+        port = int(cfg["PILOT_PORT"])
+        path = "/v1/discoveries"
+
+        def call(
+            action, role="operator", expected=200, legacy=False, claims=None, **opts
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request(
+                "POST",
+                "/pilot" if legacy else path,
+                json.dumps(dict(action=action, **opts), ensure_ascii=False).encode(),
+                {
+                    "Content-Type": "application/json",
+                    "X-Factorium": "pilot",
+                    "Authorization": "Bearer " + token(folder, role, **(claims or {})),
+                },
+            )
+            r = conn.getresponse()
+            raw = r.read()
+            conn.close()
+            assert r.status == expected, (action, role, expected, r.status, raw[:140])
+            if legacy:
+                assert b"canary" not in raw
+            return json.loads(raw) if raw else None
+
+        with process([APP, "serve"], cfg, None) as app:
+            await_port(app, port)
+            call("list", expected=404)
+        policy["discovery"] = dict(cap_micros=70000, live=False)
+        (folder / "policy.json").write_text(json.dumps(policy))
+        for _ in range(2):
+            subprocess.run([APP, "migrate"], env=cfg, check=True)
+
+        if "--release" in sys.argv:
+            approval = hashlib.sha256(
+                (folder / "policy.json").read_bytes()
+                + (folder / "identity.pub").read_bytes()
+            ).hexdigest()
+            (folder / "approval.sha256").write_text(approval)
+            (folder / "demo.token").write_text(identity(env, "operator"))
+            (folder / "gateway.token").write_text(token(folder, "operator"))
+            (folder / "expired.token").write_text(
+                token(folder, "operator", auth_time=int(time.time()) - 301)
+            )
+            (folder / "foreign.token").write_text(
+                token(folder, "operator", tenant="different")
+            )
+            subprocess.run(
+                [
+                    "cargo",
+                    "test",
+                    "--release",
+                    "--locked",
+                    "--offline",
+                    "-p",
+                    "factorium-pilot",
+                    "--bin",
+                    "factorium-pilot",
+                    "release_gateway",
+                    "--",
+                    "--ignored",
+                ],
+                env=dict(
+                    os.environ, DISCOVERY_TEST_DIR=str(folder), PILOT_MODE="serve"
+                ),
+                check=True,
+            )
+
+        def submit(provider="anthropic"):
+            args = dict(
+                key=str(uuid4()), provider=provider, text="Record bird calls canary"
+            )
+            preview = call("preview", **args)
+            assert preview["maximum"] == 60672 and preview["envelope"]["model"] in [
+                "gpt-small",
+                "claude-test",
+            ]
+            digest = preview["digest"]
+            call(
+                "submit",
+                expected=409,
+                **dict(args, text="Different"),
+                digest=digest,
+                consent=True,
+            )
+            body = dict(**args, digest=digest, consent=True)
+            r = call("submit", **body)
+            assert r == call("submit", **body)
+            return digest
+
+        def wait(digest, status):
+            for _ in range(45):
+                rows = call("list")["items"]
+                for row in rows:
+                    if row["digest"] == digest and row["state"] == status:
+                        return row
+                time.sleep(0.1)
+            raise AssertionError((digest, status, rows))
+
+        with process([APP, "serve"], cfg, None) as app:
+            await_port(app, port)
+            call("list", claims=dict(auth_time=int(time.time()) - 310), expected=401)
+            call("list", claims=dict(tenant="other"), expected=403)
+            call("list", "fixture", 403)
+            d = submit()
+            call("stop", "admin", legacy=True)
+            call("approve", "reviewer", 409, digest=d)
+            call("resume", "admin", legacy=True)
+            call("approve", "reviewer", 409, digest=d)
+            d = submit()
+            sql(env, "UPDATE pilot_discovery SET owner_until=0")
+            call("approve", "reviewer", 409, digest=d)
+            assert "canary" not in str(call("list", "reviewer"))
+            d = submit()
+            call("reject", "reviewer", digest=d)
+            call("approve", "reviewer", 409, digest=d)
+            assert not Models.calls
+            assert sql(env, "SELECT count(*) FROM pilot_discovery", "pilot_api") == "0"
+            config = call("settings", "admin", legacy=True)
+            call(
+                "configure",
+                "admin",
+                legacy=True,
+                generation=config["generation"],
+                cap=70000,
+                agents={"intake": {"limit": 0}},
+                keys={},
+            )
+            call(
+                "preview",
+                expected=409,
+                key=str(uuid4()),
+                provider="openai",
+                text="Record bird calls",
+            )
+            config = call("settings", "admin", legacy=True)
+            call(
+                "configure",
+                "admin",
+                legacy=True,
+                generation=config["generation"],
+                cap=70000,
+                agents={},
+                keys={},
+            )
+            for provider in ["anthropic", "openai"]:
+                for value in [
+                    "sk-ant-invalid",
+                    "é" * 2100,
+                    "\\ " * 2000,
+                    "test@example.org",
+                ]:
+                    call(
+                        "preview",
+                        key=str(uuid4()),
+                        text=value,
+                        provider=provider,
+                        expected=422,
+                    )
+                digest = submit(provider)
+                assert not call("list", legacy=True)["jobs"]
+                assert "canary" not in str(call("list", "admin"))
+                assert "canary" in str(call("list", "reviewer"))
+                call("approve", expected=403, digest=digest)
+                call("approve", "reviewer", 404, legacy=True, digest=digest)
+                before = len(Models.calls)
+                with ThreadPoolExecutor(2) as pool:
+                    list(
+                        pool.map(
+                            lambda _: call("approve", "reviewer", digest=digest),
+                            range(2),
+                        )
+                    )
+                done = wait(digest, "complete")
+                assert (
+                    len(Models.calls) == before + 1
+                    and done["candidate"]["question"] == "Must it work offline?"
+                )
+                assert done["charged"] == 345
+                assert "Record bird" not in str(call("list", "reviewer"))
+            assert call("list", legacy=True)["committed"] == 690
+            assert "canary" not in sql(
+                env,
+                "SELECT row_to_json(j) FROM pilot_jobs j UNION ALL SELECT row_to_json(d) FROM pilot_discovery d UNION ALL SELECT row_to_json(a) FROM pilot_audit a",
+            )
+            sql(
+                env,
+                "UPDATE pilot_discovery SET purge_at=now()-interval '1 minute' WHERE phase='complete'",
+            )
+            assert "candidate" not in str(call("list"))
+            Models.scenario = "bad"
+            d = submit()
+            call("approve", "reviewer", digest=d)
+            assert wait(d, "failed")["charged"] == 345
+            d = submit()
+            call("withdraw", digest=d)
+            call("approve", "reviewer", 409, digest=d)
+            Models.scenario = "delay"
+            d = submit()
+            call("approve", "reviewer", digest=d)
+            assert Models.sent.wait(6)
+            call("stop", "admin", legacy=True)
+            Models.release.set()
+            assert not wait(d, "stale").get("candidate")
+            call("resume", "admin", legacy=True)
+            Models.scenario = "unknown"
+            d = submit()
+            call("approve", "reviewer", digest=d)
+            wait(d, "uncertain")
+            call("withdraw", expected=409, digest=d)
+            assert call("list", "admin")["held"] == 60672
+            assert call("list", legacy=True)["committed"] >= 60672
+            proof = dict(digest=d, charged=345, evidence="a" * 64)
+            call("settle", "operator", 403, **proof)
+            call("settle", "admin", **proof)
+            call("settle", "admin", 409, **proof)
+            assert wait(d, "reconciled")["charged"] == 345
+            Models.scenario = "valid"
+            if "--browser" in sys.argv:
+                subprocess.run(
+                    ["node", "apps/console/discovery-pilot.mjs"],
+                    input=json.dumps(
+                        {
+                            "origin": f"http://127.0.0.1:{port}",
+                            "operator": token(folder, "operator"),
+                            "reviewer": token(folder, "reviewer"),
+                        }
+                    ).encode(),
+                    check=True,
+                )
+            # Keep the engineering reservation open until discovery tries to claim.
+            engineering = call(
+                "request", legacy=True, agent="backend", provider="openai"
+            )
+            d = submit()
+            Models.scenario = "engineering"
+            Models.sent.clear()
+            Models.release.clear()
+            with ThreadPoolExecutor(1) as pool:
+                running = pool.submit(
+                    call,
+                    "approve",
+                    "reviewer",
+                    legacy=True,
+                    digest=engineering["digest"],
+                )
+                assert Models.sent.wait(5)
+                before = len(Models.calls)
+                call("approve", "reviewer", digest=d)
+                wait(d, "stale")
+                assert len(Models.calls) == before
+                Models.release.set()
+                assert running.result()["state"] == "complete"
+            engineering = call(
+                "request", legacy=True, agent="backend", provider="anthropic"
+            )
+            Models.scenario = "delay"
+            Models.sent.clear()
+            Models.release.clear()
+            d = submit()
+            call("approve", "reviewer", digest=d)
+            assert Models.sent.wait(5)
+            call("approve", "reviewer", 409, legacy=True, digest=engineering["digest"])
+            Models.scenario = "disconnected"
+            app.kill()
+            app.wait()
+            Models.release.set()
+        sql(
+            env,
+            "UPDATE pilot_discovery SET sent=now()-interval '46 seconds' WHERE phase='sending'",
+        )
+        count = len(Models.calls)
+        with process([APP, "serve"], cfg, None) as app:
+            await_port(app, port)
+            wait(d, "uncertain")
+            assert len(Models.calls) == count
+            print(
+                "PASS isolated queues, both providers, concurrency, stale usage, bad output and held spend"
+            )
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions")
+    main()
+    if "--browser" in sys.argv:
+        os.environ["FACTORIUM_DISCOVERY"] = "visualizer-import-pilot"
+        with preview() as urls:
+            subprocess.run(
+                ["node", "apps/console/discovery-pilot.mjs"],
+                input=json.dumps({"gateways": urls}).encode(),
+                check=True,
+            )

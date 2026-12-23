@@ -31,3 +31,28 @@ Guided previews work without an account on the pilot service. To ask for advice,
 Only the mode and priority go to the model alongside the product instructions. The pilot retains the supplied revision fingerprint and binds the assignment to its current policy and generation. Never paste notes, samples or credentials. An independent pilot reviewer checks the input, model, selection reason and maximum charge before dispatch. The existing role and project limits apply.
 
 The answer recommends one starting view, `list`, `form` or `filtered`. Check that the assignment is current and matches your Studio revision. The two services share no sessions. Advice has no authority to edit a preview. Disregard stale suggestions. A missing key leaves guided editing available. Uncertain requests hold their full reservation pending reconciliation.
+
+## Review one discovery request
+
+Use the [private discovery launch command](planning.md#private-discovery) after building the Rust workspace and console. The local launcher prints separate pilot operator and reviewer links. Both use a disposable simulation. The simulated response repeats a short excerpt and asks a fixed question. No real provider key is needed.
+
+1. Open the operator link and select **Discovery**. Enter only the fictional text you want to share. The pilot has its own sign-in and storage. It cannot read your Ideas workspace.
+2. Select Anthropic or OpenAI and choose **Preview request**. The pilot server checks the selection and prepares the provider request. Expand **Exact provider request and rates** to check the text, instructions, schema, model and cost. Edit the selection to invalidate the preview. A credential or personal information filter can miss sensitive content. Review the selection yourself.
+3. **Consent and request review** shares that request with the designated pilot reviewer. On the reviewer link open **Discovery**. Check the request and choose **Reject** or **Approve one request**. Approve only within the displayed window. Expired requests need fresh consent.
+4. Refresh the operator view. Check the proposed interpretation and clarification yourself. The suggestion has no effect on your draft, product approval or repository. Use **Withdraw request** to cancel pending work or **Remove result** to discard a suggestion. Withdrawal after dispatch cannot recall the provider copy or reverse charges.
+
+### Pilot configuration and costs
+
+Apply the [pilot migration and gateway controls](operations.md) before upgrading. Serve the embedded assets at `/discovery`, `/discovery.js` and `/pilot.css` from the same origin. Route authenticated JSON POSTs at `/v1/discoveries` through the same identity gateway as `/pilot`. Keep the local Ideas server on a separate origin. Disable request and response body logging. The discovery queue requires a persistent project-specific `settings.key`. Configure the Intake analyst's provider, model and spending limit in Settings. The existing administrator stop and project cap apply to all assignments.
+
+Omit `discovery` from the pilot policy to disable the route. An example policy field for simulation is `"discovery": {"cap_micros": 500000, "live": false}`. Set the cap within the approved project ceiling. The discovery cap covers cumulative charges and outstanding reservations across the project. The release service requires separate authorization, an approved policy with `live` set to true, a new approval checksum, a migration and an enabled project. A saved key alone never enables dispatch. Debug builds reject live mode. Discovery needs no GitHub installation. Use the zero IDs and placeholder repository described above for a provider-only pilot.
+
+The operator and reviewer each need a current MFA assertion. The request expires at the earlier of the operator authorization deadline and ten minutes. The worker rechecks both authorizations, policy generation, pinned request and budget before sending. Each selection is limited to 4,096 UTF-8 bytes and must also fit the serialized 8 KiB provider request. The model can return a short interpretation and one question. A new interpretation requires new consent and review.
+
+The latest 100 requests have separate visibility rules. Reviewers see only pending selections during their authorization window. The operator sees results. Administrators see accounting metadata. Temporary text is encrypted in the pilot database and expires within 24 hours. Audit and charge records remain. Review provider retention, backup expiry and access revocation before any live use. Keep the new job filters in place on rollback. Stop dispatch before changing keys or policy.
+
+### Recover a held charge
+
+A provider error or interrupted dispatch can leave a maximum reservation in place. Refresh after the worker restarts. A send still unresolved after 45 seconds moves to **uncertain** on the next recovery scan. Never assume zero cost or repeat an uncertain send. A response with verified usage can incur a charge even if the suggestion is unusable or stale.
+
+An authorized administrator must check the provider's accounting record and retain the evidence outside the app. The pilot `list` action at `/v1/discoveries` returns full digests. On that endpoint send `settle` with the request `digest`, the verified `charged` amount in integer USD micros and the 64-character hexadecimal SHA-256 `evidence` digest of the retained record. The server validates the amount and digest format. The administrator verifies the evidence itself. Settlement can occur only once and cannot restore suggestions or dispatch another request.

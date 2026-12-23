@@ -90,6 +90,7 @@ function render(d) {
     " · " +
     (d.enabled ? "Active" : "Stopped");
   el("account").textContent = title(d.role) + " / " + d.actor;
+  el("discovery").hidden = !d.discovery;
   el("settings").hidden = d.role !== "admin";
   el("source").textContent = d.routing.issues
     ? d.repository + " #" + d.issue

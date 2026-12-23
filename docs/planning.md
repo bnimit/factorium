@@ -14,6 +14,8 @@ In Ideas, choose **Open private discovery** as the operator. Start on the blank 
 
 This editor makes no AI calls. Drafts belong to the local operator. Anyone who can switch into that role can see them. Use fictional content only. Delete a discovery to remove its history. Deleting a linked idea removes its discovery too. Drafts expire 30 days after the last save. The local server removes expired drafts at startup and hourly. Stopping a disposable demo removes all drafts. Unset the flag and restart to hide the editor.
 
+To try a single AI interpretation, follow the [pilot discovery instructions](ai.md#review-one-discovery-request). The operator manually selects text for that separate service. Saving in Ideas never sends your draft to a model.
+
 ## Define a task in Product Studio
 
 Choose **Save idea**. Studio uses local word matching. Adding an AI key does not change the suggestions or send the note to a provider.

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Factorium · Product discovery</title>
+    <link rel="stylesheet" href="/pilot.css" />
+    <script src="/discovery.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <b><i aria-hidden="true"></i>Factorium</b><span id="mode"></span
+      ><span id="account"></span><a href="/">Pilot review</a
+      ><button id="refresh">Refresh</button>
+    </header>
+    <main class="discovery">
+      <p id="notice" role="status">Connecting…</p>
+      <div id="workspace" hidden>
+        <section id="summary">
+          <div>
+            <span class="label" id="scope"></span>
+            <h1>Product discovery</h1>
+          </div>
+          <div>
+            <span class="label">Committed / project limit · USD</span
+            ><strong id="budget"></strong><small id="amounts"></small>
+          </div>
+        </section>
+        <section id="compose" hidden>
+          <h2>Ask AI to interpret one idea</h2>
+          <p>
+            Use fictional details only. Paste just the words you want to share.
+            Omit personal information, credentials and links. The pilot prepares
+            a preview before any provider call.
+          </p>
+          <label for="note">Selected text</label>
+          <textarea
+            id="note"
+            rows="4"
+            maxlength="4096"
+            autocomplete="off"
+            spellcheck="false"
+          ></textarea>
+          <div class="row">
+            <label>Provider<select id="vendor"></select></label
+            ><button id="prepare" class="primary">Preview request</button>
+          </div>
+          <article id="preview" class="intake"></article>
+        </section>
+        <section aria-label="Discovery activity">
+          <h2>Requests</h2>
+          <div id="items"></div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

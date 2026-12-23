@@ -43,6 +43,8 @@ fn segment(s: &str) -> bool {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    discovery: Option<DiscoveryPolicy>,
     tenant: String,
     project: String,
     owner: String,
@@ -70,8 +72,18 @@ struct Policy {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     model_classes: std::collections::BTreeMap<String, settings::Class>,
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DiscoveryPolicy {
+    cap_micros: i64,
+    live: bool,
+}
 impl Policy {
     fn validate(&self) -> Result<()> {
+        if let Some(d) = &self.discovery {
+            ensure!((1..=self.cap_micros).contains(&d.cap_micros));
+            ensure!(!cfg!(debug_assertions) || !d.live);
+        }
         if let Some(scope) = &self.engineering {
             ensure!(self.app_id > 0);
             scope.validate()?;
@@ -99,7 +111,7 @@ impl Policy {
                 && self.admin != self.reviewer
         );
         ensure!(
-            (self.allow_agent_tests && self.app_id == 0)
+            ((self.allow_agent_tests || self.discovery.is_some()) && self.app_id == 0)
                 || [self.app_id, self.installation, self.repository, self.issue]
                     .into_iter()
                     .all(|v| v > 0)
@@ -131,6 +143,7 @@ struct App {
     runtime: runtime::Runtime,
     vault: settings::Vault,
     reads: tokio::sync::Semaphore,
+    discovery_work: tokio::sync::Notify,
 }
 async fn migrate(db: PgPool, p: &Policy, pin: &str) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -207,8 +220,11 @@ async fn start() -> Result<()> {
         runtime,
         vault,
         reads: tokio::sync::Semaphore::new(6),
+        discovery_work: tokio::sync::Notify::new(),
     });
+    tokio::spawn(pilot::discovery::worker(app.clone()));
     let router = Router::new()
+        .route("/v1/discoveries", post(pilot::discovery::handle))
         .merge(web::routes())
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(runtime::ready))

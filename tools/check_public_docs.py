@@ -21,6 +21,7 @@ PUBLIC_DOCS = {
 PUBLIC_ASSETS = {
     "apps/console/index.html",
     "crates/pilot/web/index.html",
+    "crates/pilot/web/discovery.html",
     "crates/pilot/web/settings.html",
     "design/factorium-replay.png",
     "design/orchestration.html",
