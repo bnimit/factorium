@@ -133,6 +133,56 @@ def conversation(call, wait):
         assert first != prev
     assert not c["questions"]
     assert book("read", **ref)["answers"]["privacy"] == "Unsure"
+
+    def update(op, **kw):
+        value = book(op, **ref, **kw)
+        ref["revision"] = value["revision"]
+        return value
+
+    update("edit", goal="Capture voice privately", excluded="sharing", confirmed=True)
+    card = dict(
+        branch="market",
+        kind="workaround",
+        excerpt="Existing recorder already works",
+        source="Diary test",
+        expires=int(time.time()) + 3600,
+        allowed=True,
+    )
+    evidence = update("sources", cards=[card])["cards"]
+    args = dict(
+        **ref,
+        key=str(uuid4()),
+        provider="openai",
+        text="Capture voice privately",
+        mode="exact",
+        grant="",
+        task="research",
+        refs=[evidence[0]["id"]],
+    )
+    call("book", op="preview", expected=409, **args)
+    args["task"] = "market"
+    p = book("preview", **args)
+    assert card["excerpt"] in str(p) and "Unsure" not in str(p)
+    book("send", **args, consent=True, digest=p["digest"])
+    call("approve", "reviewer", digest=p["digest"])
+    result = wait(p["digest"], "complete")["candidate"]
+    assert result["quote"] == card["excerpt"]
+    reports = {
+        k: dict(
+            claim=k + " uncertain",
+            limitation="One observation",
+            opposition="Missing comparison",
+            method="Test in person",
+            reference="",
+            quote="",
+        )
+        for k in ("market", "research", "feasibility")
+    }
+    reports["market"].update(reference=evidence[0]["id"], quote="forged")
+    call("book", op="join", expected=409, **ref, reports=reports)
+    reports["market"]["quote"] = card["excerpt"]
+    update("join", reports=reports)
+    print("PASS role-scoped evidence, opposing claims, and manual join")
     book("delete", **ref)
     call("book", expected=404, op="read", **ref)
     print("PASS private revisions and one approval for three metered requests")

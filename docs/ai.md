@@ -54,6 +54,12 @@ Work manually without a key, or select fictional words and choose **Ask AI to un
 
 Exact review is the default. The local demo also offers a simulated session with one review for intake and two follow-ups on identical text. Select the same provider, text and session mode on each turn. Each answer requires explicit submission. Changed terms, corrections, stop or expired credentials require fresh approval. The optional policy field `discovery.sessions` must be false or omitted in release builds. The conversation allows at most eight dispatches across revisions, subject to stricter role and project limits. No real routing decisions rely on an unverified complexity suggestion.
 
+## Compare evidence
+
+Confirm an understanding, then open **Evidence**. Grant a fictional excerpt to one role with a deadline. Changing the source set removes older draft history and invalidates previous conclusions. Use the separate market, research and feasibility panels to select excerpts. Each request shows the goal, exclusions and chosen cards before approval. Branches can wait independently. Save your final assessments together after the replies arrive. Refreshing discards unsaved entries.
+
+A manual assessment works without a provider. State a claim, opposition, limitation and method for each branch. Copy an exact quotation with its excerpt ID or leave both empty for an unverified claim. Never treat a scripted reply as evidence. Withdraw stale cards and reassess. These steps do not contact customers or fetch competitors’ websites.
+
 ## Review one discovery request
 
 Use the [private discovery launch command](planning.md#private-discovery) after building the Rust workspace and console. The local launcher prints separate pilot operator and reviewer links. Both use a disposable simulation. The simulated response repeats a short excerpt and asks a fixed question. No real provider key is needed.

@@ -1,5 +1,6 @@
 //! Authenticated, immutable owner revisions. All writes run under the project lock.
 use super::*;
+mod evidence;
 use std::collections::HashSet;
 const BAD: S = S::UNPROCESSABLE_ENTITY;
 const FIELDS: [&str; 6] = [
@@ -59,7 +60,7 @@ pub(super) async fn bound(app: &App, c: &mut PgConnection, r: &Value) -> Api<boo
         Err(S::NOT_FOUND) => return Ok(false),
         Err(e) => return Err(e),
     };
-    if d["revision"] != s["revision"] {
+    if (s["agent"] != "intake" && !evidence::current(&d)) || d["revision"] != s["revision"] {
         return Ok(false);
     }
     if let Some(root) = s["grant"].as_str().filter(|x| !x.is_empty()) {
@@ -123,6 +124,13 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
     {
         return false;
     }
+    if p.subject["agent"] != "intake" {
+        return evidence::citation(
+            &input["cards"],
+            p.subject["agent"].as_str().unwrap_or_default(),
+            v,
+        );
+    }
     let quote = v["quote"].as_str().unwrap_or_default();
     v["grounded"] = json!(
         !quote.trim().is_empty()
@@ -183,12 +191,22 @@ async fn request(
     let mode = field(a, "mode")?;
     let grant = field(a, "grant")?;
     let text = field(a, "text")?;
-    if !uuid(key) || !permitted(text) || !matches!(mode, "session" | "exact") || task != "intake" {
+    if !uuid(key)
+        || !permitted(text)
+        || !matches!(mode, "session" | "exact")
+        || (task != "intake" && mode != "exact")
+    {
         return Err(BAD);
     }
     let mut payload =
         json!({"input":{"untrusted_note":text,"answers":doc["answers"],"round":doc["round"]}});
-    if !permitted(&payload["input"].to_string()) {
+    if task != "intake" {
+        check(doc["excluded"] == "" || permitted(field(doc, "excluded")?))?;
+        payload["input"] = evidence::projection(doc, a, task)?;
+    } else {
+        check(doc["confirmed"] == false)?;
+    }
+    if !permitted(&serde_json::to_string(&payload["input"]["answers"]).map_err(offline)?) {
         return Err(BAD);
     }
     let settings = Settings::load(c).await?;
@@ -219,7 +237,7 @@ async fn request(
     check(
         count < 8
             && active == 0
-            && repeats < 4
+            && repeats < if task == "intake" { 4 } else { 2 }
             && available(c, app, &settings, task, p.maximum).await?,
     )?;
     let mut approval = None;
@@ -296,6 +314,14 @@ pub(super) async fn handle(
     }
     let id = field(a, "id")?;
     let mut d = read(app, c, id).await?;
+    if !evidence::current(&d) && !matches!(op, "sources" | "delete") {
+        if op == "read" {
+            return Ok(
+                json!({"id":id,"revision":d["revision"],"note":d["note"],"goal":d["goal"],"excluded":d["excluded"],"confirmed":true,"answers":{},"expired":true,"expires":d["expires"]}),
+            );
+        }
+        return Err(S::CONFLICT);
+    }
     if op == "read" {
         return Ok(d);
     }
@@ -364,7 +390,18 @@ pub(super) async fn handle(
             };
             d["confirmed"] = json!(false);
         }
+        "sources" | "join" => {
+            check(d["confirmed"] == true)?;
+            if op == "sources" {
+                evidence::cards(&mut d, a)?;
+                sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2 AND revision <= $3").bind(id).bind(owner).bind(d["revision"].as_i64().unwrap()).execute(&mut *c).await.map_err(offline)?;
+            } else {
+                evidence::join(&mut d, a)?;
+            }
+            cancel(c, id).await?;
+        }
         "edit" => {
+            d["reports"] = Value::Null;
             let goal = field(a, "goal")?;
             let excluded = field(a, "excluded")?;
             if !(goal.is_empty() || safe(goal, 1000))

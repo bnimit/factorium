@@ -345,6 +345,18 @@ async function editor(data) {
       " · Expires " +
       new Date(d.expires * 1000).toLocaleString(),
   );
+  if (d.expired) {
+    add(
+      panel,
+      "p",
+      "Evidence expired. Remove the source set to continue with a fresh assessment.",
+    );
+    button(panel, "Clear expired evidence", () =>
+      change("sources", { cards: [] }),
+    );
+    button(panel, "Delete expired draft", () => change("delete", {}));
+    return;
+  }
   add(panel, "h3", "You said");
   add(panel, "p", d.note);
   for (const [key, value] of Object.entries(d.answers))
@@ -478,6 +490,7 @@ async function editor(data) {
   }
   if (d.confirmed)
     add(panel, "strong", "Understanding confirmed · review evidence next");
+  if (d.confirmed) research(panel, d, data, results);
   const history = fold(panel, "Revision history");
   button(history, "Show saved versions", async () => {
     const rows = await book("history");
@@ -495,6 +508,161 @@ async function editor(data) {
     )
       await change("delete", {});
   });
+}
+function choice(panel, label, names) {
+  const select = add(add(panel, "label", label), "select", "");
+  for (const name of names) add(select, "option", name);
+  return select;
+}
+function tick(panel, label) {
+  const l = add(panel, "label", label);
+  const checkbox = add(l, "input", "");
+  checkbox.type = "checkbox";
+  l.prepend(checkbox);
+  return checkbox;
+}
+function research(panel, d, data, results) {
+  const roles = ["market", "research", "feasibility"];
+  const box = fold(
+    panel,
+    "Evidence · " + (d.cards?.length || 0) + " selected excerpts",
+  );
+  add(
+    box,
+    "p",
+    "Use fictional, permitted excerpts. Changing evidence retires previous revisions, suggestions and approvals. No search or interviews are performed.",
+  );
+  const cards = d.cards || [];
+  const clean = cards.map(({ id, ...card }) => card);
+  cards.forEach((card, i) => {
+    add(
+      box,
+      "p",
+      card.branch +
+        " · " +
+        card.source +
+        " · " +
+        card.kind +
+        " · " +
+        card.id +
+        " · " +
+        new Date(card.expires * 1000).toLocaleString(),
+    );
+    add(box, "blockquote", card.excerpt);
+    button(box, "Withdraw excerpt", () =>
+      change("sources", { cards: clean.filter((_, j) => j !== i) }),
+    );
+  });
+  const role = choice(box, "Grant to one role", roles),
+    kind = choice(box, "Evidence type", [
+      "workaround",
+      "report",
+      "observation",
+      "measurement",
+      "price",
+      "opposing",
+    ]),
+    source = input(box, "Source name"),
+    excerpt = input(box, "Exact excerpt"),
+    days = choice(box, "Permission in days", ["1", "7", "14"]),
+    allow = tick(box, "I may use this fictional excerpt for this assessment.");
+  button(box, "Save excerpt", () =>
+    change("sources", {
+      cards: [
+        ...clean,
+        {
+          branch: role.value,
+          kind: kind.value,
+          source: source.value,
+          excerpt: excerpt.value,
+          expires: Math.floor(Date.now() / 1000) + 86400 * Number(days.value),
+          allowed: allow.checked,
+        },
+      ],
+    }),
+  );
+  add(panel, "h3", "Compare the evidence");
+  add(
+    panel,
+    "p",
+    "Check each claim yourself. A quote can be accurate and still miss the point. State unknowns and how to resolve them. One observation cannot establish market demand.",
+  );
+  const drafts = {};
+  for (const k of roles) {
+    const pane = fold(
+      panel,
+      {
+        market: "Market · alternatives and existing workarounds",
+        research: "Research · reported need vs observed behavior",
+        feasibility: "Feasibility · risks and measurable spike",
+      }[k],
+    );
+    const options = cards
+      .filter((x) => x.branch === k)
+      .map((x) => [x.id, tick(pane, x.source + " · " + x.excerpt)]);
+    if (data.enabled) {
+      const vendor = choice(pane, "Provider", data.providers);
+      const preview = add(pane, "div", "");
+      pane.oninput = () => preview.replaceChildren();
+      button(pane, "Preview " + k + " request", () =>
+        guided(preview, k, vendor.value, d.goal, "exact", {
+          refs: options.filter(([, f]) => f.checked).map(([id]) => id),
+        }),
+      );
+    }
+    const candidate = results.find(
+      (r) => r.agent === k && r.candidate,
+    )?.candidate;
+    if (candidate) {
+      add(
+        pane,
+        "p",
+        data.simulation
+          ? "Scripted example · unverified"
+          : "AI proposal · unverified",
+      );
+      add(pane, "pre", JSON.stringify(candidate, null, 2));
+    }
+    drafts[k] = {};
+    for (const key of [
+      "claim",
+      "opposition",
+      "limitation",
+      "method",
+      "reference",
+      "quote",
+    ])
+      drafts[k][key] = input(
+        pane,
+        key +
+          ({
+            reference: " · excerpt ID or blank",
+            quote: " · exact passage or blank",
+          }[key] || ""),
+        d.reports?.[k][key] || "",
+      );
+    if (candidate)
+      button(pane, "Copy proposal for correction", async () => {
+        for (const [key, f] of Object.entries(drafts[k]))
+          f.value = candidate[key];
+      });
+  }
+  button(
+    panel,
+    "Confirm three assessments",
+    () =>
+      change("join", {
+        reports: Object.fromEntries(
+          roles.map((k) => [
+            k,
+            Object.fromEntries(
+              Object.entries(drafts[k]).map(([key, f]) => [key, f.value]),
+            ),
+          ]),
+        ),
+      }),
+    true,
+  );
 }
 async function guided(panel, task, provider, text, mode = "exact", extra = {}) {
   const fields = {
