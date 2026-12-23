@@ -1,5 +1,19 @@
 # AI settings and agent tests
 
+## What a provider key enables
+
+Keys and model choices apply to the pilot. Saving a key leaves local Ideas, Quick plans and the orchestration replay unchanged. The local pilot simulates provider responses. A configured release pilot can incur charges for each approved request, including synthetic tests.
+
+| Pilot action | Input sent on approval | Result to review |
+|---|---|---|
+| [Discovery](#review-one-discovery-request) | The text you explicitly enter, with instructions and output schema | One proposed interpretation and a clarification question |
+| [Studio layout advice](#optional-studio-layout-advice) | Task mode and priority | A suggested first screen |
+| [Issue review](operations.md#issue-review-api) | Approved issue evidence | An intake or feasibility assessment |
+| [Engineering plan or change](engineering.md#idea-to-reviewed-implementation-request) | Approved issue and module context, plus the applicable note, plan or answers | A plan or a proposed replacement for one function |
+| Synthetic test | A fixed fictional exercise | A sample response for the selected role |
+
+Each provider request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
+
 ## Try it locally
 
 Follow the [local build instructions](../README.md#create-a-project-locally) and launch with `python3 -B tools/phase2.py --demo --temporal temporal`. The **Settings** link opens the pilot admin page. **Account → AI settings** also appears for administrators. The terminal prints three separate loopback links for the admin, operator and reviewer. These local links exercise disposable identities, PostgreSQL and model doubles. They accept only test credentials. The pilot preview resets on exit, including when the main demo uses `--keep-data`. Opening the static HTML file alone cannot access settings.
@@ -12,7 +26,7 @@ Follow the [local build instructions](../README.md#create-a-project-locally) and
 
 In pilot Settings choose **Auto for all** for an approved provider. Save once. Each role can instead use a pinned model or let the operator choose the vendor. Auto is the default for unpinned roles. Add an optional `model_classes` map to policy, keyed by exact approved model ID with values `quick`, `standard` or `advanced`. Classify capabilities by project evaluation. Unclassified models default to standard. Model price does not determine capability. Changes require policy review and migration.
 
-Auto uses task length, sensitive terms, role profile and engineering scope. It favors models within the configured ceilings, then the closest approved class and lower maximum cost. It never switches vendors. Operators may request a specific model unless the administrator pinned one. The review shows the target and selected class, reason and cost. Remaining project and role budgets are rechecked before sending. An unavailable key or insufficient spend blocks execution. The rules make no separate paid routing call. They cannot guarantee the optimal model. Compare outcomes before changing classes.
+Auto uses local rules for task length, sensitive terms, role profile and engineering scope. For a coding request linked to an engineering plan, the planner’s complexity recommendation can raise the target class. The server applies the provider, model and budget restrictions. It favors models within the configured ceilings, then the closest approved class and lower maximum cost. It never switches vendors. Operators may request a specific model unless the administrator pinned one. The review shows the target and selected class, reason and cost. Remaining project and role budgets are rechecked before sending. An unavailable key or insufficient spend blocks execution. The rules make no separate paid routing call. They cannot guarantee the optimal model. Compare outcomes before changing classes.
 
 ## Enable real provider credentials
 

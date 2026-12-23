@@ -2,7 +2,7 @@
 
 [![Factorium build](https://github.com/bnimit/factorium/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/bnimit/factorium/actions/workflows/build.yml)
 
-Turn a rough idea into a working local preview or a first release plan you can review with your team. Factorium shows what each agent found, which features made the cut, and what still needs a human decision.
+Start with a rough idea, choose a first set of features and review a release plan. Try a working local preview for lending, booking or task tracking. The visual workflow shows 20 roles, their handoffs and the decisions waiting for you.
 
 **v0.1 · Local preview** · [Try the demo](#quick-start) · [How it works](#operating-model) · [Explore the engineering pilot](docs/engineering.md)
 
@@ -12,41 +12,34 @@ Turn a rough idea into a working local preview or a first release plan you can r
 
 ## Operating model
 
-Start in **Ideas** with one sentence. You can save a private draft without a repository or API key. When you choose **Start discovery**, the local demo compares sample evidence and shows where it conflicts. A reviewer decides whether to keep the current solution, investigate further or explore a first release.
+**Ideas works without a repository or API key.** Local suggestions come from words in your note. The 20-role planning run uses templates and sample data. The separate pilot can send selected text to Anthropic or OpenAI after consent and independent review. In the local demo, provider replies are simulated.
 
 ```mermaid
 flowchart TD
-    A[Save a private idea] --> B[Clarify the audience and goal]
-    A --> S[Choose a Product Studio task]
-    S --> T[Confirm rules and expected results]
-    T --> U{Discovery and independent review}
-    U -->|Limited experiment or funded definition| V[Run a local app with fictional data]
-    V --> W[Edit, compare and run behavior checks]
-    W -->|Revise or restore| V
-    W -->|Experiment| X[Save unreviewed draft]
-    W -->|Funded and passing| Y{Independent handoff review}
-    Y -->|Request changes| V
-    Y -->|Approve| K
-    X --> Z[Replay as unreviewed local copy]
-    K -->|Studio JSON| Z
-    W -->|Reopen discovery| T
-    U -->|Investigate| F
-    U -->|Keep or stop| E
-    B -->|Start discovery| C[Review alternatives, user evidence and feasibility]
-    C --> D{What does the evidence support?}
-    D -->|Keep or stop| E[Record the decision]
-    D -->|Investigate| F[Collect missing evidence]
-    F --> B
-    D -->|Fund a first release plan| G[Try a clickable prototype]
-    G --> H{Can the user complete the task?}
-    H -->|Revise| G
-    H -->|Proceed| I[Review scope, estimates and planned tests]
-    I --> J{Ready for handoff?}
-    J -->|Revise| I
-    J -->|Approve| K[Download Markdown and JSON]
+    A[Save an idea locally] --> P[Optional private feature list]
+    A --> B[Clarify your goal and review suggested features]
+    B --> C[Quick plan and simulated role reports]
+    C --> D[Human reviews and planning handoff]
+    A --> E[Choose a supported Studio task]
+    E --> F[Confirm rules and review fictional evidence]
+    F --> G{Reviewer decision}
+    G -->|Experiment or funded example| H[Run local preview and behavior checks]
+    G -->|Investigate| B
+    G -->|Keep or stop| I[Record decision]
+    H --> J[Draft export or eligible handoff review]
+    subgraph Pilot [Separate discovery pilot]
+      K[Enter selected text] --> L[Inspect model, request and maximum cost]
+      L --> M{Consent and independent approval}
+      M -->|Approved| N[One interpretation and one question]
+      M -->|Declined| O[No provider call]
+    end
 ```
 
-**Product Studio** runs a private local preview. [Compare layouts, run behavior checks and replay a handoff](docs/planning.md#change-a-working-preview). Reopening discovery clears its sample records. The planning workflow ends at the handoff. The package includes the product brief, evidence, prioritized features, technical tasks, acceptance checks and review history. You can also export an unreviewed draft. Neither export spends money or starts a build.
+**Start with your own idea.** For an Android voice journal, you can [save a private feature list](docs/planning.md#private-discovery) or [draft acceptance checks](docs/planning.md#quick-plans). Studio cannot run an Android app. To ask for a model interpretation, [open Discovery in the pilot](docs/ai.md#review-one-discovery-request) and enter only the text you choose. No draft or approval transfers automatically.
+
+**Try an example.** **Start discovery** in the local workspace compares fictional evidence. It performs no web search or customer interviews. You can [test a Studio preview](docs/planning.md#try-a-working-preview) or [walk through a checklist prototype](docs/planning.md#walkthrough). A passing preview check covers the tested behavior. Customer demand still needs independent evidence.
+
+Planning ends at a handoff. Downloads never start a build. A [repository change](docs/engineering.md) needs a separately configured engineering pilot and its own approvals.
 
 ## Quick start
 
@@ -95,6 +88,6 @@ Enter “I lend tools to neighbors and want to see what’s overdue.” Save the
 | Choose models and manage spend | [**AI settings**](docs/ai.md) supports Anthropic and OpenAI, automatic model selection, per-role overrides and spending limits in the separate pilot. |
 | Test a repository change | The [engineering walkthrough](docs/engineering.md#local-walkthrough) tests a change to one CommonJS function in Docker. Branch creation and a draft pull request each require approval. |
 
-For open-ended ideas, try the optional [private discovery editor](docs/planning.md#private-discovery) and the separate [AI request review](docs/ai.md#review-one-discovery-request). The demo uses simulated AI responses and GitHub operations. Live services require separate configuration and authorization. Factorium does not yet generate or deploy an entire application from a note.
+The demo uses simulated AI responses and GitHub operations. Live services require separate configuration and authorization. Factorium does not yet generate or deploy an entire application from a note.
 
 [Accounts](docs/accounts.md) · [GitHub integration](docs/github.md) · [Pilot operations](docs/operations.md) · [Developer documentation](docs/development.md)

@@ -2,6 +2,8 @@
 
 The pilot tests a change to one CommonJS function. Planning, code generation, branch creation and the draft pull request each have their own approval. The [planning workspace](planning.md) does not start these actions.
 
+For an idea without an approved repository, use [private discovery](planning.md#private-discovery) or the [discovery pilot](ai.md#review-one-discovery-request). An engineering plan draws on an issue and a specific source module. Its acceptance criteria describe how to check the proposed change. They provide no evidence of customer demand.
+
 ## Local walkthrough
 
 To try the engineering example, follow the [local prerequisites](../README.md#create-a-project-locally), install Chrome for browser tests, start Docker and prepare the [pinned Node image](development.md#worker-images). Use a disposable checkout without external credentials or gateway overrides.

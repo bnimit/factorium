@@ -2,6 +2,17 @@
 
 Use **Ideas** to explore whether to build something. Choose [Quick plans](#quick-plans) when you already have a feature in mind. Both paths work with fictional data in the [local workspace](../README.md#create-a-project-locally). Keep the printed links private. Role changes affect other tabs in the same session. Stopping the disposable demo clears your data.
 
+## Which discovery option should I use?
+
+| If you want to… | Choose | What happens |
+|---|---|---|
+| Keep a free-form feature list | **Open private discovery** | Local suggestions start unselected. Include, exclude or add a capability. Only saved choices enter this draft. |
+| Explore a simulated product decision | **Start discovery** in Ideas or Studio | Share the current input with workspace reviewers and run a fictional evidence scenario. |
+| Ask for an interpretation | **Discovery** in the [pilot operator window](ai.md#review-one-discovery-request) | Enter a separate selection, inspect its cost and request one independent approval. The local demo gives a scripted response. |
+| Plan a change to an approved repository | [**Request a plan**](engineering.md#idea-to-reviewed-implementation-request) in the engineering pilot | Include the approved issue and module context. The reviewer checks the actual request before dispatch. |
+
+For example, a voice journal may match recording and journal suggestions. If you also want automatic grouping, say so explicitly or add that capability yourself. **Clarify your idea** uses a fixed set of prompts. A skipped question stays unanswered. A missing preview match still lets you write your own goal.
+
 ## Private discovery
 
 For a free-form draft, start the local workspace with the optional discovery editor enabled.
@@ -20,7 +31,7 @@ To try a single AI interpretation, follow the [pilot discovery instructions](ai.
 
 Choose **Save idea**. Studio uses local word matching. Adding an AI key does not change the suggestions or send the note to a provider.
 
-If the note has no clear preview match, review any suggested features and keep the ones you want. Use **Clarify your idea** to describe the audience, intended result and constraints. Save your answers, then choose **Draft a plan from this idea**. Check the editable acceptance criteria before starting a simulated run. Feature selections are temporary until you start or save the plan. The original idea stays separate. **Browse optional sample previews** opens the examples.
+If the note has no clear preview match, check the suggested features. This plan form starts with matches selected. Deselect any that do not belong. Use **Clarify your idea** to describe the audience, intended result and constraints. Save your answers, then choose **Draft a plan from this idea**. Check the editable acceptance criteria before starting a simulated run. Feature selections are temporary until you start or save the plan. The original idea stays separate. **Browse optional sample previews** opens the examples.
 
 For supported workflows, Studio suggests **Lend & return**, **Book a time** or **Track progress**. You can change the task, rename the record or choose **None of these fit** to plan another workflow. Resolve the conflict rule, then enter the intended user and outcome. Select **Review task** to save a private outline with three expected results. Edit it before sharing if the examples do not match your goal.
 
@@ -58,7 +69,7 @@ After discovery, have the reviewer enter a reason and choose **Test the idea**. 
 4. Check each planned task and the privacy and rollback details. Switch to the reviewer, confirm the readiness checks, give a reason and approve the handoff. Switch to the operator and expand **Download reviewed handoff**. Keep the independently displayed **Verification receipt** to check both downloads. A solo creator can also export an unreviewed draft.
 5. Repeat with the existing-option or disputed scenario. Try “Family sharing” under access to trigger the independent administrator review. The disposable role switch intentionally exposes only operator and reviewer. The automated drill uses an isolated third administrator session. A normal workspace needs a separately authenticated administrator to authorize that scope.
 
-Only the author can edit or delete the saved idea. Save before switching pages. Discovery shares the current input with reviewers and uses [sample research](../config/idea-research.json). Other notes may lead to a limited experiment when user evidence is missing. Only the favorable bill scenario supports the full example.
+Only the author can edit or delete the saved idea. Save before switching pages. Discovery shares the current input with reviewers and uses [sample research](../config/idea-research.json). Other notes may lead to a limited experiment when user evidence is missing. Only the favorable bill scenario supports this full checklist example. Its feature list, effort ranges and planned tests belong to the example. The simulation uses words across your input, including “family” or “yes”, to pick a sharing scenario. Check the displayed scope. This classification grants no data access.
 
 Pause stops new scheduling while work already in progress may finish. Withdrawal clears derived reports and blocks outstanding results. Changing the note or answers requires a new review. The evidence expires after 48 hours.
 
@@ -102,7 +113,7 @@ An offline receipt cannot establish authority or detect later withdrawal. Open *
 
 ## Quick plans
 
-On **New project**, describe one fictional idea. **Draft my plan** derives a name and editable acceptance checks from local templates. Edit the checks, add an audience and exclusions if helpful, and confirm the use of synthetic data. The default uses the example/idea reference, sample onboarding answers and a feature plan with $9.50 in simulated credit. Expand **Project settings** to open **Detailed setup** for repository, issue, requirements, profile and cap. Both routes use the same validation, durable run, 20-role canvas, review gates and handoff. The planning demo uses no paid services.
+On **New project**, describe one fictional idea. **Draft my plan** derives a name and editable acceptance checks from local templates. Edit the checks, add an audience and exclusions if helpful, and confirm the use of synthetic data. The default uses the `example/idea` reference, sample onboarding answers and a feature plan with $9.50 in simulated credit. Review the filled fields before sharing a plan. Example answers can appear wherever you left a field blank. Expand **Project settings** to open **Detailed setup** for repository, issue, requirements, profile and cap. Both routes use the same validation, durable run, 20-role canvas, review gates and handoff. The planning demo uses no paid services.
 
 1. For manual control, choose **Detailed setup** on **New project**. Enter a synthetic reference such as `example/widgets`, a title, the problem, and one criterion per line. Optional notes accept plain text or a .txt or .md file up to 16 KiB. In a separately configured [GitHub workspace](github.md), select a synced issue instead. Sync requires the existing installation controls.
 2. Fill all onboarding sections. **Fill empty fields with local examples** preserves existing answers. Review them before confirming. Choose discovery or feature planning and set a simulated budget.
@@ -111,7 +122,7 @@ On **New project**, describe one fictional idea. **Draft my plan** derives a nam
 
 ### Review a run and verify its handoff
 
-Open the selected run. The worker stream shows project-specific activity, budget and the 20-role map. Select a role to see its report and inspect the brief, pinned plan and review history above the canvas. The map retains all roles. Discovery stops at G1 after five reports. A feature plan has five reports at G1, eight at G2 and nineteen at G3. Insights waits for a separate post-deployment observation. Decisions apply only to this local planning workflow.
+Open the selected run. The worker stream shows project-specific activity, simulated spend and the 20-role map. The worker builds each role report from your brief and fixed templates. An acceptance check stays untested until someone runs it separately. Select a role to see its report and inspect the brief, pinned plan and review history above the canvas. The map retains all roles. Discovery stops at G1 after five reports. A feature plan has five reports at G1, eight at G2 and nineteen at G3. Insights waits for a separate post-deployment observation. Decisions apply only to this local planning workflow.
 
 Use **Switch to demo reviewer** in the disposable session or an independent seeded approver in the normal local app. Inspect the package and record a reason at each gate. G1 reviews scope, evidence gaps and intended outcomes. G2 reviews design, architecture and the proposed test matrix. G3 reviews all planning outputs, untested criteria, documentation and operational responsibilities. Operators may cancel while waiting. Rejection and cancellation close the run without a receipt. On a frozen connection, wait for the worker to reconnect. Open **Projects** to resume a run after reload.
 
