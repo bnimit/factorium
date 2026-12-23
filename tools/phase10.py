@@ -210,6 +210,13 @@ def preview_tests(env, user, reviewer, sample):
     assert get(sample) == state
     post(sample, body(state, "close", id="r1"))
     assert get(sample)["records"][-1]["closed"]
+
+    def assess(item, op, **values):
+        v = get(item)
+        return post(item, body(v, op, evidence=v["evidence"]["version"], **values))
+
+    assess(sample, "check")
+    assert [r["status"] for r in get(sample)["evidence"]["checks"]] == ["passed"] * 3
     stable = get(sample)
     base = stable["history"][0]
 
@@ -225,6 +232,27 @@ def preview_tests(env, user, reviewer, sample):
     assert receipt == post(sample, cmd)
     assert post(sample, edit(stable, proposed), 409)["reason"] == "stale_layout"
     assert get(sample)["records"] == stable["records"]
+    assert not get(sample)["evidence"]["checks"]
+    assess(sample, "check")
+    assert len(get(sample)["evidence"]["checks"]) == 4
+    simulated = dict(consent=True, success=False, assisted=True, issue="navigation")
+    v = get(sample)
+
+    def practice(**changes):
+        return body(
+            v, "practice", evidence=v["evidence"]["version"], **{**simulated, **changes}
+        )
+
+    post(sample, practice(consent=False), 409)
+    post(sample, practice(guest="private"), 422)
+    post(sample, practice())
+    assert get(sample)["evidence"]["repeat"]
+    assess(sample, "withdraw")
+    ev = get(sample)["evidence"]
+    assert ev["practice"] is None and not ev["checks"]
+    post(sample, practice(), 409)
+    assess(sample, "practice", consent=True, success=True, assisted=False, issue="none")
+    assert not get(sample)["evidence"]["repeat"]
     bookings = trial("reserve", "overlap")
     book_view = get(bookings)
     initial = book_view["history"][0]
@@ -261,6 +289,9 @@ def preview_tests(env, user, reviewer, sample):
     post(track, body(get(track), "add", name="Report", due="2026-02-29"), 422)
     post(track, body(get(track), "add", name="Report", due="2026-05-14"))
     post(track, body(get(track), "add", name="REPORT", due="2026-05-14"), 409)
+    for case in [track, bookings]:
+        assess(case, "check")
+        assert [r["status"] for r in get(case)["evidence"]["checks"]] == ["passed"] * 3
     post(track, body(get(track), "reset", confirm=False), 422)
     post(track, body(get(track), "reset", confirm=True))
     assert get(track)["records"] == [] and len(get(bookings)["records"]) == 6

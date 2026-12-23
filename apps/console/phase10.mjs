@@ -166,6 +166,21 @@ try {
   console.log(
     "PASS working preview, lost response, conflicting tabs, reload, keyboard, mobile, overdue, return and reset",
   );
+  await preview.getByText("Behavior checks · Untested").click();
+  await click("Run behavior checks");
+  await preview.getByText("Behavior checks · Passed").click();
+  await preview.getByLabel("Save my simulated").check();
+  await click("Start practice");
+  await click("Show a hint");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Record return" })
+    .click();
+  await preview.getByText("Behavior checks · Passed").click();
+  await preview.getByText(/Completed with help/).waitFor();
+  await click("Withdraw simulation");
+  await preview.getByText("Behavior checks · Untested").waitFor();
+  console.log("PASS isolated checks, assisted simulation and withdrawal");
   const startTrial = async (note, rule) => {
     await page.goto("http://127.0.0.1:" + process.argv[2] + "/?page=ideas");
     await page.getByLabel("Idea note").fill(note);

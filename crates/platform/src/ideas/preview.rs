@@ -126,8 +126,54 @@ struct Snapshot {
     version: i64,
     rows: Vec<Row>,
     layouts: Vec<Layout>,
+    evidence: Value,
 }
 impl Snapshot {
+    fn invalidate(&mut self) {
+        self.evidence["checks"] = json!([]);
+        self.evidence["practice"] = Value::Null;
+        self.advance();
+    }
+    fn advance(&mut self) {
+        self.evidence["version"] = json!(self.evidence["version"].as_i64().unwrap() + 1);
+    }
+    fn assess(&mut self, c: &Context, cmd: Action, revision: &str) -> Result<()> {
+        let version = self.evidence["version"].as_i64().unwrap();
+        match cmd {
+            Action::Check { evidence } if evidence == version => {
+                self.evidence["checks"] = runtime::checks::run(
+                    &c.task,
+                    &c.spec,
+                    self.history(c).last().unwrap(),
+                    revision,
+                );
+            }
+            Action::Practice {
+                evidence,
+                consent: true,
+                success,
+                assisted,
+                issue,
+            } if evidence == version && self.evidence["practice"].is_null() => {
+                if !matches!(issue.as_str(), "none" | "navigation" | "wording" | "rule")
+                    || (!success && issue == "none")
+                {
+                    return Err(Error::Invalid.into());
+                }
+                self.evidence["practice"] = json!({"consent":true,"simulation":true,"revision":revision,"task":c.task.mode,"success":success,"assisted":assisted,"issue":issue});
+                self.evidence["repeat"] = json!(!success);
+            }
+            Action::Withdraw { evidence }
+                if evidence == version && !self.evidence["practice"].is_null() =>
+            {
+                self.invalidate();
+                return Ok(());
+            }
+            _ => return Err(Failure(StatusCode::CONFLICT, "stale_evidence")),
+        }
+        self.advance();
+        Ok(())
+    }
     fn revision(&self, c: &Context) -> String {
         if self.layouts.is_empty() {
             c.revision.clone()
@@ -142,8 +188,9 @@ impl Snapshot {
     }
 }
 async fn snapshot(a: &mut auth::Access, id: &str, c: &Context) -> Api<Option<Snapshot>> {
-    let record: Option<(String, Value, i64, Value, Value)> = sqlx::query_as(
-        "SELECT revision, definition, data_version, records,layouts FROM studio_previews
+    let record: Option<(String, Value, i64, Value, Value,Value)> = sqlx::query_as(
+        "SELECT revision, definition, data_version, records,layouts,
+         jsonb_build_object('checks',check_results,'practice',practice,'version',evidence_version,'repeat',repeat_task) FROM studio_previews
          WHERE idea=$1 AND run=$2 AND owner=$3",
     )
     .bind(id)
@@ -151,7 +198,7 @@ async fn snapshot(a: &mut auth::Access, id: &str, c: &Context) -> Api<Option<Sna
     .bind(&a.actor)
     .fetch_optional(&mut *a.tx)
     .await?;
-    if let Some((revision, spec, version, records, layouts)) = record {
+    if let Some((revision, spec, version, records, layouts, evidence)) = record {
         let layouts: Vec<Layout> = serde_json::from_value(layouts).map_err(|_| Error::Conflict)?;
         if !layouts.iter().all(|v| v.valid(&c.task)) {
             return Err(Error::Conflict);
@@ -160,6 +207,7 @@ async fn snapshot(a: &mut auth::Access, id: &str, c: &Context) -> Api<Option<Sna
             return Err(Error::Conflict);
         }
         Ok(Some(Snapshot {
+            evidence,
             layouts,
             version,
             rows: serde_json::from_value(records).map_err(|_| Error::Internal)?,
@@ -179,12 +227,18 @@ pub(super) async fn read(
     let current = snapshot(&mut a, &id, &c).await?;
     let opened = current.is_some();
     let snapshot = current.unwrap_or(Snapshot {
+        evidence: json!({"checks":[],"version":0,"practice":null,"repeat":false}),
         version: -1,
         layouts: vec![],
         rows: vec![],
     });
     let actions = if opened {
         let mut actions = c.spec["app"]["actions"].clone();
+        actions.as_array_mut().unwrap().extend([
+            json!("check"),
+            json!("practice"),
+            json!("withdraw"),
+        ]);
         if snapshot.layouts.len() < 19 {
             actions.as_array_mut().unwrap().push(json!("edit"));
         }
@@ -200,7 +254,7 @@ pub(super) async fn read(
     Ok((
         [("cache-control", "no-store")],
         Json(
-            json!({"revision":snapshot.revision(&c),"history":snapshot.history(&c),"definition":c.spec,"run":c.run,"data_version":snapshot.version,
+            json!({"revision":snapshot.revision(&c),"evidence":snapshot.evidence,"history":snapshot.history(&c),"definition":c.spec,"run":c.run,"data_version":snapshot.version,
  "actions":actions,"records":snapshot.rows,"today":today,"opened":opened}),
         ),
     ))
@@ -253,17 +307,27 @@ pub(super) async fn write(
     let mut version = b.data_version + 1;
     let action = json!(b.action)["type"].clone();
     if let Some(mut s) = current {
-        if let Action::Edit { layout, confirm } = b.action {
+        if matches!(
+            b.action,
+            Action::Check { .. } | Action::Practice { .. } | Action::Withdraw { .. }
+        ) {
+            s.assess(&c, b.action, &revision)?;
+            version = b.data_version;
+        } else if let Action::Edit { layout, confirm } = b.action {
             if !confirm || !layout.valid(&c.task) || s.history(&c).last() == Some(&layout) {
                 return Err(Error::Invalid.into());
             }
             if s.layouts.len() >= 19 {
                 return Err(Failure(StatusCode::CONFLICT, "revision_limit"));
             }
+            s.invalidate();
             s.layouts.push(layout);
             revision = s.revision(&c);
             version = b.data_version;
         } else {
+            if matches!(b.action, Action::Reset { .. }) {
+                s.invalidate();
+            }
             runtime::apply(c.task.mode, &c.spec, &mut s.rows, b.action, version).map_err(
                 |reason| {
                     Failure(
@@ -281,7 +345,8 @@ pub(super) async fn write(
             )?;
         }
         let n = sqlx::query(
-            "UPDATE studio_previews SET data_version=$1,records=$2,layouts=$8,check_results='[]'
+            "UPDATE studio_previews SET data_version=$1,records=$2,layouts=$8,check_results=$9,practice=$10,
+          evidence_version=$11,repeat_task=$12
          WHERE idea=$3 AND run=$4 AND revision=$5 AND data_version=$6 AND owner=$7",
         )
         .bind(version)
@@ -292,6 +357,10 @@ pub(super) async fn write(
         .bind(b.data_version)
         .bind(&a.actor)
         .bind(json!(s.layouts))
+        .bind(&s.evidence["checks"])
+        .bind((!s.evidence["practice"].is_null()).then_some(&s.evidence["practice"]))
+        .bind(s.evidence["version"].as_i64().unwrap())
+        .bind(s.evidence["repeat"].as_bool().unwrap())
         .execute(&mut *a.tx)
         .await?
         .rows_affected();

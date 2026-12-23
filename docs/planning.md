@@ -62,6 +62,12 @@ Expand **Edit & compare**. Choose a starting view, rename the record or name fie
 
 **Undo last edit** and **Restore revision** both propose a new version and keep the latest records. Refresh after a conflict and compare again. You can save up to 20 layouts including the original. **Copy idea into a new draft** carries only the original inputs. Changing the scope requires a fresh discovery decision. See [optional layout advice](ai.md#optional-studio-layout-advice) for the separately authorized pilot.
 
+## Check a preview
+
+Expand **Behavior checks** and choose **Run behavior checks**. Factorium runs fixed service examples on fresh fictional data for this revision. Each result includes a step to reproduce. Check entry, conflict, recovery and the weekly date boundary when enabled. Verify the visible screens separately. An edit or sample reset clears the results.
+
+**Practice task** simulates a single closing action on a fresh example. Keep the signed-in device with the owner. Choose whether to save the simulated outcome, then try the task with or without a hint. **Withdraw simulation** deletes the observation and clears the checks. A failed attempt leaves a repeat requirement. Retry after reviewing your layout. Simulations never establish real user validation or demand.
+
 ## Quick plans
 
 On **New project**, describe one fictional idea. **Draft my plan** derives a name and editable acceptance checks from local templates. Edit the checks, add an audience and exclusions if helpful, and confirm the use of synthetic data. The default uses the example/idea reference, sample onboarding answers and a feature plan with $9.50 in simulated credit. Expand **Project settings** to open **Detailed setup** for repository, issue, requirements, profile and cap. Both routes use the same validation, durable run, 20-role canvas, review gates and handoff. The planning demo uses no paid services.

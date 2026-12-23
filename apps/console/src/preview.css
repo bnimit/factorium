@@ -162,3 +162,17 @@
     overflow-wrap: anywhere;
   }
 }
+
+#factory-root .trial dialog {
+  width: min(440px, 90vw);
+  border: 0;
+  border-top: 5px solid #2458e5;
+  border-radius: 12px;
+  padding: 22px;
+  &::backdrop {
+    background: rgb(24 32 64 / 55%);
+  }
+  button {
+    margin: 4px;
+  }
+}

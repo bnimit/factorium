@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import library from "../../../config/studio-runtime.json";
 import type { Task } from "./studio";
 import "./preview.css";
+import { Checks, type Evidence } from "./checks";
 import { LayoutEditor, type Layout } from "./layout";
 
 type Row = {
@@ -20,6 +21,7 @@ type Spec = {
   zone: "UTC";
 };
 type Snapshot = {
+  evidence: Evidence;
   history: Layout[];
   revision: string;
   definition: Spec;
@@ -38,6 +40,8 @@ type Command = {
 };
 
 const messages: Record<string, string> = {
+  stale_evidence:
+    "Check results changed. Refresh before recording another attempt.",
   stale_layout:
     "The layout changed. Refresh and compare revisions before reapplying.",
   revision_limit: "Revision limit reached. Copy this idea into a new draft.",
@@ -538,6 +542,12 @@ export function Preview({
                 )}
               </>
             )}
+            <Checks
+              key={state.revision + "-" + state.evidence.version}
+              evidence={state.evidence}
+              mode={task.mode}
+              commit={commit}
+            />
             <LayoutEditor
               key={state.revision + ":" + state.data_version}
               history={state.history}

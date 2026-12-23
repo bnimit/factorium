@@ -1,4 +1,5 @@
 //! The only accepted definitions are compiled locally from the confirmed task.
+pub(super) mod checks;
 use super::outline::{Mode, Task, label};
 use chrono::{DateTime, NaiveDate, SecondsFormat};
 use serde::{Deserialize, Serialize};
@@ -40,7 +41,7 @@ pub(super) fn valid(spec: &Value, task: &Task) -> bool {
 #[serde(deny_unknown_fields)]
 pub(super) struct Layout {
     first: String,
-    week: bool,
+    pub(super) week: bool,
     title: String,
     field: String,
 }
@@ -70,6 +71,19 @@ impl Layout {
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Action {
     Open {},
+    Check {
+        evidence: i64,
+    },
+    Practice {
+        evidence: i64,
+        consent: bool,
+        success: bool,
+        assisted: bool,
+        issue: String,
+    },
+    Withdraw {
+        evidence: i64,
+    },
     Edit {
         layout: Layout,
         confirm: bool,
@@ -110,6 +124,18 @@ pub(super) struct Row {
     closed: bool,
 }
 impl Row {
+    pub(super) fn in_week(&self, today: NaiveDate) -> bool {
+        use chrono::Datelike;
+        !self.closed
+            && self
+                .due
+                .as_deref()
+                .and_then(|s| s.parse::<NaiveDate>().ok())
+                .is_some_and(|d| {
+                    (0..=i64::from(6 - today.weekday().num_days_from_monday()))
+                        .contains(&(d - today).num_days())
+                })
+    }
     fn new(id: String, name: String) -> Self {
         Self {
             id,
