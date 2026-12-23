@@ -59,6 +59,20 @@ try {
     await page.getByRole("button", { name: "Request build review" }).click();
     await page.getByText("Build review · pending").waitFor();
   }
+  if (stage === "changes") {
+    const integrate = page.getByRole("button", {
+      name: "Integrate approved changes",
+    });
+    for (const role of ["backend", "integration", "frontend"]) {
+      if (await integrate.isEnabled()) throw Error("incomplete consent");
+      await page
+        .getByRole("radio", { name: new RegExp("Approve " + role) })
+        .first()
+        .check();
+    }
+    await integrate.click();
+    await page.getByText(/Candidate queued/).waitFor();
+  }
   if (stage === "created") {
     await page.getByText("Project scaffold created").waitFor();
     await page.getByText("Build manifest", { exact: true }).click();

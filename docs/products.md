@@ -56,7 +56,7 @@ A review lasts up to one hour and ends sooner if source rights or discovery appr
 
 After engineering approval, reload the saved product and select **Create local project**. This is available for **Single screen** and **Separate views** when local generation is enabled. Shared services and native apps remain unavailable. Manual planning and design work without a builder.
 
-The builder starts without a repository. It creates a private Git tree with React, TypeScript, Vite, an IndexedDB migration, a locked dependency list, settings placeholders and local build instructions. Only approved screen labels, first-release requirements, entity descriptions and rules enter the starter as data. The original note, research, reviewer identities and hidden checks stay out. No paid model or repository service is contacted.
+The builder starts without a repository. It creates a private Git tree with React, TypeScript, Vite, an IndexedDB migration, a locked dependency list, settings placeholders and local build instructions. Only approved screen labels, first-release requirements, record settings, entity descriptions and rules enter the starter as data. The original note, research, reviewer identities and hidden checks stay out. No paid model or repository service is contacted.
 
 **Build manifest** identifies the source tree, commit, files, image and output digests. The builder compares two offline builds in fresh containers. It tests the IndexedDB migration with a test double and restores a disposable SQLite probe across containers. A successful scaffold still needs feature implementation, browser persistence verification and independent acceptance testing. No public repository or live preview is created.
 
@@ -83,6 +83,16 @@ For build reviews, configure `"products":{"workspace":true,"engineering_lead":"s
 For the local browser builder, add `"generation":true` and `"build_broker":"dedicated-builder"` inside `products` before review. The broker needs a distinct identity. A policy or catalog change can retire earlier approvals. The pilot owns the queue and stores encrypted Git bundles alongside scoped run metadata. Withdrawal or deletion purges derived bundles during cleanup. Source retention is at most 30 days from the underlying revision.
 
 GET `/v1/products/{id}/build` for the current approved version. POST to the same path with `action` set to `create_project`, the admission `digest`, `expected_revision` and a new UUID `command_id`. A 202 response returns the run ID. For `cancel`, include the same `run` and a new command ID. Reuse an ID only for an identical retry.
+
+### Review record changes
+
+For a single first-release requirement, choose **Private records** in the definition before approval. Choose text with a count (1–500 UTF-16 code units per trimmed entry), or positive amounts with a date and monthly totals. Set the maximum whole-unit amount and a three-letter unit. Amounts have at most two decimal places. Each option supports saving, editing and deleting entries in this browser. The local generator implements those settings only. It cannot infer extra behavior from free text. Leave **Starter only** selected for other kinds of work.
+
+After the starter builds, use **Prepare changes**. Inspect the files under each task. Minus lines show the previous file and plus lines show its replacement. Approve one version per task, resolving any competing changes, then choose **Integrate approved changes**. This runs the builder again with the combined changes and generated tests. You can cancel while queued or building. The original starter stays separate. A created candidate still needs independent checks.
+
+Owners can read and submit changes at `/v1/products/{id}/changes`. Use a fresh command UUID, current revision as `expected_revision`, and the returned `base` and `version`. Use action `prepare` to fill missing tasks or `propose` with a returned task's `operation` (variant `standard` or `reverse`). Operations describe predefined changes only. Use `integrate` with `consent: true` and an array of approved proposal digests in `selection`, or `cancel` to stop a pending candidate. Refresh after a conflict.
+
+### Run a local builder
 
 Outside the demo, run `python3 -B tools/product_runner.py once` from the checkout for one eligible job. Provide `PILOT_PORT`, `FACTORIUM_TEMPORAL_PORT`, `PRODUCT_WORKER` (path to the experiment binary) and `BROKER_ASSERTION_FILE` (a protected, refreshed project-scoped MFA assertion for the broker). Keep both services on loopback and restrict `/v1/products/build-broker` to that identity. Do not expose it through a user gateway. The trusted broker needs Docker access. The containers get neither its management socket nor credentials. This local setup is for trusted starters on one machine. It has no production isolation certification.
 

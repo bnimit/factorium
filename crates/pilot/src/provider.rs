@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+/// Local zero-cost adapter. Only emit the scoped v1 operation, never a command.
+pub fn product_operation(task: &Value) -> Option<Value> {
+    let op = &task["operation"];
+    (op["schema"] == "factorium.patch.v1" && op["task"] == task["role"]).then(|| op.clone())
+}
+
 const MAX_INPUT: u64 = 16384;
 const MAX_OUTPUT: u64 = 768;
 #[derive(Clone, Serialize, Deserialize)]

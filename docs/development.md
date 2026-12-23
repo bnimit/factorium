@@ -84,6 +84,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Definition and approval | `python3 -B tools/product_flow.py --case definition_trace` |
 | Architecture options and constraints | `python3 -B tools/product_flow.py --case profile_fit --browser` |
 | Design preview and independent build review | `python3 -B tools/product_flow.py --case design_consent --browser` |
+| Record changes | `python3 -B tools/product_flow.py --case parallel_patch --browser` uses the same local prerequisites as the private browser starter. |
 | Private browser starter | [Prepare the cache](products.md#try-it-on-localhost), then run `python3 -B tools/product_flow.py --case clean_build --browser` with Docker, Temporal and the Node image. The combined product suite needs the same prerequisites. |
 | Local pilot read and save timings | `python3 -B tools/discovery_pilot.py --load` |
 

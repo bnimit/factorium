@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod changeset;
 pub mod discovery;
 pub mod product;
 pub mod product_design;

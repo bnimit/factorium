@@ -563,7 +563,7 @@ LOCAL = dict(
 )
 
 
-def funded(api, needs=LOCAL, lifetime=3600):
+def funded(api, needs=LOCAL, lifetime=3600, record=None):
     name = (
         "Reserve a room"
         if needs["shared"]
@@ -670,6 +670,7 @@ def funded(api, needs=LOCAL, lifetime=3600):
         resolution="",
         items=[dict(step, confirmed=True)],
         needs=needs,
+        **({"record": record} if record else {}),
     )
     issue(api, p, "define", spec=spec)
     digest = api(p)["definition"]["digest"]
@@ -905,8 +906,8 @@ def design_consent(api, browser, restart):
     )
 
 
-def approved_build(api, profile="compact"):
-    p, digest, _ = funded(api)
+def approved_build(api, profile="compact", record=None):
+    p, digest, _ = funded(api, record=record)
     select_profile(api, p, digest, profile)
     issue(api, p, "design", architecture=api(p)["architecture"]["digest"])
     d = api(p)
@@ -1116,6 +1117,105 @@ def clean_build(api, browser, restart, broker):
     print("PASS isolated Git tree, clean rebuild, persistence, leases and replay")
 
 
+def staged(api, broker, rule):
+    import product_runner as runner
+
+    p, start = approved_build(api, record=rule)
+    api(p + "/changes", status=409)
+    job = api(p + "/build", start, status=202)
+    assert runner.perform(broker, job["run"]) == "created"
+    return p
+
+
+def patch(api, p, view, action, status=200, **more):
+    cmd = dict(
+        command_id=str(uuid4()),
+        expected_revision=api(p)["revision"],
+        action=action,
+        base=view["base"],
+        version=view["version"],
+        **more,
+    )
+    response = api(p + "/changes", cmd, status=status)
+    if status in (200, 202):
+        assert api(p + "/changes", cmd, status=status) == response
+    return response
+
+
+def parallel_patch(api, browser, restart, broker):
+    import product_runner as runner
+
+    p = staged(api, broker, dict(kind="decimal", limit=500, unit="USD"))
+    uri = p + "/changes"
+    v = api(uri)
+    assert [t["role"] for t in v["tasks"]] == ["backend", "frontend", "integration"]
+    assert v["tasks"][2]["after"] == ["backend", "frontend"]
+    api(uri, role="builder", status=403)
+    api(uri, role="engineer", status=403)
+    operation = v["tasks"][0]["operation"]
+    for change in [
+        dict(path="tests/store.test.mjs"),
+        dict(path="../unsafe"),
+        dict(mode="100755"),
+        dict(requirements=["unknown"]),
+        dict(base="stale"),
+        dict(command="execute"),
+    ]:
+        patch(api, p, v, "propose", 422, operation=dict(operation, **change))
+    patch(api, p, dict(v, base="wrong"), "prepare", 409)
+    patch(api, p, v, "propose", operation=operation)
+    patch(api, p, v, "prepare", 409)
+    patch(api, p, api(uri), "prepare")
+    current = api(uri)
+    conflict = dict(current["tasks"][1]["operation"], variant="reverse")
+    patch(api, p, current, "propose", operation=conflict)
+    current = api(uri)
+    assert current["conflicts"] == ["frontend"] and len(current["proposals"]) == 4
+    selection = [item["digest"] for item in current["proposals"]]
+    patch(api, p, current, "integrate", 409, selection=selection, consent=True)
+    patch(api, p, current, "integrate", 409, selection=selection[:3], consent=False)
+    restart()
+    assert api(uri) == current
+    if not browser("changes", p):
+        patch(api, p, current, "integrate", 202, selection=selection[:3], consent=True)
+    job = api(uri)["candidate"]
+    assert runner.perform(broker, job["run"]) == "created"
+    result = api(uri)["candidate"]
+    assert result["tree"] != v["base"] and result["state"] == "created"
+    assert api(p + "/build")["manifest"]["result"]["tree"] == v["base"]
+    patch(api, p, current, "prepare", 409)
+    other = staged(api, broker, dict(kind="text", limit=30, unit=""))
+    patch(api, other, api(other + "/changes"), "prepare")
+    diff = api(other + "/changes")["proposals"][0]["files"]
+    assert diff["src/rules.mjs"] != current["proposals"][0]["files"]["src/rules.mjs"]
+    assert (
+        diff["src/examples.test.mjs"]
+        != current["proposals"][0]["files"]["src/examples.test.mjs"]
+    )
+    latest = api(other + "/changes")
+    patch(
+        api,
+        other,
+        latest,
+        "integrate",
+        202,
+        consent=True,
+        selection=[p["digest"] for p in latest["proposals"]],
+    )
+    pending = api(other + "/changes")
+    patch(api, other, pending, "cancel")
+    assert api(other + "/changes")["candidate"]["state"] == "cancelled"
+    api(
+        "/build-broker",
+        dict(action="claim", run=pending["candidate"]["run"]),
+        role="builder",
+        status=409,
+    )
+    print(
+        "PASS isolated patches, stale and conflicting edits, protected tests, integrated tree and different contract"
+    )
+
+
 def run(args):
     if args.faults and (args.all or args.case == "workspace_resume"):
         smoke()
@@ -1211,10 +1311,10 @@ def run(args):
         try:
             restart()
             for case in CASES if args.all else [args.case]:
-                if case == "clean_build":
+                if case in ("clean_build", "parallel_patch"):
                     from product_runner import connect
 
-                    clean_build(
+                    globals()[case](
                         api,
                         browser,
                         restart,

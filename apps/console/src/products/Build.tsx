@@ -1,3 +1,4 @@
+import { Changes } from "./Changes";
 import { useEffect, useState } from "react";
 import type { Product, request } from "./Workspace";
 
@@ -126,6 +127,9 @@ export function Build({ doc, call }: { doc: Product; call: typeof request }) {
           Check the local toolchain and cache with the operator. Save a revised
           design and request fresh approval to try again.
         </p>
+      )}
+      {status?.state === "created" && doc.definition?.spec.record && (
+        <Changes key={subject} doc={doc} call={call} />
       )}
     </section>
   );

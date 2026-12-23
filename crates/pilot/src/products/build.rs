@@ -19,20 +19,23 @@ pub(super) fn pin(app: &App, d: &Value) -> Value {
     }
 }
 
-fn input(app: &App, d: &Value) -> Api<Value> {
+pub(super) fn input(app: &App, d: &Value) -> Api<Value> {
     let r = &d["admission"];
     let pin = pin(app, d);
     check(pin.is_string() && r["subject"]["starter"] == pin && r["state"] == "granted")?;
     let spec = &d["definition"]["spec"];
     let design = &d["design"];
     // No raw notes, evidence, evaluator cases or identities in the generated tree.
-    let project = json!({
+    let mut project = json!({
         "title":design["options"]["title"],"screens":design["screens"],
         "entities":spec["entities"],"rules":spec["rules"],
         "store":format!("private-{}",field(r,"digest")?),
         "requirements":spec["items"].as_array().ok_or(BAD)?.iter().filter(|v|v["priority"]=="first")
             .map(|v|json!({"id":v["id"],"action":v["action"],"depends":v["depends"]})).collect::<Vec<_>>()
     });
+    if spec["record"].is_object() {
+        project["record"] = spec["record"].clone();
+    }
     Ok(json!({
         "starter":pin,"profile":d["architecture"]["profile"]["id"],"project":project,
         "command":CATALOG["command"],"image":CATALOG["image"],"network":"none","isolation":"disposable-v1"
@@ -46,7 +49,7 @@ pub(in crate::pilot) async fn sweep(c: &mut PgConnection, app: &App) -> Api<()> 
         .await
         .map_err(offline)?;
     // Source withdrawal and expiry must also purge derived bundles.
-    sqlx::query("UPDATE product_builds b SET artifact=NULL WHERE artifact IS NOT NULL AND NOT EXISTS
+    sqlx::query("UPDATE product_builds b SET artifact=NULL,edits=NULL WHERE artifact IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM discovery_versions v WHERE v.id=b.product AND v.owner=b.owner AND v.revision=b.revision
         AND content IS NOT NULL AND saved>now()-interval '30 days')")
       .execute(&mut *c).await.map_err(offline)?;
@@ -202,6 +205,11 @@ fn receipt(work: &Value, out: &Output, bundle: &str) -> Api<Value> {
             .map_err(offline)?,
     );
     expected.insert("src/project.json".into(), hash(work["project"].to_string()));
+    if let Some(files) = work["patch"]["files"].as_object() {
+        for (path, src) in files {
+            expected.insert(path.clone(), hash(src.as_str().ok_or(BAD)?));
+        }
+    }
     let bytes = STANDARD.decode(bundle).map_err(|_| BAD)?;
     check(
         out.input == hash(work.to_string())
@@ -244,16 +252,17 @@ pub(super) async fn broker(
     if !uuid(&run) {
         return Err(BAD);
     }
-    let row:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',product,'revision',revision,'digest',subject,'state',state,'input',input_hash,'lease',lease,'live',heartbeat>clock_timestamp()) FROM product_builds
+    let row:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',product,'parent',parent,'revision',revision,'digest',subject,'state',state,'input',input_hash,'lease',lease,'live',heartbeat>clock_timestamp()) FROM product_builds
        WHERE run=$1::uuid AND generation=$2 AND (deadline>clock_timestamp() OR state='created')")
        .bind(&run).bind(s.generation).fetch_optional(&mut *s.tx).await.map_err(offline)?.ok_or(S::CONFLICT)?;
     let d = s.snapshot(field(&row, "id")?).await?;
-    let work = input(&app, &d)?;
-    check(
-        row["revision"] == d["revision"]
-            && row["digest"] == d["admission"]["digest"]
-            && row["input"] == hash(work.to_string()),
-    )?;
+    let work = if row["parent"].is_string() {
+        tasks::candidate(&mut s, &d, &run).await?
+    } else {
+        check(row["digest"] == d["admission"]["digest"])?;
+        input(&app, &d)?
+    };
+    check(row["revision"] == d["revision"] && row["input"] == hash(work.to_string()))?;
     if row["state"] == "created" && matches!(op, Operation::Claim { .. }) {
         return s.finish(json!({"state":"created"})).await;
     }
@@ -302,4 +311,7 @@ pub(super) async fn broker(
         audit(&mut s.tx, actor, &format!("project.{state}"), &run).await?;
     }
     s.finish(json!({"state":state})).await
+}
+pub(super) fn main_digest() -> Value {
+    CATALOG["web"]["src/main.tsx"].clone()
 }

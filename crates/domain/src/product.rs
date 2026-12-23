@@ -21,6 +21,8 @@ pub struct Requirement {
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<crate::changeset::Record>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<crate::profiles::Needs>,
     pub persona: String,
     pub journey: String,
@@ -51,7 +53,9 @@ fn normal(s: &str) -> String {
 impl Definition {
     pub fn valid(&self) -> bool {
         let mut seen = HashSet::new();
-        !self.items.is_empty()
+        self.record.as_ref().is_none_or(|r| {
+            r.valid() && self.items.iter().filter(|i| i.priority == "first").count() == 1
+        }) && !self.items.is_empty()
             && self.items.len() <= 12
             && self.items.iter().all(|r| {
                 let mut deps = HashSet::new();

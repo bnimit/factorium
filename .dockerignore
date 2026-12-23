@@ -18,3 +18,4 @@ crates/**
 !apps/console/dist/
 !apps/console/dist/products.js
 !apps/console/dist/products.css
+!fixtures/product-starters/web/src/main.tsx

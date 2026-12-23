@@ -57,6 +57,7 @@ const local: Needs = {
 type Spec = Record<keyof typeof labels, string> & {
   items: Item[];
   needs?: Needs;
+  record?: { kind: string; unit: string; limit: number };
 };
 type RecordView = {
   schema: string;
@@ -115,6 +116,18 @@ function Brief({ record: r }: { record: RecordView }) {
         {r.spec.persona || "Audience open"} · {r.spec.value || r.source.goal}
       </p>
       <p>{r.spec.journey}</p>
+      {r.spec.record && (
+        <p>
+          Private records ·{" "}
+          {r.spec.record.kind === "text"
+            ? "Text and count · maximum " + r.spec.record.limit + " code units"
+            : "Monthly totals · maximum " +
+              r.spec.record.limit +
+              " " +
+              r.spec.record.unit +
+              " per entry"}
+        </p>
+      )}
       <p>Excluded · {r.source.excluded || "None listed"}</p>
       {r.stale && (
         <p role="alert">Refresh the independent review before approval.</p>
@@ -287,6 +300,75 @@ export function Definition({
                 />
               </label>
             ))}
+            <h3>Private records</h3>
+            <p>
+              Optional for one first requirement. Save, edit and delete records
+              on this device. Choose the behavior that matches the requirement.
+            </p>
+            <label>
+              Record behavior
+              <select
+                value={spec.record?.kind || ""}
+                onChange={(e) => {
+                  const kind = e.target.value;
+                  edit({
+                    record: kind
+                      ? {
+                          kind,
+                          unit: kind === "decimal" ? "USD" : "",
+                          limit: 100,
+                        }
+                      : undefined,
+                  });
+                }}
+              >
+                <option value="">Starter only</option>
+                <option value="text">Text with a count</option>
+                <option value="decimal">
+                  Positive amounts with monthly totals
+                </option>
+              </select>
+            </label>
+            {spec.record && (
+              <>
+                <label>
+                  {spec.record.kind === "decimal"
+                    ? "Maximum amount (1–1000000)"
+                    : "Maximum length (1–500)"}
+                  <input
+                    type="number"
+                    min={1}
+                    max={spec.record.kind === "decimal" ? 1000000 : 500}
+                    value={spec.record.limit}
+                    onChange={(e) =>
+                      edit({
+                        record: {
+                          ...spec.record!,
+                          limit: Number(e.target.value),
+                        },
+                      })
+                    }
+                  />
+                </label>
+                {spec.record.kind === "decimal" && (
+                  <label>
+                    Unit (three letters)
+                    <input
+                      maxLength={3}
+                      value={spec.record.unit}
+                      onChange={(e) =>
+                        edit({
+                          record: {
+                            ...spec.record!,
+                            unit: e.target.value.toUpperCase(),
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                )}
+              </>
+            )}
             <h3>Runtime needs</h3>
             <p>
               Choose every hard requirement. Leave shared access off for a

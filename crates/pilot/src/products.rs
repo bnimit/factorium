@@ -10,6 +10,8 @@ pub(in crate::pilot) mod build;
 mod definition;
 #[path = "products/research.rs"]
 mod research;
+#[path = "products/tasks.rs"]
+mod tasks;
 use axum::{
     Router,
     extract::{Path, RawQuery},
@@ -53,6 +55,10 @@ pub fn routes() -> Router<Arc<App>> {
             get(admission::queue).post(decision),
         )
         .route("/v1/products/{id}", get(read))
+        .route(
+            "/v1/products/{id}/changes",
+            get(tasks::view).post(tasks::apply),
+        )
         .route(
             "/v1/products/{id}/build",
             get(build::status).post(build::request),

@@ -1,5 +1,6 @@
 """Local artifact broker for the private browser profiles. Run from the checkout root."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -131,7 +132,7 @@ def materialize(claim, root=ROOT):
     work = claim["input"]
     require(sha(canonical(work)) == claim["digest"])
     require(
-        work.keys()
+        work.keys() - {"patch"}
         == {"starter", "profile", "image", "command", "network", "isolation", "project"}
     )
     require(work["starter"] == sha(PINS) and work["image"] == POLICY["image"])
@@ -144,7 +145,45 @@ def materialize(claim, root=ROOT):
     payload = canonical(work["project"])
     require(len(payload) < 24576)
     source["src/project.json"] = payload
+    if "patch" in work:
+        integrate(source, work["patch"])
     return source
+
+
+OWNED = {
+    "backend": {"src/rules.mjs", "src/records.mjs", "src/examples.test.mjs"},
+    "frontend": {"src/Entry.tsx"},
+    "integration": {"src/main.tsx"},
+}
+
+
+def integrate(source, patch):
+    require(
+        patch.keys() == {"base", "chunks", "files"}
+        and git_tree(source)[1] == patch["base"]
+    )
+    chunks = patch["chunks"]
+    contents = patch["files"]
+    require([c["role"] for c in chunks] == list(OWNED))
+    require(set(contents) == set.union(*OWNED.values()))
+
+    def stage(chunk):
+        paths = OWNED[chunk["role"]]
+        require(
+            sorted(paths) == chunk["paths"]
+            and re.fullmatch("[a-f0-9]{64}", chunk["digest"])
+        )
+        update = {p: contents[p].encode() for p in paths}
+        require(all(0 < len(v) <= 8192 and b"\0" not in v for v in update.values()))
+        # Each task receives an isolated Git checkout. Never merge worker directories.
+        git_tree({**source, **update})
+        return update
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        independent = list(pool.map(stage, chunks[:2]))
+    for update in independent:
+        source.update(update)
+    source.update(stage(chunks[2]))
 
 
 # Only the reviewed shell and fixed harness run. Inputs remain data in project.json.
@@ -154,6 +193,7 @@ cd /tmp
 tar --no-same-owner -xf -
 cd app
 sh ci.sh >&2
+if test -f src/examples.test.mjs; then node --test src/examples.test.mjs >&2; fi
 test -s dist/index.html
 find dist -type f -exec sha256sum {} \; | LC_ALL=C sort | sha256sum | cut -d' ' -f1
 node /tmp/storage.cjs
