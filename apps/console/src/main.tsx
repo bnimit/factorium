@@ -1,3 +1,4 @@
+import { Factory } from "./factory";
 import { Cases } from "./cases";
 import { Comparison, Improvement, Documents } from "./review";
 import { Registry } from "./registry";
@@ -336,9 +337,12 @@ function Console() {
         </span>
         <span className="tag">Simulation · {view ? "Worker" : "Replay"}</span>
         {location.protocol !== "file:" && (
-          <a className="account-link" href="/?account=home">
-            {view ? "Account" : "Account / Sign in"}
+          <a className="account-link" href="/">
+            Projects home
           </a>
+        )}
+        {location.protocol !== "file:" && (
+          <a href="/?account=home">{view ? "Account" : "Account / Sign in"}</a>
         )}
         {location.protocol !== "file:" && (
           <a href="/settings" target="_blank" rel="noreferrer">
@@ -346,7 +350,7 @@ function Console() {
           </a>
         )}
         {view && (
-          <a href="/" target="_blank" rel="noreferrer">
+          <a href="/?demo=1" target="_blank" rel="noreferrer">
             Open replay
           </a>
         )}
@@ -913,6 +917,16 @@ function Console() {
     </div>
   );
 }
-createRoot(document.getElementById("factorium-network")!).render(
-  accountPage ? <Accounts /> : <Console />,
+const root = document.getElementById("factorium-network")!;
+const workspace =
+  !accountPage &&
+  run === null &&
+  location.protocol !== "file:" &&
+  !new URLSearchParams(location.search).has("demo");
+if (workspace) {
+  root.id = "factory-root";
+  document.title = "Factorium · Projects";
+}
+createRoot(root).render(
+  accountPage ? <Accounts /> : workspace ? <Factory /> : <Console />,
 );

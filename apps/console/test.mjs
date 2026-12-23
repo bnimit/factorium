@@ -46,7 +46,7 @@ try {
 }
 
 async function testServer(page, errors) {
-  await page.goto(base);
+  await page.goto(base + "/?demo=1");
   await page.waitForSelector(".node");
   assert.deepEqual(
     await page.locator(".node").evaluateAll((nodes) => nodes.map((n) => n.id)),

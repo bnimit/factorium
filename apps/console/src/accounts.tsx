@@ -331,6 +331,8 @@ function Home() {
             <h2>Recent runs</h2>
             {me.role === "operator" && (
               <div className="account-links">
+                <a href="/">New project</a>
+                <span>GeoJSON sample</span>
                 {["discovery", "feature"].map((p) => (
                   <button
                     key={p}
@@ -377,7 +379,7 @@ export function Accounts() {
         <a className="brand" href="/">
           Factorium
         </a>
-        <a href="/">Open replay ↗</a>
+        <a href="/?demo=1">Open replay ↗</a>
       </div>
       <div className="account-grid">
         <header>

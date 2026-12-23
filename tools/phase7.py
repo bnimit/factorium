@@ -1,4 +1,5 @@
 """Phase 7 local intake and workflow checks."""
+import argparse
 import time
 import json
 import tempfile
@@ -127,6 +128,7 @@ def execution(env, operator, saved, worker):
         cookie=login(env, "viewer"),
         expected=403,
     )
+    assert not request(env, "/v1/accounts/me", cookie=login(env, "viewer"))["runs"]
     assert len(first["reports"]) == 5 and first["brief"]["title"] == "Search latency"
     worker.terminate()
     worker.wait(timeout=8)
@@ -161,12 +163,17 @@ def execution(env, operator, saved, worker):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--browser", action="store_true")
+    browser = parser.parse_args().browser
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="f7-") as tmp, cluster(
         Path(tmp)
     ) as env:
         for _ in range(2):
             subprocess.run([BINARY, "migrate"], env=env, check=True)
         env["FACTORIUM_TEMPORAL_PORT"] = str(port())
+        if browser:
+            env["FACTORIUM_FACTORY_DEMO"] = "ephemeral"
         server = [
             ".factorium/bin/temporal",
             "server",
@@ -184,6 +191,13 @@ def main():
         ) as app:
             await_port(temporal, int(env["FACTORIUM_TEMPORAL_PORT"]))
             await_port(app, int(env["FACTORIUM_PORT"]))
+            assert request(env, ROOT + "/demo")["enabled"] == browser
+            request(
+                env,
+                ROOT + "/demo",
+                dict(actor="admin" if browser else "operator"),
+                expected=403,
+            )
             operator, saved = intake(env)
             with process(
                 ["target/debug/factorium-experiment", "worker", tmp + "/effects.db"],
@@ -191,6 +205,16 @@ def main():
                 None,
             ) as worker:
                 execution(env, operator, saved, worker)
+            index = request(env, ROOT, cookie=operator)
+            assert (
+                len(index["runs"]) == 4 and index["audit"][0]["action"] == "run.closed"
+            )
+            if browser:
+                with process(worker.args, env, None):
+                    subprocess.run(
+                        ["node", "apps/console/phase7.mjs", env["FACTORIUM_PORT"]],
+                        check=True,
+                    )
 
 
 if __name__ == "__main__":

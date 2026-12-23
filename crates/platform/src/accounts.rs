@@ -224,7 +224,7 @@ pub async fn me(State(app): State<App>, h: HeaderMap) -> Api<impl IntoResponse> 
             .bind(&a.actor)
             .fetch_optional(&mut *a.tx)
             .await?;
-    let runs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'profile',plan->>'profile','phase',snapshot->>'phase') FROM runs WHERE plan IS NOT NULL ORDER BY changed DESC,id LIMIT 10").fetch_all(&mut *a.tx).await?;
+    let runs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'profile',plan->>'profile','phase',snapshot->>'phase') FROM runs WHERE plan IS NOT NULL AND ($1 OR id NOT LIKE 'factory-%') ORDER BY changed DESC,id LIMIT 10").bind(a.role!="viewer").fetch_all(&mut *a.tx).await?;
     Ok((
         [("cache-control", "no-store")],
         Json(json!({"actor":a.actor,"email":addr,"role":a.role,"runs":runs})),

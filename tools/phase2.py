@@ -522,9 +522,12 @@ def run(binary, folder):
         ]
         api_env = env.copy()
         if args.demo:
-            if not api_env.get("FACTORIUM_PILOT_ORIGIN") and Path(
-                "target/debug/factorium-pilot"
-            ).is_file():
+            if args.factory:
+                api_env["FACTORIUM_FACTORY_DEMO"] = "ephemeral"
+            if (
+                not api_env.get("FACTORIUM_PILOT_ORIGIN")
+                and Path("target/debug/factorium-pilot").is_file()
+            ):
                 from phase6 import preview
 
                 api_env["FACTORIUM_PILOT_ORIGIN"] = stack.enter_context(preview())
@@ -537,13 +540,19 @@ def run(binary, folder):
                 worker_cmd, env, None
             ) as worker, process([binary, "serve"], api_env, None) as app:
                 await_port(app, int(env["FACTORIUM_PORT"]))
+                if args.demo and args.factory:
+                    print(
+                        "Factory http://127.0.0.1:" + env["FACTORIUM_PORT"], flush=True
+                    )
+                    app.wait()
+                    return
                 if args.demo:
                     deliver(env)
                     run_id = start(env, login(env, "operator"))
                     base = "http://127.0.0.1:" + env["FACTORIUM_PORT"]
                     print("Accounts", base + "/?account=login", flush=True)
                     print("Local reset mail", folder / "mail", flush=True)
-                    print("Replay", base, flush=True)
+                    print("Replay", base + "/?demo=1", flush=True)
                     for actor in [
                         "viewer",
                         "operator",
@@ -602,7 +611,23 @@ if __name__ == "__main__":
     )
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--browser", action="store_true")
+    parser.add_argument(
+        "--factory",
+        action="store_true",
+        help="Disposable project workspace with two synthetic roles",
+    )
     args = parser.parse_args()
+    if args.factory and (
+        not args.demo
+        or args.keep_data
+        or any(
+            k.startswith("FACTORIUM_GH_") or k == "FACTORIUM_PILOT_ORIGIN"
+            for k in os.environ
+        )
+    ):
+        parser.error(
+            "--factory requires --demo without persistent data or external bindings"
+        )
     started = time.monotonic()
     if args.keep_data:
         if not args.demo:

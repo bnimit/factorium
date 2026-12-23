@@ -6,6 +6,7 @@ use intake::{PROJECT, TENANT};
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/v1/factory", get(index).post(create))
+        .route("/v1/factory/demo", get(demo).post(session))
         .route("/v1/factory/runs", post(launch))
         .route("/v1/factory/decision", post(decide))
 }
@@ -105,10 +106,12 @@ async fn index(State(app): State<App>, h: HeaderMap) -> Api<impl IntoResponse> {
     let policy = policy::active(&mut a.tx).await?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',f.issue,'digest',digest,'brief',snapshot,'created',created,'author',author)
  FROM factory_projects f JOIN revisions USING(tenant,project,issue,revision) ORDER BY created DESC LIMIT 100").fetch_all(&mut *a.tx).await?;
+    let runs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'brief',issue,'phase',snapshot->>'phase','gate',snapshot->>'gate','changed',changed,'settled',(SELECT coalesce(sum(billed),0) FROM calls c WHERE c.id=r.id)) FROM runs r WHERE id LIKE 'factory-%' ORDER BY changed DESC LIMIT 100").fetch_all(&mut *a.tx).await?;
+    let audit:Vec<Value>=sqlx::query_scalar("SELECT entry FROM audit_queue WHERE entry->>'action' LIKE 'factory.%' OR entry->>'run' LIKE 'factory-%' ORDER BY id DESC LIMIT 100").fetch_all(&mut *a.tx).await?;
     Ok((
         [("cache-control", "no-store")],
         Json(
-            json!({"open":open,"generation":generation,"role":a.role,"actor":a.actor,"cap":policy["cap"],"projects":rows}),
+            json!({"open":open,"generation":generation,"role":a.role,"actor":a.actor,"cap":policy["cap"],"projects":rows,"runs":runs,"audit":audit}),
         ),
     ))
 }
@@ -181,7 +184,8 @@ async fn create(
         .execute(&mut *a.tx)
         .await?;
     let reply = json!({"id":id,"digest":digest});
-    a.audit("factory.intake", reply.clone()).await?;
+    a.audit("factory.intake", json!({"issue":id,"digest":digest}))
+        .await?;
     a.finish(&key, request, reply).await
 }
 
@@ -244,7 +248,11 @@ async fn launch(State(app): State<App>, h: HeaderMap, Json(b): Json<Launch>) -> 
     let id:String=sqlx::query_scalar("INSERT INTO runs(tenant,project,id,issue,revision,owner,pins,policy,cap,plan) VALUES($1,$2,'factory-'||gen_random_uuid()::text,$3,1,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id")
  .bind(TENANT).bind(PROJECT).bind(&b.brief).bind(&a.actor).bind(&pins).bind(&policy).bind(cap).bind(&plan).fetch_optional(&mut *a.tx).await?.ok_or(Error::Conflict)?;
     let result = json!({"id":id,"brief":b.brief,"plan":plan["digest"]});
-    a.audit("factory.launched", result.clone()).await?;
+    a.audit(
+        "factory.launched",
+        json!({"run":id,"issue":b.brief,"digest":plan["digest"]}),
+    )
+    .await?;
     a.emit("run.requested", result.clone()).await?;
     a.finish(&b.key, request, result).await
 }
@@ -329,6 +337,35 @@ async fn decide(State(app): State<App>, h: HeaderMap, Json(b): Json<Review>) -> 
     sqlx::query_scalar::<_,String>("INSERT INTO factory_reviews(tenant,project,id,subject,gate,actor,generation,action,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id")
  .bind(TENANT).bind(PROJECT).bind(&b.run).bind(&b.subject).bind(gate).bind(&a.actor).bind(generation).bind(&b.action).bind(&b.reason).fetch_optional(&mut *a.tx).await?.ok_or(Error::Conflict)?;
     let reply = json!({"run":b.run,"subject":b.subject,"gate":gate,"action":b.action});
-    a.audit("factory.review", reply.clone()).await?;
+    a.audit(
+        "factory.review",
+        json!({"run":b.run,"subject":b.subject,"gate":gate,"outcome":b.action}),
+    )
+    .await?;
     a.finish(&b.key, request, reply).await
+}
+
+fn disposable(app: &App) -> bool {
+    cfg!(debug_assertions)
+        && app.github.is_none()
+        && std::env::var("FACTORIUM_FACTORY_DEMO").as_deref() == Ok("ephemeral")
+}
+async fn demo(State(app): State<App>) -> Json<Value> {
+    Json(json!({"enabled":disposable(&app)}))
+}
+async fn session(
+    State(app): State<App>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Api<axum::response::Response> {
+    csrf(&h)?;
+    let actor = body["actor"].as_str().ok_or(Error::Invalid)?;
+    if !disposable(&app) || !matches!(actor, "operator" | "maintainer") {
+        return Err(Error::Forbidden);
+    }
+    let mut tx = app.db.begin().await?;
+    let nonce: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(&mut *tx)
+        .await?;
+    auth::issue(tx, actor, &nonce).await
 }
