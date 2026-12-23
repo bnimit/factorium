@@ -26,6 +26,7 @@ mod auth;
 mod cases;
 mod control;
 mod documents;
+mod factory;
 mod github;
 mod improvements;
 mod intake;
@@ -222,6 +223,7 @@ async fn main() -> anyhow::Result<()> {
             get(|| async { asset("apps/console/dist/index.css", "text/css") }),
         )
         .merge(github::routes())
+        .merge(factory::routes())
         .route(
             "/v1/projects/{project}/runs/{id}/investigation",
             post(cases::handle),

@@ -125,3 +125,30 @@ async fn response(req: RequestBuilder) -> Api<Value> {
     }
     serde_json::from_slice(&bytes).map_err(|_| Error::Upstream)
 }
+
+pub(crate) async fn intake_source(
+    app: &App,
+    tx: &mut Tx,
+    repo: i64,
+    name: &str,
+    number: i64,
+    revision: i64,
+) -> Api<Value> {
+    let (g, i) = repos::connector(app)?;
+    let (bound, base, version) = repos::bound(tx, app, repo).await?;
+    if bound != name {
+        return Err(Error::Conflict);
+    }
+    let current = g.verify_repo(repo, json!({"issues":"read"})).await?;
+    if current.name != name || current.base != base {
+        return Err(Error::Conflict);
+    }
+    let (rev,item):(i64,Value)=sqlx::query_as("SELECT revision,snapshot FROM github_issues WHERE realm=$1 AND installation=$2 AND repository=$3 AND number=$4 ORDER BY revision DESC LIMIT 1")
+ .bind(&g.realm).bind(i.id).bind(repo).bind(number).fetch_optional(&mut **tx).await?.ok_or(Error::Conflict)?;
+    if rev != revision || item["state"] != "open" {
+        return Err(Error::Conflict);
+    }
+    Ok(
+        json!({"repo":repo,"number":number,"revision":rev,"binding":version,"realm":g.realm,"installation":i.id,"title":item["title"],"id":item["id"]}),
+    )
+}

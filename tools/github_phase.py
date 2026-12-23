@@ -282,6 +282,12 @@ def issues(env):
     request(env, p, cookie=editor, expected=409)
     GitHub.repo_id = 42
     assert len(items()) == 1 and items()[0]["number"] == 7 and "body" not in items()[0]
+    from phase7 import brief
+
+    source = dict(repo=42, number=7, revision=items()[0]["revision"])
+    request(env, "/v1/factory", dict(brief("github-intake"), source=source), operator)
+    source["revision"] += 1
+    request(env, "/v1/factory", dict(brief("stale-intake"), source=source), operator, 409)
     event = dict(
         installation=dict(id=73),
         repository=dict(id=42),
