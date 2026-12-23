@@ -17,6 +17,7 @@ PUBLIC_DOCS = {
     "docs/github.md",
     "docs/operations.md",
     "docs/planning.md",
+    "docs/products.md",
 }
 PUBLIC_ASSETS = {
     "apps/console/index.html",

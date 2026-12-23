@@ -315,6 +315,11 @@ async function editor(data) {
     draft = latest;
   }
   const drafts = await book("index");
+  const requested = new URLSearchParams(location.search).get("product");
+  if (requested && !draft && drafts.some((x) => x.id === requested)) {
+    draft = await book("read", { id: requested });
+    window.history.replaceState(null, "", "/discovery");
+  }
   if (!session) return;
   add(
     panel,

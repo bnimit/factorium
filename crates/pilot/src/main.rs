@@ -45,6 +45,8 @@ fn segment(s: &str) -> bool {
 struct Policy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     discovery: Option<DiscoveryPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    products: Option<pilot::products::Policy>,
     tenant: String,
     project: String,
     owner: String,
@@ -82,6 +84,10 @@ struct DiscoveryPolicy {
 }
 impl Policy {
     fn validate(&self) -> Result<()> {
+        if let Some(p) = &self.products {
+            ensure!(self.discovery.is_some());
+            p.validate()?;
+        }
         if let Some(d) = &self.discovery {
             ensure!((1..=self.cap_micros).contains(&d.cap_micros));
             ensure!(!cfg!(debug_assertions) || !d.live);
@@ -182,6 +188,18 @@ async fn migrate(db: PgPool, p: &Policy, pin: &str) -> Result<()> {
     Ok(())
 }
 async fn start() -> Result<()> {
+    #[cfg(debug_assertions)]
+    if env::args().nth(1).as_deref() == Some("starter-probe") {
+        let worker = env::current_exe()?.with_file_name("factorium-experiment");
+        let port = env::var("FACTORIUM_TEMPORAL_PORT")?.parse::<u16>()?;
+        let result = std::process::Command::new(worker)
+            .env_clear()
+            .env("FACTORIUM_TEMPORAL_PORT", port.to_string())
+            .args(["smoke", &format!("probe-{}", std::process::id())])
+            .status()?;
+        ensure!(result.success());
+        return Ok(());
+    }
     let dir = PathBuf::from(env::var("PILOT_DIR")?);
     let is_migration = match env::args().nth(1).as_deref() {
         Some("serve") => false,
@@ -228,6 +246,7 @@ async fn start() -> Result<()> {
     tokio::spawn(pilot::discovery::worker(app.clone()));
     let router = Router::new()
         .route("/v1/discoveries", post(pilot::discovery::handle))
+        .merge(pilot::products::routes())
         .merge(web::routes())
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(runtime::ready))

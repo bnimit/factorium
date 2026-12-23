@@ -42,6 +42,7 @@ type Entry = {
 };
 export type Workspace = {
   ideas: boolean;
+  products?: boolean;
   engineering: boolean;
   role: string;
   open: boolean;
@@ -171,6 +172,11 @@ export function Factory() {
               </a>
             ))}
         </nav>
+        {data?.products && (
+          <a href="/products" target="_blank" rel="noreferrer">
+            Product workspace ↗
+          </a>
+        )}
         <a href="/?demo=1">Replay</a>
         <a href="/settings" target="_blank" rel="noreferrer">
           AI settings ↗

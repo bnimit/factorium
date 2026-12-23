@@ -1,4 +1,7 @@
 // The simulation never handles live credentials or forwards its session.
+async fn products() -> impl IntoResponse {
+    pilot_link("FACTORIUM_PRODUCTS_ORIGIN", "/products")
+}
 async fn pilot_settings() -> impl IntoResponse {
     pilot_link("FACTORIUM_PILOT_ORIGIN", "/settings")
 }
@@ -233,6 +236,7 @@ async fn main() -> anyhow::Result<()> {
     }
     tokio::spawn(runs::relay(app.db.clone()));
     let router = Router::new()
+        .route("/products", get(products))
         .route("/engineering", get(engineering))
         .route("/settings", get(pilot_settings))
         .route(

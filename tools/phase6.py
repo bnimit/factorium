@@ -275,6 +275,7 @@ def token(folder, actor, **overrides):
         auth_time=now,
         amr=["mfa"],
         tenant="team",
+        project="widgets",
     )
     claims.update(overrides)
     message = b".".join(
@@ -531,6 +532,11 @@ def fixture(demo=False, remote=Remote, engineering=None):
                 profile["discovery"] = dict(
                     cap_micros=500000, live=False, sessions=True
                 )
+            if os.environ.get("FACTORIUM_PRODUCTS") == PROJECT:
+                profile["discovery"] = dict(
+                    cap_micros=500000, live=False, sessions=True
+                )
+                profile["products"] = dict(workspace=True)
             Remote.demo = True
         (folder / "policy.json").write_text(json.dumps(profile))
         (folder / "settings.key").write_bytes(os.urandom(32))
@@ -571,17 +577,29 @@ def preview(engineering=False):
 
             def forward(self):
                 expected = f"127.0.0.1:{self.server.server_port}"
-                if self.headers.get("Host") != expected or self.path not in (
-                    "/",
-                    "/settings",
-                    "/pilot",
-                    "/pilot.css",
-                    "/pilot.js",
-                    "/settings.css",
-                    "/settings.js",
-                    "/discovery",
-                    "/discovery.js",
-                    "/v1/discoveries",
+                resource = self.path.split("?")[0]
+                product = resource == "/v1/products" or resource.startswith(
+                    "/v1/products/"
+                )
+                if (
+                    self.headers.get("Host") != expected
+                    or not product
+                    and resource
+                    not in (
+                        "/products",
+                        "/products.js",
+                        "/products.css",
+                        "/",
+                        "/settings",
+                        "/pilot",
+                        "/pilot.css",
+                        "/pilot.js",
+                        "/settings.css",
+                        "/settings.js",
+                        "/discovery",
+                        "/discovery.js",
+                        "/v1/discoveries",
+                    )
                 ):
                     return self.send_error(404)
                 headers = {}
@@ -590,7 +608,8 @@ def preview(engineering=False):
                     if (
                         self.headers.get("Origin") != "http://" + expected
                         or self.headers.get("X-Factorium") != "pilot"
-                        or self.path not in ("/pilot", "/v1/discoveries")
+                        or not product
+                        and self.path not in ("/pilot", "/v1/discoveries")
                     ):
                         return self.send_error(403)
                     size = int(self.headers.get("Content-Length", "0"))
@@ -602,6 +621,16 @@ def preview(engineering=False):
                         "X-Factorium": "pilot",
                         "Content-Type": "application/json",
                     }
+                if product:
+                    if self.headers.get("X-Factorium") != "pilot":
+                        return self.send_error(403)
+                    headers.update(
+                        {
+                            "X-Factorium": "pilot",
+                            "Authorization": "Bearer "
+                            + token(folder, self.server.actor),
+                        }
+                    )
                 conn = http.client.HTTPConnection("127.0.0.1", port_number, timeout=10)
                 try:
                     conn.request(self.command, self.path, body, headers)

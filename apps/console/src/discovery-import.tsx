@@ -2,16 +2,24 @@ import { useState } from "react";
 import { matchPreview } from "./idea-match";
 import runtime from "../../../config/studio-runtime.json";
 
-export function DiscoveryImport({ copy }: { copy: (goal: string) => void }) {
+export function DiscoveryImport({
+  copy,
+  workspace = false,
+}: {
+  copy: (goal: string) => void;
+  workspace?: boolean;
+}) {
   const [draft, setDraft] = useState<{
     goal: string;
     markdown: string;
     revision: number;
     checksum: string;
   } | null>(null);
+  const [selected, select] = useState("");
   const [message, setMessage] = useState("");
   async function check(file: File) {
     setDraft(null);
+    select("");
     setMessage("");
     try {
       if (file.size > 131072) throw Error();
@@ -79,10 +87,37 @@ export function DiscoveryImport({ copy }: { copy: (goal: string) => void }) {
               : "Plan only · no matching preview required."}
           </p>
           <p>Proposed goal · {draft.goal}</p>
+          {workspace && (
+            <>
+              <button onClick={() => select(draft.goal)}>
+                Select proposed goal
+              </button>
+              <label>
+                Words to copy into a new private idea
+                <textarea
+                  value={selected}
+                  onChange={(e) => select(e.target.value)}
+                />
+              </label>
+              <p>Original → new idea</p>
+              <pre>
+                {draft.goal} → {selected || "Nothing selected"}
+              </pre>
+              <p>
+                Remove sensitive details and re-enter exclusions from the brief.
+                Permissions, evidence and approvals stay behind.
+              </p>
+            </>
+          )}
           <button
             type="button"
+            disabled={
+              workspace &&
+              (!selected.trim() ||
+                /@|https?:|bearer |password|sk-|ghp_/i.test(selected))
+            }
             onClick={() => {
-              copy(draft.goal);
+              copy(workspace ? selected : draft.goal);
               setDraft(null);
               setMessage(
                 "Unreviewed goal copied. Check the idea note before saving.",

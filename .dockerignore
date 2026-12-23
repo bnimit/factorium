@@ -13,3 +13,8 @@ crates/**
 !crates/pilot/schema.sql
 !crates/pilot/web/
 !crates/pilot/web/**
+!apps/
+!apps/console/
+!apps/console/dist/
+!apps/console/dist/products.js
+!apps/console/dist/products.css

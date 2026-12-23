@@ -1,5 +1,7 @@
 mod delivery;
 pub mod discovery;
+#[path = "products.rs"]
+pub mod products;
 use crate::{
     App, Provider, now,
     settings::{self, Choice, Settings},
@@ -28,6 +30,7 @@ fn offline<T>(_: T) -> S {
 #[derive(Deserialize)]
 struct Claims {
     sub: String,
+    project: Option<String>,
     tenant: String,
     iat: u64,
     exp: u64,
@@ -125,7 +128,8 @@ impl App {
         {
             return Err(S::UNAUTHORIZED);
         }
-        if c.tenant != p.tenant {
+        if c.tenant != p.tenant || (p.products.is_some() && c.project.as_ref() != Some(&p.project))
+        {
             return Err(S::FORBIDDEN);
         }
         let role = if c.sub == p.operator {
@@ -420,7 +424,7 @@ pub async fn handle(
             Ok(Json(json!({
             "simulation":cfg!(debug_assertions),
             "valid_for":actor.exp.min(actor.auth_time+300).saturating_sub(now()),
-            "discovery":p.discovery.is_some(),"studio":p.studio_operator.as_ref()==Some(&p.operator), "enabled":enabled, "generation":generation, "actor":who, "role":role,
+            "products":p.products.as_ref().is_some_and(|p|p.workspace)&&role=="operator","discovery":p.discovery.is_some(),"studio":p.studio_operator.as_ref()==Some(&p.operator), "enabled":enabled, "generation":generation, "actor":who, "role":role,
             "project":p.project, "repository":p.name, "issue":p.issue,
             "publishing":p.engineering.as_ref().is_some_and(|s|s.delivery.is_some()),"engineering":p.engineering.is_some(),"share_body":p.share_body, "cap":settings.cap(p), "committed":spent.values().sum::<i64>(), "routing":routing,
             "providers":p.tariffs, "jobs":jobs

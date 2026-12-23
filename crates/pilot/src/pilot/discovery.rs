@@ -1,6 +1,6 @@
 //! The public ledger contains opaque references only. The outbox holds sealed projections.
 use super::*;
-mod book;
+pub(super) mod book;
 use factorium_domain::discovery::{Candidate, text as safe, uuid};
 use std::time::Duration;
 
@@ -45,7 +45,7 @@ fn open(app: &App, label: &str, v: &Value) -> Api<Value> {
     let sealed = serde_json::from_value(v.clone()).map_err(offline)?;
     serde_json::from_str(&app.vault.open(label, &sealed)?).map_err(offline)
 }
-fn permitted(note: &str) -> bool {
+pub(super) fn permitted(note: &str) -> bool {
     safe(note, 4096)
         && !note.contains('@')
         && !note
@@ -100,7 +100,7 @@ fn plan(
         maximum,
     })
 }
-async fn scoped_lock(app: &App) -> Api<(Tx<'_>, bool, i64)> {
+pub(super) async fn scoped_lock(app: &App) -> Api<(Tx<'_>, bool, i64)> {
     let (mut tx, on, generation) = app.lock().await?;
     sqlx::query("SELECT set_config('factorium.discovery_tenant',$1,true),set_config('factorium.discovery_project',$2,true)")
         .bind(&app.policy.tenant).bind(&app.policy.project).execute(&mut *tx).await.map_err(offline)?;

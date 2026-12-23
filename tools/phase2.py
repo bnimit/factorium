@@ -533,6 +533,8 @@ def run(binary, folder):
 
                 links = stack.enter_context(preview(args.engineering))
                 api_env["FACTORIUM_PILOT_ORIGIN"] = links["admin"]
+                if os.environ.get("FACTORIUM_PRODUCTS")==PROJECT:
+                    api_env["FACTORIUM_PRODUCTS_ORIGIN"]=links["operator"]
                 if args.engineering:
                     api_env["FACTORIUM_ENGINEERING_ORIGIN"] = links["operator"]
             api_env.update(

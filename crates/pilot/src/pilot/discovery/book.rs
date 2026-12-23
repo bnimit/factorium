@@ -34,6 +34,16 @@ async fn save(app: &App, c: &mut PgConnection, mut doc: Value) -> Api<Value> {
     let n = doc["revision"].as_i64().ok_or(BAD)? + 1;
     check(n <= 102)?;
     doc["revision"] = json!(n);
+    if app.policy.products.is_some() {
+        doc.as_object_mut().ok_or(BAD)?.remove("workspace");
+        let generation: i64 =
+            sqlx::query_scalar("SELECT generation FROM pilot_control WHERE policy=$1")
+                .bind(&app.pin)
+                .fetch_one(&mut *c)
+                .await
+                .map_err(offline)?;
+        doc["workspace"] = json!({"schema":"factorium.workspace.v1","parent":n-1,"generation":generation,"digest":hash(doc.to_string())});
+    }
     let id = field(&doc, "id")?;
     let sealed = seal(app, &label(app, id, n), &doc)?;
     sqlx::query("INSERT INTO discovery_versions(tenant,project,owner,id,revision,content) VALUES($1,$2,$3,$4,$5,$6)").bind(&app.policy.tenant).bind(&app.policy.project).bind(&app.policy.operator).bind(id).bind(n as i32).bind(sealed).execute(&mut *c).await.map_err(offline)?;
@@ -293,7 +303,7 @@ async fn request(
     audit(c, &app.policy.operator, "guided.consent", digest).await?;
     Ok(json!({"digest":digest}))
 }
-pub(super) async fn handle(
+pub(in crate::pilot) async fn handle(
     app: &App,
     c: &mut PgConnection,
     role: &str,
@@ -323,11 +333,18 @@ pub(super) async fn handle(
         if !safe(note, 4096) {
             return Err(BAD);
         }
+        let mut excluded = "";
+        if let Some(v) = a.get("excluded") {
+            excluded = v.as_str().ok_or(BAD)?;
+            check(excluded.is_empty() || safe(excluded, 800))?;
+        }
+        let goal = a["goal"].as_str().unwrap_or("");
+        check(goal.is_empty() || safe(goal, 1000))?;
         let id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
             .fetch_one(&mut *c)
             .await
             .map_err(offline)?;
-        return save(app,c,json!({"id":id,"revision":0,"note":note,"goal":"","excluded":"","answers":{},"round":0,"grant":"","confirmed":false})).await;
+        return save(app,c,json!({"id":id,"revision":0,"note":note,"goal":goal,"excluded":excluded,"answers":{},"round":0,"grant":"","confirmed":false})).await;
     }
     let id = field(a, "id")?;
     let mut d = read(app, c, id).await?;
@@ -440,6 +457,25 @@ pub(super) async fn handle(
             cancel(c, id).await?;
         }
         "edit" => {
+            if let Some(note) = a.get("note") {
+                check(note.as_str().is_some_and(|s| safe(s, 4096)))?;
+                if *note != d["note"] {
+                    if d["cards"].as_array().is_some_and(|v| !v.is_empty()) {
+                        sqlx::query(
+                            "UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2",
+                        )
+                        .bind(id)
+                        .bind(owner)
+                        .execute(&mut *c)
+                        .await
+                        .map_err(offline)?;
+                    }
+                    d["note"] = note.clone();
+                    d["answers"] = json!({});
+                    d["round"] = json!(0);
+                    d["cards"] = json!([]);
+                }
+            }
             d["reports"] = Value::Null;
             let goal = field(a, "goal")?;
             let excluded = field(a, "excluded")?;

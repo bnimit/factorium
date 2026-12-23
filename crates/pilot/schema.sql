@@ -48,6 +48,21 @@ CREATE POLICY scoped_versions ON discovery_versions TO pilot_api USING(
 REVOKE ALL ON discovery_versions FROM PUBLIC,pilot_api;
 GRANT SELECT,INSERT,UPDATE(content) ON discovery_versions TO pilot_api;
 CREATE INDEX IF NOT EXISTS discovery_subject ON pilot_jobs ((subject->>'book')) WHERE kind='discovery';
+CREATE TABLE IF NOT EXISTS product_commands(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
+ command_id uuid NOT NULL, fingerprint text NOT NULL, product text NOT NULL,
+ revision integer NOT NULL, action text NOT NULL, recorded timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant, project, owner, command_id)
+);
+ALTER TABLE product_commands ENABLE ROW LEVEL SECURITY;
+ALTER TABLE product_commands FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS product_scope ON product_commands;
+CREATE POLICY product_scope ON product_commands TO pilot_api USING(
+ tenant=current_setting('factorium.discovery_tenant',true)
+ AND project=current_setting('factorium.discovery_project',true)
+ AND owner=current_setting('factorium.product_owner',true));
+REVOKE ALL ON product_commands FROM PUBLIC,pilot_api;
+GRANT SELECT,INSERT ON product_commands TO pilot_api;
 CREATE TABLE IF NOT EXISTS pilot_audit(
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at timestamptz NOT NULL DEFAULT clock_timestamp(),
  actor text NOT NULL, event text NOT NULL, subject text NOT NULL

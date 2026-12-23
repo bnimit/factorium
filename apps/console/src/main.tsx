@@ -371,7 +371,7 @@ function Console() {
         <span className="tag">Simulation · {view ? "Worker" : "Replay"}</span>
         {location.protocol !== "file:" && (
           <a className="account-link" href="/">
-            Projects home
+            Projects &amp; workspaces
           </a>
         )}
         {location.protocol !== "file:" && (

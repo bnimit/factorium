@@ -7,8 +7,20 @@ use axum::{
     routing::get,
 };
 use std::sync::Arc;
+fn asset(file: &str) -> Result<String, axum::http::StatusCode> {
+    let root = if cfg!(debug_assertions) {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/console/dist")
+    } else {
+        "/opt/factorium"
+    };
+    std::fs::read_to_string(format!("{root}/{file}"))
+        .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)
+}
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/products",get(||async{Html(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Factorium · Product workspace</title><link rel="stylesheet" href="/products.css"><script defer src="/products.js"></script></head><body><div id="root">Opening workspace…</div></body></html>"#)}))
+        .route("/products.js",get(||async{([("content-type","text/javascript")],asset("products.js"))}))
+        .route("/products.css",get(||async{([("content-type","text/css")],asset("products.css"))}))
         .route(
             "/discovery",
             get(|| async { Html(include_str!("../web/discovery.html")) }),

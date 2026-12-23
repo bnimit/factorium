@@ -69,6 +69,8 @@ python3 -B tools/phase2.py --demo --factory --temporal temporal
 
 Open the printed **Factory** URL and select **Start local session**. Use fictional data only. Anyone with access to the demo can switch roles. Keep it on localhost and download your results before stopping it with Ctrl+C.
 
+To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Open **Product workspace** from the factory to start a private pilot draft. Demo data disappears when the local services stop.
+
 ### Try the bill tracker example
 
 > Help my parents track which bills they’ve paid.

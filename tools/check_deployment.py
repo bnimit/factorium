@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 
 def render(image, host, stage="serve", success=True):
@@ -17,6 +18,11 @@ def render(image, host, stage="serve", success=True):
     return {obj["kind"]: obj for obj in data["items"]}
 
 
+dockerfile = Path("Dockerfile").read_text()
+for asset in ("products.js", "products.css"):
+    assert f"apps/console/dist/{asset}" in dockerfile
+    assert f"!apps/console/dist/{asset}" in Path(".dockerignore").read_text()
+assert "/opt/factorium/" in dockerfile
 image = "registry.example.org/factorium@sha256:" + "d" * 64
 db = "db.example.org"
 render("registry.example.org/factorium:latest", db, success=False)

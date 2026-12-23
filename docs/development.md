@@ -16,6 +16,7 @@ Follow the [quick start](../README.md#create-a-project-locally) to install depen
 | [Project runs](../crates/platform/src/factory.rs) | GET and POST `/v1/factory` for the workspace and briefs. POST `/v1/factory/runs` to launch and `/v1/factory/decision` to record a review. |
 | [Workflow worker](../crates/experiment/src) | Temporal workflows and activities for the local examples. Keep external effects disabled in simulations. |
 | [Identity](accounts.md) and [GitHub](github.md) | Local accounts under `/v1/accounts` and opt-in GitHub App operations under `/v1/github`. |
+| [Product workspace](products.md) | Pilot operator only. Read or create at `/v1/products`, read `/{id}`, POST `/{id}/commands` and poll `/{id}/events?after=0` for revision changes. |
 | [Pilot](../crates/pilot/src) | Separate service for [model settings](ai.md), [issue review](operations.md#issue-review-api) and [restricted code changes](engineering.md). It has its own identities and spending controls. |
 
 ### Configuration
@@ -78,6 +79,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Private drafts and local imports | `python3 -B tools/phase11.py --browser` |
 | Guided discovery and review | `python3 -B tools/discovery_pilot.py --conversation` |
 | Provider recovery and authentication | `python3 -B tools/discovery_pilot.py --release --browser` |
+| Workspace continuity | `python3 -B tools/product_flow.py --case workspace_resume --browser --faults` also checks the fixed offline starter with Temporal and the pinned Node image. |
 | Local pilot read and save timings | `python3 -B tools/discovery_pilot.py --load` |
 
 ### Comparing first actions

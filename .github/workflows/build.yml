@@ -29,6 +29,7 @@ jobs:
       - run: python3 tools/check_deployment.py
       - run: npm --prefix apps/console ci && npm --prefix apps/console run build
       - run: docker build --tag factorium-pilot:ci .
+      - run: docker run --rm --network none --entrypoint /bin/sh factorium-pilot:ci -ec "test -s /opt/factorium/products.js && test -s /opt/factorium/products.css"
       - run: |
           docker save factorium-pilot:ci | gzip > factorium-pilot-linux-amd64.tar.gz
           tar -czf factorium-console-preview.tar.gz -C apps/console index.html dist/index.css dist/index.js
