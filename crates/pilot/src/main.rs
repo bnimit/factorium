@@ -87,6 +87,7 @@ impl Policy {
         if let Some(p) = &self.products {
             ensure!(self.discovery.is_some());
             p.validate()?;
+            ensure!(!p.preview || p.evaluator.is_some());
             if let Some(qa) = &p.evaluator {
                 ensure!(
                     p.generation

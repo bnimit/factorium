@@ -562,6 +562,8 @@ def fixture(demo=False, remote=Remote, engineering=None):
                     profile["products"].update(generation=True, build_broker="builder")
                     if os.environ.get("FACTORIUM_EVALUATION") == PROJECT:
                         profile["products"]["evaluator"] = "evaluator"
+                        if os.environ.get("FACTORIUM_PREVIEW") == PROJECT:
+                            profile["products"]["preview"] = True
             Remote.demo = True
         (folder / "policy.json").write_text(json.dumps(profile))
         (folder / "settings.key").write_bytes(os.urandom(32))
@@ -732,6 +734,9 @@ def preview(engineering=False, temporal_port=None):
                             )
                             product_checks.once(evaluator, pending.pop(0))
                             continue
+                        if os.environ.get("FACTORIUM_PREVIEW") == PROJECT and os.environ.get("FACTORIUM_EVALUATION") == PROJECT:
+                            import product_preview
+                            product_preview.once(product_runner.connect(port_number,lambda:token(folder,"evaluator"),"/v1/products/preview-worker"))
                         product_runner.once(
                             call,
                             temporal_port,

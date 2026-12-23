@@ -92,6 +92,13 @@ try {
   mark("keyboard");
   mark("accessibility");
   mark("offline writes");
+  if (record.category) {
+    const filter = page.getByLabel("Filter by category");
+    await filter.fill("Travel");
+    assert.equal(await rows.count(), 0);
+    await filter.fill("");
+    assert.equal(await rows.count(), 1);
+  }
   if (decimal) {
     assert.equal(
       await page.locator("output").innerText(),
@@ -143,6 +150,35 @@ try {
   await page.reload();
   await input.waitFor();
   mark("deletion", (await rows.count()) === 0);
+  if (record.category && decimal && record.limit >= 13) {
+    const custom = "Group " + crypto.randomUUID().slice(0, 8);
+    for (const [index, amount] of ["12.50", "7.25"].entries()) {
+      await input.fill(amount);
+      await page
+        .getByLabel("Category", { exact: true })
+        .fill(index ? custom : "Another");
+      await input.press("Enter");
+      await rows.filter({ hasText: amount }).waitFor();
+    }
+    await rows
+      .filter({ hasText: custom })
+      .getByRole("button", { name: "Edit" })
+      .click();
+    await input.fill("5.25");
+    await input.press("Enter");
+    await rows.filter({ hasText: "5.25" }).waitFor();
+    await page.reload();
+    await rows.first().waitFor();
+    const category = page.getByLabel("Filter by category");
+    await category.fill(custom);
+    assert.equal(await rows.count(), 1);
+    assert.equal(
+      await page.locator("output").innerText(),
+      "17.75 " + record.unit,
+    );
+    await category.fill("");
+    assert.equal(await rows.count(), 2);
+  }
   console.log(JSON.stringify({ results, snapshots }));
 } finally {
   await browser.close();

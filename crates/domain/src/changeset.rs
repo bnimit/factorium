@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    category: bool,
     kind: String,
     limit: u32,
     unit: String,
@@ -108,6 +110,27 @@ pub fn proposal(tasks: &Value, operation: &Value, record: &Value) -> Option<Valu
                 *main=main.replace("Local storage unavailable","Local storage unavailable <button onClick={() => location.reload()}>Retry</button>");
             }
             _ => return None,
+        }
+    }
+    if record.category {
+        if let Some(store) = files.get_mut("src/records.mjs") {
+            *store=store.replace("store.put({ id, raw, value, date })",r#"store.put({ id, raw, value, date, category: (operation.category || "").trim().slice(0,32) })"#);
+            let tests = files.get_mut("src/examples.test.mjs")?;
+            tests.push_str(r#"assert.equal((await records("demo",true,{...entry,category:" Travel " }))[0].category,"Travel");
+"#);
+        }
+        if let Some(entry) = files.get_mut("src/Entry.tsx") {
+            *entry=entry.replace("  const [busy",r#"  const [category,tag] = useState("");
+  const [filter,choose] = useState("");
+  const [busy"#)
+            .replace("date, raw, remove:", "date, raw, category, remove:")
+            .replace("setDate(row.date);",r#"setDate(row.date);tag(row.category || "");"#)
+            .replace("      <button disabled={busy}>{editing", r#"      <label>Category<input maxLength={32} value={category} onChange={e=>tag(e.target.value)} /></label>
+      <button disabled={busy}>{editing"#)
+            .replace("    <ul>",r#"    <label>Filter by category<input maxLength={32} value={filter} onChange={e=>choose(e.target.value)} /></label>
+    <ul>"#)
+            .replace(".map(row => <li",r#".filter(row=>!filter || (row.category || "").toLowerCase()===filter.trim().toLowerCase()).map(row => <li"#)
+            .replace("{display(row.value)}",r#"{display(row.value)} {row.category}"#);
         }
     }
     if files.len() != task["paths"].as_array()?.len()

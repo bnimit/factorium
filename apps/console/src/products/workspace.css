@@ -344,3 +344,64 @@ main.engineering {
   border-top: 4px solid #7940ec;
   padding: 16px 0;
 }
+
+.product-session nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 20px 0;
+}
+.product-session nav button {
+  margin: 0;
+  font-size: 14px;
+  padding: 9px;
+}
+.product-session [aria-pressed="true"] {
+  background: #153cb8;
+  border-color: #153cb8;
+  color: white;
+}
+.product-session img {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid #dfe2ea;
+  display: block;
+  margin: 16px auto;
+}
+.metrics,
+.role-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 10px;
+}
+.metrics > div,
+.role-flow > div {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  background: #f3f6ff;
+  border-top: 4px solid #2054ef;
+}
+.role-flow [data-team="Discover"] {
+  border-color: #7742f8;
+}
+.role-flow [data-team="Define"] {
+  border-color: #d12281;
+}
+.role-flow [data-team="Release"] {
+  border-color: #0082a6;
+}
+.role-flow [data-team="Build"] {
+  border-color: #008663;
+}
+.role-flow [data-team="Verify"] {
+  border-color: #e45b12;
+}
+.signal {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 7px 0;
+  border-bottom: 1px solid #dfe2ea;
+  font-size: 14px;
+}

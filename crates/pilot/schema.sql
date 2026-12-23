@@ -127,7 +127,11 @@ CREATE TABLE IF NOT EXISTS product_builds(
  UNIQUE(tenant,project,owner,command), UNIQUE(tenant,project,owner,subject)
 );
 ALTER TABLE product_builds ADD COLUMN IF NOT EXISTS parent uuid REFERENCES product_builds(run),
- ADD COLUMN IF NOT EXISTS edits jsonb;
+ ADD COLUMN IF NOT EXISTS edits jsonb,
+ ADD COLUMN IF NOT EXISTS preview jsonb,
+ ADD COLUMN IF NOT EXISTS preview_until timestamptz,
+ ADD COLUMN IF NOT EXISTS preview_job uuid,
+ ADD COLUMN IF NOT EXISTS next_render timestamptz;
 ALTER TABLE product_builds ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_builds FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS build_scope ON product_builds;
@@ -136,5 +140,5 @@ CREATE POLICY build_scope ON product_builds TO pilot_api USING(
  AND project=current_setting('factorium.discovery_project',true)
  AND owner=current_setting('factorium.product_owner',true));
 REVOKE ALL ON product_builds FROM PUBLIC,pilot_api;
-GRANT SELECT,INSERT,UPDATE(state,attempt,lease,heartbeat,finished,manifest,artifact,cancellation,edits)
+GRANT SELECT,INSERT,UPDATE(state,attempt,lease,heartbeat,finished,manifest,artifact,cancellation,edits,preview,preview_until,preview_job,next_render)
  ON product_builds TO pilot_api;

@@ -16,6 +16,8 @@ pub(super) struct Journal {
     pub history: Vec<Value>,
     #[serde(default)]
     pub proofs: Vec<Value>,
+    #[serde(default)]
+    pub workspace: Value,
 }
 
 pub(super) struct Review {
@@ -176,6 +178,7 @@ pub(super) async fn view(
     let old = include_str!("../../../../fixtures/product-starters/web/src/main.tsx");
     check(build::main_digest() == hash(old))?;
     s.finish(json!({"version":r.version(),"base":r.base,"tasks":r.tasks,"proposals":proposals,"conflicts":conflicts,
+        "preview":app.policy.products.as_ref().is_some_and(|p|p.preview),
         "enabled":app.policy.products.as_ref().is_some_and(|p|p.evaluator.is_some()),
         "verdict":r.log.verdict,"round":r.log.history.len(),"repair":r.repair()?,
         "before":{"src/main.tsx":old},"selection":r.log.selection,"candidate":candidate})).await

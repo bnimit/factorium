@@ -22,7 +22,7 @@ sh ci.sh >&2
 for file in src/*.mjs; do test -f "$file" || continue; node --check "$file" >&2; done
 find dist -type f -exec sha256sum {} \\; | LC_ALL=C sort | sha256sum | cut -d' ' -f1
 node -e 'const fs=require("fs");console.log(JSON.stringify(Object.fromEntries(fs.readdirSync("dist",{recursive:true}).filter(f=>fs.statSync("dist/"+f).isFile()).map(f=>["/"+f,fs.readFileSync("dist/"+f).toString("base64")]))))'
-if test -f src/records.mjs; then node qa.mjs; fi
+if test -f qa.mjs; then node qa.mjs; fi
 """
 )
 CHROME = (
@@ -64,12 +64,16 @@ def build(source, cases=None):
 
 
 def browser(previous, current, record):
+    return browser_script(
+        "product-checks.mjs", dict(previous=previous, current=current, record=record)
+    )
+
+
+def browser_script(script, payload):
     core = Path("apps/console/node_modules/playwright-core")
     entries = {
-        "input.json": canonical(
-            dict(previous=previous, current=current, record=record)
-        ),
-        "product-checks.mjs": Path("apps/console/product-checks.mjs").read_bytes(),
+        "input.json": canonical(payload),
+        "product-checks.mjs": (Path("apps/console") / script).read_bytes(),
     }
     for p in core.rglob("*"):
         if p.is_file():

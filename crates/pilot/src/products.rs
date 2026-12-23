@@ -8,6 +8,8 @@ pub(super) mod architecture;
 pub(in crate::pilot) mod build;
 #[path = "products/definition.rs"]
 mod definition;
+#[path = "products/previews.rs"]
+mod previews;
 #[path = "products/research.rs"]
 mod research;
 #[path = "products/tasks.rs"]
@@ -30,6 +32,8 @@ pub struct Policy {
     pub workspace: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub generation: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build_broker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,6 +78,14 @@ pub fn routes() -> Router<Arc<App>> {
         .route(
             "/v1/products/evaluation",
             axum::routing::post(verdicts::evaluate),
+        )
+        .route(
+            "/v1/products/{id}/preview",
+            get(previews::view).post(previews::command),
+        )
+        .route(
+            "/v1/products/preview-worker",
+            axum::routing::post(previews::worker),
         )
         .route("/v1/products/{id}/commands", axum::routing::post(command))
         .route("/v1/products/{id}/events", get(events))
@@ -291,6 +303,7 @@ async fn apply(
                 | (
                     Some(_),
                     "define"
+                        | "apply_change"
                         | "design"
                         | "accept_design"
                         | "grant"
@@ -333,6 +346,7 @@ async fn apply(
             admission::change(&mut s, current, &a, actor).await?
         }
         "select_profile" => architecture::select(&mut s, current, &a).await?,
+        "apply_change" => previews::fork(&mut s, current, &a).await?,
         "define" | "approve_definition" => definition::change(&mut s, current, &a).await?,
         "record" | "collect" | "withdraw_sources" | "research_plan" => {
             let mut d = current;

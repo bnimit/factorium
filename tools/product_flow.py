@@ -1319,6 +1319,165 @@ def repair_boundary(api, browser, restart, broker):
     )
 
 
+def verified(api, broker):
+    import product_runner as runner
+    import product_checks as qa
+
+    p = staged(api, broker, dict(kind="text", limit=40, unit=""))
+    uri = p + "/changes"
+    patch(api, p, api(uri), "prepare")
+    v = api(uri)
+    patch(
+        api,
+        p,
+        v,
+        "integrate",
+        202,
+        consent=True,
+        selection=[i["digest"] for i in v["proposals"]],
+    )
+    assert runner.perform(broker, api(uri)["candidate"]["run"]) == "created"
+    assert (
+        qa.once(
+            lambda action, **kw: api(
+                "/evaluation", dict(action=action, **kw), role="evaluator"
+            ),
+            p[1:],
+        )
+        == "pass"
+    )
+    return p
+
+
+def preview_action(api, p, v, action, status=200, **more):
+    cmd = dict(
+        action=action,
+        command_id=str(uuid4()),
+        expected_revision=v["revision"],
+        version=v["version"],
+        lease=v.get("lease"),
+        **more,
+    )
+    result = api(p + "/preview", cmd, status=status)
+    if status == 200:
+        assert api(p + "/preview", cmd) == result
+    return result
+
+
+def preview_restore(api, browser, restart, broker):
+    api("/" + str(uuid4()) + "/preview", role="reviewer", status=403)
+    p = verified(api, broker)
+    uri = p + "/preview"
+    v = api(uri)
+    assert v["state"] == "ready"
+    import product_preview
+
+    def worker(action, **kw):
+        return api("/preview-worker", dict(action=action, **kw), role="evaluator")
+
+    def render():
+        assert product_preview.once(worker) == "running"
+        return api(uri)
+
+    def act(action, **kw):
+        preview_action(api, p, api(uri), action, **kw)
+
+    api(uri, claims={"tenant": "different"}, status=403)
+    api(uri, role="builder", status=403)
+    api("/preview-worker", dict(action="next"), status=403)
+    act("open", consent=True, seconds=2)
+    stale = worker("next")
+    assert stale["tree"] == v["tree"]
+    time.sleep(2.2)
+    assert api(uri)["state"] == "ready"
+
+    def late(task):
+        api(
+            "/preview-worker",
+            dict(
+                action="fail",
+                id=p[1:],
+                tree=task["tree"],
+                lease=task["lease"],
+                job=task["job"]["id"],
+            ),
+            role="evaluator",
+            status=409,
+        )
+
+    late(stale)
+    act("open", consent=True)
+    stale = worker("next")
+    act("stop")
+    late(stale)
+    act("open", consent=True)
+    first = render()
+    assert (
+        len(first["roles"]) == 20
+        and len([s for s in first["steps"] if "gate" in s]) == 6
+    )
+    act("save", raw="Notebook")
+    preview_action(api, p, first, "save", 409, raw="Other tab")
+    saved = render()
+    assert saved["screen"]["items"][0]["raw"] == "Notebook"
+    restart()
+    assert api(uri) == saved
+    if browser("preview", p):
+        assert api(uri)["state"] == "paused"
+        act("resume")
+        saved = render()
+    backup = api(
+        uri,
+        dict(
+            action="backup",
+            consent=True,
+            lease=saved["lease"],
+            version=saved["version"],
+        ),
+    )
+    assert "Notebook" not in str(backup)
+    act("remove", item=saved["screen"]["items"][0]["id"])
+    assert not render()["screen"]["items"]
+    act("undo", consent=True)
+    assert render()["screen"]["items"] == saved["screen"]["items"]
+    act("rotate", consent=True)
+    rotated = render()
+    assert rotated["lease"] != saved["lease"]
+    preview_action(api, p, dict(rotated, lease=saved["lease"]), "stop", 409)
+    preview_action(api, p, rotated, "restore", 409, consent=True, backup=backup)
+    act("stop")
+    act("open", consent=True)
+    fresh = render()
+    assert not fresh["screen"]["items"]
+    invalid = json.loads(json.dumps(backup))
+    invalid["sealed"]["data"][0] ^= 1
+    preview_action(api, p, fresh, "restore", 422, consent=True, backup=invalid)
+    act("restore", consent=True, backup=backup)
+    restored = render()
+    assert restored["screen"]["items"] == saved["screen"]["items"]
+    preview_action(api, p, restored, "accept", 409, consent=True, tree="other")
+    act("accept", tree=restored["tree"], consent=True)
+    preview_action(api, p, api(uri), "reject", 409, consent=True, tree=restored["tree"])
+    act("propose", note="Add a category filter")
+    delta = api(uri)["delta"]
+    assert delta["category"] and delta["parent"] == saved["tree"]
+    act("dismiss")
+    assert not api(uri)["delta"] and api(uri)["accepted"]
+    act("propose", note="Add a category filter")
+    act("stop")
+    issue(api, p, "apply_change", digest=delta["digest"], consent=True)
+    next_doc = api(p)
+    assert (
+        next_doc["definition"]["spec"]["record"]["category"]
+        and not next_doc["definition"]["approval"]
+        and not next_doc.get("admission")
+    )
+    api(uri, status=409)
+    print(
+        "PASS isolated preview, stale viewer, expiry, stop, backup, recovery and fresh category review"
+    )
+
+
 def run(args):
     if args.faults and (args.all or args.case == "workspace_resume"):
         smoke()
@@ -1365,6 +1524,7 @@ def run(args):
             generation=True,
             build_broker="builder",
             evaluator="evaluator",
+            preview=True,
         )
         if args.all or args.case == "research_rights":
             policy["products"]["sources"] = [
@@ -1415,7 +1575,12 @@ def run(args):
         try:
             restart()
             for case in CASES if args.all else [args.case]:
-                if case in ("clean_build", "parallel_patch", "repair_boundary"):
+                if case in (
+                    "clean_build",
+                    "parallel_patch",
+                    "repair_boundary",
+                    "preview_restore",
+                ):
                     from product_runner import connect
 
                     globals()[case](

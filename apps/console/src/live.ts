@@ -200,3 +200,48 @@ function valid(v: View) {
     )
   );
 }
+
+// Reconnect by replacing the entire authorized snapshot. A late read cannot
+// reinstate a stopped lease or overwrite a newer selection.
+export function useProductStream<T extends { version: string; until?: number }>(
+  path: string,
+  call: typeof import("./products/Workspace").request,
+) {
+  const [data, set] = useState<T>(),
+    [tick, update] = useState(0),
+    [failed, fail] = useState(false);
+  useEffect(() => {
+    let closed = false,
+      timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const value = await call<T>(path);
+        if (closed) return;
+        set((old) => (old?.version === value.version ? old : value));
+        fail(false);
+      } catch {
+        if (closed) return;
+        set(undefined);
+        fail(true);
+      }
+      timer = setTimeout(read, 2000);
+    }
+    void read();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [path, tick, call]);
+  useEffect(() => {
+    if (!data?.until) return;
+    const timer = setTimeout(
+      () => {
+        set(undefined);
+        update((n) => n + 1);
+      },
+      Math.max(0, data.until * 1000 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [data]);
+  return { data, failed, refresh: () => update((n) => n + 1) };
+}

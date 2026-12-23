@@ -57,7 +57,7 @@ const local: Needs = {
 type Spec = Record<keyof typeof labels, string> & {
   items: Item[];
   needs?: Needs;
-  record?: { kind: string; unit: string; limit: number };
+  record?: { category?: boolean; kind: string; unit: string; limit: number };
 };
 type RecordView = {
   schema: string;
@@ -116,6 +116,7 @@ function Brief({ record: r }: { record: RecordView }) {
         {r.spec.persona || "Audience open"} · {r.spec.value || r.source.goal}
       </p>
       <p>{r.spec.journey}</p>
+      {r.spec.record?.category && <p>Category field and list filter enabled</p>}
       {r.spec.record && (
         <p>
           Private records ·{" "}

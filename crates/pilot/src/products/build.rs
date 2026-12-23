@@ -48,6 +48,10 @@ pub(in crate::pilot) async fn sweep(c: &mut PgConnection, app: &App) -> Api<()> 
         .execute(&mut *c)
         .await
         .map_err(offline)?;
+    sqlx::query("UPDATE product_builds b SET preview=NULL,preview_job=NULL,preview_until=NULL,next_render=NULL
+        WHERE preview IS NOT NULL AND (preview_until<=clock_timestamp() OR generation<>(SELECT generation FROM pilot_control)
+        OR revision IS DISTINCT FROM (SELECT max(revision) FROM discovery_versions v WHERE v.id=b.product AND v.owner=b.owner AND content IS NOT NULL))")
+        .execute(&mut *c).await.map_err(offline)?;
     // Source withdrawal and expiry must also purge derived bundles.
     sqlx::query("UPDATE product_builds b SET artifact=NULL,edits=NULL WHERE artifact IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM discovery_versions v WHERE v.id=b.product AND v.owner=b.owner AND v.revision=b.revision

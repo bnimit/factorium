@@ -1,3 +1,4 @@
+import { Preview } from "./Preview";
 import { useEffect, useState } from "react";
 import type { Product, request } from "./Workspace";
 
@@ -11,7 +12,8 @@ type Task = {
   api: string;
   stop: string;
 };
-type View = {
+export type View = {
+  preview: boolean;
   base: string;
   version: string;
   round: number;
@@ -140,7 +142,7 @@ export function Changes({ doc, call }: { doc: Product; call: typeof request }) {
         </p>
       )}
       {v && (
-        <>
+        <Preview doc={doc} call={call} review={v}>
           {v.tasks.map((t) => (
             <fieldset key={t.id} disabled={busy || !!v.candidate}>
               <legend>
@@ -283,7 +285,7 @@ export function Changes({ doc, call }: { doc: Product; call: typeof request }) {
               )}
             </>
           )}
-        </>
+        </Preview>
       )}
     </section>
   );

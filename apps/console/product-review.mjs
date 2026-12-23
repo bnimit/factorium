@@ -59,6 +59,21 @@ try {
     await page.getByRole("button", { name: "Request build review" }).click();
     await page.getByText("Build review · pending").waitFor();
   }
+  if (stage === "preview") {
+    const views = page.getByRole("navigation", { name: "Product views" });
+    const open = (name) =>
+      views.getByRole("button", { name, exact: true }).click();
+    await open("Orchestration");
+    assert.equal(await page.locator(".role-flow [data-team]").count(), 20);
+    await open("Health");
+    await page.getByText("Measured execution").waitFor();
+    await open("Preview");
+    await page
+      .getByAltText("Current app screen in the isolated browser")
+      .waitFor();
+    await page.getByRole("button", { name: "Pause preview" }).click();
+    await page.getByRole("button", { name: "Resume preview" }).waitFor();
+  }
   if (stage === "verified") {
     await page
       .getByText("Independent checks · pass", { exact: true })

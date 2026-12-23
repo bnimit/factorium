@@ -83,11 +83,16 @@ pub fn secure(router: Router) -> Router {
     router.layer(middleware::from_fn(headers))
 }
 async fn headers(request: Request, next: Next) -> Response {
+    let products = request.uri().path() == "/products";
     let mut response = next.run(request).await;
     for (key, value) in [
         (
             "content-security-policy",
-            "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            if products {
+                "default-src 'none'; img-src data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            } else {
+                "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            },
         ),
         ("cache-control", "no-store"),
         ("referrer-policy", "no-referrer"),
