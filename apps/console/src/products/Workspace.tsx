@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DiscoveryImport } from "../discovery-import";
 import "./workspace.css";
+import { ReleaseReview } from "./Handoff";
 import { Design, EngineeringReview, type DesignData } from "./Design";
 import { Architecture, type ArchitectureData } from "./Architecture";
 import { Definition, type DefinitionData } from "./Definition";
@@ -594,7 +595,12 @@ function Inspector({ doc }: { doc: Product }) {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  new URLSearchParams(location.search).has("engineering-review") ? (
+  new URLSearchParams(location.search).has("release-review") ? (
+    <ReleaseReview
+      call={request}
+      id={new URLSearchParams(location.search).get("release-review")!}
+    />
+  ) : new URLSearchParams(location.search).has("engineering-review") ? (
     <EngineeringReview />
   ) : (
     <Workspace />

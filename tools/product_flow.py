@@ -1478,6 +1478,342 @@ def preview_restore(api, browser, restart, broker):
     )
 
 
+def forge_handoff(api, p, info, report):
+    from pathlib import Path
+    import product_delivery as delivery
+    from unittest.mock import patch as replace
+
+    class Local:
+        git_header = ""
+        meta = None
+        denied = False
+        requests = 0
+        result = []
+
+        def authorize(self, intent):
+            assert not intent["live"]
+            if self.denied:
+                raise ValueError()
+
+        def repository(self):
+            return self.meta
+
+        def create(self, dest, marker):
+            self.requests += 1
+            self.meta = dict(
+                id=91,
+                owner=dict(id=81),
+                full_name="example/archive",
+                private=True,
+                visibility="private",
+                archived=False,
+                disabled=False,
+                description=marker,
+                default_branch="main",
+            )
+            raise OSError("response lost")
+
+        def pulls(self, dest):
+            return self.result
+
+        def draft(self, dest, marker):
+            self.requests += 1
+            self.result = [
+                dict(
+                    number=7,
+                    body=marker,
+                    state="open",
+                    draft=True,
+                    base=dict(ref=dest["base"], sha=dest["revision"], repo=dict(id=92)),
+                    head=dict(ref=dest["branch"], sha=dest["head"], repo=dict(id=92)),
+                )
+            ]
+
+    fake = Local()
+    uri = p + "/delivery"
+    review = p + "/release-review"
+
+    def worker(action, **kw):
+        return api(p + "/forge", dict(action=action, **kw), role="courier")
+
+    def target(kind, **kw):
+        return dict(
+            kind=kind, account="example", name="archive", visibility="private", **kw
+        )
+
+    def intent(t, status=200):
+        cmd = dict(
+            action="request",
+            target=t,
+            digest=info["digest"],
+            command_id=str(uuid4()),
+            expected_revision=api(p)["revision"],
+            consent=True,
+        )
+        result = api(uri, cmd, status=status)
+        if status == 200:
+            assert api(uri, cmd) == result
+        return result
+
+    def grant(t, decision="grant"):
+        sub = intent(t)["subject"]
+        api(review, status=403)
+        view = api(review, role="maintainer")
+        assert (
+            view["intent"]["subject"] == sub
+            and view["manifest"]["tree"] == info["tree"]
+        )
+        api(
+            p + "/forge",
+            dict(action="inspect", subject=sub),
+            role="courier",
+            status=409,
+        )
+        cmd = dict(
+            action=decision,
+            subject=sub,
+            expected_revision=api(p)["revision"],
+            consent=True,
+            command_id=str(uuid4()),
+        )
+        api(review, cmd, role="operator", status=403)
+        api(review, dict(cmd, subject="stale"), role="maintainer", status=409)
+        assert api(review, cmd, role="maintainer") == api(
+            review, cmd, role="maintainer"
+        )
+        return sub
+
+    def send(sub, expected):
+        result = delivery.deliver(worker, sub, fake, lambda _: report)
+        assert result["state"] == expected
+        return api(uri)["current"].get("receipt")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        fake.remote = str(Path(tmp) / "remote.git")
+
+        def git(*args):
+            return (
+                subprocess.run(
+                    ["git", *args],
+                    capture_output=True,
+                    check=True,
+                    cwd=tmp,
+                    env=dict(delivery.runner.ENV, GIT_CONFIG_NOSYSTEM="1", HOME=tmp),
+                )
+                .stdout.decode()
+                .strip()
+            )
+
+        git("init", "--bare", "--template=", "-b", "main", fake.remote)
+        create = target("create")
+        intent(dict(create, account="other"), 422)
+        intent(dict(create, visibility="public"), 422)
+        intent(target("draft", base="main", branch="main"), 422)
+        sub = grant(create, "decline")
+        api(
+            p + "/forge",
+            dict(action="inspect", subject=sub),
+            role="courier",
+            status=409,
+        )
+        sub = grant(create)
+        send(sub, "uncertain")
+        api(
+            p + "/forge",
+            dict(
+                action="confirm",
+                subject=sub,
+                receipt=dict(create, repository=91, extra="unauthorized"),
+            ),
+            role="courier",
+            status=409,
+        )
+        restart_request = intent(create, 409)
+        assert not restart_request
+        assert send(sub, "complete")["repository"] == 91 and fake.requests == 1
+        send(grant(create), "blocked")
+        initial = target("initial", repository=91, branch="main")
+        fake.denied = True
+        send(grant(initial), "blocked")
+        fake.denied = False
+        # A repository containing only a tag is not empty.
+        empty = fake.remote
+        fake.remote = str(Path(tmp) / "tagged.git")
+        git("init", "--bare", "--template=", "-b", "main", fake.remote)
+        with tempfile.TemporaryDirectory() as work:
+            repo = delivery.Repository(fake, work, {"README.md": b"Seed"})
+            seed = repo.git("commit-tree", repo.tree, "-m", "Seed")
+            repo.git("push", fake.remote, seed + ":refs/tags/v1")
+        send(grant(initial), "blocked")
+        fake.remote = empty
+        original = delivery.Repository.push
+
+        def lost(repo, dest, marker):
+            original(repo, dest, marker)
+            raise OSError("response lost")
+
+        sub = grant(initial)
+        with replace.object(delivery.Repository, "push", lost):
+            send(sub, "uncertain")
+        head = send(sub, "complete")["head"]
+        send(grant(initial), "blocked")
+        # Prepare a separate existing repository with a real, distinct base.
+        fake.remote = str(Path(tmp) / "existing.git")
+        git("init", "--bare", "--template=", "-b", "main", fake.remote)
+        fake.meta["id"] = 92
+        fake.meta["full_name"] = "example/existing"
+        with tempfile.TemporaryDirectory() as work:
+            repo = delivery.Repository(fake, work, {"README.md": b"Seed"})
+            repo.push(dict(branch="main", revision=None), "Seed")
+            base = repo.heads()["main"]
+        branch = dict(
+            target(
+                "branch", repository=92, branch="feature", base="main", revision=base
+            ),
+            name="existing",
+        )
+        send(grant(dict(branch, revision=head)), "blocked")
+        result = send(grant(branch), "complete")
+        assert result["package"] == info["digest"]
+        send(grant(branch), "blocked")
+        draft = dict(branch, kind="draft", head=result["head"])
+        result = send(grant(draft), "complete")
+        assert result["number"] == 7 and result["draft"] and fake.requests == 2
+        assert {
+            r["action"]["kind"] for r in api(uri)["history"] if r["state"] == "complete"
+        } == {"create", "initial", "branch"}
+        assert api(p + "/export")["digest"] == info["digest"]
+    print(
+        "PASS distinct delivery grants, private local Git, collision, permission loss, ref drift and read-only reconciliation"
+    )
+
+
+def clean_handoff(api, browser, restart, broker):
+    api("/" + str(uuid4()) + "/export", role="reviewer", status=403)
+    import product_preview
+
+    p = verified(api, broker)
+    uri = p + "/export"
+    api(uri, status=409)
+    v = api(p + "/preview")
+    preview_action(api, p, v, "open", consent=True)
+
+    def render():
+        assert (
+            product_preview.once(
+                lambda action, **kw: api(
+                    "/preview-worker", dict(action=action, **kw), role="evaluator"
+                )
+            )
+            == "running"
+        )
+        return api(p + "/preview")
+
+    v = render()
+    preview_action(api, p, v, "save", raw="Private sentinel")
+    v = render()
+    preview_action(api, p, v, "accept", consent=True, tree=v["tree"])
+    info = api(uri)
+    assert info["tree"] == v["tree"]
+    request = dict(
+        action="download",
+        command_id=str(uuid4()),
+        expected_revision=v["revision"],
+        digest=info["digest"],
+        consent=True,
+    )
+    api(uri, dict(request, consent=False), status=409)
+    api(uri, dict(request, digest="wrong"), status=409)
+    packet = api(uri, request)
+    restart()
+    assert packet == api(uri, request)
+    import base64
+    import verify_product as verifier
+
+    archive = base64.b64decode(packet["archive"], validate=True)
+    assert b"Private sentinel" not in archive and b"sealed_cases" not in archive
+    # Verify and unpack from an empty directory with isolated Python and no checkout.
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copyfile(verifier.__file__, root / "verify_product.py")
+        (root / "app.tar").write_bytes(archive)
+        invocation = [
+            sys.executable,
+            "-I",
+            "-B",
+            "verify_product.py",
+            "app.tar",
+            "--sha256",
+            info["digest"],
+            "--extract",
+            "out",
+        ]
+        subprocess.run(invocation, cwd=root, env={}, capture_output=True, check=True)
+        assert (
+            subprocess.run(invocation, cwd=root, env={}, capture_output=True).returncode
+            != 0
+        )
+        assert {
+            path.relative_to(root / "out").as_posix(): verifier.sha(path.read_bytes())
+            for path in (root / "out").rglob("*")
+            if path.is_file()
+        } == info["files"]
+    files = verifier.verify(archive, info["digest"])
+    report = verifier.clean_build(files)
+    assert (
+        report["tree"] == v["tree"] and report["distribution"] == info["distribution"]
+    )
+
+    def rejected(fn):
+        try:
+            fn()
+        except ValueError:
+            return
+        raise AssertionError("accepted modified package")
+
+    rejected(lambda: verifier.verify(archive + b"x", info["digest"]))
+    for key in ["LICENSE", "app/migrations/001.mjs"]:
+        rejected(
+            lambda: verifier.check_files({k: s for k, s in files.items() if k != key})
+        )
+
+    def edited(path, value):
+        changed = dict(files)
+        changed[path] = value
+        m = json.loads(files["manifest.json"])
+        m["files"][path] = verifier.sha(value)
+        changed["manifest.json"] = json.dumps(m).encode()
+        return changed
+
+    for path, raw in [
+        (
+            "app/src/project.json",
+            files["app/src/project.json"].replace(
+                b"My workspace", b"person@example.test"
+            ),
+        ),
+        (
+            "app/package-lock.json",
+            files["app/package-lock.json"].replace(
+                b"registry.npmjs.org", b"other.invalid"
+            ),
+        ),
+    ]:
+        assert raw != files[path]
+        rejected(lambda: verifier.check_files(edited(path, raw)))
+    print(
+        "PASS portable source, clean offline installation, tests, independent digest and negative cases"
+    )
+    if browser("handoff", p):
+        browser("maintainer", p)
+        assert api(p + "/delivery")["current"]["state"] == "declined"
+    forge_handoff(api, p, info, report)
+    restart(new_price=True)
+    api(uri, request, status=409)
+
+
 def run(args):
     if args.faults and (args.all or args.case == "workspace_resume"):
         smoke()
@@ -1525,6 +1861,15 @@ def run(args):
             build_broker="builder",
             evaluator="evaluator",
             preview=True,
+            delivery=dict(
+                account="example",
+                owner_id=81,
+                app_id=82,
+                installation=83,
+                maintainer="maintainer",
+                broker="courier",
+                live=False,
+            ),
         )
         if args.all or args.case == "research_rights":
             policy["products"]["sources"] = [
@@ -1561,7 +1906,10 @@ def run(args):
                             origin=f"http://127.0.0.1:{port}",
                             token=token(
                                 folder,
-                                "engineer" if stage == "engineer" else "operator",
+                                {
+                                    "engineer": "engineer",
+                                    "maintainer": "maintainer",
+                                }.get(stage, "operator"),
                             ),
                             stage=stage,
                             path=path,
@@ -1580,6 +1928,7 @@ def run(args):
                     "parallel_patch",
                     "repair_boundary",
                     "preview_restore",
+                    "clean_handoff",
                 ):
                     from product_runner import connect
 

@@ -2,6 +2,8 @@
 
 Start with [local accounts](accounts.md). To try the connector without contacting GitHub, follow the [test setup](development.md#local-checks) and run `python3 -B tools/github_phase.py`. It uses simulated services and a disposable key. The configuration below is for an explicitly authorized GitHub App. Keep secrets out of version control and use the minimum permissions for the operation.
 
+For private app exports, see [optional private GitHub delivery](products.md#optional-private-github-delivery). That pilot uses separate credentials and one approval per action.
+
 ## GitHub sign-in
 
 Register a GitHub App with callback `http://127.0.0.1:4210/v1/github/callback`. Set `FACTORIUM_GH_MODE=github`, `FACTORIUM_GH_CLIENT_ID` and `FACTORIUM_GH_CLIENT_SECRET` in the launch environment. Use `python3 -B tools/phase2.py --demo --keep-data --temporal temporal --port 4210`. Choose an unused port and match the registered URL exactly. The test-only mode accepts only a loopback port and uses fixed disposable OAuth credentials.

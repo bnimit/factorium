@@ -36,7 +36,7 @@ export function Health({ v, review }: { v: Snapshot; review: View }) {
           </span>
         </div>
       ))}
-      <h4>Preview history</h4>
+      <h4>Product history</h4>
       {[...v.events].reverse().map((e, i) => (
         <div className="signal" key={i}>
           <span>
@@ -49,6 +49,35 @@ export function Health({ v, review }: { v: Snapshot; review: View }) {
   );
 }
 export function Flow({ v }: { v: Snapshot }) {
+  const delivery =
+    v.delivery &&
+    ["pending", "granted"].includes(v.delivery) &&
+    (v.deadline ?? 0) * 1000 <= Date.now()
+      ? "expired"
+      : v.delivery;
+  const action = delivery
+    ? (v.live ? "GitHub · " : "Local test · ") + delivery
+    : "Pending";
+  function status(id: string, step: Snapshot["steps"][number]) {
+    if (step.gate) {
+      if (["G0", "G1", "G2"].includes(id)) return "Authorized";
+      return id === "G3" ? action : "Pending";
+    }
+    if (step.checkpoint) {
+      if (!v.draft) return "No receipt";
+      return v.live ? "Draft confirmed" : "Local test receipt";
+    }
+    if (id === "docs") return v.exported ? "Guides exported" : "Idle";
+    if (id === "marketing") return v.exported ? "Private guide only" : "Idle";
+    if (id === "release") return delivery ? action : "Idle";
+    if (id === "insights") return "Idle";
+    if (id === "uat") return v.decision?.action || "Owner review";
+    if (["automation", "security", "performance", "review"].includes(id))
+      return "Local checks";
+    if (["backend", "frontend", "integration"].includes(id))
+      return "Scripted build";
+    return "Planning record";
+  }
   return (
     <section aria-label="Product handoffs">
       <h4>Team responsibilities</h4>
@@ -60,26 +89,7 @@ export function Flow({ v }: { v: Snapshot }) {
         {v.steps.map((step) => {
           const id = (step.agent || step.gate || step.checkpoint)!;
           const role = v.roles.find((r) => r.id === id);
-          const state = step.gate
-            ? ["G0", "G1", "G2"].includes(id)
-              ? "Authorized"
-              : "Pending"
-            : step.checkpoint
-              ? "No receipt"
-              : ["docs", "marketing", "release", "insights"].includes(id)
-                ? "Idle"
-                : id === "uat"
-                  ? v.decision?.action || "Owner review"
-                  : [
-                        "automation",
-                        "security",
-                        "performance",
-                        "review",
-                      ].includes(id)
-                    ? "Local checks"
-                    : ["backend", "frontend", "integration"].includes(id)
-                      ? "Scripted build"
-                      : "Planning record";
+          const state = status(id, step);
           return (
             <div data-team={role?.team} key={id}>
               <small>

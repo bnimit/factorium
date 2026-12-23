@@ -88,6 +88,31 @@ impl Policy {
             ensure!(self.discovery.is_some());
             p.validate()?;
             ensure!(!p.preview || p.evaluator.is_some());
+            if let Some(d) = &p.delivery {
+                ensure!(
+                    p.preview
+                        && segment(&d.account)
+                        && d.owner_id > 0
+                        && d.app_id > 0
+                        && d.installation > 0
+                        && d.broker != d.maintainer
+                        && !(cfg!(debug_assertions) && d.live)
+                );
+                for actor in [&d.maintainer, &d.broker] {
+                    ensure!(
+                        !actor.trim().is_empty()
+                            && actor.len() <= 256
+                            && ![&self.operator, &self.admin, &self.reviewer].contains(&actor)
+                            && ![
+                                p.evaluator.as_ref(),
+                                p.build_broker.as_ref(),
+                                p.engineering_lead.as_ref(),
+                                self.studio_operator.as_ref()
+                            ]
+                            .contains(&Some(actor))
+                    );
+                }
+            }
             if let Some(qa) = &p.evaluator {
                 ensure!(
                     p.generation

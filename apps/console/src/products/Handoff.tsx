@@ -1,0 +1,404 @@
+import { useState, useEffect } from "react";
+import type { request, Product } from "./Workspace";
+type Info = {
+  digest: string;
+  tree: string;
+  bytes: number;
+  project: unknown;
+  files: Record<string, string>;
+  exported: boolean;
+  delivery?: { account: string; live: boolean };
+};
+type Intent = {
+  id: string;
+  revision: number;
+  state: string;
+  subject: string;
+  until: number;
+  action: { kind: string };
+  live: boolean;
+};
+type Packet = { manifest: Info; intent: Intent; archive: string };
+async function save(archive: string, info: Info) {
+  const bytes = Uint8Array.from(atob(archive), (c) => c.charCodeAt(0));
+  const digest = Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+  )
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  if (digest !== info.digest || bytes.length !== info.bytes)
+    throw Error("The package changed. Refresh before downloading.");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(
+    new Blob([bytes], { type: "application/x-tar" }),
+  );
+  link.download = "product-" + info.tree.slice(0, 10) + ".tar";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+}
+function Details({ info }: { info: Info }) {
+  return (
+    <>
+      <p>
+        Source, tests, migration, lockfile, private-use license and operating
+        guides · {Math.ceil(info.bytes / 1024)} KB
+      </p>
+      <small>Archive SHA-256</small>
+      <code>{info.digest}</code>
+      <details>
+        <summary>Included product settings and file digests</summary>
+        <pre>
+          {JSON.stringify(
+            { project: info.project, files: info.files },
+            null,
+            2,
+          )}
+        </pre>
+      </details>
+    </>
+  );
+}
+type Props = { call: typeof request };
+export function Handoff({ doc, call }: Props & { doc: Product }) {
+  const [info, set] = useState<Info>(),
+    [error, fail] = useState(""),
+    [busy, lock] = useState(false),
+    [ok, agree] = useState(false);
+  const path = "/" + doc.id + "/export";
+  useEffect(() => {
+    let closed = false;
+    call<Info>(path)
+      .then((x) => {
+        if (!closed) set(x);
+      })
+      .catch(() => fail("Check the current approval and product details."));
+    return () => {
+      closed = true;
+    };
+  }, [call, path]);
+  async function download() {
+    if (!info) return;
+    lock(true);
+    fail("");
+    try {
+      const data = await call<{ archive: string }>(path, {
+        command_id: crypto.randomUUID(),
+        expected_revision: doc.revision,
+        consent: true,
+        action: "download",
+        digest: info.digest,
+      });
+      await save(data.archive, info);
+      set({ ...info, exported: true });
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <section>
+      <h3>10 / Portable product</h3>
+      {error && <p role="alert">{error}</p>}
+      {info && (
+        <>
+          <Details info={info} />
+          <p>
+            Review the settings before sharing. Preview data stays separate.
+            Keep the archive digest to verify your download. Copies cannot be
+            recalled.
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={ok}
+              onChange={(e) => agree(e.target.checked)}
+            />
+            I checked the contents and have permission to export them.
+          </label>
+          <button
+            className="primary"
+            disabled={!ok || busy}
+            onClick={() => void download()}
+          >
+            Download product
+          </button>
+          {info.exported && info.delivery && (
+            <Delivery call={call} doc={doc} info={info} />
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+function Delivery({ call, doc, info }: Props & { doc: Product; info: Info }) {
+  const path = "/" + doc.id + "/delivery";
+  const [kind, pick] = useState(""),
+    [data, set] = useState<{ current?: Intent; history?: Intent[] }>(),
+    [message, report] = useState(""),
+    [busy, lock] = useState(false);
+  const target = info.delivery!;
+  useEffect(() => {
+    let done = false,
+      timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const status = await call<typeof data>(path);
+        if (done) return;
+        set(status);
+        if (
+          status?.current &&
+          (["sending", "uncertain"].includes(status.current.state) ||
+            (["pending", "granted"].includes(status.current.state) &&
+              status.current.until * 1000 > Date.now()))
+        )
+          timer = setTimeout(read, 4000);
+      } catch {
+        if (!done)
+          report(
+            "Delivery status unavailable. Your archive is still available.",
+          );
+      }
+    }
+    if (!busy) void read();
+    return () => {
+      done = true;
+      clearTimeout(timer);
+    };
+  }, [call, path, busy]);
+  const current = data?.current;
+  const state =
+    current &&
+    ["pending", "granted"].includes(current.state) &&
+    current.until * 1000 <= Date.now()
+      ? "expired"
+      : current?.state;
+  const awaiting =
+    state && ["pending", "granted", "sending", "uncertain"].includes(state);
+  return (
+    <details>
+      <summary>
+        Optional GitHub delivery ·{" "}
+        {target.live ? "Live destination" : "Local test forge"}
+      </summary>
+      {message && <p role="status">{message}</p>}
+      {current && (
+        <>
+          <p>
+            Latest request · {current.action.kind} · {state}
+          </p>
+          <p>Maintainer review path</p>
+          <code>/products?release-review={doc.id}</code>
+          <details>
+            <summary>Requests and receipts</summary>
+            <pre>{JSON.stringify(data, null, 2)}</pre>
+          </details>
+        </>
+      )}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const fields = Object.fromEntries(new FormData(e.currentTarget));
+          lock(true);
+          report("");
+          try {
+            await call(path, {
+              action: "request",
+              command_id: crypto.randomUUID(),
+              expected_revision: doc.revision,
+              digest: info.digest,
+              consent: true,
+              target: {
+                kind,
+                ...fields,
+                repository: fields.repository
+                  ? Number(fields.repository)
+                  : undefined,
+              },
+            });
+            report("Sent for independent review.");
+            pick("");
+          } catch (e) {
+            report(String(e));
+          } finally {
+            lock(false);
+          }
+        }}
+      >
+        {state === "uncertain" && (
+          <p role="alert">
+            A write may have succeeded. Ask the maintainer to check the remote
+            result before any further action.
+          </p>
+        )}
+        <fieldset disabled={busy || !!awaiting || !data}>
+          <label>
+            Destination account
+            <select name="account" required defaultValue="">
+              <option disabled value="">
+                Choose an organization
+              </option>
+              <option>{target.account}</option>
+            </select>
+          </label>
+          <label>
+            Repository name
+            <input required name="name" maxLength={100} />
+          </label>
+          <label>
+            Visibility
+            <select name="visibility">
+              <option value="private">Private</option>
+            </select>
+          </label>
+          <label>
+            One action
+            <select
+              value={kind}
+              required
+              onChange={(e) => pick(e.target.value)}
+            >
+              <option value="">Choose an action</option>
+              <option value="create">Create empty repository</option>
+              <option value="initial">Initial push to empty repository</option>
+              <option value="branch">Create new branch</option>
+              <option value="draft">Open draft pull request</option>
+            </select>
+          </label>
+          {kind && kind !== "create" && (
+            <>
+              <label>
+                Repository ID
+                <input name="repository" type="number" min="1" required />
+              </label>
+              <label>
+                New or draft branch
+                <input name="branch" required />
+              </label>
+            </>
+          )}
+          {(kind === "branch" || kind === "draft") && (
+            <>
+              <label>
+                Default branch
+                <input required name="base" />
+              </label>
+              <label>
+                Base commit SHA
+                <input required name="revision" pattern="[0-9a-f]{40}" />
+              </label>
+            </>
+          )}
+          {kind === "draft" && (
+            <label>
+              Head commit SHA
+              <input name="head" required pattern="[0-9a-f]{40}" />
+            </label>
+          )}
+          <p>
+            Each action needs a separate maintainer approval. A new branch
+            contains the full exported package. Existing branches stay
+            unchanged.
+          </p>
+          <button>Request this action</button>
+        </fieldset>
+      </form>
+    </details>
+  );
+}
+export function ReleaseReview({ call, id }: Props & { id: string }) {
+  const [packet, show] = useState<Packet>(),
+    [message, report] = useState(""),
+    [busy, lock] = useState(false);
+  const [inspected, mark] = useState(""),
+    [decided, finish] = useState(false);
+  const path = "/" + id + "/release-review";
+  useEffect(() => {
+    if (decided || !/^[0-9a-f-]{36}$/.test(id)) return;
+    let done = false,
+      subject = "";
+    const clear = () => {
+      done = true;
+      show(undefined);
+    };
+    window.addEventListener("pagehide", clear);
+    const timer = setInterval(() => {
+      if (!done) void load();
+    }, 15000);
+    async function load() {
+      try {
+        const packet = await call<Packet>(path);
+        if (done) return;
+        if (subject && packet.intent.subject !== subject) {
+          clear();
+          report("The request changed. Reload and inspect the new package.");
+          return;
+        }
+        subject = packet.intent.subject;
+        show(packet);
+      } catch {
+        if (done) return;
+        clear();
+        report("No current release review is available.");
+      }
+    }
+    void load();
+    return () => {
+      done = true;
+      clearInterval(timer);
+      window.removeEventListener("pagehide", clear);
+    };
+  }, [path, id, call, decided]);
+  async function decide(action: string) {
+    if (!packet) return;
+    lock(true);
+    try {
+      await call(path, {
+        command_id: crypto.randomUUID(),
+        expected_revision: packet.intent.revision,
+        subject: packet.intent.subject,
+        consent: true,
+        action,
+      });
+      finish(true);
+      show(undefined);
+      report("Decision recorded.");
+    } catch (e) {
+      report(String(e));
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <main className="engineering">
+      <h1>Delivery review</h1>
+      {message && <p role="status">{message}</p>}
+      {packet && (
+        <fieldset disabled={busy}>
+          <h2>
+            {packet.intent.live ? "Live GitHub action" : "Local test forge"}
+          </h2>
+          <pre>{JSON.stringify(packet.intent, null, 2)}</pre>
+          <Details info={packet.manifest} />
+          <button
+            onClick={() =>
+              void save(packet.archive, packet.manifest)
+                .then(() => mark(packet.intent.subject))
+                .catch((e) => report(String(e)))
+            }
+          >
+            Inspect package
+          </button>
+          <button
+            className="primary"
+            disabled={inspected !== packet.intent.subject}
+            onClick={() => void decide("grant")}
+          >
+            Approve this exact action
+          </button>
+          <button onClick={() => void decide("decline")}>Decline</button>
+        </fieldset>
+      )}
+    </main>
+  );
+}

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useProductStream } from "../live";
+import { Handoff } from "./Handoff";
 import { Health, Flow } from "./Health";
 import type { View } from "./Changes";
 import type { Product, request } from "./Workspace";
@@ -14,6 +15,11 @@ export type Snapshot = {
   started: string;
   finished: string;
   accepted: boolean;
+  exported: boolean;
+  delivery: string | null;
+  live: boolean | null;
+  draft: boolean;
+  deadline: number | null;
   can_undo: boolean;
   decision?: { action: string };
   screen?: {
@@ -132,13 +138,18 @@ function Session({ children, call, doc, review }: Props) {
         </span>
       </div>
       <nav aria-label="Product views">
-        {["Conversation", "Preview", "Orchestration", "Changes", "Health"].map(
-          (t) => (
-            <button key={t} aria-pressed={t === tab} onClick={() => select(t)}>
-              {t}
-            </button>
-          ),
-        )}
+        {[
+          "Conversation",
+          "Preview",
+          "Orchestration",
+          "Changes",
+          "Health",
+          ...(v.accepted ? ["Export"] : []),
+        ].map((t) => (
+          <button key={t} aria-pressed={t === tab} onClick={() => select(t)}>
+            {t}
+          </button>
+        ))}
       </nav>
       {v.until && (
         <div>
@@ -167,6 +178,7 @@ function Session({ children, call, doc, review }: Props) {
       )}
       {message && <p role="alert">{message}</p>}
       {tab === "Changes" && children}
+      {tab === "Export" && v.accepted && <Handoff doc={doc} call={call} />}
       {tab === "Health" && <Health v={v} review={review} />}
       {tab === "Orchestration" && <Flow v={v} />}
       {tab === "Conversation" && (

@@ -24,7 +24,9 @@ try {
     origin +
       (stage === "engineer"
         ? "/products?engineering-review"
-        : "/products?product=" + path.slice(1)),
+        : stage === "maintainer"
+          ? "/products?release-review=" + path.slice(1)
+          : "/products?product=" + path.slice(1)),
   );
   if (stage === "design") {
     const view = page
@@ -58,6 +60,38 @@ try {
     await page.getByLabel(/I accept this saved design/).check();
     await page.getByRole("button", { name: "Request build review" }).click();
     await page.getByText("Build review · pending").waitFor();
+  }
+  if (stage === "handoff") {
+    await page
+      .getByRole("navigation", { name: "Product views" })
+      .getByRole("button", { name: "Export", exact: true })
+      .click();
+    const download = page.getByRole("button", { name: "Download product" });
+    assert.ok(await download.isDisabled());
+    await page.getByLabel(/I checked the contents/).check();
+    const event = page.waitForEvent("download");
+    await download.click();
+    const file = await event;
+    assert.match(file.suggestedFilename(), /\.tar$/);
+    assert.equal(await file.failure(), null);
+    await page.getByText(/Optional GitHub delivery/).click();
+    await page.getByLabel("Destination account").selectOption("example");
+    await page.getByLabel("Repository name").fill("example-app");
+    await page.getByLabel("One action").selectOption("create");
+    await page.getByRole("button", { name: "Request this action" }).click();
+    await page.getByText("Sent for independent review.").waitFor();
+  }
+  if (stage === "maintainer") {
+    const grant = page.getByRole("button", {
+      name: "Approve this exact action",
+    });
+    assert.ok(await grant.isDisabled());
+    const event = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Inspect package" }).click();
+    assert.equal(await (await event).failure(), null);
+    assert.ok(await grant.isEnabled());
+    await page.getByRole("button", { name: "Decline" }).click();
+    await page.getByText("Decision recorded.").waitFor();
   }
   if (stage === "preview") {
     const views = page.getByRole("navigation", { name: "Product views" });

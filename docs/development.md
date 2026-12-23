@@ -84,6 +84,8 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Definition and approval | `python3 -B tools/product_flow.py --case definition_trace` |
 | Architecture options and constraints | `python3 -B tools/product_flow.py --case profile_fit --browser` |
 | Design preview and independent build review | `python3 -B tools/product_flow.py --case design_consent --browser` |
+| GitHub App permission checks for product delivery | `python3 -B tools/test_product_delivery.py` uses simulated installation responses. |
+| Portable product and private delivery | `python3 -B tools/product_flow.py --case clean_handoff --browser` uses the same images, cache, temporary Git repositories and a simulated forge. |
 | Private preview | With the same browser and cache, run `python3 -B tools/product_flow.py --case preview_restore --browser`. |
 | Independent record checks | [Prepare the browser image](products.md#independent-record-checks) and starter cache. Run `python3 -B tools/product_flow.py --case repair_boundary --browser`. |
 | Record changes | `python3 -B tools/product_flow.py --case parallel_patch --browser` uses the same local prerequisites as the private browser starter. |

@@ -18,4 +18,14 @@ crates/**
 !apps/console/dist/
 !apps/console/dist/products.js
 !apps/console/dist/products.css
+!fixtures/product-starters/web/README.md
+!fixtures/product-starters/web/ci.sh
+!fixtures/product-starters/web/index.html
+!fixtures/product-starters/web/package.json
+!fixtures/product-starters/web/package-lock.json
+!fixtures/product-starters/web/settings.example.json
+!fixtures/product-starters/web/migrations/001.mjs
+!fixtures/product-starters/web/tests/store.test.mjs
 !fixtures/product-starters/web/src/main.tsx
+!fixtures/product-starters/compact/src/Layout.tsx
+!fixtures/product-starters/workspace/src/Layout.tsx

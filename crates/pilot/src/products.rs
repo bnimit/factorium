@@ -8,6 +8,10 @@ pub(super) mod architecture;
 pub(in crate::pilot) mod build;
 #[path = "products/definition.rs"]
 mod definition;
+#[path = "products/delivery.rs"]
+pub(crate) mod delivery;
+#[path = "products/export.rs"]
+mod export;
 #[path = "products/previews.rs"]
 mod previews;
 #[path = "products/research.rs"]
@@ -34,6 +38,8 @@ pub struct Policy {
     pub generation: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub preview: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<delivery::Destination>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build_broker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,6 +93,22 @@ pub fn routes() -> Router<Arc<App>> {
             "/v1/products/preview-worker",
             axum::routing::post(previews::worker),
         )
+        .route(
+            "/v1/products/{id}/export",
+            get(export::inspect).post(export::download),
+        )
+        .route(
+            "/v1/products/{id}/delivery",
+            get(delivery::status).post(delivery::request),
+        )
+        .route(
+            "/v1/products/{id}/release-review",
+            get(delivery::inspect).post(delivery::decide),
+        )
+        .route(
+            "/v1/products/{id}/forge",
+            axum::routing::post(delivery::worker),
+        )
         .route("/v1/products/{id}/commands", axum::routing::post(command))
         .route("/v1/products/{id}/events", get(events))
 }
@@ -95,6 +117,8 @@ enum Access {
     Lead,
     Builder,
     Evaluator,
+    Maintainer,
+    Courier,
 }
 struct Session<'a> {
     app: &'a App,
@@ -124,8 +148,23 @@ impl<'a> Session<'a> {
             return Err(S::NOT_FOUND);
         }
         let actor = app.assertion(h)?;
-        let broker = matches!(access, Access::Builder | Access::Evaluator);
-        let expected = if matches!(access, Access::Evaluator) {
+        let broker = matches!(
+            access,
+            Access::Builder | Access::Evaluator | Access::Maintainer | Access::Courier
+        );
+        let expected = if matches!(access, Access::Maintainer | Access::Courier) {
+            let target = app
+                .policy
+                .products
+                .as_ref()
+                .and_then(|p| p.delivery.as_ref())
+                .ok_or(S::FORBIDDEN)?;
+            if matches!(access, Access::Maintainer) {
+                &target.maintainer
+            } else {
+                &target.broker
+            }
+        } else if matches!(access, Access::Evaluator) {
             app.policy
                 .products
                 .as_ref()

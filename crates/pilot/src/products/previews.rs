@@ -122,6 +122,8 @@ impl Current {
         let accepted = self.accepted().is_ok();
         json!({"state":self.state(),"tree":self.manifest["tree"],"revision":self.doc["revision"],"version":self.version(),
         "lease":self.session["lease"],"until":self.session["until"],"screen":self.session["screen"],"can_undo":self.session["undo"].is_array(),
+        "exported":w["export"].is_string(),"delivery":w["delivery"]["state"],"live":w["delivery"]["live"],
+        "draft":w["delivery"]["receipt"]["draft"]==true,"deadline":w["delivery"]["until"],
         "accepted":accepted,"decision":w["decision"],"delta":w["delta"],"events":w["events"],"started":w["created"],"finished":w["finished"],
         "roles":roles,"steps":GRAPH["steps"],"micros":0,"run":self.run})
     }

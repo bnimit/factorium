@@ -125,6 +125,47 @@ The console shows a screen capture and keyboard-accessible controls. Enter a val
 
 For a separate local worker, set `"preview":true` with generation and evaluator enabled before approval. Restrict `POST /v1/products/preview-worker` to that service. With the same environment as the evaluator, run `python3 -B tools/product_preview.py once` for each queued interaction. The owner polls `GET /v1/products/{id}/preview` for the current version and submits commands there with a unique command ID, expected revision, version and lease. There is no public attachment link. Only use a trusted, isolated local host. Lease records are encrypted in the pilot database. Decisions and action history follow source retention.
 
+### Export a verified product
+
+After **Accept this version**, open **Export**. Check the included product settings and files, confirm your rights and choose **Download product**. Save the displayed SHA-256 separately. The browser checks the archive before saving. You can download again while the same approval and source remain current. Keep your copy private. A downloaded copy cannot be recalled.
+
+The tar archive includes the exact app source, tests, IndexedDB migration, locked dependencies and license inventory, configuration example, instructions for another coding assistant and a private-use license. Read the root README first. The app runs locally without Factorium, model keys or GitHub. Its data stays in that browser profile. Preview records, backups, internal reviews, prompts and evidence are excluded. Screen labels and approved requirements travel with the app. Automated screening cannot identify every personal detail. Review these fields yourself.
+
+With Python 3, use the [standalone verifier](../tools/verify_product.py) and a new destination directory. Replace the filename and digest with your own.
+
+```sh
+python3 -B tools/verify_product.py product.tar --sha256 "$ARCHIVE_SHA256" --extract ./private-app
+```
+
+This checks the archive and file inventory without running app code. In a matching Factorium checkout with the [prepared builder cache](#create-a-local-project) and pinned Node image, add `--build` to test in an offline container and compare the source tree and distribution digest. To use the extracted package independently, follow its root README in a disposable environment. Supply a matching npm cache or approve a one-time download from the npm registry, then run `sh verify.sh` from the package root. The archive contains no dependency cache.
+
+### Optional private GitHub delivery
+
+Downloading works independently of GitHub. Delivery is disabled in the demo. For an authorized pilot with private previews enabled, configure `products.delivery` **before** review. Pin one organization, owner ID, App ID, installation and two separate identities. This example uses fictional IDs for a local test fixture.
+
+```json
+{
+  "account": "example",
+  "owner_id": 81,
+  "app_id": 82,
+  "installation": 83,
+  "maintainer": "release-maintainer",
+  "broker": "delivery-service",
+  "live": false
+}
+```
+
+The local test uses a fake forge and temporary Git repositories. Live use requires a release binary, explicit authorization, `live: true` and a separate organization GitHub App. Keep the existing sign-in connector unchanged. Route the maintainer to `/products?release-review=PRODUCT_ID` with a fresh scoped MFA assertion. Restrict `POST /v1/products/{id}/forge` to the delivery service.
+
+1. Download first. In **Optional GitHub delivery**, select the organization, private repository name and one action. **Create empty repository** only reserves a new repository. **Initial push** needs its numeric ID and an unused branch in an empty repository.
+2. For an existing repository, **Create new branch** requires its ID, default branch and exact base commit. The new commit contains the complete export. Review the full replacement diff before any later merge. **Open draft pull request** also requires a distinct branch and exact head commit containing that package on the specified parent.
+3. For each request, the independent maintainer checks the destination, action and digest, downloads the package using **Inspect package** and approves or declines. Grants expire within ten minutes and cannot outlast the trial approval. The owner can inspect requests and receipts under **Export**.
+4. Only after authorization, run the separate worker with the matching checkout, Docker cache, `PILOT_PORT`, `DELIVERY_ASSERTION_FILE` and `PRODUCT_APP_JWT_FILE`. Use protected files with a fresh broker assertion and short-lived App JWT. Run `python3 -B tools/product_delivery.py --live PRODUCT_ID SUBJECT` once for that exact approved subject. Keep credentials outside the app, repository and builder.
+
+The worker requests an [installation token](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app) for the action. [Repository creation](https://docs.github.com/en/rest/repos/repos#create-an-organization-repository) requires an all-repository installation and Administration write in this pilot. Use a dedicated organization or provision the repository separately to avoid this scope. Pushes request Contents write for one repository. [Draft PRs](https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request) request Contents read and Pull requests write for one repository.
+
+A blocked preflight needs investigation and fresh review. After dispatch, rerunning the same subject only checks remote state. For a missing receipt, mismatched refs, revoked access or a changed approval, pause and have a maintainer compare the exact repository, branch, tree and request marker. Never resubmit an ambiguous write. No automatic merge, deployment or public release is included.
+
 ### Run a local evaluator
 
 Outside the demo, add `"evaluator":"dedicated-evaluator"` to `products` before approval. Give this service a separate identity from the owner, administrator, engineering lead, reviewer, Studio operator and builder. Restrict `POST /v1/products/evaluation` to that trusted service. Use a matching checkout, locked console dependencies, the builder cache and both pinned container images. Supply `PILOT_PORT` and `EVALUATOR_ASSERTION_FILE` with a refreshed, project-scoped MFA assertion. Run `python3 -B tools/product_checks.py PRODUCT_ID` after the candidate is created. The worker retrieves the protected cases, reconstructs the approved source, checks its commit and tree and submits results for that exact run. Keep evaluator credentials and case data away from the builder. A changed approval or a new candidate invalidates late results.
