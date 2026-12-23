@@ -300,7 +300,13 @@ async function editor(data) {
   context = data;
   const panel = el("journal");
   panel.replaceChildren();
+  if (data.role === "reviewer" && data.enabled) return reviews(panel);
   if (data.role !== "operator") return;
+  if (draft) {
+    const latest = await book("read");
+    if (!session) return;
+    draft = latest;
+  }
   const drafts = await book("index");
   if (!session) return;
   add(
@@ -492,6 +498,7 @@ async function editor(data) {
     add(panel, "strong", "Understanding confirmed · review evidence next");
   if (d.confirmed) research(panel, d, data, results);
   if (d.reports) releaseEditor(panel, d, data, results);
+  if (d.brief) handoff(panel, d, data);
   const history = fold(panel, "Revision history");
   button(history, "Show saved versions", async () => {
     const rows = await book("history");
@@ -521,6 +528,137 @@ function tick(panel, label) {
   checkbox.type = "checkbox";
   l.prepend(checkbox);
   return checkbox;
+}
+async function reviews(panel) {
+  const rows = await book("reviews");
+  if (!session) return;
+  for (const r of rows) {
+    const card = add(panel, "article", "", "intake");
+    add(card, "h2", "Product decision · revision " + r.revision);
+    add(
+      card,
+      "p",
+      (r.personal ? "Personal" : "Commercial") +
+        " · " +
+        (r.critical ? "Critical risk" : "Check risk") +
+        " · " +
+        (r.blockers.join(", ") || "Verify evidence independently"),
+    );
+    add(card, "pre", r.brief);
+    add(card, "pre", JSON.stringify(r.review, null, 2));
+    const decision = choice(card, "Decision", [
+      "investigate",
+      "keep",
+      "stop",
+      "experiment",
+      "fund",
+    ]);
+    const fields = {};
+    for (const k of ["reason", "challenge", "owner"])
+      fields[k] = input(card, k);
+    add(
+      card,
+      "p",
+      "Challenge a material assumption or explain why none remains. Use role names and fictional evidence only. Funding concerns further definition only.",
+    );
+    const checks = {};
+    for (const [k, text] of Object.entries({
+      rights: "Safety, access and rights checked",
+      supported: "Claims, opposition and planned checks independently verified",
+      costed: "Costs and responsible owners confirmed",
+      low_risk: "Low risk · no additional approvals needed",
+    }))
+      checks[k] = tick(card, text);
+    const trial = fold(
+      card,
+      "Limited experiment · fictional data only, $0, seven days",
+    );
+    for (const k of ["uncertainty", "method", "pass", "stop"])
+      fields[k] = input(trial, k);
+    button(
+      card,
+      "Record decision",
+      async () => {
+        await book("decide", {
+          id: r.id,
+          revision: r.revision,
+          digest: r.review.digest,
+          decision: decision.value,
+          cap: 0,
+          end: Math.floor(Date.now() / 1000) + 604800,
+          ...Object.fromEntries(
+            Object.entries(fields).map(([k, v]) => [k, v.value]),
+          ),
+          ...Object.fromEntries(
+            Object.entries(checks).map(([k, v]) => [k, v.checked]),
+          ),
+        });
+        await load();
+      },
+      true,
+    );
+  }
+}
+function handoff(panel, d, data) {
+  add(panel, "h3", "Review and handoff");
+  add(
+    panel,
+    "p",
+    "Check the brief and comparison for personal information before sharing. Source cards and private answers stay here. Copies already shared cannot be recalled.",
+  );
+  if (d.review) {
+    add(
+      panel,
+      "p",
+      "Recorded state · " +
+        d.review.decision +
+        " · valid at most until " +
+        new Date(d.review.until * 1000).toLocaleString(),
+    );
+    add(panel, "pre", JSON.stringify(d.review, null, 2));
+    button(panel, "Withdraw review", () => change("revoke", {}));
+  }
+  if (data.enabled && d.review?.decision !== "pending") {
+    const response = d.feedback
+      ? input(panel, "Respond to the challenge · " + d.feedback)
+      : null;
+    const consent = tick(
+      panel,
+      "Share the saved brief, blockers and response with the independent reviewer for up to 48 hours.",
+    );
+    button(
+      panel,
+      "Submit for product review",
+      () =>
+        change("share", {
+          response: response?.value || "",
+          consent: consent.checked,
+        }),
+      true,
+    );
+  }
+  button(panel, "Download planning package", async () => {
+    const packet = await book("export");
+    if (!session) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(packet)], { type: "application/json" }),
+    );
+    a.download = "discovery-v" + d.revision + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+  const checksum = input(
+    panel,
+    "Check a previously verified package checksum against this saved version",
+    "",
+    1,
+  );
+  button(panel, "Check current status", async () => {
+    await book("verify", { checksum: checksum.value.trim() });
+    if (session)
+      add(panel, "p", "Current match · planning only. No build authority.");
+  });
 }
 function releaseEditor(panel, d, data, results) {
   add(panel, "h3", "Define your smallest release");

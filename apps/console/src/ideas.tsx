@@ -1,3 +1,4 @@
+import { DiscoveryImport } from "./discovery-import";
 import { Discovery } from "./discovery";
 import { useEffect, useRef, useState } from "react";
 import { api, Intake, type Workspace as FactoryWorkspace } from "./factory";
@@ -444,6 +445,9 @@ function Editor({
           A newer version is available. Copy any unsaved text before you{" "}
           <a href={url(item!.id)}>open the latest revision</a>.
         </p>
+      )}
+      {ws.discovery && own && !item && !dirty && (
+        <DiscoveryImport copy={(note) => set({ ...empty, note })} />
       )}
       {ws.discovery && ws.role === "operator" && <Discovery source={item} />}
       {general && (

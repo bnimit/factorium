@@ -66,6 +66,14 @@ Confirm all three assessments. You can compare release options manually or previ
 
 Complete the comparison and enter steps in dependency order. Give each a short unique ID using letters, digits or hyphens. A first-release step needs proposed success, failure and recovery checks. Moving it to later or excluded removes the checks on save. Update dependent steps first. **Save proposed release** creates a brief and lists evidence gaps. A commercial proposal needs observed use, alternatives and measured feasibility. A personal tool still needs feasibility evidence. A complete brief does not establish demand or authorize implementation.
 
+## Product review and handoff
+
+Check the saved brief, including assessment summaries and role labels, for sensitive text. Consent shares that snapshot with the pilot reviewer for up to 48 hours. Refresh to see a decision. Respond to the reviewer’s challenge before resubmitting. You can withdraw a review or revise the brief. Each new submission needs a new decision.
+
+A reviewer can keep the existing solution, stop, investigate, propose a zero-cost fictional experiment or fund further definition. Funding requires low risk and independent confirmation of claims, ownership, rights and cost. Higher risk work stays blocked. No decision launches engineering or pays for an experiment.
+
+Download the JSON planning package from a saved brief. It includes the Markdown, proposed scope, cost totals, limitations and any review receipt. Check the contents before sharing. On [a new local idea](planning.md#private-discovery) choose **Open a discovery package**. The local checksum detects changed bytes. It cannot prove authorship. Check that checksum with **Check current status** on the original pilot draft. Copying a goal starts a fresh unreviewed idea. Save and confirm any Studio choices separately. Historical downloads cannot be revoked.
+
 ## Review one discovery request
 
 Use the [private discovery launch command](planning.md#private-discovery) after building the Rust workspace and console. The local launcher prints separate pilot operator and reviewer links. Both use a disposable simulation. The simulated response repeats a short excerpt and asks a fixed question. No real provider key is needed.

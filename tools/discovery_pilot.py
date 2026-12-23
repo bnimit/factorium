@@ -238,6 +238,46 @@ def conversation(call, wait):
     result = update("scope", scope=scope)
     assert "demand" in result["blockers"] and "Mic denied" in result["brief"]
     print("PASS product synthesis, scope graph and missing demand guard")
+    packet = book("export", **ref)
+    assert "Unsure" not in str(packet) and note not in str(packet)
+    assert book("verify", **ref, checksum=packet["checksum"])["current"]
+
+    def share(response=""):
+        return update("share", consent=True, response=response)["review"]["digest"]
+
+    def decide(action, digest, status=200, **more):
+        return call(
+            "book",
+            "reviewer",
+            status,
+            op="decide",
+            **ref,
+            digest=digest,
+            decision=action,
+            reason="Need a better trial",
+            challenge="Will the microphone work?",
+            owner="Product",
+            **more,
+        )
+
+    digest = share()
+    assert "Unsure" not in str(call("book", "reviewer", op="reviews"))
+    call("book", op="verify", expected=409, **ref, checksum=packet["checksum"])
+    decide("fund", digest, 409)
+    decide("investigate", digest)
+    decide("stop", digest, 409)
+    ref["revision"] += 1
+    next_digest = share("Test the microphone")
+    assert next_digest != digest
+    decide("stop", next_digest)
+    ref["revision"] += 1
+    reviewed = book("export", **ref)
+    assert "stop" in reviewed["manifest"]
+    update("revoke")
+    call("book", op="verify", expected=409, **ref, checksum=reviewed["checksum"])
+    print(
+        "PASS independent review, challenge, resubmission, funding denial and stale export"
+    )
     book("delete", **ref)
     call("book", expected=404, op="read", **ref)
     print("PASS private revisions and one approval for three metered requests")

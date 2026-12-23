@@ -1,6 +1,7 @@
 //! Authenticated, immutable owner revisions. All writes run under the project lock.
 use super::*;
 mod evidence;
+mod review;
 mod scope;
 use std::collections::HashSet;
 const BAD: S = S::UNPROCESSABLE_ENTITY;
@@ -301,6 +302,9 @@ pub(super) async fn handle(
     a: &Value,
 ) -> Api<Value> {
     let op = field(a, "op")?;
+    if role == "reviewer" && on && matches!(op, "reviews" | "decide") {
+        return review::reviewer(app, c, a, generation).await;
+    }
     if role != "operator" {
         return Err(S::FORBIDDEN);
     }
@@ -342,6 +346,9 @@ pub(super) async fn handle(
         ));
     }
     check(d["revision"] == a["revision"])?;
+    if matches!(op, "share" | "revoke" | "verify" | "export") {
+        return review::operator(app, c, a, d, generation, on).await;
+    }
     scope::invalidate(&mut d);
     match op {
         "scope" => {

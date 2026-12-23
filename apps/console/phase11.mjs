@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({ channel: "chrome" });
@@ -36,6 +37,40 @@ try {
   await click("Delete discovery");
   await click("Confirm deletion");
   await page.getByText("Discovery deleted").waitFor();
+  await page.goto(origin + "/?page=ideas");
+  await page.getByText("Open a discovery package").click();
+  for (const [goal, schema, tamper] of [
+    ["Novel journal", "other", false],
+    ["Novel journal", "factorium.discovery.v1", true],
+    ["Lend tools to neighbors", "factorium.discovery.v1", false],
+  ]) {
+    const manifest = JSON.stringify({ schema, goal, revision: 1 }),
+      markdown = "Proposed scope";
+    const checksum = createHash("sha256")
+      .update(manifest + "\n" + markdown)
+      .digest("hex");
+    await page
+      .getByLabel("Verify a planning file locally")
+      .setInputFiles({
+        name: "handoff.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify({
+            manifest,
+            markdown: markdown + (tamper ? "x" : ""),
+            checksum,
+          }),
+        ),
+      });
+    if (schema === "other" || tamper)
+      await page.getByText(/Invalid discovery package/).waitFor();
+  }
+  await page.getByText(/Possible Studio example/).waitFor();
+  await click("Copy goal to new unreviewed idea");
+  assert.equal(
+    await page.getByRole("textbox", {name:/Idea note/}).inputValue(),
+    "Lend tools to neighbors",
+  );
   assert.deepEqual(external, []);
   console.log("PASS manual discovery on mobile with no external requests");
 } finally {
