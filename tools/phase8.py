@@ -16,6 +16,8 @@ FIX = "module.exports = n => Math.abs(n);\n"
 TESTS = json.dumps([dict(input=-3, expected=3), dict(input=2, expected=2)])
 ROOT = "/repos/team/widgets"
 REV = "a" * 40
+HEAD = "e" * 40
+EDIT = "f" * 40
 TREE = "b" * 40
 SRC = "c" * 40
 CASES = "d" * 40
@@ -30,6 +32,14 @@ scope = dict(
     source_sha256=digest(BASE),
     tests="test/examples.json",
     tests_sha256=digest(TESTS),
+    delivery=dict(
+        operator_login="author",
+        operator_id=101,
+        reviewer_login="lead",
+        reviewer_id=102,
+        check="test",
+        check_app=88,
+    ),
 )
 
 
@@ -40,10 +50,83 @@ class Forge(Remote):
     source = BASE
     calls = []
     answer = FIX
+    writes = []
+    pulls = []
+    branch = None
+    message = None
+    check_id = 11
+    trusted = True
+    permitted = True
+    lose = True
 
     def do_POST(self):
         if self.path not in ["/v1/messages", "/v1/responses"]:
-            return super().do_POST()
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/app/installations/77/access_tokens":
+                assert data["repository_ids"] == [42]
+                perm = data["permissions"]
+                token = (
+                    "branch"
+                    if perm.get("contents") == "write"
+                    else "pr"
+                    if perm.get("pull_requests") == "write"
+                    else "selected"
+                )
+                assert (
+                    token == "selected" or sum(v == "write" for v in perm.values()) == 1
+                )
+                return self.reply(
+                    dict(token=token, permissions=dict(metadata="read", **perm)), 201
+                )
+            path = self.path[len(ROOT) :]
+            self.writes.append(path)
+            if path == "/pulls":
+                assert (
+                    self.headers["Authorization"] == "Bearer pr"
+                    and data["draft"]
+                    and data["head"] == self.branch
+                    and data["base"] == "main"
+                )
+                record = dict(
+                    number=9,
+                    state="open",
+                    draft=True,
+                    title=data["title"],
+                    body=data["body"],
+                    head=dict(repo=dict(id=42), sha=HEAD, ref=self.branch),
+                    base=dict(repo=dict(id=42), sha=REV, ref="main"),
+                )
+                self.pulls.append(record)
+                if self.lose:
+                    return self.reply({}, 502)
+                return self.reply(record, 201)
+            assert self.headers["Authorization"] == "Bearer branch"
+            if path == "/git/trees":
+                assert data == dict(
+                    base_tree=TREE,
+                    tree=[
+                        dict(
+                            mode="100644",
+                            type="blob",
+                            path=scope["source"],
+                            content=FIX,
+                        )
+                    ],
+                )
+                return self.reply(dict(sha="1" * 40), 201)
+            if path == "/git/commits":
+                assert data["parents"] == [REV] and data["tree"] == "1" * 40
+                Forge.message = data["message"]
+                return self.reply(dict(sha=HEAD), 201)
+            if path == "/git/refs":
+                assert (
+                    data["sha"] == HEAD
+                    and data["ref"].startswith("refs/heads/factorium-")
+                    and not self.branch
+                )
+                Forge.branch = data["ref"].split("/")[-1]
+                return self.reply(dict(ref=data["ref"]), 201)
+            raise AssertionError(path)
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         ai = self.path == "/v1/responses"
         if ai:
@@ -96,6 +179,61 @@ class Forge(Remote):
         )
 
     def do_GET(self):
+        auth = self.headers["Authorization"]
+        assert auth in ["Bearer selected", "Bearer pr", "Bearer branch"]
+        if (
+            self.path.startswith("/installation/repositories")
+            or self.path == ROOT + "/commits/main"
+        ):
+            self.headers.replace_header("Authorization", "Bearer selected")
+            return super().do_GET()
+        path = self.path[len(ROOT) :]
+        if path.startswith("/collaborators/"):
+            return self.reply(
+                dict(
+                    user=dict(id=101 if "/author/" in path else 102),
+                    permission="write" if self.permitted else "read",
+                )
+            )
+        if path.startswith("/git/ref/heads/"):
+            return self.reply(
+                dict(ref="refs/heads/" + self.branch, object=dict(sha=HEAD))
+            )
+        if path == "/commits/" + HEAD:
+            return self.reply(
+                dict(
+                    sha=HEAD,
+                    parents=[dict(sha=REV)],
+                    commit=dict(message=self.message),
+                    files=[dict(filename=scope["source"], status="modified", sha=EDIT)],
+                )
+            )
+        if path == "/git/blobs/" + EDIT:
+            return self.reply(
+                dict(
+                    sha=EDIT,
+                    encoding="base64",
+                    content=base64.b64encode(FIX.encode()).decode(),
+                )
+            )
+        if "/check-runs?" in path:
+            return self.reply(
+                dict(
+                    total_count=1,
+                    check_runs=[
+                        dict(
+                            name="test",
+                            status="completed",
+                            head_sha=HEAD,
+                            conclusion="success",
+                            app=dict(id=88 if self.trusted else 89),
+                            id=self.check_id,
+                        )
+                    ],
+                )
+            )
+        if path.startswith("/pulls?"):
+            return self.reply(self.pulls)
         if not self.path.startswith(ROOT + "/git/"):
             return super().do_GET()
         assert self.headers["Authorization"] == "Bearer selected"
@@ -263,6 +401,57 @@ def main():
         )
         print(
             "PASS isolated baseline, fix, regression, no-op, privilege separation and replay",
+            flush=True,
+        )
+
+        call("propose", expected=409, digest=b["digest"], kind="branch")
+        key = a["digest"]
+        call("propose", expected=409, digest=key, kind="draft")
+        call("propose", "reviewer", 403, digest=key, kind="branch")
+        proposal = call("propose", digest=key, kind="branch")["delivery"][0]
+        decision = dict(
+            digest=key,
+            subject=proposal["subject"],
+            approve=True,
+            reason="Inspected exact candidate and evidence",
+        )
+        call("decide", expected=403, **decision)
+        denied = call("decide", "reviewer", **dict(decision, approve=False))
+        assert denied["delivery"][0]["state"] == "rejected"
+        renewed = call("propose", digest=key, kind="branch")["delivery"][0]
+        assert renewed["subject"] != proposal["subject"]
+        decision["subject"] = renewed["subject"]
+        Forge.title = "Changed title"
+        call("decide", "reviewer", 409, **decision)
+        Forge.title = "Calculate absolute values"
+        Forge.permitted = False
+        call("decide", "reviewer", 409, **decision)
+        Forge.permitted = True
+        assert not Forge.writes
+        for _ in range(2):
+            assert (
+                call("decide", "reviewer", **decision)["delivery"][0]["state"]
+                == "confirmed"
+            )
+        assert Forge.writes == ["/git/trees", "/git/commits", "/git/refs"]
+        Forge.trusted = False
+        call("propose", expected=409, digest=key, kind="draft")
+        Forge.trusted = True
+        draft = call("propose", digest=key, kind="draft")["delivery"][0]
+        decision["subject"] = draft["subject"]
+        Forge.check_id += 1
+        call("decide", "reviewer", 409, **decision)
+        Forge.check_id -= 1
+        assert not Forge.pulls
+        assert (
+            call("decide", "reviewer", **decision)["delivery"][0]["state"] == "sending"
+        )
+        call("decide", "reviewer", 409, **decision)
+        result = call("reconcile", digest=key, subject=draft["subject"])
+        assert result["delivery"][0]["receipt"]["number"] == 9
+        assert len(Forge.pulls) == 1 and Forge.writes.count("/pulls") == 1
+        print(
+            "PASS branch authorization, CI drift, independent draft approval and read-only recovery",
             flush=True,
         )
 

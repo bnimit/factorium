@@ -48,3 +48,16 @@ BEGIN
  RETURN true;
 END $$;
 REVOKE ALL ON FUNCTION pilot_record_check(text,jsonb) FROM PUBLIC,pilot_api;
+
+CREATE TABLE IF NOT EXISTS pilot_delivery(
+ subject text PRIMARY KEY, job text NOT NULL REFERENCES pilot_checks,
+ kind text NOT NULL CHECK(kind IN ('branch','draft')), proposal jsonb NOT NULL,
+ state text NOT NULL DEFAULT 'review' CHECK(state IN ('review','sending','confirmed','rejected')),
+ expires timestamptz NOT NULL DEFAULT now()+interval '10 minutes', requester text NOT NULL,
+ reviewer text, reason text, receipt jsonb, CHECK(requester<>reviewer),
+ CHECK((state='confirmed')=(receipt IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pilot_dispatch ON pilot_delivery(job,kind)
+ WHERE state IN ('sending','confirmed');
+REVOKE ALL ON pilot_delivery FROM PUBLIC,pilot_api;
+GRANT SELECT,INSERT(subject,job,kind,proposal,requester),UPDATE(state,reviewer,reason,receipt) ON pilot_delivery TO pilot_api;

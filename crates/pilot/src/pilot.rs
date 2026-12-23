@@ -1,3 +1,4 @@
+mod delivery;
 use crate::{
     App, Provider, now,
     settings::{self, Choice, Settings},
@@ -37,6 +38,20 @@ struct Claims {
 pub enum Command {
     List,
     Inspect {},
+    Propose {
+        digest: String,
+        kind: String,
+    },
+    Decide {
+        digest: String,
+        subject: String,
+        approve: bool,
+        reason: String,
+    },
+    Reconcile {
+        digest: String,
+        subject: String,
+    },
     Settings,
     Configure {
         generation: i64,
@@ -185,6 +200,7 @@ macro_rules! job_view {
             "SELECT subject || jsonb_build_object(
              'digest',digest,'state',state,'maximum',maximum,'result',result,
              'requested_by',requested_by,'reviewer',reviewer,'expires',expires,
+             'delivery',(SELECT coalesce(jsonb_agg(to_jsonb(d) || jsonb_build_object('expired',expires<=clock_timestamp()) ORDER BY expires DESC),'[]') FROM pilot_delivery d WHERE d.job=pilot_jobs.digest),
              'verification',(SELECT evidence FROM pilot_checks WHERE digest=pilot_jobs.digest),
              'expired',expires<=clock_timestamp()) FROM pilot_jobs ",
             $suffix
@@ -231,6 +247,10 @@ pub async fn handle(
         Json(data)
     };
     match cmd {
+        Command::Propose { .. } | Command::Decide { .. } | Command::Reconcile { .. } => {
+            drop(tx);
+            delivery::handle(&app, &actor, role, cmd).await.map(Json)
+        }
         Command::Inspect {} if role == "operator" && enabled => {
             drop(tx);
             let report = app.inspect().await?;
@@ -295,7 +315,7 @@ pub async fn handle(
             "valid_for":actor.exp.min(actor.auth_time+300).saturating_sub(now()),
             "enabled":enabled, "generation":generation, "actor":who, "role":role,
             "project":p.project, "repository":p.name, "issue":p.issue,
-            "engineering":p.engineering.is_some(),"share_body":p.share_body, "cap":settings.cap(p), "committed":spent.values().sum::<i64>(), "routing":routing,
+            "publishing":p.engineering.as_ref().is_some_and(|s|s.delivery.is_some()),"engineering":p.engineering.is_some(),"share_body":p.share_body, "cap":settings.cap(p), "committed":spent.values().sum::<i64>(), "routing":routing,
             "providers":p.tariffs, "jobs":jobs
             })))
         }

@@ -10,12 +10,24 @@ use serde_json::{Value, json};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Delivery>,
     pub source: String,
     pub source_sha256: String,
     pub tests: String,
     pub tests_sha256: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Delivery {
+    pub operator_login: String,
+    pub operator_id: u64,
+    pub reviewer_login: String,
+    pub reviewer_id: u64,
+    pub check: String,
+    pub check_app: u64,
+}
 pub fn hex(s: &str, len: usize) -> bool {
     s.len() == len
         && s.bytes()
@@ -23,6 +35,18 @@ pub fn hex(s: &str, len: usize) -> bool {
 }
 impl Scope {
     pub fn validate(&self) -> Result<()> {
+        if let Some(d) = &self.delivery {
+            ensure!(
+                d.operator_id > 0
+                    && d.reviewer_id > 0
+                    && d.operator_id != d.reviewer_id
+                    && d.check_app > 0
+                    && segment(&d.operator_login)
+                    && segment(&d.reviewer_login)
+                    && !d.check.trim().is_empty()
+                    && d.check.len() <= 128
+            );
+        }
         for (path, suffix, sha) in [
             (&self.source, ".cjs", &self.source_sha256),
             (&self.tests, ".json", &self.tests_sha256),
