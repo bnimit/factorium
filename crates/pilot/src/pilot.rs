@@ -99,7 +99,7 @@ pub enum Intent {
     },
 }
 impl App {
-    fn auth(&self, headers: &HeaderMap) -> Api<(Claims, &'static str)> {
+    fn assertion(&self, headers: &HeaderMap) -> Api<Claims> {
         let p = &self.policy;
         if headers.get("x-factorium").and_then(|h| h.to_str().ok()) != Some("pilot") {
             return Err(S::FORBIDDEN);
@@ -132,6 +132,11 @@ impl App {
         {
             return Err(S::FORBIDDEN);
         }
+        Ok(c)
+    }
+    fn auth(&self, headers: &HeaderMap) -> Api<(Claims, &'static str)> {
+        let c = self.assertion(headers)?;
+        let p = &self.policy;
         let role = if c.sub == p.operator {
             "operator"
         } else if c.sub == p.reviewer {

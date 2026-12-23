@@ -37,6 +37,12 @@ flowchart TD
       P1 --> Q[Compare evidence and propose release checks]
       Q --> R{Independent product decision}
       R --> S[Export a planning package]
+      R -->|Funded in product workspace| T[Approve a definition and check runtime needs]
+      T -->|Unsupported| U[Review scope or stop]
+      T -->|Supported| V[Select architecture and try a design]
+      V -->|Creator accepts| W{Independent engineering review}
+      W -->|Declined| V
+      W -->|Granted| X[Record trial approval without execution]
       S -->|Copy goal only| A
     end
 ```
@@ -45,7 +51,7 @@ flowchart TD
 
 **Try an example.** **Start discovery** in the local workspace compares fictional evidence. It performs no web search or customer interviews. You can [test a Studio preview](docs/planning.md#try-a-working-preview) or [walk through a checklist prototype](docs/planning.md#walkthrough). A passing preview check covers the tested behavior. Customer demand still needs independent evidence.
 
-Planning ends at a handoff. Downloads never start a build. A [repository change](docs/engineering.md) needs a separately configured engineering pilot and its own approvals.
+In the [product workspace](docs/products.md), an approved browser definition can become an interactive design. A trial approval or a download never starts a build. A [repository change](docs/engineering.md) needs a separately configured engineering pilot and its own approvals.
 
 ## Quick start
 
@@ -69,7 +75,7 @@ python3 -B tools/phase2.py --demo --factory --temporal temporal
 
 Open the printed **Factory** URL and select **Start local session**. Use fictional data only. Anyone with access to the demo can switch roles. Keep it on localhost and download your results before stopping it with Ctrl+C.
 
-To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Open **Product workspace** from the factory to save an idea, compare evidence and write a versioned definition with proposed checks. Demo data disappears when the local services stop.
+To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Open **Product workspace** from the factory to save an idea, compare evidence, define requirements and try a browser design. A separate engineering role can review the saved design for a $0 trial. The workspace stops before code generation. Demo data disappears when the local services stop.
 
 ### Try the bill tracker example
 

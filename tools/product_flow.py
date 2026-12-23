@@ -563,7 +563,7 @@ LOCAL = dict(
 )
 
 
-def funded(api, needs=LOCAL):
+def funded(api, needs=LOCAL, lifetime=3600):
     name = (
         "Reserve a room"
         if needs["shared"]
@@ -588,7 +588,7 @@ def funded(api, needs=LOCAL):
         kind="measurement",
         source="Local trial",
         excerpt="Completed in one second",
-        expires=int(time.time()) + 3600,
+        expires=int(time.time()) + lifetime,
         allowed=True,
     )
     card = book("sources", cards=[entry])["cards"][0]
@@ -755,6 +755,156 @@ def profile_fit(api, browser, restart):
     )
 
 
+def design_consent(api, browser, restart):
+    Remote.demo = True
+    p, digest, spec = funded(api)
+    select_profile(api, p, digest)
+    arch = api(p)["architecture"]["digest"]
+
+    def design(status=200, **change):
+        return issue(api, p, "design", status, architecture=arch, **change)
+
+    design(layout="guided")
+    saved = api(p)["design"]
+    assert (
+        saved["schema"] == "factorium.design.v1"
+        and saved["screens"][0]["requirement"] == "entry"
+    )
+    for bad in [
+        dict(control="payment"),
+        dict(asset="https://outside.invalid"),
+        dict(title="<script>alert(1)</script>"),
+        dict(layout="executable"),
+        dict(breakpoint=5),
+        dict(control="microphone"),
+        dict(title="alice@example.test"),
+        dict(captions={"entry": "password here"}),
+    ]:
+        design(422, **bad)
+    assert api(p)["design"] == saved
+    preview, suggestion = advice(
+        api, p, "design", instruction="Use a denser blue list with fewer steps"
+    )
+    assert suggestion["layout"] == "overview" and "Use a denser" in str(preview)
+    design(layout=suggestion["layout"], palette="ocean", title="My pocket ledger")
+    second = api(p)["design"]
+    assert second["digest"] != saved["digest"]
+    design(restore=saved["digest"])
+    assert api(p)["design"] == saved
+
+    def accept(status=200, **kw):
+        return issue(
+            api,
+            p,
+            "accept_design",
+            status,
+            **dict(dict(digest=saved["digest"], cap_micros=0, consent=True), **kw),
+        )
+
+    accept(409, digest=second["digest"])
+    accept(409, cap_micros=1)
+    accept(409, consent=False)
+    accept(422, permissions={"network": True})
+    before = len(Remote.calls)
+    browser("design", p)
+    assert len(Remote.calls) == before and api(p).get("admission") is None
+    if not browser("accept", p):
+        accept()
+    d = api(p)
+    grant = d["admission"]
+    assert not {"sealed_cases", "creator_proof", "engineering_proof"} & grant.keys()
+    assert grant["state"] == "pending" and grant["subject"]["architecture"] == arch
+    assert (
+        grant["subject"]["definition"] == digest
+        and grant["subject"]["design"] == saved["digest"]
+    )
+    assert len(grant["checks"]["examples"]) == 3 and grant["checks"]["held_out"]
+    api("/engineering-review", role=None, status=401)
+    api("/engineering-review", role="engineer", claims={"project": "other"}, status=403)
+    api(
+        "/engineering-review",
+        role="engineer",
+        claims={"exp": int(time.time()) - 1},
+        status=401,
+    )
+    for role in ("operator", "reviewer", "admin"):
+        api("/engineering-review", role=role, status=403)
+    api(p, role="engineer", status=403)
+    queue = api("/engineering-review", role="engineer")
+    assert len(queue["items"]) == 1 and "answers" not in str(queue)
+    cmd = dict(
+        action="grant",
+        command_id=str(uuid4()),
+        expected_revision=d["revision"],
+        id=p[1:],
+        digest=grant["digest"],
+        consent=True,
+        reason="Checked the protected evaluation",
+    )
+
+    def decide(status=200, **kw):
+        return api(
+            "/engineering-review", dict(cmd, **kw), role="engineer", status=status
+        )
+
+    decide(409, digest="stale")
+    decide(409, consent=False)
+    decide(422, price=1)
+    assert decide() == decide()
+    restart()
+    assert api(p)["admission"]["state"] == "granted"
+    assert not api("/engineering-review", role="engineer")["items"]
+    design(layout="overview")
+    assert not api(p).get("admission")
+    decide(409, command_id=str(uuid4()))
+    accept(digest=api(p)["design"]["digest"])
+
+    def review_current(action):
+        latest = api(p)
+        return decide(
+            action=action,
+            command_id=str(uuid4()),
+            expected_revision=latest["revision"],
+            digest=latest["admission"]["digest"],
+        )
+
+    review_current("decline")
+    declined = api(p)["admission"]
+    assert declined["state"] == "declined"
+    accept(digest=api(p)["design"]["digest"])
+    assert api(p)["admission"]["checks"]["held_out"] != declined["checks"]["held_out"]
+    if not browser("engineer", p):
+        review_current("grant")
+    assert api(p)["admission"]["state"] == "granted"
+    if browser("approved", p):
+        assert api(p)["admission"]["state"] == "granted"
+    restart(new_price=True)
+    assert api(p)["admission"]["state"] == "parked"
+    assert not api("/engineering-review", role="engineer")["items"]
+    assert len(Remote.calls) == before
+
+    p, digest, _ = funded(api, lifetime=5)
+    select_profile(api, p, digest)
+    arch = api(p)["architecture"]["digest"]
+    design(layout="guided")
+    accept(digest=api(p)["design"]["digest"])
+    pending = api(p)["admission"]
+    time.sleep(max(0, pending["subject"]["until"] - time.time() + 0.1))
+    assert (
+        api(p)["expired"] and not api("/engineering-review", role="engineer")["items"]
+    )
+    decide(
+        409,
+        id=p[1:],
+        expected_revision=api(p)["revision"],
+        command_id=str(uuid4()),
+        digest=pending["digest"],
+    )
+    print(
+        "PASS declarative alternatives, restoration, consent, independent decisions, stale grants and zero execution"
+    )
+
+
 def run(args):
     if args.faults and (args.all or args.case == "workspace_resume"):
         smoke()
@@ -794,7 +944,9 @@ def run(args):
             api("", status=404)
         policy["discovery"] = dict(live=False, cap_micros=70000)
         Thread(target=mirror.serve_forever, daemon=True).start()
-        policy["products"] = dict(workspace=True)
+        policy["products"] = dict(
+            workspace=True, engineering_lead="engineer", trial_build_cap_micros=0
+        )
         if args.all or args.case == "research_rights":
             policy["products"]["sources"] = [
                 f"http://127.0.0.1:{mirror.server_port}/{p}"
@@ -805,10 +957,14 @@ def run(args):
             subprocess.run([APP, "migrate"], env=cfg, check=True)
         child = None
 
-        def restart():
+        def restart(new_price=False):
             nonlocal child
             if child:
                 child.__exit__(None, None, None)
+            if new_price:
+                policy["tariffs"][0]["input_micros_per_million"] += 1
+                (folder / "policy.json").write_text(json.dumps(policy))
+                subprocess.run([APP, "migrate"], env=cfg, check=True)
             child = process([APP, "serve"], cfg, None)
             await_port(child.__enter__(), port)
 
@@ -824,7 +980,10 @@ def run(args):
                     input=json.dumps(
                         dict(
                             origin=f"http://127.0.0.1:{port}",
-                            token=token(folder, "operator"),
+                            token=token(
+                                folder,
+                                "engineer" if stage == "engineer" else "operator",
+                            ),
                             stage=stage,
                             path=path,
                         )

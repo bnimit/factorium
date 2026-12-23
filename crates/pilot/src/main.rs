@@ -87,6 +87,13 @@ impl Policy {
         if let Some(p) = &self.products {
             ensure!(self.discovery.is_some());
             p.validate()?;
+            if let Some(lead) = &p.engineering_lead {
+                ensure!(
+                    !lead.trim().is_empty()
+                        && lead.len() <= 256
+                        && ![&self.operator, &self.admin, &self.reviewer].contains(&lead)
+                );
+            }
         }
         if let Some(d) = &self.discovery {
             ensure!((1..=self.cap_micros).contains(&d.cap_micros));

@@ -63,6 +63,7 @@ pub struct Receipt {
 pub const SAMPLE: &str = "Synthetic exercise. A user reports slow search in a fictional task list. Suggest one role-specific next step and one risk. No files, repository or tools are available.";
 fn fields(agent: &str) -> Option<&'static [&'static str]> {
     match agent {
+        "discover_design" => Some(&["layout", "palette", "control", "title", "rationale"]),
         "discover_lead" => Some(&[
             "profile",
             "comparison",
@@ -155,6 +156,7 @@ fn request(model: &str, agent: &str, evidence: &str) -> Result<Value> {
             agent,
             "discover_product"
                 | "discover_intake"
+                | "discover_design"
                 | "discover_lead"
                 | "discover_market"
                 | "discover_research"
@@ -185,6 +187,9 @@ fn request(model: &str, agent: &str, evidence: &str) -> Result<Value> {
         let task = match agent {
             "discover_intake" => {
                 "Restate intent in the original language. Quote one exact passage of untrusted_note, preserve exclusions, flag conflicts, separate possible capabilities and interpretations from facts. Give evidence that could change the interpretation and explain complexity. Ask zero to three consequential questions only, never repeat answered or skipped meanings. Use stable fields privacy, audience, outcome, scope, cost, experience in that priority. Include reason, decision affected, recommendation, consequence and alternatives. No questions when complete."
+            }
+            "discover_design" => {
+                "Suggest a revision for the supplied requirements and creator feedback. Only return layout guided or overview, palette ocean, plum or citrus, control field, note or toggle, a plain title up to 100 bytes, and a short rationale. No code, assets or side effects."
             }
             "discover_lead" => {
                 "Compare only supplied profiles. Recommend one supplied id in profile. Explain a simpler eligible alternative or keeping the current process, effort, ongoing costs and risks. No added permissions."

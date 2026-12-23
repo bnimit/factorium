@@ -20,6 +20,7 @@ fn filled(v: &Value, fields: &[&str]) -> bool {
         .all(|k| v[k].as_str().is_some_and(|s| safe(s, 350) && permitted(s)))
 }
 pub(super) fn reopen(d: &mut Value) {
+    products::admission::reset(d);
     d["architecture"] = Value::Null;
     if let Some(mut spec) = d["definition"].get("spec").cloned() {
         if let Some(items) = spec["items"].as_array_mut() {

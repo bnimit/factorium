@@ -268,3 +268,79 @@ article button {
   max-width: 100%;
   white-space: normal;
 }
+.layout-choice {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.layout-choice [aria-pressed="true"] {
+  background: #eae3ff;
+  color: #41139d;
+  border-color: #7042ef;
+}
+.prototype {
+  --ink: #5427ba;
+  --wash: #f4efff;
+  border: 1px solid #dedbe7;
+  border-radius: 14px;
+  overflow: hidden;
+  margin: 20px 0;
+  background: white;
+  min-width: 0;
+}
+.prototype.ocean {
+  --ink: #004fc7;
+  --wash: #e9f4ff;
+}
+.prototype.citrus {
+  --ink: #a13500;
+  --wash: #fff2db;
+}
+.preview-top,
+.prototype-grid,
+.prototype > .guided,
+.prototype > label {
+  padding: 18px;
+}
+.preview-top {
+  background: var(--wash);
+  color: var(--ink);
+  font-size: 20px;
+  border-top: 5px solid var(--ink);
+}
+.prototype > .guided {
+  max-width: 460px;
+  margin: auto;
+}
+.prototype .sample,
+.prototype [aria-current="step"] {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
+}
+.prototype > label {
+  background: #f7f8fb;
+  margin-bottom: 0;
+}
+.prototype.wide .prototype-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 24px;
+}
+.prototype nav {
+  padding: 10px;
+  background: var(--wash);
+  border-radius: 8px;
+}
+.prototype nav button {
+  width: 100%;
+  text-align: left;
+}
+main.engineering {
+  display: block;
+  max-width: 900px;
+}
+.engineering article {
+  border-top: 4px solid #7940ec;
+  padding: 16px 0;
+}

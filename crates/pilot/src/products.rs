@@ -1,5 +1,7 @@
 //! Product drafts share the encrypted discovery revision log, never local sessions.
 use super::*;
+#[path = "products/admission.rs"]
+pub(super) mod admission;
 #[path = "products/architecture.rs"]
 pub(super) mod architecture;
 #[path = "products/definition.rs"]
@@ -20,6 +22,10 @@ use serde::Serialize;
 #[derive(Default)]
 pub struct Policy {
     pub workspace: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engineering_lead: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial_build_cap_micros: Option<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
 }
@@ -28,6 +34,7 @@ impl Policy {
         anyhow::ensure!(
             self.sources.len() <= 8 && self.sources.iter().all(|s| research::endpoint(s).is_some())
         );
+        anyhow::ensure!(self.trial_build_cap_micros.is_none_or(|v| v == 0));
         Ok(())
     }
 }
@@ -35,6 +42,10 @@ impl Policy {
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/products", get(index).post(create))
+        .route(
+            "/v1/products/engineering-review",
+            get(admission::queue).post(decision),
+        )
         .route("/v1/products/{id}", get(read))
         .route("/v1/products/{id}/commands", axum::routing::post(command))
         .route("/v1/products/{id}/events", get(events))
@@ -48,11 +59,23 @@ struct Session<'a> {
 }
 impl<'a> Session<'a> {
     async fn begin(app: &'a App, h: &HeaderMap) -> Api<Self> {
+        Self::start(app, h, false).await
+    }
+    async fn start(app: &'a App, h: &HeaderMap, engineering: bool) -> Api<Self> {
         if !app.policy.products.as_ref().is_some_and(|p| p.workspace) {
             return Err(S::NOT_FOUND);
         }
-        let (actor, role) = app.auth(h)?;
-        if role != "operator" || h.get("sec-fetch-site").is_some_and(|v| v != "same-origin") {
+        let actor = app.assertion(h)?;
+        let expected = if engineering {
+            app.policy
+                .products
+                .as_ref()
+                .and_then(|p| p.engineering_lead.as_ref())
+                .ok_or(S::FORBIDDEN)?
+        } else {
+            &app.policy.operator
+        };
+        if &actor.sub != expected || h.get("sec-fetch-site").is_some_and(|v| v != "same-origin") {
             return Err(S::FORBIDDEN);
         }
         let (mut tx, on, generation) = scoped_lock(app).await?;
@@ -105,7 +128,7 @@ impl<'a> Session<'a> {
 async fn index(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
     let items = s.book(json!({"op":"index"})).await?;
-    let out = json!({"items":items,"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
+    let out = json!({"items":items,"build_review":app.policy.products.as_ref().is_some_and(|p|p.engineering_lead.is_some()&&p.trial_build_cap_micros==Some(0)),"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
     s.finish(out).await
 }
 async fn read(
@@ -123,6 +146,7 @@ async fn read(
             .book(json!({"op":"activity","id":id,"revision":d["revision"]}))
             .await?;
     }
+    admission::redact(&mut d);
     s.finish(d).await
 }
 async fn events(
@@ -146,7 +170,7 @@ async fn events(
         .await
 }
 async fn create(State(app): State<Arc<App>>, h: HeaderMap, raw: Bytes) -> Api<Json<Value>> {
-    apply(&app, h, None, raw).await
+    apply(&app, h, None, raw, false).await
 }
 async fn command(
     State(app): State<Arc<App>>,
@@ -154,14 +178,32 @@ async fn command(
     Path(id): Path<String>,
     raw: Bytes,
 ) -> Api<Json<Value>> {
-    apply(&app, h, Some(&id), raw).await
+    apply(&app, h, Some(&id), raw, false).await
 }
 fn check(b: bool) -> Api<()> {
     b.then_some(()).ok_or(S::CONFLICT)
 }
 const BAD: S = S::UNPROCESSABLE_ENTITY;
-async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api<Json<Value>> {
-    let mut s = Session::begin(app, &h).await?;
+async fn decision(State(app): State<Arc<App>>, h: HeaderMap, raw: Bytes) -> Api<Json<Value>> {
+    apply(&app, h, None, raw, true).await
+}
+async fn apply(
+    app: &App,
+    h: HeaderMap,
+    target: Option<&str>,
+    raw: Bytes,
+    engineering: bool,
+) -> Api<Json<Value>> {
+    let mut s = Session::start(app, &h, engineering).await?;
+    let actor = if engineering {
+        app.policy
+            .products
+            .as_ref()
+            .and_then(|p| p.engineering_lead.as_ref())
+            .ok_or(S::FORBIDDEN)?
+    } else {
+        &app.policy.operator
+    };
     if h.get("content-type")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
@@ -170,16 +212,26 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
         return Err(S::UNSUPPORTED_MEDIA_TYPE);
     }
     let a: Value = serde_json::from_slice(&raw).map_err(|_| S::BAD_REQUEST)?;
+    let target = if engineering {
+        Some(field(&a, "id")?)
+    } else {
+        target
+    };
     let key = field(&a, "command_id")?;
     let op = field(&a, "action")?;
     let version = a["expected_revision"].as_i64().ok_or(BAD)?;
     if !uuid(key)
+        || (engineering != matches!(op, "grant" | "decline"))
         || !matches!(
             (target, op),
             (None, "create")
                 | (
                     Some(_),
                     "define"
+                        | "design"
+                        | "accept_design"
+                        | "grant"
+                        | "decline"
                         | "select_profile"
                         | "approve_definition"
                         | "edit"
@@ -214,6 +266,9 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
         Value::Null
     };
     let doc = match op {
+        "design" | "accept_design" | "grant" | "decline" => {
+            admission::change(&mut s, current, &a, actor).await?
+        }
         "select_profile" => architecture::select(&mut s, current, &a).await?,
         "define" | "approve_definition" => definition::change(&mut s, current, &a).await?,
         "record" | "collect" | "withdraw_sources" | "research_plan" => {
@@ -270,13 +325,7 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
         _ => return Err(BAD),
     };
     let receipt = json!({"id":doc["id"],"revision":doc["revision"]});
-    sqlx::query("INSERT INTO product_commands(tenant,project,owner,command_id,fingerprint,product,revision,action) VALUES($1,$2,$3,$4::uuid,$5,$6,$7,$8)").bind(&app.policy.tenant).bind(&app.policy.project).bind(&app.policy.operator).bind(key).bind(&fingerprint).bind(field(&doc,"id")?).bind(doc["revision"].as_i64().ok_or(BAD)?).bind(op).execute(&mut *s.tx).await.map_err(offline)?;
-    audit(
-        &mut s.tx,
-        &app.policy.operator,
-        &format!("product.{op}"),
-        &fingerprint,
-    )
-    .await?;
+    sqlx::query("INSERT INTO product_commands(tenant,project,owner,command_id,fingerprint,product,revision,action) VALUES($1,$2,$3,$4::uuid,$5,$6,$7,$8)").bind(&app.policy.tenant).bind(&app.policy.project).bind(actor).bind(key).bind(&fingerprint).bind(field(&doc,"id")?).bind(doc["revision"].as_i64().ok_or(BAD)?).bind(op).execute(&mut *s.tx).await.map_err(offline)?;
+    audit(&mut s.tx, actor, &format!("product.{op}"), &fingerprint).await?;
     s.finish(receipt).await
 }

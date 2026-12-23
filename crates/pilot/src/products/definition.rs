@@ -2,7 +2,7 @@
 use super::*;
 use factorium_domain::product::Definition;
 
-fn safe_strings(v: &Value) -> bool {
+pub(super) fn safe_strings(v: &Value) -> bool {
     match v {
         Value::String(s) => s.is_empty() || (text(s, 350) && discovery::permitted(s)),
         Value::Array(a) => a.iter().all(safe_strings),
@@ -69,6 +69,7 @@ pub(super) async fn change(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<
             && d["revision"].as_u64().is_some_and(|r| r < 100),
     )?;
     if a["action"] == "define" {
+        admission::reset(&mut d);
         d["architecture"] = Value::Null;
         d["definition"] = draft(&d, a)?;
         d["definition_input"] = Value::Null;

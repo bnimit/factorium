@@ -117,9 +117,10 @@ pub(super) async fn bound(app: &App, c: &mut PgConnection, r: &Value) -> Api<boo
     if (s["agent"] != "intake" && !evidence::current(&d)) || d["revision"] != s["revision"] {
         return Ok(false);
     }
-    if s["agent"] == "lead"
+    if (s["agent"] == "lead" || s["agent"] == "design")
         && (!review::fresh(&d, app, s["generation"].as_i64().unwrap_or(-1))
             || !products::architecture::approved(&d)
+            || (s["agent"] == "design" && !products::admission::supported(&d))
             || !app.policy.products.as_ref().is_some_and(|p| p.workspace))
     {
         return Ok(false);
@@ -184,6 +185,10 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
             .any(|(k, val)| k != "questions" && !val.as_str().is_some_and(|s| safe(s, 800)))
     {
         return false;
+    }
+    if p.subject["agent"] == "design" {
+        return factorium_domain::product_design::suggestion(v)
+            && v["title"].as_str().is_some_and(permitted);
     }
     if p.subject["agent"] == "lead" {
         return input["profiles"]
@@ -271,7 +276,12 @@ async fn request(
         json!({"input":{"untrusted_note":text,"answers":doc["answers"],"round":doc["round"]}});
     if task != "intake" {
         check(doc["excluded"] == "" || permitted(field(doc, "excluded")?))?;
-        payload["input"] = if task == "lead" {
+        payload["input"] = if task == "design" {
+            check(
+                app.policy.products.as_ref().is_some_and(|p| p.workspace) && text == doc["goal"],
+            )?;
+            products::admission::suggestion(doc, a)?
+        } else if task == "lead" {
             check(
                 app.policy.products.as_ref().is_some_and(|p| p.workspace) && text == doc["goal"],
             )?;
@@ -416,12 +426,12 @@ pub(in crate::pilot) async fn handle(
     }
     if d["review"].is_object() && (!on || !review::fresh(&d, app, generation)) {
         d["review"]["decision"] = json!("stale");
-        d["architecture"] = Value::Null;
         if d["definition"].is_object() {
             d["definition"]["approval"] = Value::Null;
             d["definition"]["stale"] = json!(true);
         }
     }
+    products::admission::refresh(app, &mut d, generation);
     if op == "read" {
         return Ok(d);
     }

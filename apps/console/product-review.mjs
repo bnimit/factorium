@@ -20,7 +20,57 @@ try {
   });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
-  await page.goto(origin + "/products?product=" + path.slice(1));
+  await page.goto(
+    origin +
+      (stage === "engineer"
+        ? "/products?engineering-review"
+        : "/products?product=" + path.slice(1)),
+  );
+  if (stage === "design") {
+    const view = page
+      .getByRole("region", { name: "Interactive design" })
+      .first();
+    await view.getByRole("button", { name: "Save example" }).waitFor();
+    const effects = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET") effects.push(r.url());
+    });
+    await view.getByLabel("Example value").fill("Fictional sample");
+    await view.getByRole("button", { name: "Save example" }).press("Enter");
+    await view.getByText(/Examples saved · 1/).waitFor();
+    await view.getByLabel("Preview state").selectOption("permission");
+    await view.getByRole("button", { name: "Try again" }).press("Space");
+    await view.getByText(/Example recovered/).waitFor();
+    assert.match(await view.ariaSnapshot(), /textbox "Example value"/);
+    assert(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <= innerWidth &&
+          matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
+    );
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
+    await view.getByRole("navigation", { name: "Preview screens" }).waitFor();
+    assert.deepEqual(effects, []);
+  }
+  if (stage === "accept") {
+    await page.getByLabel(/I accept this saved design/).check();
+    await page.getByRole("button", { name: "Request build review" }).click();
+    await page.getByText("Build review · pending").waitFor();
+  }
+  if (stage === "approved") {
+    const badge = page.getByText("Build review · granted");
+    await badge.waitFor();
+    await page.getByRole("button", { name: "Guided steps" }).press("Enter");
+    await badge.waitFor({ state: "hidden" });
+  }
+  if (stage === "engineer") {
+    await page.getByLabel("Review reason").fill("Tested example states");
+    await page.getByLabel(/I reviewed/).check();
+    await page.getByRole("button", { name: "Grant trial approval" }).click();
+    await page.getByText("No pending designs").waitFor();
+  }
   if (stage === "profile") {
     await page.getByText("Where should it run?", { exact: false }).waitFor();
     await page.getByText(/Ask the technical lead/).click();

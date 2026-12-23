@@ -36,9 +36,29 @@ After approval, compare a single screen with separate views for a private device
 
 **Ask the technical lead** optionally compares the filtered choices using a reviewed discovery call. Inspect the model request and cost before consenting. Use **Refresh advice** after independent approval. Only your selection changes the architecture. Existing discovery limits still apply. Changing the definition resets the choice.
 
+## Try the design
+
+Choose an architecture to open **Try the design**. Use **Guided steps** to focus on one task or **Overview** to switch between tasks. Each first-release requirement has a screen. In **Edit screens and style**, rename screens, move steps earlier when their dependencies allow it, choose an input and accent color, and set the width at which the overview stacks. Use short plain-text labels and fictional data.
+
+Try the controls with the keyboard. Switch **Preview state** to see loading, empty, error, permission and recovery examples. **Save example** only updates the on-screen example count. It cannot record audio, take payment, send a message or start a build. Reloading clears the examples.
+
+Use **Save design** to keep your layout. Compare up to five previous designs for the selected architecture. Restoring one makes a new revision. For optional help, describe a change, open **Ask the designer** and preview the request. It uses the saved design, current goal and first-release actions. Check the model and cost before requesting independent approval. After approval, refresh the advice, try the suggestion and save only if it fits.
+
+## Request a build review
+
+Review the saved design before agreeing to share the specification, architecture, design and checks with the engineering lead. **Request build review** freezes the proposed examples, profile checks, performance target, screen states and a private set of test scenarios. Expand **Protected checks and approval scope** to inspect the exact version, permissions, expiry and limits. The checks have not run.
+
+The engineering lead opens `/products?engineering-review` under a separate identity, tries the screens, reviews the scope, records a reason and grants or declines. Reload the product when prompted to see the decision. The approval covers a fictional $0 trial only. There is no build runner in this workspace.
+
+A review lasts up to one hour and ends sooner if source rights or discovery approval expire. A changed policy, price or stop can park a decision. Editing the design retires that decision. Changing upstream requirements or the architecture clears dependent work. Recheck the current version and request fresh approval before proceeding.
+
 ## Operator setup
 
 Enable discovery and add `"products":{"workspace":true}` to the pilot policy. Apply the pilot migration before starting the service. Build the console assets first. A standalone release needs `products.js` and `products.css` in `/opt/factorium/`. Serve `/products` and both assets on the same pilot origin. Require the gateway to inject short-lived MFA assertions with a matching `project` claim for **all** pilot API requests including GET. Strip incoming credentials and require same-origin requests and `X-Factorium: pilot`. An admin stop locks the workspace. Renew access and reconnect to resume.
+
+For build reviews, configure `"products":{"workspace":true,"engineering_lead":"separate-identity","trial_build_cap_micros":0}` with a lead distinct from the operator, administrator and discovery reviewer. For this role, route same-origin GET and POST requests to `/v1/products/engineering-review` with the same project and MFA requirements. The lead receives only pending review packages. In the [local demo](../README.md#quick-start), use the printed **Pilot simulation engineer** address. The demo simulates role separation on one machine.
+
+The product commands `design` and `accept_design` require the current architecture or design digest respectively. Acceptance also requires `consent: true` and `cap_micros: 0`. To decide a pending request, POST `grant` or `decline` as the action to the engineering endpoint with its product `id`, review `digest`, `reason`, `consent: true`, `command_id` and `expected_revision`.
 
 POST JSON with `action` set to `create` at `/v1/products` or `edit` at `/v1/products/{id}/commands`. Send a fresh UUID as `command_id`, `expected_revision` (zero on create), `note`, `goal` and `excluded`. Creation always starts unconfirmed. Only send `confirmed: true` on explicit confirmation. Retry identical requests with the same ID. A 409 requires reviewing the current state. Read the draft at `/v1/products/{id}`. Poll its `/events?after=N` endpoint with the last cursor to detect changes without transferring draft text.
 

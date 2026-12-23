@@ -26,6 +26,18 @@ pub async fn view(c: &mut PgConnection, d: &Value, on: bool) -> Api<Value> {
                     "operator"
                 },
             ),
+            "design" if d["design"].is_object() => ("proposed", "person", "operator"),
+            "lead" if d["architecture"].is_object() => ("selected", "person", "design"),
+            "qa" if d["admission"].is_object() => ("frozen plan", "policy", "engineering_lead"),
+            "G2" if d["admission"].is_object() => (
+                d["admission"]["state"].as_str().unwrap_or("parked"),
+                "person",
+                if d["admission"]["state"] == "pending" {
+                    "engineering_lead"
+                } else {
+                    "operator"
+                },
+            ),
             "intake" if d["confirmed"] == true => ("confirmed", "person", "operator"),
             "product" if d["scope"].is_object() => ("proposed", "person", "reviewer"),
             k if d["reports"][k].is_object() => ("confirmed assessment", "person", "product"),

@@ -248,7 +248,10 @@ pub async fn handle(
     let wake = matches!(action, Action::Approve { .. } | Action::Book { .. });
     let out = match action {
         Action::Book { command } => {
-            book::handle(&app, &mut tx, role, enabled, generation, until, &command).await?
+            let mut response =
+                book::handle(&app, &mut tx, role, enabled, generation, until, &command).await?;
+            products::admission::redact(&mut response);
+            response
         }
         Action::List => list(&app, &mut tx, role, enabled, generation, until).await?,
         Action::Preview {

@@ -21,6 +21,14 @@ APP = "target/debug/factorium-pilot"
 def guided_reply(data):
     src = json.loads(data.get("input") or data["messages"][0]["content"])
     note = src["untrusted_note"]
+    if "instruction" in src:
+        return dict(
+            layout="overview",
+            palette="ocean",
+            control="field",
+            title="Daily entries",
+            rationale="Scripted compact list",
+        )
     if "profiles" in src:
         return dict(
             profile=src["profiles"][0]["id"],
@@ -545,7 +553,11 @@ def fixture(demo=False, remote=Remote, engineering=None):
                 profile["discovery"] = dict(
                     cap_micros=500000, live=False, sessions=True
                 )
-                profile["products"] = dict(workspace=True)
+                profile["products"] = dict(
+                    workspace=True,
+                    engineering_lead="engineer",
+                    trial_build_cap_micros=0,
+                )
             Remote.demo = True
         (folder / "policy.json").write_text(json.dumps(profile))
         (folder / "settings.key").write_bytes(os.urandom(32))
@@ -660,7 +672,10 @@ def preview(engineering=False):
             do_GET = do_POST = forward
 
         links = {}
-        for actor in ["admin", "operator", "reviewer"]:
+        actors = ["admin", "operator", "reviewer"]
+        if os.environ.get("FACTORIUM_PRODUCTS") == PROJECT:
+            actors.append("engineer")
+        for actor in actors:
             gateway = stack.enter_context(
                 ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
             )
@@ -671,7 +686,14 @@ def preview(engineering=False):
             print(
                 "Pilot simulation",
                 actor,
-                links[actor] + ("/settings" if actor == "admin" else "/"),
+                links[actor]
+                + (
+                    "/settings"
+                    if actor == "admin"
+                    else "/products?engineering-review"
+                    if actor == "engineer"
+                    else "/"
+                ),
                 flush=True,
             )
         yield links

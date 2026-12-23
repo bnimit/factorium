@@ -41,6 +41,7 @@ pub(super) async fn select(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<
     }
     let mut record = json!({"schema":"factorium.architecture.v1","catalog":options["catalog"],"definition":a["definition"],"profile":profile,"rejected":options["rejected"],"reason":reason,"owner":s.app.policy.operator,"revision":d["revision"],"graph":profile["graph"],"risks":profile["risks"],"entities":d["definition"]["spec"]["entities"]});
     record["digest"] = json!(hash(record.to_string()));
+    admission::reset(&mut d);
     d["architecture"] = record;
     book::save_definition(s.app, &mut s.tx, d).await
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DiscoveryImport } from "../discovery-import";
 import "./workspace.css";
+import { Design, EngineeringReview, type DesignData } from "./Design";
 import { Architecture, type ArchitectureData } from "./Architecture";
 import { Definition, type DefinitionData } from "./Definition";
 import { Evidence, type Research } from "./Evidence";
@@ -9,6 +10,7 @@ import { Evidence, type Research } from "./Evidence";
 type Draft = { note: string; goal: string; excluded: string };
 type Row = { id: string; revision: number; saved: string };
 export type Product = Draft &
+  DesignData &
   ArchitectureData &
   DefinitionData &
   Research &
@@ -26,6 +28,7 @@ export type Product = Draft &
     review?: { decision: string; until: number };
   };
 type Index = {
+  build_review: boolean;
   sources: string[];
   project: string;
   generation: number;
@@ -162,6 +165,11 @@ function Workspace() {
     const limits = (current.cards || []).map((c) => c.expires);
     if (current.review && current.review.decision !== "stale")
       limits.push(current.review.until);
+    if (
+      current.admission &&
+      ["pending", "granted"].includes(current.admission.state)
+    )
+      limits.push(current.admission.subject.until);
     const seconds = Math.min(...limits) - Date.now() / 1000;
     if (!Number.isFinite(seconds)) return;
     const timeout = setTimeout(
@@ -438,7 +446,11 @@ function Workspace() {
                   </section>
                   {current.confirmed && (
                     <fieldset
-                      disabled={writing || changed || editing === "definition"}
+                      disabled={
+                        writing ||
+                        changed ||
+                        ["definition", "design"].includes(editing)
+                      }
                     >
                       <Evidence
                         editing={editing}
@@ -477,6 +489,26 @@ function Workspace() {
                       />
                     </fieldset>
                   )}
+                  {current.architecture &&
+                    current.definition &&
+                    (!changed || editing === "design") && (
+                      <fieldset
+                        disabled={
+                          writing ||
+                          changed ||
+                          (!!editing && editing !== "design")
+                        }
+                      >
+                        <Design
+                          key={current.revision + "-design-" + resetKey}
+                          doc={current}
+                          save={change}
+                          enabled={index.build_review}
+                          stale={changed}
+                          begin={() => begin("design")}
+                        />
+                      </fieldset>
+                    )}
                 </>
               )}
             </>
@@ -560,4 +592,10 @@ function Inspector({ doc }: { doc: Product }) {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<Workspace />);
+createRoot(document.getElementById("root")!).render(
+  new URLSearchParams(location.search).has("engineering-review") ? (
+    <EngineeringReview />
+  ) : (
+    <Workspace />
+  ),
+);
