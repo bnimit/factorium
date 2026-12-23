@@ -1,5 +1,8 @@
 """Isolated engineering exercises using the pilot's real HTTP clients."""
 import json
+import threading
+import io
+from contextlib import contextmanager
 import subprocess
 import sys
 from phase2 import sql
@@ -127,15 +130,18 @@ class Forge(Remote):
                 Forge.branch = data["ref"].split("/")[-1]
                 return self.reply(dict(ref=data["ref"]), 201)
             raise AssertionError(path)
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        data = json.loads(raw)
+        if self.demo and "untrusted_module" not in str(data):
+            self.rfile = io.BytesIO(raw)
+            return super().do_POST()
         ai = self.path == "/v1/responses"
         if ai:
             assert (
-                self.headers["Authorization"] == "Bearer test-only"
-                and data["store"] is False
-            )
+                self.demo or self.headers["Authorization"] == "Bearer test-only"
+            ) and data["store"] is False
         else:
-            assert self.headers["x-api-key"] == "test-only"
+            assert self.demo or self.headers["x-api-key"] == "test-only"
         body = json.loads(data["input"] if ai else data["messages"][0]["content"])
         idea = body.pop("untrusted_idea", None)
         plan = body.pop("proposed_plan", None)
@@ -292,6 +298,38 @@ class Forge(Remote):
                     )
                 )
         raise AssertionError(path)
+
+
+@contextmanager
+def verifier(folder, env):
+    sql(
+        env,
+        "CREATE ROLE pilot_runner LOGIN; GRANT SELECT ON pilot_pending TO pilot_runner; GRANT EXECUTE ON FUNCTION pilot_record_check(text,jsonb) TO pilot_runner",
+    )
+    stop = threading.Event()
+
+    def poll():
+        while not stop.wait(2):
+            if sql(env, "SELECT count(*) FROM pilot_pending") != "0":
+                subprocess.run(
+                    [sys.executable, "-B", "tools/engineering_runner.py"],
+                    env=dict(
+                        env,
+                        PGHOST=str(folder),
+                        PGPORT="5432",
+                        PGUSER="pilot_runner",
+                        PGDATABASE="postgres",
+                    ),
+                    check=True,
+                )
+
+    worker = threading.Thread(target=poll, daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(timeout=30)
 
 
 def main():
@@ -524,3 +562,13 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
     main()
+    if "--demo-browser" in sys.argv:
+        from phase6 import preview
+
+        with preview(engineering=True) as links:
+            subprocess.run(
+                ["node", "apps/console/engineering-demo.mjs"],
+                input=json.dumps(links),
+                text=True,
+                check=True,
+            )

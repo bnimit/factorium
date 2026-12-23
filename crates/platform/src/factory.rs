@@ -111,7 +111,7 @@ async fn index(State(app): State<App>, h: HeaderMap) -> Api<impl IntoResponse> {
     Ok((
         [("cache-control", "no-store")],
         Json(
-            json!({"open":open,"generation":generation,"role":a.role,"actor":a.actor,"cap":policy["cap"],"projects":rows,"runs":runs,"audit":audit}),
+            json!({"open":open,"generation":generation,"role":a.role,"actor":a.actor,"cap":policy["cap"],"engineering":std::env::var_os("FACTORIUM_ENGINEERING_ORIGIN").is_some(),"projects":rows,"runs":runs,"audit":audit}),
         ),
     ))
 }

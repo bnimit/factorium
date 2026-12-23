@@ -530,7 +530,10 @@ def run(binary, folder):
             ):
                 from phase6 import preview
 
-                api_env["FACTORIUM_PILOT_ORIGIN"] = stack.enter_context(preview())
+                links = stack.enter_context(preview(args.engineering))
+                api_env["FACTORIUM_PILOT_ORIGIN"] = links["admin"]
+                if args.engineering:
+                    api_env["FACTORIUM_ENGINEERING_ORIGIN"] = links["operator"]
             api_env.update(
                 {k: v for k, v in os.environ.items() if k.startswith("FACTORIUM_GH_")}
             )
@@ -616,12 +619,20 @@ if __name__ == "__main__":
         action="store_true",
         help="Disposable project workspace with two synthetic roles",
     )
+    parser.add_argument(
+        "--engineering",
+        action="store_true",
+        help="Add the isolated coding walkthrough with the pinned local Docker image",
+    )
     args = parser.parse_args()
+    if args.engineering and not args.factory:
+        parser.error("--engineering requires --demo --factory")
     if args.factory and (
         not args.demo
         or args.keep_data
         or any(
-            k.startswith("FACTORIUM_GH_") or k == "FACTORIUM_PILOT_ORIGIN"
+            k.startswith("FACTORIUM_GH_")
+            or k in {"FACTORIUM_PILOT_ORIGIN", "FACTORIUM_ENGINEERING_ORIGIN"}
             for k in os.environ
         )
     ):

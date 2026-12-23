@@ -39,6 +39,7 @@ type Entry = {
   issue?: string;
 };
 type Workspace = {
+  engineering: boolean;
   role: string;
   open: boolean;
   generation: number;
@@ -181,7 +182,7 @@ export function Factory() {
         {!data ? (
           error ? (
             <section className="welcome">
-              <h2>Start with a repository and a problem.</h2>
+              <h2>Start with an idea.</h2>
               <p>
                 {error} Use synthetic data only. The local workflow produces a
                 planning package for review.
@@ -344,7 +345,41 @@ const initial: Brief = {
   synthetic: false,
   onboarding: {},
 };
+function proposeChecks(note: string) {
+  const checks: string[] = [];
+  if (/search|filter|find/i.test(note))
+    checks.push(
+      "A matching search returns the relevant items. A search with no matches offers a way to clear the filter.",
+    );
+  if (/remind|notif|alert/i.test(note))
+    checks.push(
+      "A reminder arrives once at the chosen time. Turning it off stops future reminders.",
+    );
+  if (/save|track|list|record|add/i.test(note))
+    checks.push(
+      "After adding an item, the person can reopen the list and see the saved item exactly once.",
+    );
+  if (/share|invite|team/i.test(note))
+    checks.push(
+      "An invited person can access the shared item. A person without access cannot open it.",
+    );
+  if (/upload|import/i.test(note))
+    checks.push(
+      "A valid file imports once. Invalid input identifies the problem and leaves existing data unchanged.",
+    );
+  if (!checks.length)
+    checks.push(
+      "A first-time user can complete the main task and verify the result without help.",
+    );
+  checks.push(
+    "An interrupted attempt can be retried without losing progress or duplicating work.",
+  );
+  return checks.join("\n");
+}
 function Intake({ data }: { data: Workspace }) {
+  const [guided, guide] = useState(true),
+    [ready, review] = useState(false);
+  const [suggested, remember] = useState({ title: "", criteria: "" });
   const [b, set] = useState(initial),
     [step, go] = useState(0),
     [error, say] = useState(""),
@@ -488,284 +523,513 @@ function Intake({ data }: { data: Workspace }) {
         ]),
       ),
     });
+  function draftIdea() {
+    if (!b.problem.trim() || bytes(b.problem) > 4096) {
+      say("Describe one idea in a few sentences.");
+      return;
+    }
+    const title =
+      Array.from(b.problem.trim().split(/[.!?\n]/)[0])
+        .slice(0, 34)
+        .join("") || "New idea";
+    const criteria = proposeChecks(b.problem);
+    remember({ title, criteria });
+    update({
+      title: b.title && b.title !== suggested.title ? b.title : title,
+      repository: b.repository || "example/idea",
+      criteria:
+        b.criteria && b.criteria !== suggested.criteria ? b.criteria : criteria,
+      synthetic: false,
+      onboarding: Object.fromEntries(
+        fields.map((f) => [
+          f.id,
+          b.onboarding[f.id]?.trim() ? b.onboarding[f.id] : f.example,
+        ]),
+      ),
+    });
+    review(true);
+  }
   return (
     <div className="layout">
       <div>
-        <div className="steps">
-          {["Source & scope", "Onboarding", "Execution"].map((name, i) => (
-            <button
-              key={name}
-              disabled={busy}
-              aria-current={i === step ? "step" : undefined}
-              onClick={() => next(i)}
-            >
-              0{i + 1} &nbsp; {name}
-            </button>
-          ))}
-        </div>
-        <fieldset disabled={busy}>
-          {!step ? (
-            <>
-              <h2>What should the factory work on?</h2>
-              <p>
-                Use synthetic examples only. Leave out secrets, personal data
-                and private code.
-              </p>
-              <div className="line source">
-                {["Repository reference", "Synced GitHub issue"].map((s, i) => (
+        {guided ? (
+          <fieldset disabled={busy} className="guided">
+            {!ready ? (
+              <>
+                <h2>What would you like to build?</h2>
+                <p>
+                  Start with a sentence. Tell us who it helps and what they
+                  should be able to do.
+                </p>
+                <label className="idea">
+                  Your idea
+                  <textarea
+                    rows={5}
+                    value={b.problem}
+                    placeholder="I want a shared shopping list where my family can add items and find them quickly."
+                    onChange={(e) => update({ problem: e.target.value })}
+                  />
+                </label>
+                <div className="line">
                   <button
-                    key={s}
-                    aria-pressed={connected === !!i}
                     onClick={() => {
-                      connect(!!i);
-                      choose(0);
-                      show([]);
-                      update({ source: undefined, repository: "" });
+                      guide(false);
+                      go(0);
                     }}
                   >
-                    {s}
+                    Detailed setup
                   </button>
-                ))}
-              </div>
-              {connected ? (
-                <>
-                  <a target="_blank" rel="noreferrer" href="/?account=github">
-                    Manage repositories and sync issues ↗
-                  </a>
-                  <label>
-                    Connected repository
-                    <select
-                      value={repo}
-                      onChange={(e) => {
-                        const id = Number(e.target.value);
-                        choose(id);
-                        show([]);
-                        update({
-                          repository:
-                            repos.find((r) => r.id === id)?.name ?? "",
-                          source: undefined,
-                        });
-                      }}
-                    >
-                      <option value="0">Select a repository</option>
-                      {repos.map((r) => (
-                        <option value={r.id} key={r.id}>
-                          {r.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Open issue
-                    <select
-                      value={b.source?.number ?? 0}
-                      onChange={(e) => {
-                        const issue = issues.find(
-                          (i) => i.number === Number(e.target.value),
-                        );
-                        update(
-                          issue
-                            ? {
-                                title: issue.title,
-                                source: {
-                                  repo,
-                                  number: issue.number,
-                                  revision: issue.revision,
-                                },
-                              }
-                            : { source: undefined },
-                        );
-                      }}
-                    >
-                      <option value="0">Select a synced issue</option>
-                      {issues.map((i) => (
-                        <option key={i.number} value={i.number}>
-                          #{i.number} {i.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              ) : (
+                  <button className="primary" onClick={draftIdea}>
+                    Draft my plan →
+                  </button>
+                </div>
+                <p>
+                  Local examples only. Use made-up data and leave out passwords
+                  and private information.
+                </p>
+                <section className="journey">
+                  <h3>From idea to handoff</h3>
+                  <ol>
+                    {[
+                      "Describe your idea",
+                      "Review what success looks like",
+                      "Watch the teams work",
+                      "Download your plan",
+                    ].map((label, i) => (
+                      <li
+                        key={label}
+                        style={{
+                          borderColor: vivid.teams[i === 3 ? 4 : i].color,
+                        }}
+                      >
+                        {label}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              </>
+            ) : (
+              <>
+                <h2>Does this capture your idea?</h2>
+                <p>
+                  These are suggested checks from local templates. Edit them
+                  before you start.
+                </p>
                 <label>
-                  GitHub repository
+                  Project name
                   <input
-                    placeholder="owner/repository or https://github.com/owner/repository"
-                    value={b.repository}
-                    onChange={(e) => update({ repository: e.target.value })}
+                    value={b.title}
+                    onChange={(e) => update({ title: e.target.value })}
                   />
-                  <span>Reference only. No repository access or changes.</span>
                 </label>
-              )}
-              <label>
-                Project name
-                <input
-                  placeholder="Faster catalogue search"
-                  value={b.title}
-                  maxLength={140}
-                  onChange={(e) => update({ title: e.target.value })}
-                />
-              </label>
-              {(
-                [
-                  [
-                    "problem",
-                    "Problem statement",
-                    "Who is affected, what happens today and what should change?",
-                  ],
-                  [
-                    "criteria",
-                    "Acceptance criteria",
-                    "One testable outcome per line, up to 32",
-                  ],
-                  [
-                    "constraints",
-                    "Constraints · optional",
-                    "Scope limits, deadlines or technical decisions",
-                  ],
-                  [
-                    "notes",
-                    "Supporting notes · optional",
-                    "Paste text or load a short document below",
-                  ],
-                ] as const
-              ).map(([id, name, hint]) => (
-                <label key={id}>
-                  {name}
+                <label>
+                  Your idea
                   <textarea
-                    rows={id === "problem" ? 4 : 3}
-                    placeholder={hint}
-                    value={b[id]}
-                    onChange={(e) => update({ [id]: e.target.value })}
+                    rows={3}
+                    value={b.problem}
+                    onChange={(e) => update({ problem: e.target.value })}
                   />
                 </label>
-              ))}
-              <label>
-                Replace notes from .txt or .md · 16 KiB max
-                <input
-                  type="file"
-                  accept=".md,.txt"
-                  onChange={(e) => void attach(e.target.files?.[0])}
-                />
-              </label>
-            </>
-          ) : step === 1 ? (
-            <>
-              <h2>Project readiness</h2>
-              <p>
-                Record expectations for review. These answers do not prove
-                compliance. Supply a reason for anything inapplicable.
-              </p>
-              <div className="line">
-                <button onClick={example}>
-                  Fill empty fields with local examples
+                <label>
+                  What should work when it’s done?
+                  <textarea
+                    rows={6}
+                    value={b.criteria}
+                    onChange={(e) => update({ criteria: e.target.value })}
+                  />
+                  <span>
+                    One check per line.{" "}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const criteria = proposeChecks(b.problem);
+                        remember({ ...suggested, criteria });
+                        update({ criteria });
+                      }}
+                    >
+                      Refresh suggestions
+                    </button>
+                  </span>
+                </label>
+                <label>
+                  Who is this for? · optional
+                  <input
+                    placeholder="For example, families planning weekly meals"
+                    value={
+                      b.onboarding.users ===
+                      fields.find((f) => f.id === "users")?.example
+                        ? ""
+                        : b.onboarding.users
+                    }
+                    onChange={(e) =>
+                      update({
+                        onboarding: {
+                          ...b.onboarding,
+                          users:
+                            e.target.value ||
+                            fields.find((f) => f.id === "users")!.example,
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  Anything to leave out? · optional
+                  <input
+                    placeholder="For example, no online payments yet"
+                    value={b.constraints}
+                    onChange={(e) => update({ constraints: e.target.value })}
+                  />
+                </label>
+                <details>
+                  <summary>
+                    Project settings · {b.repository} · {money(b.cap)} simulated
+                  </summary>
+                  <p>
+                    {b.repository === "example/idea"
+                      ? "We’ll use a sample repository reference. "
+                      : ""}
+                    The workspace has filled in example technical answers. You
+                    can review or change them in detailed setup.
+                  </p>
+                  <button
+                    onClick={() => {
+                      guide(false);
+                      go(0);
+                    }}
+                  >
+                    Detailed setup
+                  </button>
+                </details>
+                <label className="option">
+                  <input
+                    type="checkbox"
+                    checked={b.synthetic}
+                    onChange={(e) => update({ synthetic: e.target.checked })}
+                  />
+                  I used only made-up data and included no secrets.
+                </label>
+                <div className="actions">
+                  <button onClick={() => review(false)}>Back</button>
+                  <button
+                    disabled={!data.open}
+                    onClick={() => void submit(false)}
+                  >
+                    Save project
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={!data.open || !b.synthetic}
+                    onClick={() => void submit(true)}
+                  >
+                    Start factory →
+                  </button>
+                </div>
+              </>
+            )}
+          </fieldset>
+        ) : (
+          <>
+            <button
+              className="back-idea"
+              onClick={() => {
+                guide(true);
+                review(false);
+                say("");
+              }}
+            >
+              ← Start with an idea
+            </button>
+            <div className="steps">
+              {["Source & scope", "Onboarding", "Execution"].map((name, i) => (
+                <button
+                  key={name}
+                  disabled={busy}
+                  aria-current={i === step ? "step" : undefined}
+                  onClick={() => next(i)}
+                >
+                  0{i + 1} &nbsp; {name}
                 </button>
-                <b>
-                  {filled} / {fields.length} recorded
-                </b>
-              </div>
-              {checklist.map((group) => (
-                <section key={group.title}>
-                  <h3>{group.title}</h3>
-                  {group.fields.map((f) => (
-                    <label key={f.id}>
-                      {f.label}
+              ))}
+            </div>
+            <fieldset disabled={busy}>
+              {!step ? (
+                <>
+                  <h2>What should the factory work on?</h2>
+                  <p>
+                    Use synthetic examples only. Leave out secrets, personal
+                    data and private code.
+                  </p>
+                  <div className="line source">
+                    {["Repository reference", "Synced GitHub issue"].map(
+                      (s, i) => (
+                        <button
+                          key={s}
+                          aria-pressed={connected === !!i}
+                          onClick={() => {
+                            connect(!!i);
+                            choose(0);
+                            show([]);
+                            update({ source: undefined, repository: "" });
+                          }}
+                        >
+                          {s}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                  {connected ? (
+                    <>
+                      <a
+                        target="_blank"
+                        rel="noreferrer"
+                        href="/?account=github"
+                      >
+                        Manage repositories and sync issues ↗
+                      </a>
+                      <label>
+                        Connected repository
+                        <select
+                          value={repo}
+                          onChange={(e) => {
+                            const id = Number(e.target.value);
+                            choose(id);
+                            show([]);
+                            update({
+                              repository:
+                                repos.find((r) => r.id === id)?.name ?? "",
+                              source: undefined,
+                            });
+                          }}
+                        >
+                          <option value="0">Select a repository</option>
+                          {repos.map((r) => (
+                            <option value={r.id} key={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Open issue
+                        <select
+                          value={b.source?.number ?? 0}
+                          onChange={(e) => {
+                            const issue = issues.find(
+                              (i) => i.number === Number(e.target.value),
+                            );
+                            update(
+                              issue
+                                ? {
+                                    title: issue.title,
+                                    source: {
+                                      repo,
+                                      number: issue.number,
+                                      revision: issue.revision,
+                                    },
+                                  }
+                                : { source: undefined },
+                            );
+                          }}
+                        >
+                          <option value="0">Select a synced issue</option>
+                          {issues.map((i) => (
+                            <option key={i.number} value={i.number}>
+                              #{i.number} {i.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  ) : (
+                    <label>
+                      GitHub repository
+                      <input
+                        placeholder="owner/repository or https://github.com/owner/repository"
+                        value={b.repository}
+                        onChange={(e) => update({ repository: e.target.value })}
+                      />
+                      <span>
+                        Reference only. No repository access or changes.
+                      </span>
+                    </label>
+                  )}
+                  <label>
+                    Project name
+                    <input
+                      placeholder="Faster catalogue search"
+                      value={b.title}
+                      maxLength={140}
+                      onChange={(e) => update({ title: e.target.value })}
+                    />
+                  </label>
+                  {(
+                    [
+                      [
+                        "problem",
+                        "Problem statement",
+                        "Who is affected, what happens today and what should change?",
+                      ],
+                      [
+                        "criteria",
+                        "Acceptance criteria",
+                        "One testable outcome per line, up to 32",
+                      ],
+                      [
+                        "constraints",
+                        "Constraints · optional",
+                        "Scope limits, deadlines or technical decisions",
+                      ],
+                      [
+                        "notes",
+                        "Supporting notes · optional",
+                        "Paste text or load a short document below",
+                      ],
+                    ] as const
+                  ).map(([id, name, hint]) => (
+                    <label key={id}>
+                      {name}
                       <textarea
-                        rows={2}
-                        placeholder={f.example}
-                        value={b.onboarding[f.id] ?? ""}
-                        onChange={(e) =>
-                          update({
-                            onboarding: {
-                              ...b.onboarding,
-                              [f.id]: e.target.value,
-                            },
-                          })
-                        }
+                        rows={id === "problem" ? 4 : 3}
+                        placeholder={hint}
+                        value={b[id]}
+                        onChange={(e) => update({ [id]: e.target.value })}
                       />
                     </label>
                   ))}
-                </section>
-              ))}
-            </>
-          ) : (
-            <>
-              <h2>Choose a planning workflow</h2>
-              <p>
-                Each role prepares a local report for human review. No paid
-                model calls, code changes, pull requests or deployments.
-              </p>
-              {["discovery", "feature"].map((profile, i) => (
-                <label className="option" key={profile}>
-                  <input
-                    type="radio"
-                    name="profile"
-                    checked={b.profile === profile}
-                    onChange={() =>
-                      update({ profile, cap: i ? 9500000 : 2500000 })
-                    }
-                  />
-                  {i
-                    ? "Feature plan · 19 roles · G1 through G3"
-                    : "Discovery brief · 5 roles · G1"}
-                </label>
-              ))}
-              <label>
-                Simulated spending limit (USD)
-                <input
-                  type="number"
-                  min={minimum / 1e6}
-                  max={data.cap / 1e6}
-                  step="0.01"
-                  value={b.cap / 1e6 || ""}
-                  onChange={(e) =>
-                    update({ cap: Math.round(Number(e.target.value) * 1e6) })
-                  }
-                />
-                <span>
-                  Minimum {money(minimum)} · Workspace ceiling {money(data.cap)}
-                </span>
-              </label>
-              <details>
-                <summary>Review project and onboarding answers</summary>
-                <pre>{JSON.stringify(b, null, 2)}</pre>
-              </details>
-              <label className="option">
-                <input
-                  type="checkbox"
-                  checked={b.synthetic}
-                  onChange={(e) => update({ synthetic: e.target.checked })}
-                />
-                I confirm this brief uses synthetic data only and contains no
-                secrets.
-              </label>
-            </>
-          )}
-          <div className="actions">
-            {step > 0 && <button onClick={() => next(step - 1)}>Back</button>}
-            {step === 2 ? (
-              <>
-                <button
-                  disabled={!data.open}
-                  onClick={() => void submit(false)}
-                >
-                  Save project
-                </button>
-                <button
-                  className="primary"
-                  disabled={!data.open}
-                  onClick={() => void submit(true)}
-                >
-                  Start factory →
-                </button>
-              </>
-            ) : (
-              <button className="primary" onClick={() => next(step + 1)}>
-                Continue →
-              </button>
-            )}
-          </div>
-        </fieldset>
+                  <label>
+                    Replace notes from .txt or .md · 16 KiB max
+                    <input
+                      type="file"
+                      accept=".md,.txt"
+                      onChange={(e) => void attach(e.target.files?.[0])}
+                    />
+                  </label>
+                </>
+              ) : step === 1 ? (
+                <>
+                  <h2>Project readiness</h2>
+                  <p>
+                    Record expectations for review. These answers do not prove
+                    compliance. Supply a reason for anything inapplicable.
+                  </p>
+                  <div className="line">
+                    <button onClick={example}>
+                      Fill empty fields with local examples
+                    </button>
+                    <b>
+                      {filled} / {fields.length} recorded
+                    </b>
+                  </div>
+                  {checklist.map((group) => (
+                    <section key={group.title}>
+                      <h3>{group.title}</h3>
+                      {group.fields.map((f) => (
+                        <label key={f.id}>
+                          {f.label}
+                          <textarea
+                            rows={2}
+                            placeholder={f.example}
+                            value={b.onboarding[f.id] ?? ""}
+                            onChange={(e) =>
+                              update({
+                                onboarding: {
+                                  ...b.onboarding,
+                                  [f.id]: e.target.value,
+                                },
+                              })
+                            }
+                          />
+                        </label>
+                      ))}
+                    </section>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <h2>Choose a planning workflow</h2>
+                  <p>
+                    Each role prepares a local report for human review. No paid
+                    model calls, code changes, pull requests or deployments.
+                  </p>
+                  {["discovery", "feature"].map((profile, i) => (
+                    <label className="option" key={profile}>
+                      <input
+                        type="radio"
+                        name="profile"
+                        checked={b.profile === profile}
+                        onChange={() =>
+                          update({ profile, cap: i ? 9500000 : 2500000 })
+                        }
+                      />
+                      {i
+                        ? "Feature plan · 19 roles · G1 through G3"
+                        : "Discovery brief · 5 roles · G1"}
+                    </label>
+                  ))}
+                  <label>
+                    Simulated spending limit (USD)
+                    <input
+                      type="number"
+                      min={minimum / 1e6}
+                      max={data.cap / 1e6}
+                      step="0.01"
+                      value={b.cap / 1e6 || ""}
+                      onChange={(e) =>
+                        update({
+                          cap: Math.round(Number(e.target.value) * 1e6),
+                        })
+                      }
+                    />
+                    <span>
+                      Minimum {money(minimum)} · Workspace ceiling{" "}
+                      {money(data.cap)}
+                    </span>
+                  </label>
+                  <details>
+                    <summary>Review project and onboarding answers</summary>
+                    <pre>{JSON.stringify(b, null, 2)}</pre>
+                  </details>
+                  <label className="option">
+                    <input
+                      type="checkbox"
+                      checked={b.synthetic}
+                      onChange={(e) => update({ synthetic: e.target.checked })}
+                    />
+                    I confirm this brief uses synthetic data only and contains
+                    no secrets.
+                  </label>
+                </>
+              )}
+              <div className="actions">
+                {step > 0 && (
+                  <button onClick={() => next(step - 1)}>Back</button>
+                )}
+                {step === 2 ? (
+                  <>
+                    <button
+                      disabled={!data.open}
+                      onClick={() => void submit(false)}
+                    >
+                      Save project
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={!data.open}
+                      onClick={() => void submit(true)}
+                    >
+                      Start factory →
+                    </button>
+                  </>
+                ) : (
+                  <button className="primary" onClick={() => next(step + 1)}>
+                    Continue →
+                  </button>
+                )}
+              </div>
+            </fieldset>
+          </>
+        )}
         {error && (
           <p role="alert" id="intake-error" tabIndex={-1}>
             {error}
@@ -773,9 +1037,14 @@ function Intake({ data }: { data: Workspace }) {
         )}
       </div>
       <aside>
-        <small>Execution preview</small>
+        <small>{guided ? "Your team" : "Execution preview"}</small>
         <h2>{b.title || "Feature plan"}</h2>
-        <p>{b.repository || "Repository pending"}</p>
+        <p>
+          {b.repository ||
+            (guided
+              ? "No repository needed for a local plan"
+              : "Repository pending")}
+        </p>
         <div className="band">
           {vivid.teams.map((t) => (
             <i key={t.key} style={{ background: t.color }} />
@@ -814,14 +1083,19 @@ function Intake({ data }: { data: Workspace }) {
           );
         })}
         <p>
-          Templates use the brief and pinned role configuration. AI settings
-          apply to separate provider tests.
+          {guided
+            ? "Watch each handoff on one map. You decide whether to continue at each review."
+            : "Templates use the brief and pinned role configuration."}
         </p>
         <b>Output · {discovery ? "Discovery brief" : "Planning package"}</b>
         <p>
-          Download JSON after approval. Product evidence and release sign-off
-          remain open.
+          This walkthrough creates a plan. No money is spent or code changed.
         </p>
+        {data.engineering && (
+          <a href="/engineering" target="_blank" rel="noreferrer">
+            Open engineering pilot ↗
+          </a>
+        )}
       </aside>
     </div>
   );

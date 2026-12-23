@@ -1,6 +1,12 @@
 // The simulation never handles live credentials or forwards its session.
 async fn pilot_settings() -> impl IntoResponse {
-    let url = env::var("FACTORIUM_PILOT_ORIGIN")
+    pilot_link("FACTORIUM_PILOT_ORIGIN", "/settings")
+}
+async fn engineering() -> impl IntoResponse {
+    pilot_link("FACTORIUM_ENGINEERING_ORIGIN", "/")
+}
+fn pilot_link(key: &str, path: &str) -> axum::response::Response {
+    let url = env::var(key)
         .ok()
         .and_then(|v| reqwest::Url::parse(&v).ok());
     if let Some(mut u) = url.filter(|u| {
@@ -15,8 +21,11 @@ async fn pilot_settings() -> impl IntoResponse {
                     && u.scheme() == "http"
                     && u.host_str() == Some("127.0.0.1")))
     }) {
-        u.set_path("/settings");
+        u.set_path(path);
         return axum::response::Redirect::temporary(u.as_str()).into_response();
+    }
+    if path == "/" {
+        return (StatusCode::SERVICE_UNAVAILABLE,"Engineering requires an approved gateway or the disposable --demo --factory --engineering launcher.").into_response();
     }
     (StatusCode::SERVICE_UNAVAILABLE,"AI settings require the pilot service. Set FACTORIUM_PILOT_ORIGIN to its HTTPS origin or run the local demo with the debug pilot installed.").into_response()
 }
@@ -207,6 +216,7 @@ async fn main() -> anyhow::Result<()> {
     };
     tokio::spawn(runs::relay(app.db.clone()));
     let router = Router::new()
+        .route("/engineering", get(engineering))
         .route("/settings", get(pilot_settings))
         .route(
             "/",

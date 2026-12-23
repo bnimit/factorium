@@ -157,7 +157,7 @@ fn complexity(agent: &str, src: &Value) -> (Class, &'static str) {
         } else {
             (
                 Class::Standard,
-                "Planner suggested a routine change, with a standard minimum for code",
+                "Planner suggested a routine change, targeting standard for code",
             )
         };
     }

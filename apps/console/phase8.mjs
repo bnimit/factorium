@@ -42,6 +42,12 @@ try {
     .getByRole("button", { name: "Request code review and generation" })
     .click();
   await op.getByText("Verification passed").waitFor();
+  await op.getByLabel("Source").selectOption("test");
+  const model = op.getByLabel("Model", { exact: true });
+  await model.selectOption({ index: 1 });
+  assert.notEqual(await model.inputValue(), "");
+  await op.getByLabel("Agent", { exact: true }).selectOption("docs");
+  assert.equal(await model.inputValue(), "");
   await op.getByLabel("Source").selectOption("code");
   assert.equal(
     await op.getByLabel("Agent", { exact: true }).inputValue(),

@@ -119,7 +119,15 @@ function render(d) {
     note.placeholder = "Make negative numbers display as positive distances.";
     note.setAttribute("aria-label", "Your idea");
     note.maxLength = 1500;
-    note.value = oldNote || "";
+    note.value =
+      oldNote ||
+      (d.simulation ? "Always display distances as positive values" : "");
+    if (d.simulation)
+      add(
+        box,
+        "small",
+        "Simulation uses one fixed example about distances. Provider answers and GitHub writes are simulated. The tests run locally.",
+      );
     requestFor(box, d, "product", "Request a plan", () =>
       note.value.trim() ? { kind: "idea", note: note.value } : null,
     );
@@ -155,7 +163,7 @@ function render(d) {
     );
     const hint = add(actions, "small");
     function options(menu, items, previous) {
-      const before = previous || menu.value;
+      const before = previous ?? menu.value;
       menu.replaceChildren();
       for (const [id, text] of items) add(menu, "option", text).value = id;
       if (items.some(([id]) => id === before)) menu.value = before;
@@ -188,7 +196,7 @@ function render(d) {
         .map((t) => [t.model, t.model + " · " + t.class]);
       if (items.length && !r.agents[agent.value]?.model)
         items.unshift(["", "Auto · match task"]);
-      options(model, items, prev);
+      options(model, items, prev ?? "");
       info();
     }
     function fillProviders(prev, prevModel) {
@@ -525,7 +533,9 @@ function engineering(panel, j, d) {
             "a",
             "View draft PR #" + record.receipt.number,
           );
-          link.href = record.receipt.url;
+          if (d.simulation)
+            link.textContent = "Simulated draft PR #" + record.receipt.number;
+          else link.href = record.receipt.url;
           link.rel = "noreferrer";
         } else
           add(

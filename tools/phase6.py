@@ -448,13 +448,23 @@ def fixture(demo=False, remote=Remote, engineering=None):
 
 
 @contextmanager
-def preview():
+def preview(engineering=False):
     """Three loopback identities for the disposable debug pilot only."""
-    with fixture(demo=True) as (folder, cfg, _, _), process(
+    if engineering:
+        from phase8 import Forge, scope, verifier
+
+        Forge.lose = False
+        launch = fixture(demo=True, remote=Forge, engineering=scope)
+    else:
+        launch = fixture(demo=True)
+    with launch as (folder, cfg, pg, _), process(
         [APP, "serve"], cfg, None
     ) as child, ExitStack() as stack:
         port_number = int(cfg["PILOT_PORT"])
         await_port(child, port_number)
+
+        if engineering:
+            stack.enter_context(verifier(folder, pg))
 
         class Gateway(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -524,7 +534,7 @@ def preview():
                 links[actor] + ("/settings" if actor == "admin" else "/"),
                 flush=True,
             )
-        yield links["admin"]
+        yield links
 
 
 def main():

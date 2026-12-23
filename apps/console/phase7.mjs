@@ -15,6 +15,7 @@ try {
   const base = "http://127.0.0.1:" + process.argv[2];
   await page.goto(base);
   await click("Start local session");
+  await click("Detailed setup");
   await click("Continue");
   await page.getByRole("alert").waitFor();
   await label("GitHub repository").fill("example/warehouse");
@@ -94,6 +95,7 @@ try {
   await click("Switch to demo operator");
   await page.getByRole("button", { name: "Switch to demo reviewer" }).waitFor();
   await page.goto(base);
+  await click("Detailed setup");
   await label("GitHub repository").fill(
     "https://github.com/example/search.git",
   );
@@ -126,6 +128,31 @@ try {
     JSON.parse(readFileSync(result, "utf8")).package.reports.length,
     19,
   );
+  await page.goto(base);
+  await click("Switch to demo operator");
+  await page.setViewportSize({ width: 360, height: 840 });
+  await label("Your idea").fill("A shared shopping list my family can search");
+  await click("Draft my plan");
+  assert(
+    (await label("What should work").inputValue()).includes("matching search"),
+  );
+  await label("Project name").fill("Shopping list");
+  await click("Back");
+  await label("Your idea").fill("Remind my family about groceries");
+  await click("Draft my plan");
+  assert.equal(await label("Project name").inputValue(), "Shopping list");
+  const revised = await label("What should work").inputValue();
+  assert.match(revised, /reminder/);
+  assert.doesNotMatch(revised, /matching search/);
+  await label("I used only").check();
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= 360),
+  );
+  await click("Start factory");
+  await page.waitForURL(/run=factory-/);
+  await page.getByRole("heading", { name: "Shopping list" }).waitFor();
+  await page.locator('#G1[data-state="needs_review"]').waitFor();
+  assert.equal(await page.locator(".node").count(), 26);
   assert.deepEqual(errors, []);
   console.log(
     "PASS intake, mobile, attachment, persistence, live review, audit and downloaded handoff",
