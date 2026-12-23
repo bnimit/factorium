@@ -56,6 +56,29 @@ try {
   assert(
     await op.evaluate(() => !localStorage.length && !sessionStorage.length),
   );
+  await op
+    .getByLabel("What do you want to make?")
+    .fill("Voice diary without sharing");
+  await click(op, "Save private idea");
+  await op.getByText("Voice diary without sharing", { exact: true }).waitFor();
+  await click(op, "Use original wording");
+  await click(op, "Ask AI to understand this idea");
+  await click(op, "Consent and request approval");
+  await click(rev, "Refresh");
+  await rev
+    .getByText("Voice diary without sharing", { exact: true })
+    .first()
+    .waitFor();
+  await click(rev, "Approve one request");
+  await rev.getByText("No pending reviews").waitFor();
+  await click(op, "Refresh");
+  await op
+    .getByText(/What must remain private/)
+    .first()
+    .waitFor();
+  await click(op, "Unsure");
+  await click(op, "Save answers privately");
+  await op.getByText("privacy · Unsure").waitFor();
   console.log(
     "PASS private pilot entry, separate reviewer, mobile and browser storage",
   );

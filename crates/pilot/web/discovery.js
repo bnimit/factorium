@@ -13,6 +13,9 @@ function add(parent, tag, text, cls = "") {
   return item;
 }
 function clear() {
+  draft = null;
+  context = null;
+  el("journal").replaceChildren();
   clearTimeout(refresh);
   session = null;
   el("workspace").hidden = true;
@@ -79,6 +82,16 @@ function details(panel, r) {
     "small",
     r.selection.mode + " · " + r.selection.class + " · " + r.selection.reason,
   );
+  if (r.scope)
+    add(
+      panel,
+      "p",
+      "Simulated permission · intake only, up to three calls including two follow-ups with the same selected words. Maximum " +
+        money(r.scope.max_micros) +
+        ". Allowed answer fields · " +
+        r.scope.fields.join(", ") +
+        ". Expires with either identity within five minutes.",
+    );
   if (r.envelope) {
     const input = r.envelope.input ?? r.envelope.messages[0].content;
     add(panel, "pre", JSON.parse(input).untrusted_note);
@@ -154,7 +167,13 @@ function display(parent, r, role) {
     );
     action(card, "Reject", { action: "reject", digest: r.digest });
   }
-  if (r.candidate) {
+  if (r.book)
+    add(
+      card,
+      "p",
+      r.agent + " · " + r.book.slice(0, 8) + " · revision " + r.revision,
+    );
+  if (r.candidate && !r.book) {
     add(card, "small", "AI suggestion · unconfirmed");
     add(card, "p", r.candidate.understanding);
     add(card, "p", r.candidate.question);
@@ -230,6 +249,8 @@ async function load() {
       d.role === "reviewer" ? "No pending reviews" : "No requests yet",
     );
   for (const r of d.items) display(list, r, d.role);
+  await editor(d);
+  if (!session) return;
   el("workspace").hidden = false;
   if (d.items.some((i) => ["queued", "sending"].includes(i.state)))
     refresh = setTimeout(() => run(load), 700);
@@ -238,5 +259,275 @@ for (const id of ["note", "vendor"])
   el(id).oninput = () => el("preview").replaceChildren();
 el("prepare").onclick = () => run(prepare);
 el("refresh").onclick = () => run(load);
+// Keep private working text in memory only. Server snapshots contain saved choices.
+let draft, context;
+const book = (op, fields = {}) =>
+  api({
+    action: "book",
+    command: {
+      op,
+      ...(draft ? { id: draft.id, revision: draft.revision } : {}),
+      ...fields,
+    },
+  });
+function button(panel, label, fn, primary = false) {
+  const b = add(panel, "button", label, primary ? "primary" : "");
+  b.type = "button";
+  b.onclick = () => run(fn);
+  return b;
+}
+function input(panel, label, value = "", rows = 2) {
+  const l = add(panel, "label", label);
+  const f = add(l, "textarea", "");
+  f.rows = rows;
+  f.value = value;
+  f.autocomplete = "off";
+  f.spellcheck = false;
+  return f;
+}
+function fold(panel, title) {
+  const box = add(panel, "details", "");
+  add(box, "summary", title);
+  return box;
+}
+async function change(op, fields) {
+  const saved = await book(op, fields);
+  if (!session) return;
+  draft = saved.id ? saved : null;
+  await load();
+}
+async function editor(data) {
+  context = data;
+  const panel = el("journal");
+  panel.replaceChildren();
+  if (data.role !== "operator") return;
+  const drafts = await book("index");
+  if (!session) return;
+  add(
+    panel,
+    "h2",
+    draft ? "Your idea · revision " + draft.revision : "Start privately",
+  );
+  add(
+    panel,
+    "p",
+    "Use fictional text only. Saved on this project server for 30 days after each save. Temporary suggestions expire within 24 hours. Saving is free.",
+  );
+  if (drafts.length) {
+    const nav = fold(panel, "Saved ideas (" + drafts.length + ")");
+    for (const d of drafts)
+      button(
+        nav,
+        d.id.slice(0, 8) +
+          " · v" +
+          d.revision +
+          " · " +
+          new Date(d.saved).toLocaleString(),
+        () => change("read", { id: d.id }),
+      );
+  }
+  if (!draft) {
+    const raw = input(panel, "What do you want to make?", "", 4);
+    button(
+      panel,
+      "Save private idea",
+      () => change("create", { note: raw.value }),
+      true,
+    );
+    return;
+  }
+  const d = draft;
+  add(
+    panel,
+    "small",
+    "Private · " +
+      d.id.slice(0, 8) +
+      " · Expires " +
+      new Date(d.expires * 1000).toLocaleString(),
+  );
+  add(panel, "h3", "You said");
+  add(panel, "p", d.note);
+  for (const [key, value] of Object.entries(d.answers))
+    add(panel, "p", key + " · " + value);
+  const goal = input(
+    panel,
+    "Your understanding · who, when, outcome and constraints",
+    d.goal,
+  );
+  const excluded = input(panel, "Leave out", d.excluded);
+  const save = (confirmed, reset = false) =>
+    change("edit", {
+      goal: goal.value,
+      excluded: excluded.value,
+      confirmed,
+      reset,
+    });
+  button(panel, "Work manually · Save changes", () => save(false));
+  button(panel, "Confirm understanding", () => save(true));
+  button(panel, "Correct and clear answers", () => save(false, true));
+  add(
+    panel,
+    "small",
+    "Corrections retire earlier suggestions and approvals. Save edits before refreshing.",
+  );
+  const results = data.items.filter(
+    (r) => r.book === d.id && r.revision === d.revision,
+  );
+  for (const r of results.filter((r) => r.candidate && r.agent === "intake")) {
+    const c = r.candidate,
+      box = add(panel, "article", "", "intake");
+    add(
+      box,
+      "h3",
+      "Suggested · " + (data.simulation ? "scripted example" : "AI"),
+    );
+    add(box, "p", c.understanding);
+    if (c.grounded) add(box, "blockquote", "Selected passage · " + c.quote);
+    else add(box, "p", "Unverified suggestion. No matching quote.");
+    button(box, "Copy suggestion to editor", async () => {
+      goal.value = c.understanding;
+    });
+    button(box, "None of these", async () => {
+      await api({ action: "withdraw", digest: r.digest });
+      await load();
+    });
+    for (const k of [
+      "capabilities",
+      "exclusions",
+      "alternatives",
+      "unknowns",
+      "conflicts",
+      "change",
+      "complexity",
+      "routing",
+    ])
+      add(box, "p", k + " · " + c[k]);
+    if (!c.questions.length)
+      add(
+        box,
+        "p",
+        "No more questions. Review the open issues and confirm your understanding.",
+      );
+    const fields = {};
+    for (const q of c.questions) {
+      add(box, "strong", q.kind + " · " + q.question);
+      add(box, "p", q.why + " · Affects " + q.decision);
+      add(
+        box,
+        "p",
+        "Suggestion · " +
+          q.recommendation +
+          " · " +
+          q.consequence +
+          " · Alternatives · " +
+          q.alternatives,
+      );
+      const answer = input(box, "Your answer · " + q.field);
+      fields[q.field] = answer;
+      for (const option of ["Unsure", "None of these"])
+        button(box, option, async () => {
+          answer.value = option;
+        });
+    }
+    if (c.questions.length)
+      button(
+        box,
+        "Save answers privately",
+        () =>
+          change("answer", {
+            source: r.digest,
+            answers: Object.fromEntries(
+              Object.entries(fields)
+                .filter(([, f]) => f.value.trim())
+                .map(([k, f]) => [k, f.value]),
+            ),
+          }),
+        true,
+      );
+  }
+  if (data.enabled && !d.confirmed) {
+    const box = add(panel, "article", "", "intake");
+    const text = input(
+      box,
+      "Selected words for AI · only these words and saved answers will be shared",
+    );
+    button(box, "Use original wording", async () => {
+      text.value = d.note;
+      text.dispatchEvent(new Event("input"));
+    });
+    const vendor = add(add(box, "label", "AI provider"), "select", "");
+    for (const name of data.providers) add(vendor, "option", name);
+    const mode = add(add(box, "label", "Approval"), "select", "");
+    add(mode, "option", "Review each request").value = "exact";
+    if (data.sessions && (d.grant || !d.round))
+      add(
+        mode,
+        "option",
+        d.grant
+          ? "Continue approved simulation"
+          : "Simulate one approval for up to three calls",
+      ).value = "session";
+    const preview = add(box, "div", "");
+    box.oninput = () => preview.replaceChildren();
+    button(
+      box,
+      "Ask AI to understand this idea",
+      () => guided(preview, "intake", vendor.value, text.value, mode.value),
+      true,
+    );
+  }
+  if (d.confirmed)
+    add(panel, "strong", "Understanding confirmed · review evidence next");
+  const history = fold(panel, "Revision history");
+  button(history, "Show saved versions", async () => {
+    const rows = await book("history");
+    if (session) add(history, "pre", JSON.stringify(rows, null, 2));
+  });
+  button(panel, "New idea", async () => {
+    draft = null;
+    await load();
+  });
+  button(panel, "Delete private idea", async () => {
+    if (
+      confirm(
+        "Delete saved revisions and remove suggestions? Previous downloads and provider copies cannot be recalled.",
+      )
+    )
+      await change("delete", {});
+  });
+}
+async function guided(panel, task, provider, text, mode = "exact", extra = {}) {
+  const fields = {
+    key: crypto.randomUUID(),
+    task,
+    provider,
+    text,
+    mode,
+    grant: mode === "session" ? draft.grant : "",
+    ...extra,
+  };
+  const p = await book("preview", fields);
+  if (!session) return;
+  panel.replaceChildren();
+  details(panel, p);
+  add(
+    panel,
+    "p",
+    "Used or pending · " +
+      p.used +
+      " of 8. I consent to share the displayed fictional input with the reviewer and selected provider under these limits.",
+  );
+  button(
+    panel,
+    fields.grant
+      ? "Send within approved limits"
+      : "Consent and request approval",
+    async () => {
+      await book("send", { ...fields, consent: true, digest: p.digest });
+      await load();
+    },
+    true,
+  );
+}
 window.addEventListener("pagehide", clear);
 run(load);

@@ -1,11 +1,15 @@
 //! The public ledger contains opaque references only. The outbox holds sealed projections.
 use super::*;
+mod book;
 use factorium_domain::discovery::{Candidate, text as safe, uuid};
 use std::time::Duration;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Action {
+    Book {
+        command: Value,
+    },
     List,
     Preview {
         key: String,
@@ -113,7 +117,13 @@ async fn amounts(conn: &mut PgConnection) -> Api<(i64, i64)> {
     .await
     .map_err(offline)
 }
-async fn available(conn: &mut PgConnection, app: &App, settings: &Settings, max: i64) -> Api<bool> {
+async fn available(
+    conn: &mut PgConnection,
+    app: &App,
+    settings: &Settings,
+    agent: &str,
+    max: i64,
+) -> Api<bool> {
     let (charged, held) = amounts(conn).await?;
     let used = charged + held;
     Ok(app
@@ -121,7 +131,7 @@ async fn available(conn: &mut PgConnection, app: &App, settings: &Settings, max:
         .discovery
         .as_ref()
         .is_some_and(|d| used + max <= d.cap_micros && (cfg!(debug_assertions) || d.live))
-        && settings.allows(&app.policy, &settings::spend(conn).await?, "intake", max))
+        && settings.allows(&app.policy, &settings::spend(conn).await?, agent, max))
 }
 const ROWS:&str="SELECT jsonb_build_object('digest',digest,'state',phase,'ledger',j.state,'maximum',maximum,'charged',charged,
  'subject',subject,'owner',requested_by,'reviewer',reviewer,'expires',least(expires,to_timestamp(owner_until)),
@@ -169,7 +179,8 @@ async fn list(
     let mut items = vec![];
     for r in rows {
         let digest = field(&r, "digest")?;
-        let active = current(app, &r, on, generation);
+        let bound = book::bound(app, conn, &r).await?;
+        let active = bound && current(app, &r, on, generation);
         let same = r["subject"]["policy"] == app.pin && r["subject"]["generation"] == generation;
         let pending = matches!(r["state"].as_str(), Some("review" | "queued"));
         if role == "reviewer" && (!active || r["state"] != "review") {
@@ -180,7 +191,13 @@ async fn list(
         }
         let mut item = json!({"digest":digest,"state":r["state"],"expires":r["expires"],"maximum":r["maximum"],"charged":r["charged"],
  "tariff":r["subject"]["tariff"],"selection":r["subject"]["selection"]});
-        if pending && !active || r["state"] == "complete" && (!same || !on || r["retained"] != true)
+        for k in [
+            "scope", "book", "revision", "agent", "mode", "grant", "purpose",
+        ] {
+            item[k] = r["subject"][k].clone();
+        }
+        if pending && !active
+            || r["state"] == "complete" && (!bound || !same || !on || r["retained"] != true)
         {
             item["state"] = json!("stale")
         }
@@ -198,7 +215,7 @@ async fn list(
     let settings = Settings::load(conn).await?;
     Ok(
         json!({"items":items,"role":role,"project":app.policy.project,"enabled":on,"simulation":cfg!(debug_assertions),
- "held":held,"charged":charged,"discovery_cap":app.policy.discovery.as_ref().map(|d|d.cap_micros),"cap":settings.cap(&app.policy),"committed":spend.values().sum::<i64>(),"valid_for":until.saturating_sub(now()),
+ "sessions":app.policy.discovery.as_ref().is_some_and(|d|d.sessions),"held":held,"charged":charged,"discovery_cap":app.policy.discovery.as_ref().map(|d|d.cap_micros),"cap":settings.cap(&app.policy),"committed":spend.values().sum::<i64>(),"valid_for":until.saturating_sub(now()),
  "providers":app.policy.tariffs.iter().map(|t|&t.provider).collect::<std::collections::BTreeSet<_>>()}),
     )
 }
@@ -228,8 +245,11 @@ pub async fn handle(
     }
     let who = &actor.sub;
     let enabled = on && (cfg!(debug_assertions) || policy.live);
-    let wake = matches!(action, Action::Approve { .. });
+    let wake = matches!(action, Action::Approve { .. } | Action::Book { .. });
     let out = match action {
+        Action::Book { command } => {
+            book::handle(&app, &mut tx, role, enabled, generation, until, &command).await?
+        }
         Action::List => list(&app, &mut tx, role, enabled, generation, until).await?,
         Action::Preview {
             ref key,
@@ -267,7 +287,15 @@ pub async fn handle(
                         return Err(S::CONFLICT);
                     }
                 } else {
-                    if !available(&mut tx, &app, &settings, p.maximum).await? {
+                    if !available(
+                        &mut tx,
+                        &app,
+                        &settings,
+                        field(&p.subject, "agent")?,
+                        p.maximum,
+                    )
+                    .await?
+                    {
                         return Err(S::CONFLICT);
                     }
                     let payload = seal(&app, digest, &json!({"text":text,"envelope":p.envelope}))?;
@@ -279,7 +307,15 @@ pub async fn handle(
                 }
                 json!({"digest":digest})
             } else {
-                if !available(&mut tx, &app, &settings, p.maximum).await? {
+                if !available(
+                    &mut tx,
+                    &app,
+                    &settings,
+                    field(&p.subject, "agent")?,
+                    p.maximum,
+                )
+                .await?
+                {
                     return Err(S::CONFLICT);
                 }
                 json!({"digest":p.digest,"maximum":p.maximum,"envelope":p.envelope,"tariff":p.subject["tariff"],"selection":p.subject["selection"]})
@@ -290,7 +326,8 @@ pub async fn handle(
             if item["reviewer"] == *who && matches!(action, Action::Approve { .. }) {
                 return Ok(Json(json!({"digest":digest})));
             }
-            if item["state"] != "review"
+            if !book::bound(&app, &mut tx, &item).await?
+                || item["state"] != "review"
                 || !current(&app, &item, enabled, generation)
                 || item["owner"] == *who
             {
@@ -373,8 +410,10 @@ async fn dispatch(app: &App) -> Api<bool> {
     let Some(digest) = id else { return Ok(false) };
     let item = row(&mut tx, &digest).await?;
     let settings = Settings::load(&mut tx).await?;
+    let bound = book::bound(app, &mut tx, &item).await?;
     let prepared = || -> Api<Plan> {
-        if !current(app, &item, on, generation)
+        if !bound
+            || !current(app, &item, on, generation)
             || item["ledger"] != "review"
             || item["authorized"] != true
             || item["reviewer"] != app.policy.reviewer
@@ -383,21 +422,36 @@ async fn dispatch(app: &App) -> Api<bool> {
         }
         let payload = open(app, &digest, &item["payload"])?;
         let subject = &item["subject"];
-        let p = plan(
-            app,
-            &settings,
-            generation,
-            field(subject, "key")?,
-            field(&subject["tariff"], "provider")?,
-            field(&payload, "text")?,
-        )?;
+        let p = if subject["book"].is_string() {
+            book::rebuild(app, &settings, generation, subject, &payload)?
+        } else {
+            plan(
+                app,
+                &settings,
+                generation,
+                field(subject, "key")?,
+                field(&subject["tariff"], "provider")?,
+                field(&payload, "text")?,
+            )?
+        };
         if p.digest != digest || p.envelope != payload["envelope"] || item["maximum"] != p.maximum {
             return Err(S::CONFLICT);
         }
         Ok(p)
     };
     let p = match prepared() {
-        Ok(p) if available(&mut tx, app, &settings, p.maximum).await? => p,
+        Ok(p)
+            if available(
+                &mut tx,
+                app,
+                &settings,
+                field(&p.subject, "agent")?,
+                p.maximum,
+            )
+            .await? =>
+        {
+            p
+        }
         _ => {
             close(&mut tx, &digest, "stale").await?;
             audit(&mut tx, "worker", "discovery.blocked", &digest).await?;
@@ -416,7 +470,7 @@ async fn dispatch(app: &App) -> Api<bool> {
     let result = p
         .transport
         .invoke(
-            "discovery_intake",
+            p.subject["adapter"].as_str().unwrap_or("discovery_intake"),
             &p.evidence,
             field(&p.subject, "request")?,
         )
@@ -428,10 +482,15 @@ async fn dispatch(app: &App) -> Api<bool> {
     }
     let mut candidate = None;
     let (phase, state, charged, receipt) = match result {
-        Ok(r) => {
-            let valid = serde_json::from_value::<Candidate>(r.answer.clone())
-                .is_ok_and(|c| safe(&c.understanding, 2048) && safe(&c.question, 500));
-            let phase = if !current(app, &item, on, current_gen)
+        Ok(mut r) => {
+            let valid = if p.subject["book"].is_string() {
+                book::validate(&p, &mut r.answer)
+            } else {
+                serde_json::from_value::<Candidate>(r.answer.clone())
+                    .is_ok_and(|c| safe(&c.understanding, 2048) && safe(&c.question, 500))
+            };
+            let phase = if !book::bound(app, &mut tx, &item).await?
+                || !current(app, &item, on, current_gen)
                 || item["state"] != "sending"
                 || item["authorized"] != true
             {
@@ -476,6 +535,7 @@ async fn dispatch(app: &App) -> Api<bool> {
 }
 async fn sweep(app: &App) -> Api<()> {
     let (mut tx, _, _) = scoped_lock(app).await?;
+    sqlx::query("UPDATE discovery_versions v SET content=NULL WHERE content IS NOT NULL AND NOT EXISTS (SELECT 1 FROM discovery_versions n WHERE n.id=v.id AND n.saved>now()-interval '30 days')").execute(&mut *tx).await.map_err(offline)?;
     let expired:Vec<String>=sqlx::query_scalar("SELECT digest FROM pilot_discovery WHERE phase IN ('review','queued') AND owner_until<=extract(epoch from now())")
         .fetch_all(&mut *tx).await.map_err(offline)?;
     for digest in expired {

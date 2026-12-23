@@ -77,12 +77,15 @@ struct Policy {
 struct DiscoveryPolicy {
     cap_micros: i64,
     live: bool,
+    #[serde(default)]
+    sessions: bool,
 }
 impl Policy {
     fn validate(&self) -> Result<()> {
         if let Some(d) = &self.discovery {
             ensure!((1..=self.cap_micros).contains(&d.cap_micros));
             ensure!(!cfg!(debug_assertions) || !d.live);
+            ensure!(cfg!(debug_assertions) || !d.sessions);
         }
         if let Some(scope) = &self.engineering {
             ensure!(self.app_id > 0);

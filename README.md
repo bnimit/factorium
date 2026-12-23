@@ -28,14 +28,14 @@ flowchart TD
     G -->|Keep or stop| I[Record decision]
     H --> J[Draft export or eligible handoff review]
     subgraph Pilot [Separate discovery pilot]
-      K[Enter selected text] --> L[Inspect model, request and maximum cost]
+      K[Save a private idea or enter selected text] --> L[Inspect model, request and maximum cost]
       L --> M{Consent and independent approval}
-      M -->|Approved| N[One interpretation and one question]
+      M -->|Approved| N[Review suggestions and clarify your idea]
       M -->|Declined| O[No provider call]
     end
 ```
 
-**Start with your own idea.** For an Android voice journal, you can [save a private feature list](docs/planning.md#private-discovery) or [draft acceptance checks](docs/planning.md#quick-plans). Studio cannot run an Android app. To ask for a model interpretation, [open Discovery in the pilot](docs/ai.md#review-one-discovery-request) and enter only the text you choose. No draft or approval transfers automatically.
+**Start with your own idea.** For an Android voice journal, you can [save a private feature list](docs/planning.md#private-discovery) or [draft acceptance checks](docs/planning.md#quick-plans). Studio cannot run an Android app. To ask for a model interpretation, [open Discovery in the pilot](docs/ai.md#save-and-clarify-an-idea) and enter only the text you choose. No draft or approval transfers automatically.
 
 **Try an example.** **Start discovery** in the local workspace compares fictional evidence. It performs no web search or customer interviews. You can [test a Studio preview](docs/planning.md#try-a-working-preview) or [walk through a checklist prototype](docs/planning.md#walkthrough). A passing preview check covers the tested behavior. Customer demand still needs independent evidence.
 

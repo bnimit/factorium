@@ -18,6 +18,38 @@ from test_phase1 import port, process, await_port
 APP = "target/debug/factorium-pilot"
 
 
+def guided_reply(data):
+    src = json.loads(data.get("input") or data["messages"][0]["content"])
+    note = src["untrusted_note"]
+    return dict(
+        understanding=note[:180],
+        quote=note[:80],
+        exclusions="Check wording",
+        capabilities="Unconfirmed",
+        alternatives="Manual process",
+        unknowns="Audience",
+        conflicts="Check with creator",
+        change="Review a real example",
+        complexity="Policy applies",
+        questions=[
+            dict(
+                field=k,
+                kind="requirement",
+                question=q,
+                why="Clarify scope",
+                decision=k,
+                recommendation="Start small",
+                consequence="Limits initial scope",
+                alternatives="Decide later",
+            )
+            for k, q in [
+                ("audience", "Who needs this?"),
+                ("privacy", "What must remain private?"),
+            ]
+        ],
+    )
+
+
 class Remote(BaseHTTPRequestHandler):
     title = "Slow search"
     visible = 42
@@ -90,10 +122,14 @@ class Remote(BaseHTTPRequestHandler):
         suggestion = None
         if self.demo and "untrusted_note" in str(data):
             evidence = json.loads(data.get("input") or data["messages"][0]["content"])
-            assert list(evidence) == ["untrusted_note"]
-            suggestion = dict(
-                understanding="Simulation · " + evidence["untrusted_note"][:200],
-                question="What would a successful first attempt look like?",
+            assert "untrusted_note" in evidence
+            suggestion = (
+                guided_reply(data)
+                if "Discovery v2" in str(data)
+                else dict(
+                    understanding="Simulation · " + evidence["untrusted_note"][:200],
+                    question="What would a successful first attempt look like?",
+                )
             )
         studio = "Suggest the first screen" in str(data)
         if studio:
@@ -460,7 +496,9 @@ def fixture(demo=False, remote=Remote, engineering=None):
         if demo:
             profile["cap_micros"] = 5000000
             if os.environ.get("FACTORIUM_DISCOVERY") == PROJECT:
-                profile["discovery"] = dict(cap_micros=500000, live=False)
+                profile["discovery"] = dict(
+                    cap_micros=500000, live=False, sessions=True
+                )
             Remote.demo = True
         (folder / "policy.json").write_text(json.dumps(profile))
         (folder / "settings.key").write_bytes(os.urandom(32))

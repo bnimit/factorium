@@ -32,6 +32,21 @@ CREATE POLICY discovery_project ON pilot_discovery TO pilot_api USING (
 CREATE INDEX IF NOT EXISTS pilot_discovery_queue ON pilot_discovery(phase) WHERE phase IN ('queued','sending');
 REVOKE ALL ON pilot_discovery FROM PUBLIC,pilot_api;
 GRANT SELECT,INSERT,UPDATE(phase,reviewer_until,sent,payload,candidate) ON pilot_discovery TO pilot_api;
+CREATE TABLE IF NOT EXISTS discovery_versions(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
+ id text NOT NULL, revision integer NOT NULL CHECK(revision>0),
+ saved timestamptz NOT NULL DEFAULT clock_timestamp(), content jsonb,
+ PRIMARY KEY(tenant,project,owner,id,revision)
+);
+ALTER TABLE discovery_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE discovery_versions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS scoped_versions ON discovery_versions;
+CREATE POLICY scoped_versions ON discovery_versions TO pilot_api USING(
+ tenant=current_setting('factorium.discovery_tenant',true)
+ AND project=current_setting('factorium.discovery_project',true));
+REVOKE ALL ON discovery_versions FROM PUBLIC,pilot_api;
+GRANT SELECT,INSERT,UPDATE(content) ON discovery_versions TO pilot_api;
+CREATE INDEX IF NOT EXISTS discovery_subject ON pilot_jobs ((subject->>'book')) WHERE kind='discovery';
 CREATE TABLE IF NOT EXISTS pilot_audit(
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at timestamptz NOT NULL DEFAULT clock_timestamp(),
  actor text NOT NULL, event text NOT NULL, subject text NOT NULL

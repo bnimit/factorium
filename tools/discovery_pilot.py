@@ -11,7 +11,7 @@ import time
 from uuid import uuid4
 
 from phase2 import sql, identity
-from phase6 import APP, fixture, token, preview
+from phase6 import guided_reply, APP, fixture, token, preview
 from phase8 import Forge, scope
 from test_phase1 import await_port, process
 
@@ -44,7 +44,11 @@ class Models(Forge):
         if self.scenario == "unknown":
             return self.reply({}, 502)
         answer = json.dumps(
-            dict(understanding="Record bird calls", question="Must it work offline?")
+            guided_reply(data)
+            if "Discovery v2" in str(data)
+            else dict(
+                understanding="Record bird calls", question="Must it work offline?"
+            )
             if self.scenario != "bad"
             else dict(unexpected="Injected")
         )
@@ -86,6 +90,54 @@ class Models(Forge):
             )
 
 
+def conversation(call, wait):
+    def book(op, **kw):
+        return call("book", op=op, **kw)
+
+    note = "Android voice journal, no sharing"
+    saved = book("create", note=note)
+    ref = dict(id=saved["id"], revision=1)
+    assert book("read", **ref)["note"] == note
+    call("book", "reviewer", 403, op="read", **ref)
+    call("book", expected=409, op="edit", id=ref["id"], revision=0, note=note)
+
+    def ask(provider, mode, grant=""):
+        args = dict(
+            **ref,
+            key=str(uuid4()),
+            provider=provider,
+            mode=mode,
+            grant=grant,
+            text=note,
+            task="intake",
+        )
+        p = book("preview", **args)
+        assert note in str(p["envelope"])
+        args.update(consent=True, digest=p["digest"])
+        result = book("send", **args)
+        assert book("send", **args) == result
+        if not grant:
+            call("approve", "reviewer", digest=p["digest"])
+        return p["digest"], wait(p["digest"], "complete")["candidate"]
+
+    first, c = ask("anthropic", "session")
+    assert c["questions"][0]["field"] == "privacy"
+    for i, field in enumerate(["privacy", "audience"]):
+        saved = book("answer", **ref, field=field, value="Unsure", source=first)
+        ref["revision"] += 1
+        prev = first
+        if i == 0:
+            root = first
+        first, c = ask("anthropic", "session", root)
+        assert not any(q["field"] == field for q in c["questions"])
+        assert first != prev
+    assert not c["questions"]
+    assert book("read", **ref)["answers"]["privacy"] == "Unsure"
+    book("delete", **ref)
+    call("book", expected=404, op="read", **ref)
+    print("PASS private revisions and one approval for three metered requests")
+
+
 def main():
     with fixture(remote=Models, engineering=scope) as (folder, cfg, env, policy):
         port = int(cfg["PILOT_PORT"])
@@ -98,7 +150,13 @@ def main():
             conn.request(
                 "POST",
                 "/pilot" if legacy else path,
-                json.dumps(dict(action=action, **opts), ensure_ascii=False).encode(),
+                json.dumps(
+                    dict(
+                        action=action,
+                        **({"command": opts} if action == "book" else opts),
+                    ),
+                    ensure_ascii=False,
+                ).encode(),
                 {
                     "Content-Type": "application/json",
                     "X-Factorium": "pilot",
@@ -116,7 +174,7 @@ def main():
         with process([APP, "serve"], cfg, None) as app:
             await_port(app, port)
             call("list", expected=404)
-        policy["discovery"] = dict(cap_micros=70000, live=False)
+        policy["discovery"] = dict(cap_micros=70000, live=False, sessions=True)
         (folder / "policy.json").write_text(json.dumps(policy))
         for _ in range(2):
             subprocess.run([APP, "migrate"], env=cfg, check=True)
@@ -192,6 +250,9 @@ def main():
             call("list", claims=dict(auth_time=int(time.time()) - 310), expected=401)
             call("list", claims=dict(tenant="other"), expected=403)
             call("list", "fixture", 403)
+            if "--conversation" in sys.argv:
+                conversation(call, wait)
+                return
             d = submit()
             call("stop", "admin", legacy=True)
             call("approve", "reviewer", 409, digest=d)

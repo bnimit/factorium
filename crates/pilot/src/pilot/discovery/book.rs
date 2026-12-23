@@ -1,0 +1,389 @@
+//! Authenticated, immutable owner revisions. All writes run under the project lock.
+use super::*;
+use std::collections::HashSet;
+const BAD: S = S::UNPROCESSABLE_ENTITY;
+const FIELDS: [&str; 6] = [
+    "privacy",
+    "audience",
+    "outcome",
+    "scope",
+    "cost",
+    "experience",
+];
+fn check(b: bool) -> Api<()> {
+    b.then_some(()).ok_or(S::CONFLICT)
+}
+fn label(app: &App, id: &str, n: i64) -> String {
+    format!(
+        "draft/{}/{}/{}/{id}/{n}",
+        app.policy.tenant, app.policy.project, app.policy.operator
+    )
+}
+async fn read(app: &App, c: &mut PgConnection, id: &str) -> Api<Value> {
+    let (n,v,expiry):(i32,Value,i64)=sqlx::query_as("SELECT revision,content,extract(epoch from saved+interval '30 days')::bigint FROM discovery_versions WHERE owner=$1 AND id=$2 AND content IS NOT NULL AND saved>clock_timestamp()-interval '30 days' ORDER BY revision DESC LIMIT 1")
+ .bind(&app.policy.operator).bind(id).fetch_optional(c).await.map_err(offline)?.ok_or(S::NOT_FOUND)?;
+    let mut doc = open(app, &label(app, id, n.into()), &v)?;
+    doc["expires"] = json!(expiry);
+    Ok(doc)
+}
+async fn save(app: &App, c: &mut PgConnection, mut doc: Value) -> Api<Value> {
+    let n = doc["revision"].as_i64().ok_or(BAD)? + 1;
+    check(n <= 100)?;
+    doc["revision"] = json!(n);
+    let id = field(&doc, "id")?;
+    let sealed = seal(app, &label(app, id, n), &doc)?;
+    sqlx::query("INSERT INTO discovery_versions(tenant,project,owner,id,revision,content) VALUES($1,$2,$3,$4,$5,$6)").bind(&app.policy.tenant).bind(&app.policy.project).bind(&app.policy.operator).bind(id).bind(n as i32).bind(sealed).execute(&mut *c).await.map_err(offline)?;
+    audit(
+        c,
+        &app.policy.operator,
+        "draft.saved",
+        &hash(format!("{id}/{n}")),
+    )
+    .await?;
+    read(app, c, id).await
+}
+async fn cancel(c: &mut PgConnection, id: &str) -> Api<()> {
+    let keys:Vec<String>=sqlx::query_scalar("SELECT digest FROM pilot_jobs j JOIN pilot_discovery USING(digest) WHERE kind='discovery' AND subject->>'book'=$1 AND phase IN ('review','queued','sending','complete')").bind(id).fetch_all(&mut *c).await.map_err(offline)?;
+    for k in keys {
+        close(c, &k, "withdrawn").await?;
+    }
+    Ok(())
+}
+pub(super) async fn bound(app: &App, c: &mut PgConnection, r: &Value) -> Api<bool> {
+    let s = &r["subject"];
+    let Some(id) = s["book"].as_str() else {
+        return Ok(true);
+    };
+    let d = match read(app, c, id).await {
+        Ok(d) => d,
+        Err(S::NOT_FOUND) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if d["revision"] != s["revision"] {
+        return Ok(false);
+    }
+    if let Some(root) = s["grant"].as_str().filter(|x| !x.is_empty()) {
+        let original = row(c, root).await?;
+        return Ok(original["state"] == "complete"
+            && original["authorized"] == true
+            && original["fresh"] == true
+            && original["subject"]["scope"] == s["scope"]
+            && original["subject"]["book"] == id
+            && original["reviewer"] == app.policy.reviewer
+            && d["grant"] == root);
+    }
+    Ok(true)
+}
+pub(super) fn rebuild(
+    app: &App,
+    settings: &Settings,
+    generation: i64,
+    s: &Value,
+    payload: &Value,
+) -> Api<Plan> {
+    let key = field(s, "key")?;
+    let agent = field(s, "agent")?;
+    let adapter = format!("discover_{agent}");
+    let provider = field(&s["tariff"], "provider")?;
+    let input = &payload["input"];
+    let evidence = input.to_string();
+    let (tariff, transport, selection) =
+        settings.route(app, agent, provider, None, &json!({"evidence":evidence}))?;
+    let envelope = transport.guided(&adapter, &evidence).map_err(|_| BAD)?;
+    let maximum = tariff.maximum().map_err(offline)?;
+    let scope = if s["mode"] == "session" {
+        check(
+            cfg!(debug_assertions)
+                && app.policy.discovery.as_ref().is_some_and(|d| d.sessions)
+                && agent == "intake",
+        )?;
+        json!({"projection":hash(field(input,"untrusted_note")?),"fields":FIELDS,"max_requests":3,"max_micros":maximum*3,"model":tariff,"policy":app.pin,"generation":generation,"prompt":hash(format!("{}{}{}",envelope["system"],envelope["instructions"],envelope["text"]))})
+    } else {
+        Value::Null
+    };
+    let subject = json!({"purpose":"guided.v2","adapter":adapter,"key":key,"agent":agent,"book":s["book"],"revision":s["revision"],"mode":s["mode"],"grant":s["grant"],"scope":scope,"tariff":tariff,"maximum":maximum,"selection":selection,"policy":app.pin,"generation":generation,"request":hash(envelope.to_string())});
+    Ok(Plan {
+        digest: hash(subject.to_string()),
+        subject,
+        envelope,
+        evidence,
+        transport,
+        maximum,
+    })
+}
+pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
+    let Ok(input) = serde_json::from_str::<Value>(&p.evidence) else {
+        return false;
+    };
+    if !v.is_object()
+        || v.as_object()
+            .unwrap()
+            .iter()
+            .any(|(k, val)| k != "questions" && !val.as_str().is_some_and(|s| safe(s, 800)))
+    {
+        return false;
+    }
+    let quote = v["quote"].as_str().unwrap_or_default();
+    v["grounded"] = json!(
+        !quote.trim().is_empty()
+            && input["untrusted_note"]
+                .as_str()
+                .is_some_and(|s| s.contains(quote))
+    );
+    let Some(q) = v["questions"].as_array_mut() else {
+        return false;
+    };
+    let mut seen = HashSet::new();
+    if q.len() > 3
+        || q.iter().any(|x| {
+            !matches!(
+                x["kind"].as_str(),
+                Some("requirement" | "technical" | "scope" | "evidence")
+            ) || !x["field"].as_str().is_some_and(|f| FIELDS.contains(&f))
+                || x.as_object().is_none_or(|m| m.len() != 8)
+                || [
+                    "field",
+                    "kind",
+                    "why",
+                    "question",
+                    "decision",
+                    "consequence",
+                    "recommendation",
+                    "alternatives",
+                ]
+                .iter()
+                .any(|k| !x[k].as_str().is_some_and(|s| safe(s, 350)))
+        })
+    {
+        return false;
+    }
+    q.sort_by_key(|x| FIELDS.iter().position(|f| x["field"] == *f));
+    q.retain(|x| {
+        let f = x["field"].as_str().unwrap();
+        input["answers"][f].is_null()
+            && input["round"] != 2
+            && seen.insert(f.to_string())
+            && seen.insert(x["question"].as_str().unwrap().trim().to_lowercase())
+    });
+    v["routing"] = json!(
+        "Suggestion only. Server policy and existing model pins take precedence. No extra routing call."
+    );
+    true
+}
+async fn request(
+    app: &App,
+    c: &mut PgConnection,
+    doc: &Value,
+    a: &Value,
+    generation: i64,
+    until: u64,
+) -> Api<Value> {
+    let key = field(a, "key")?;
+    let task = field(a, "task")?;
+    let mode = field(a, "mode")?;
+    let grant = field(a, "grant")?;
+    let text = field(a, "text")?;
+    if !uuid(key) || !permitted(text) || !matches!(mode, "session" | "exact") || task != "intake" {
+        return Err(BAD);
+    }
+    let mut payload =
+        json!({"input":{"untrusted_note":text,"answers":doc["answers"],"round":doc["round"]}});
+    if !permitted(&payload["input"].to_string()) {
+        return Err(BAD);
+    }
+    let settings = Settings::load(c).await?;
+    let p = rebuild(
+        app,
+        &settings,
+        generation,
+        &json!({"book":doc["id"],"revision":doc["revision"],"mode":mode,"agent":task,"key":key,"tariff":{"provider":a["provider"]},"grant":grant}),
+        &payload,
+    )?;
+    let digest = &p.digest;
+    let send = a["op"] == "send";
+    if send {
+        check(a["consent"] == true && a["digest"] == *digest)?;
+        let prior: Option<String> =
+            sqlx::query_scalar("SELECT digest FROM pilot_discovery WHERE command_id=$1")
+                .bind(key)
+                .fetch_optional(&mut *c)
+                .await
+                .map_err(offline)?;
+        if let Some(old) = prior {
+            check(old == *digest)?;
+            return Ok(json!({"digest":digest}));
+        }
+    }
+    let id = field(doc, "id")?;
+    let (count,repeats,active):(i64,i64,i64)=sqlx::query_as("SELECT count(*),count(*) FILTER(WHERE subject->>'agent'=$2),count(*) FILTER(WHERE subject->>'agent'=$2 AND subject->'revision'=$3 AND phase IN ('queued','review','sending','complete')) FROM pilot_jobs JOIN pilot_discovery USING(digest) WHERE kind='discovery' AND subject->>'book'=$1 AND (sent IS NOT NULL OR phase IN ('review','queued'))").bind(id).bind(task).bind(&doc["revision"]).fetch_one(&mut *c).await.map_err(offline)?;
+    check(
+        count < 8
+            && active == 0
+            && repeats < 4
+            && available(c, app, &settings, task, p.maximum).await?,
+    )?;
+    let mut approval = None;
+    if !grant.is_empty() {
+        check(mode == "session" && doc["grant"] == grant)?;
+        let root = row(c, grant).await?;
+        check(
+            current(app, &root, true, generation)
+                && bound(app, c, &json!({"subject":p.subject})).await?
+                && root["subject"]["grant"] == ""
+                && root["subject"]["mode"] == "session",
+        )?;
+        let used:i64=sqlx::query_scalar("SELECT count(*) FROM pilot_jobs WHERE kind='discovery' AND (digest=$1 OR subject->>'grant'=$1)").bind(grant).fetch_one(&mut *c).await.map_err(offline)?;
+        check(used < 3)?;
+        approval = Some(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT least(reviewer_until,owner_until) FROM pilot_discovery WHERE digest=$1",
+            )
+            .bind(grant)
+            .fetch_one(&mut *c)
+            .await
+            .map_err(offline)?,
+        );
+    } else if mode == "session" {
+        check(doc["round"] == 0)?;
+    }
+    if !send {
+        return Ok(
+            json!({"digest":digest,"scope":p.subject["scope"],"envelope":p.envelope,"maximum":p.maximum,"tariff":p.subject["tariff"],"selection":p.subject["selection"],"used":count}),
+        );
+    }
+    payload["envelope"] = p.envelope;
+    sqlx::query("INSERT INTO pilot_jobs(kind,digest,subject,requested_by,maximum) VALUES('discovery',$1,$2,$3,$4)").bind(digest).bind(&p.subject).bind(&app.policy.operator).bind(p.maximum).execute(&mut *c).await.map_err(offline)?;
+    sqlx::query("INSERT INTO pilot_discovery(digest,command_id,payload,owner_until,tenant,project,phase,reviewer_until) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(digest).bind(key).bind(seal(app,digest,&payload)?).bind(until as i64).bind(&app.policy.tenant).bind(&app.policy.project).bind(if approval.is_some(){"queued"}else{"review"}).bind(approval).execute(&mut *c).await.map_err(offline)?;
+    if approval.is_some() {
+        sqlx::query("UPDATE pilot_jobs SET reviewer=$1 WHERE digest=$2")
+            .bind(&app.policy.reviewer)
+            .bind(digest)
+            .execute(&mut *c)
+            .await
+            .map_err(offline)?;
+    }
+    audit(c, &app.policy.operator, "guided.consent", digest).await?;
+    Ok(json!({"digest":digest}))
+}
+pub(super) async fn handle(
+    app: &App,
+    c: &mut PgConnection,
+    role: &str,
+    on: bool,
+    generation: i64,
+    until: u64,
+    a: &Value,
+) -> Api<Value> {
+    let op = field(a, "op")?;
+    if role != "operator" {
+        return Err(S::FORBIDDEN);
+    }
+    let owner = &app.policy.operator;
+    if op == "index" {
+        let rows:Vec<Value>=sqlx::query_scalar("SELECT DISTINCT ON (id) jsonb_build_object('id',id,'revision',revision,'saved',saved) FROM discovery_versions WHERE owner=$1 AND content IS NOT NULL AND saved>now()-interval '30 days' ORDER BY id,revision DESC LIMIT 100").bind(owner).fetch_all(c).await.map_err(offline)?;
+        return Ok(json!(rows));
+    }
+    if op == "create" {
+        let note = field(a, "note")?;
+        if !safe(note, 4096) {
+            return Err(BAD);
+        }
+        let id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+            .fetch_one(&mut *c)
+            .await
+            .map_err(offline)?;
+        return save(app,c,json!({"id":id,"revision":0,"note":note,"goal":"","excluded":"","answers":{},"round":0,"grant":"","confirmed":false})).await;
+    }
+    let id = field(a, "id")?;
+    let mut d = read(app, c, id).await?;
+    if op == "read" {
+        return Ok(d);
+    }
+    if op == "history" {
+        let rs:Vec<(i32,Value)>=sqlx::query_as("SELECT revision,content FROM discovery_versions WHERE id=$1 AND owner=$2 AND content IS NOT NULL ORDER BY revision DESC").bind(id).bind(owner).fetch_all(c).await.map_err(offline)?;
+        return Ok(Value::Array(
+            rs.into_iter()
+                .map(|(n, v)| open(app, &label(app, id, n.into()), &v))
+                .collect::<Api<_>>()?,
+        ));
+    }
+    check(d["revision"] == a["revision"])?;
+    match op {
+        "delete" => {
+            cancel(c, id).await?;
+            sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2")
+                .bind(id)
+                .bind(owner)
+                .execute(&mut *c)
+                .await
+                .map_err(offline)?;
+            audit(c, owner, "draft.deleted", &hash(id)).await?;
+            return Ok(json!({}));
+        }
+        "preview" | "send" => {
+            check(on)?;
+            return request(app, c, &d, a, generation, until).await;
+        }
+        "answer" => {
+            let source = field(a, "source")?;
+            let r = row(c, source).await?;
+            check(
+                current(app, &r, on, generation)
+                    && r["retained"] == true
+                    && r["state"] == "complete"
+                    && r["subject"]["agent"] == "intake"
+                    && r["subject"]["book"] == id
+                    && r["subject"]["revision"] == d["revision"]
+                    && d["round"].as_u64().unwrap_or(2) < 2,
+            )?;
+            let v = open(app, &format!("candidate/{source}"), &r["candidate"])?;
+            let entries = if a["answers"].is_object() {
+                a["answers"].clone()
+            } else {
+                json!({(field(a,"field")?):a["value"]})
+            };
+            let map = entries.as_object().ok_or(BAD)?;
+            check(!map.is_empty())?;
+            for (k, val) in map {
+                check(
+                    d["answers"][k].is_null()
+                        && v["questions"]
+                            .as_array()
+                            .is_some_and(|q| q.iter().any(|x| x["field"] == *k))
+                        && val.as_str().is_some_and(|s| safe(s, 350)),
+                )?;
+                d["answers"][k] = val.clone();
+            }
+            d["round"] = json!(d["round"].as_u64().unwrap() + 1);
+            d["grant"] = if r["subject"]["mode"] != "session" {
+                json!("")
+            } else if r["subject"]["grant"] == "" {
+                json!(source)
+            } else {
+                r["subject"]["grant"].clone()
+            };
+            d["confirmed"] = json!(false);
+        }
+        "edit" => {
+            let goal = field(a, "goal")?;
+            let excluded = field(a, "excluded")?;
+            if !(goal.is_empty() || safe(goal, 1000))
+                || !(excluded.is_empty() || safe(excluded, 800))
+            {
+                return Err(BAD);
+            }
+            check(a["confirmed"] == false || a["confirmed"] == true && !goal.trim().is_empty())?;
+            d["goal"] = json!(goal);
+            d["excluded"] = json!(excluded);
+            d["confirmed"] = a["confirmed"].clone();
+            d["grant"] = json!("");
+            if a["reset"] == true {
+                d["answers"] = json!({});
+                d["round"] = json!(0);
+            }
+            cancel(c, id).await?;
+        }
+        _ => return Err(BAD),
+    }
+    save(app, c, d).await
+}

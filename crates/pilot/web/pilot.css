@@ -346,3 +346,9 @@ nav {
 .discovery button {
   margin: 4px 6px 4px 0;
 }
+#journal:not(:empty) { max-width:760px; border-top:4px solid var(--blue); padding:20px 0 }
+#journal label, #journal select, #journal small {display:block;max-width:100%}
+#journal textarea {display:block;margin-top:6px;border-radius:6px}
+#journal details {margin:16px 0}
+.discovery :focus-visible {outline:3px solid #5b36ec;outline-offset:2px}
+.discovery pre {overflow-wrap:anywhere;white-space:pre-wrap;max-width:100%}

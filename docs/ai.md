@@ -12,7 +12,7 @@ Keys and model choices apply to the pilot. Saving a key leaves local Ideas, Quic
 | [Engineering plan or change](engineering.md#idea-to-reviewed-implementation-request) | Approved issue and module context, plus the applicable note, plan or answers | A plan or a proposed replacement for one function |
 | Synthetic test | A fixed fictional exercise | A sample response for the selected role |
 
-Each provider request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
+Each live provider request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
 
 ## Try it locally
 
@@ -45,6 +45,14 @@ Guided previews work without an account on the pilot service. To ask for advice,
 Only the mode and priority go to the model alongside the product instructions. The pilot retains the supplied revision fingerprint and binds the assignment to its current policy and generation. Never paste notes, samples or credentials. An independent pilot reviewer checks the input, model, selection reason and maximum charge before dispatch. The existing role and project limits apply.
 
 The answer recommends one starting view, `list`, `form` or `filtered`. Check that the assignment is current and matches your Studio revision. The two services share no sessions. Advice has no authority to edit a preview. Disregard stale suggestions. A missing key leaves guided editing available. Uncertain requests hold their full reservation pending reconciliation.
+
+## Save and clarify an idea
+
+Start the [local discovery demo](planning.md#private-discovery) and open **Discovery** in the separate pilot operator window. Choose **Save private idea**. The project server keeps encrypted revisions under the operator account for 30 days after the last save. The demo is disposable. Keep your gateway links private. **Saved ideas** lists IDs and timestamps. Use **Revision history** to compare decisions. Save before refreshing or switching ideas.
+
+Work manually without a key, or select fictional words and choose **Ask AI to understand this idea**. Inspect the input including any saved answers, the route, rates and maximum before consenting. Refresh after review. Check the passage, alternatives and conflicts. Edit your understanding and exclusions. **Unsure** records an open issue. Save answers in up to two rounds. Select the text again for a follow-up. Confirming your understanding retires earlier suggestions. Deletion removes saved content. Copies already sent cannot be recalled.
+
+Exact review is the default. The local demo also offers a simulated session with one review for intake and two follow-ups on identical text. Select the same provider, text and session mode on each turn. Each answer requires explicit submission. Changed terms, corrections, stop or expired credentials require fresh approval. The optional policy field `discovery.sessions` must be false or omitted in release builds. The conversation allows at most eight dispatches across revisions, subject to stricter role and project limits. No real routing decisions rely on an unverified complexity suggestion.
 
 ## Review one discovery request
 

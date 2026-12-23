@@ -129,6 +129,12 @@ export function Discovery({ source }: { source?: Source }) {
         </button>
         {open && (
           <>
+            <details>
+              <summary>Use a separate AI pilot</summary>
+              Open Discovery in your pilot operator window. Copy only the
+              fictional words you choose into a new private idea. No answers,
+              permissions or credentials transfer automatically.
+            </details>
             <p>
               <strong>Private discovery · $0</strong> · Local rules only. Use
               fictional details. Saves expire after 30 days of inactivity or
