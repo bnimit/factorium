@@ -558,6 +558,8 @@ def fixture(demo=False, remote=Remote, engineering=None):
                     engineering_lead="engineer",
                     trial_build_cap_micros=0,
                 )
+                if os.environ.get("FACTORIUM_GENERATION") == PROJECT:
+                    profile["products"].update(generation=True, build_broker="builder")
             Remote.demo = True
         (folder / "policy.json").write_text(json.dumps(profile))
         (folder / "settings.key").write_bytes(os.urandom(32))
@@ -574,7 +576,7 @@ def fixture(demo=False, remote=Remote, engineering=None):
 
 
 @contextmanager
-def preview(engineering=False):
+def preview(engineering=False, temporal_port=None):
     """Three loopback identities for the disposable debug pilot only."""
     if engineering:
         from phase8 import Forge, scope, verifier
@@ -696,6 +698,42 @@ def preview(engineering=False):
                 ),
                 flush=True,
             )
+        if (
+            temporal_port
+            and os.environ.get("FACTORIUM_PRODUCTS") == PROJECT
+            and os.environ.get("FACTORIUM_GENERATION") == PROJECT
+        ):
+            import product_runner
+
+            stop = threading.Event()
+            call = product_runner.connect(port_number, lambda: token(folder, "builder"))
+
+            def poll():
+                while not stop.wait(1):
+                    try:
+                        product_runner.once(
+                            call,
+                            temporal_port,
+                            "target/debug/factorium-experiment",
+                            stop=stop,
+                        )
+                    except product_runner.Fenced:
+                        continue
+                    except (
+                        OSError,
+                        RuntimeError,
+                        ValueError,
+                        subprocess.SubprocessError,
+                    ):
+                        print(
+                            "Local product broker unavailable. Check worker, cache and lease.",
+                            file=sys.stderr,
+                        )
+
+            thread = threading.Thread(target=poll, daemon=True)
+            thread.start()
+            stack.callback(thread.join, 15)
+            stack.callback(stop.set)
         yield links
 
 

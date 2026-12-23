@@ -1,0 +1,305 @@
+//! Consent, leases and sealed local starter receipts. The pilot never executes a project.
+use super::*;
+use axum::extract::State;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::sync::LazyLock;
+const PINS: &str = include_str!("../../../../config/product-starters.json");
+static CATALOG: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(PINS).expect("starter pins"));
+
+pub(super) fn pin(app: &App, d: &Value) -> Value {
+    let profile = &d["architecture"]["profile"];
+    if app.policy.products.as_ref().is_some_and(|p| p.generation)
+        && matches!(profile["id"].as_str(), Some("compact" | "workspace"))
+        && profile["toolchain"] == json!([CATALOG["image"]])
+    {
+        json!(hash(PINS))
+    } else {
+        Value::Null
+    }
+}
+
+fn input(app: &App, d: &Value) -> Api<Value> {
+    let r = &d["admission"];
+    let pin = pin(app, d);
+    check(pin.is_string() && r["subject"]["starter"] == pin && r["state"] == "granted")?;
+    let spec = &d["definition"]["spec"];
+    let design = &d["design"];
+    // No raw notes, evidence, evaluator cases or identities in the generated tree.
+    let project = json!({
+        "title":design["options"]["title"],"screens":design["screens"],
+        "entities":spec["entities"],"rules":spec["rules"],
+        "store":format!("private-{}",field(r,"digest")?),
+        "requirements":spec["items"].as_array().ok_or(BAD)?.iter().filter(|v|v["priority"]=="first")
+            .map(|v|json!({"id":v["id"],"action":v["action"],"depends":v["depends"]})).collect::<Vec<_>>()
+    });
+    Ok(json!({
+        "starter":pin,"profile":d["architecture"]["profile"]["id"],"project":project,
+        "command":CATALOG["command"],"image":CATALOG["image"],"network":"none","isolation":"disposable-v1"
+    }))
+}
+
+pub(in crate::pilot) async fn sweep(c: &mut PgConnection, app: &App) -> Api<()> {
+    sqlx::query("SELECT set_config('factorium.product_owner',$1,true)")
+        .bind(&app.policy.operator)
+        .execute(&mut *c)
+        .await
+        .map_err(offline)?;
+    // Source withdrawal and expiry must also purge derived bundles.
+    sqlx::query("UPDATE product_builds b SET artifact=NULL WHERE artifact IS NOT NULL AND NOT EXISTS
+      (SELECT 1 FROM discovery_versions v WHERE v.id=b.product AND v.owner=b.owner AND v.revision=b.revision
+        AND content IS NOT NULL AND saved>now()-interval '30 days')")
+      .execute(&mut *c).await.map_err(offline)?;
+    let closed:Vec<String>=sqlx::query_scalar("UPDATE product_builds b SET state='blocked',finished=clock_timestamp(),lease=NULL
+        WHERE state IN ('queued','building') AND (deadline<=clock_timestamp()
+        OR generation<>(SELECT generation FROM pilot_control)
+        OR (attempt>=3 AND heartbeat<=clock_timestamp())
+        OR revision IS DISTINCT FROM (SELECT max(revision) FROM discovery_versions v WHERE v.id=b.product AND v.owner=b.owner AND content IS NOT NULL))
+        RETURNING run::text").fetch_all(&mut *c).await.map_err(offline)?;
+    for run in closed {
+        audit(c, "supervisor", "project.fenced", &run).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn status(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Api<Json<Value>> {
+    let mut s = Session::begin(&app, &h).await?;
+    let d = s.snapshot(&id).await?;
+    input(&app, &d)?;
+    sweep(&mut s.tx, &app).await?;
+    let status:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('state',state,'run',run,'attempt',attempt,
+        'input',input_hash,'manifest',manifest,'started',received,'finished',finished,'micros',0,'deadline',deadline)
+        FROM product_builds WHERE subject=$1 AND product=$2 AND revision=$3")
+        .bind(field(&d["admission"],"digest")?).bind(id).bind(d["revision"].as_i64().ok_or(BAD)?)
+        .fetch_optional(&mut *s.tx).await.map_err(offline)?;
+    s.finish(status.unwrap_or(json!({"state":"ready"}))).await
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Request {
+    action: String,
+    command_id: String,
+    expected_revision: i64,
+    digest: String,
+    run: Option<String>,
+}
+pub(super) async fn request(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(a): Json<Request>,
+) -> Api<(S, Json<Value>)> {
+    let mut s = Session::begin(&app, &h).await?;
+    let d = s.snapshot(&id).await?;
+    let work = input(&app, &d)?;
+    check(d["revision"] == a.expected_revision && d["admission"]["digest"] == a.digest)?;
+    if !uuid(&a.command_id) {
+        return Err(BAD);
+    }
+    sweep(&mut s.tx, &app).await?;
+    let owner = &app.policy.operator;
+    // The same command namespace covers editing, creation and cancellation.
+    let fingerprint = hash(json!(["project-build", id, a]).to_string());
+    let inserted=sqlx::query("INSERT INTO product_commands(tenant,project,owner,command_id,fingerprint,product,revision,action)
+        VALUES($1,$2,$3,$4::uuid,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
+        .bind(&app.policy.tenant).bind(&app.policy.project).bind(owner)
+        .bind(&a.command_id).bind(&fingerprint).bind(&id).bind(a.expected_revision).bind(&a.action)
+        .execute(&mut *s.tx).await.map_err(offline)?;
+    if inserted.rows_affected() == 0 {
+        let run: String = sqlx::query_scalar(
+            "SELECT b.run::text FROM product_commands c JOIN product_builds b
+            ON c.product=b.product AND c.revision=b.revision
+            WHERE c.command_id=$1::uuid AND c.fingerprint=$2 AND b.subject=$3",
+        )
+        .bind(&a.command_id)
+        .bind(&fingerprint)
+        .bind(&a.digest)
+        .fetch_optional(&mut *s.tx)
+        .await
+        .map_err(offline)?
+        .ok_or(S::CONFLICT)?;
+        return Ok((
+            S::ACCEPTED,
+            s.finish(json!({"run":run,"action":a.action,"revision":a.expected_revision}))
+                .await?,
+        ));
+    }
+    let run: String = match (a.action.as_str(), a.run) {
+        ("create_project", None) => {
+            let until = d["admission"]["subject"]["until"].as_i64().ok_or(BAD)?;
+            let run:String=sqlx::query_scalar("INSERT INTO product_builds(tenant,project,owner,product,revision,generation,subject,command,input_hash,deadline)
+                  SELECT $1,$2,$3,$4,$5,$6,$7,$8::uuid,$9,least(to_timestamp($10),clock_timestamp()+interval '10 minutes')
+                  WHERE (SELECT count(*) FROM product_builds WHERE state IN ('queued','building'))<2
+                  ON CONFLICT DO NOTHING RETURNING run::text")
+                .bind(&app.policy.tenant).bind(&app.policy.project).bind(owner).bind(&id).bind(a.expected_revision)
+                .bind(s.generation).bind(&a.digest).bind(&a.command_id).bind(hash(work.to_string())).bind(until as f64)
+                .fetch_optional(&mut *s.tx).await.map_err(offline)?.ok_or(S::CONFLICT)?;
+            audit(&mut s.tx, owner, "project.queued", &run).await?;
+            run
+        }
+        ("cancel", Some(run)) if uuid(&run) => {
+            let result=sqlx::query("UPDATE product_builds SET state='cancelled',finished=clock_timestamp(),lease=NULL,cancellation=$1::uuid
+                WHERE subject=$2 AND run=$3::uuid AND state IN ('queued','building')")
+                .bind(&a.command_id).bind(&a.digest).bind(&run).execute(&mut *s.tx).await.map_err(offline)?;
+            check(result.rows_affected() == 1)?;
+            audit(&mut s.tx, owner, "project.cancelled", &run).await?;
+            run
+        }
+        _ => return Err(BAD),
+    };
+    Ok((
+        S::ACCEPTED,
+        s.finish(json!({"run":run,"action":a.action,"revision":a.expected_revision}))
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Operation {
+    Next,
+    Claim {
+        run: String,
+    },
+    Heartbeat {
+        run: String,
+        lease: String,
+    },
+    Fail {
+        run: String,
+        lease: String,
+    },
+    Complete {
+        run: String,
+        lease: String,
+        output: Output,
+        bundle: String,
+    },
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Output {
+    input: String,
+    files: BTreeMap<String, String>,
+    commit: String,
+    tree: String,
+    dist: String,
+    bundle: String,
+    repeat: String,
+    persistence: bool,
+}
+fn receipt(work: &Value, out: &Output, bundle: &str) -> Api<Value> {
+    let mut expected: BTreeMap<String, String> =
+        serde_json::from_value(CATALOG["web"].clone()).map_err(offline)?;
+    let profile = field(work, "profile")?;
+    expected.extend(
+        serde_json::from_value::<BTreeMap<String, String>>(CATALOG[profile].clone())
+            .map_err(offline)?,
+    );
+    expected.insert("src/project.json".into(), hash(work["project"].to_string()));
+    let bytes = STANDARD.decode(bundle).map_err(|_| BAD)?;
+    check(
+        out.input == hash(work.to_string())
+            && out.files == expected
+            && out.persistence
+            && out.repeat == out.dist
+            && out.bundle == hash(&bytes)
+            && bytes.starts_with(b"# v3 git bundle\n")
+            && [&out.dist, &out.tree, &out.commit]
+                .iter()
+                .all(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())),
+    )?;
+    Ok(
+        json!({"schema":"factorium.build.v1","profile":profile,"image":work["image"],"starter":work["starter"],"result":out,"bytes":bytes.len()}),
+    )
+}
+
+pub(super) async fn broker(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Json(op): Json<Operation>,
+) -> Api<Json<Value>> {
+    let mut s = Session::authenticate(&app, &h, false, true).await?;
+    let policy = app.policy.products.as_ref().ok_or(BAD)?;
+    check(policy.generation)?;
+    let actor = policy.build_broker.as_deref().ok_or(BAD)?;
+    let run = match &op {
+        Operation::Next => {
+            sweep(&mut s.tx, &app).await?;
+            let next:Option<String>=sqlx::query_scalar("SELECT run::text FROM product_builds
+                WHERE state='queued' OR (state='building' AND heartbeat<=clock_timestamp() AND attempt<3)
+                ORDER BY received LIMIT 1").fetch_optional(&mut *s.tx).await.map_err(offline)?;
+            return s.finish(json!({"run":next})).await;
+        }
+        Operation::Claim { run }
+        | Operation::Heartbeat { run, .. }
+        | Operation::Complete { run, .. }
+        | Operation::Fail { run, .. } => run.clone(),
+    };
+    if !uuid(&run) {
+        return Err(BAD);
+    }
+    let row:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',product,'revision',revision,'digest',subject,'state',state,'input',input_hash,'lease',lease,'live',heartbeat>clock_timestamp()) FROM product_builds
+       WHERE run=$1::uuid AND generation=$2 AND (deadline>clock_timestamp() OR state='created')")
+       .bind(&run).bind(s.generation).fetch_optional(&mut *s.tx).await.map_err(offline)?.ok_or(S::CONFLICT)?;
+    let d = s.snapshot(field(&row, "id")?).await?;
+    let work = input(&app, &d)?;
+    check(
+        row["revision"] == d["revision"]
+            && row["digest"] == d["admission"]["digest"]
+            && row["input"] == hash(work.to_string()),
+    )?;
+    if row["state"] == "created" && matches!(op, Operation::Claim { .. }) {
+        return s.finish(json!({"state":"created"})).await;
+    }
+    if matches!(op, Operation::Claim { .. }) {
+        let lease:String=sqlx::query_scalar("UPDATE product_builds SET state='building',attempt=attempt+1,
+          lease=gen_random_uuid(),heartbeat=clock_timestamp()+interval '10 seconds'
+          WHERE run=$1::uuid AND attempt<3 AND (state='queued' OR (state='building' AND heartbeat<=clock_timestamp()))
+          RETURNING lease::text").bind(&run).fetch_optional(&mut *s.tx).await.map_err(offline)?.ok_or(S::CONFLICT)?;
+        audit(&mut s.tx, actor, "project.claim", &run).await?;
+        return s
+            .finish(json!({"state":"building","lease":lease,"input":work,"digest":row["input"]}))
+            .await;
+    }
+    check(row["state"] == "building" && row["live"] == true)?;
+    let (lease, state, manifest, artifact) = match op {
+        Operation::Heartbeat { lease, .. } => (lease, "building", None, None),
+        Operation::Fail { lease, .. } => (lease, "blocked", None, None),
+        Operation::Complete {
+            lease,
+            output,
+            bundle,
+            ..
+        } => {
+            let manifest = receipt(&work, &output, &bundle)?;
+            let sealed = app.vault.seal(&format!("starter/{run}"), &bundle)?;
+            (lease, "created", Some(manifest), Some(json!(sealed)))
+        }
+        _ => return Err(BAD),
+    };
+    check(row["lease"] == lease)?;
+    let result = sqlx::query(
+        "UPDATE product_builds SET state=$1,manifest=$2,artifact=$3,
+        heartbeat=clock_timestamp()+interval '10 seconds',
+        finished=CASE WHEN $1='building' THEN NULL ELSE clock_timestamp() END
+        WHERE run=$4::uuid AND heartbeat>clock_timestamp() AND deadline>clock_timestamp()",
+    )
+    .bind(state)
+    .bind(manifest)
+    .bind(artifact)
+    .bind(&run)
+    .execute(&mut *s.tx)
+    .await
+    .map_err(offline)?;
+    check(result.rows_affected() == 1)?;
+    if state != "building" {
+        audit(&mut s.tx, actor, &format!("project.{state}"), &run).await?;
+    }
+    s.finish(json!({"state":state})).await
+}

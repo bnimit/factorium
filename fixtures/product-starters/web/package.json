@@ -1,0 +1,18 @@
+{
+  "name": "private-product",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "node --test tests/store.test.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.4",
+    "vite": "7.3.8"
+  }
+}

@@ -504,6 +504,7 @@ function Workspace() {
                           doc={current}
                           save={change}
                           enabled={index.build_review}
+                          call={request}
                           stale={changed}
                           begin={() => begin("design")}
                         />

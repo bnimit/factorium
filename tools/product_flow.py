@@ -905,6 +905,217 @@ def design_consent(api, browser, restart):
     )
 
 
+def approved_build(api, profile="compact"):
+    p, digest, _ = funded(api)
+    select_profile(api, p, digest, profile)
+    issue(api, p, "design", architecture=api(p)["architecture"]["digest"])
+    d = api(p)
+    issue(
+        api,
+        p,
+        "accept_design",
+        digest=d["design"]["digest"],
+        consent=True,
+        cap_micros=0,
+    )
+    d = api(p)
+    subject = d["admission"]["digest"]
+    start = dict(
+        action="create_project",
+        command_id=str(uuid4()),
+        expected_revision=d["revision"],
+        digest=subject,
+    )
+    api(p + "/build", start, status=409)
+    api(
+        "/engineering-review",
+        dict(
+            action="grant",
+            command_id=str(uuid4()),
+            expected_revision=d["revision"],
+            id=p[1:],
+            digest=subject,
+            consent=True,
+            reason="Reviewed local project",
+        ),
+        role="engineer",
+    )
+    start.update(expected_revision=api(p)["revision"])
+    api(p + "/build", start, role="engineer", status=403)
+    api(p + "/build", dict(start, digest="stale"), status=409)
+    return p, start
+
+
+def clean_build(api, browser, restart, broker):
+    p, start = approved_build(api)
+    receipt = api(p + "/build", start, status=202)
+    assert receipt == api(p + "/build", start, status=202)
+    assert api(p + "/build")["state"] == "queued"
+    import product_runner as runner
+    from pathlib import Path
+
+    before = len(Remote.calls)
+    run = receipt["run"]
+    api("/build-broker", dict(action="next"), status=403)
+    api("/build-broker", dict(action="next"), role="engineer", status=403)
+    assert broker("next")["run"] == run
+    claim = broker("claim", run=run)
+    api("/build-broker", dict(action="claim", run=run), role="builder", status=409)
+    api(
+        "/build-broker",
+        dict(action="heartbeat", lease=str(uuid4()), run=run),
+        role="builder",
+        status=409,
+    )
+    assert "answers" not in str(claim)
+    work = claim["input"]
+    assert (
+        work["project"]["entities"] == "Entries"
+        and work["project"]["screens"][0]["caption"] == "Add an expense"
+    )
+
+    def rejected(work, root=runner.ROOT):
+        try:
+            runner.materialize(
+                dict(input=work, digest=runner.sha(runner.canonical(work))), root
+            )
+        except ValueError:
+            return
+        raise AssertionError("unapproved starter input")
+
+    for patch in (
+        dict(command=["npm", "install"]),
+        dict(network="bridge"),
+        dict(profile="../web"),
+        dict(extraFiles=["../../file"]),
+        dict(isolation=None),
+    ):
+        rejected(dict(work, **patch))
+    with tempfile.TemporaryDirectory() as tmp:
+        assert not list(Path(tmp).iterdir())
+        root = Path(tmp) / "starters"
+        shutil.copytree(runner.ROOT, root)
+        for filename in ["package.json", "package-lock.json"]:
+            f = root / "web" / filename
+            original = f.read_bytes()
+            f.write_text('{"dependencies":{"unapproved":"*"}}')
+            rejected(work, root)
+            f.write_bytes(original)
+        f = root / "web" / "index.html"
+        f.unlink()
+        f.symlink_to((runner.ROOT / "web" / "index.html").resolve())
+        rejected(work, root)
+
+    def active(name):
+        return subprocess.check_output(
+            runner.DOCKER + ["ps", "-aq", "--filter", "name=" + name]
+        )
+
+    def crash(child, name):
+        if active(name):
+            crashed.append(name)
+            child.kill()
+
+    crashed = []
+    try:
+        runner.supervise(
+            claim, lambda: broker("heartbeat", run=run, lease=claim["lease"]), crash
+        )
+        raise AssertionError("worker survived crash")
+    except ValueError:
+        assert crashed and not active(crashed[0])
+    # Worker lost after it acquired the lease. The next attempt
+    # must use the same run and reject a late heartbeat from the first attempt.
+    restart()
+    assert broker("next")["run"] is None
+    deadline = time.monotonic() + 15
+    while broker("next")["run"] is None:
+        assert time.monotonic() < deadline
+        time.sleep(0.4)
+    api(
+        "/build-broker",
+        dict(action="heartbeat", lease=claim["lease"], run=run),
+        role="builder",
+        status=409,
+    )
+    binary = "target/debug/factorium-experiment"
+    port = free_port()
+    with tempfile.TemporaryDirectory() as tmp, process(
+        [
+            shutil.which("temporal") or ".factorium/bin/temporal",
+            "server",
+            "start-dev",
+            "--headless",
+            "--ip",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--db-filename",
+            tmp + "/history.db",
+        ],
+        os.environ,
+        subprocess.DEVNULL,
+    ) as server:
+        await_port(server, port)
+        assert runner.once(broker, port, binary) == "created", api(p + "/build")
+        status = api(p + "/build")
+        assert (
+            status["state"] == "created"
+            and status["run"] == run
+            and status["attempt"] == 2
+            and status["micros"] == 0
+        )
+        m = status["manifest"]["result"]
+        assert (
+            m["dist"] == m["repeat"]
+            and m["persistence"]
+            and m["input"] == claim["digest"]
+        )
+        assert len(m["tree"]) == 64 and "src/project.json" in m["files"]
+        assert broker("claim", run=run) == dict(state="created")
+        assert m["tree"] == runner.git_tree(runner.materialize(claim))[1]
+        assert runner.once(broker, port, binary) == "idle"
+        restart()
+        assert api(p + "/build") == status
+        assert receipt == api(p + "/build", start, status=202)
+        browser("created", p)
+        pending, cmd = approved_build(api, "workspace")
+        if not browser("queue", pending):
+            api(pending + "/build", cmd, status=202)
+        queued = api(pending + "/build")
+        assert queued["state"] == "queued"
+        cancel = dict(cmd, action="cancel", run=queued["run"], command_id=str(uuid4()))
+        api(
+            pending + "/build", dict(cancel, command_id=start["command_id"]), status=409
+        )
+        assert api(pending + "/build", cancel, status=202) == api(
+            pending + "/build", cancel, status=202
+        )
+        assert api(pending + "/build")["state"] == "cancelled"
+        api(
+            "/build-broker",
+            dict(action="claim", run=queued["run"]),
+            role="builder",
+            status=409,
+        )
+        q, cmd = approved_build(api, "workspace")
+        api(q + "/build", cmd, status=202)
+        stopped = []
+
+        def stop(child, name):
+            if active(name):
+                stopped.append(name)
+                api("/pilot", dict(action="stop"), role="admin")
+
+        assert runner.once(broker, port, binary, stop) == "cancelled"
+        assert stopped and not active(stopped[0])
+        api("/pilot", dict(action="resume"), role="admin")
+        assert broker("next")["run"] is None
+        api(q + "/build", status=409)
+        assert len(Remote.calls) == before
+    print("PASS isolated Git tree, clean rebuild, persistence, leases and replay")
+
+
 def run(args):
     if args.faults and (args.all or args.case == "workspace_resume"):
         smoke()
@@ -945,7 +1156,11 @@ def run(args):
         policy["discovery"] = dict(live=False, cap_micros=70000)
         Thread(target=mirror.serve_forever, daemon=True).start()
         policy["products"] = dict(
-            workspace=True, engineering_lead="engineer", trial_build_cap_micros=0
+            workspace=True,
+            engineering_lead="engineer",
+            trial_build_cap_micros=0,
+            generation=True,
+            build_broker="builder",
         )
         if args.all or args.case == "research_rights":
             policy["products"]["sources"] = [
@@ -996,7 +1211,16 @@ def run(args):
         try:
             restart()
             for case in CASES if args.all else [args.case]:
-                if case in globals():
+                if case == "clean_build":
+                    from product_runner import connect
+
+                    clean_build(
+                        api,
+                        browser,
+                        restart,
+                        connect(port, lambda: token(folder, "builder")),
+                    )
+                elif case in globals():
                     globals()[case](api, browser, restart)
                 else:
                     print("PENDING", case)

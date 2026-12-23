@@ -531,7 +531,7 @@ def run(binary, folder):
             ):
                 from phase6 import preview
 
-                links = stack.enter_context(preview(args.engineering))
+                links = stack.enter_context(preview(args.engineering, temporal_port=grpc))
                 api_env["FACTORIUM_PILOT_ORIGIN"] = links["admin"]
                 if os.environ.get("FACTORIUM_PRODUCTS")==PROJECT:
                     api_env["FACTORIUM_PRODUCTS_ORIGIN"]=links["operator"]

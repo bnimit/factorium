@@ -48,15 +48,45 @@ Use **Save design** to keep your layout. Compare up to five previous designs for
 
 Review the saved design before agreeing to share the specification, architecture, design and checks with the engineering lead. **Request build review** freezes the proposed examples, profile checks, performance target, screen states and a private set of test scenarios. Expand **Protected checks and approval scope** to inspect the exact version, permissions, expiry and limits. The checks have not run.
 
-The engineering lead opens `/products?engineering-review` under a separate identity, tries the screens, reviews the scope, records a reason and grants or declines. Reload the product when prompted to see the decision. The approval covers a fictional $0 trial only. There is no build runner in this workspace.
+The engineering lead opens `/products?engineering-review` under a separate identity, tries the screens, reviews the scope, records a reason and grants or declines. Reload the product when prompted to see the decision. The approval covers a fictional $0 trial only. Only an enabled browser starter offers a separate project creation step.
 
 A review lasts up to one hour and ends sooner if source rights or discovery approval expire. A changed policy, price or stop can park a decision. Editing the design retires that decision. Changing upstream requirements or the architecture clears dependent work. Recheck the current version and request fresh approval before proceeding.
+
+## Create a local project
+
+After engineering approval, reload the saved product and select **Create local project**. This is available for **Single screen** and **Separate views** when local generation is enabled. Shared services and native apps remain unavailable. Manual planning and design work without a builder.
+
+The builder starts without a repository. It creates a private Git tree with React, TypeScript, Vite, an IndexedDB migration, a locked dependency list, settings placeholders and local build instructions. Only approved screen labels, first-release requirements, entity descriptions and rules enter the starter as data. The original note, research, reviewer identities and hidden checks stay out. No paid model or repository service is contacted.
+
+**Build manifest** identifies the source tree, commit, files, image and output digests. The builder compares two offline builds in fresh containers. It tests the IndexedDB migration with a test double and restores a disposable SQLite probe across containers. A successful scaffold still needs feature implementation, browser persistence verification and independent acceptance testing. No public repository or live preview is created.
+
+While queued or building, use **Cancel build** to prevent the result from attaching. An administrator stop, revised design or expired permission also fences the work. Refresh to see the latest status after a disconnect. A cancelled or blocked run needs a revised design and fresh approval. A lost response can be retried with the same command ID.
+
+### Try it on localhost
+
+Complete the [quick start](../README.md#create-a-project-locally) and use a dedicated development machine with Git supporting SHA-256 repositories, Docker at `/var/run/docker.sock` and the [pinned Node worker image](development.md#worker-images). The preparation command uses the npm registry to audit and cache locked Linux dependencies with lifecycle scripts disabled. Run it again after dependency updates. The build itself runs offline.
+
+```sh
+python3 -B tools/product_runner.py prepare
+FACTORIUM_PRODUCTS=visualizer-import-pilot FACTORIUM_GENERATION=visualizer-import-pilot \
+  python3 -B tools/phase2.py --demo --factory --temporal temporal
+```
+
+Use the printed **Pilot simulation operator**, **reviewer** and **engineer** addresses for the separate decisions. The demo automatically runs the broker. Identity and provider replies are simulated. Container builds and Git tree creation are real. Use only fictional data on an isolated local host. Stop the demo to discard its database and sealed source bundles. The package cache stays in `.factorium/product-cache`.
 
 ## Operator setup
 
 Enable discovery and add `"products":{"workspace":true}` to the pilot policy. Apply the pilot migration before starting the service. Build the console assets first. A standalone release needs `products.js` and `products.css` in `/opt/factorium/`. Serve `/products` and both assets on the same pilot origin. Require the gateway to inject short-lived MFA assertions with a matching `project` claim for **all** pilot API requests including GET. Strip incoming credentials and require same-origin requests and `X-Factorium: pilot`. An admin stop locks the workspace. Renew access and reconnect to resume.
 
 For build reviews, configure `"products":{"workspace":true,"engineering_lead":"separate-identity","trial_build_cap_micros":0}` with a lead distinct from the operator, administrator and discovery reviewer. For this role, route same-origin GET and POST requests to `/v1/products/engineering-review` with the same project and MFA requirements. The lead receives only pending review packages. In the [local demo](../README.md#quick-start), use the printed **Pilot simulation engineer** address. The demo simulates role separation on one machine.
+
+For the local browser builder, add `"generation":true` and `"build_broker":"dedicated-builder"` inside `products` before review. The broker needs a distinct identity. A policy or catalog change can retire earlier approvals. The pilot owns the queue and stores encrypted Git bundles alongside scoped run metadata. Withdrawal or deletion purges derived bundles during cleanup. Source retention is at most 30 days from the underlying revision.
+
+GET `/v1/products/{id}/build` for the current approved version. POST to the same path with `action` set to `create_project`, the admission `digest`, `expected_revision` and a new UUID `command_id`. A 202 response returns the run ID. For `cancel`, include the same `run` and a new command ID. Reuse an ID only for an identical retry.
+
+Outside the demo, run `python3 -B tools/product_runner.py once` from the checkout for one eligible job. Provide `PILOT_PORT`, `FACTORIUM_TEMPORAL_PORT`, `PRODUCT_WORKER` (path to the experiment binary) and `BROKER_ASSERTION_FILE` (a protected, refreshed project-scoped MFA assertion for the broker). Keep both services on loopback and restrict `/v1/products/build-broker` to that identity. Do not expose it through a user gateway. The trusted broker needs Docker access. The containers get neither its management socket nor credentials. This local setup is for trusted starters on one machine. It has no production isolation certification.
+
+The project admits two outstanding runs with up to three leased attempts each. A lease expires after ten seconds without renewal. Run the broker again to resume after interruption. Queue time and execution share a ten-minute deadline capped by the approval expiry. Each disposable container has no external network, a read-only root, 2 CPUs, 768 MiB of memory, a 384 MiB temporary filesystem, 96 processes and a 45-second timeout. Check Docker access, the image pin and the prepared cache if a run blocks.
 
 The product commands `design` and `accept_design` require the current architecture or design digest respectively. Acceptance also requires `consent: true` and `cap_micros: 0`. To decide a pending request, POST `grant` or `decline` as the action to the engineering endpoint with its product `id`, review `digest`, `reason`, `consent: true`, `command_id` and `expected_revision`.
 

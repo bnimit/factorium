@@ -4,6 +4,8 @@ use super::*;
 pub(super) mod admission;
 #[path = "products/architecture.rs"]
 pub(super) mod architecture;
+#[path = "products/build.rs"]
+pub(in crate::pilot) mod build;
 #[path = "products/definition.rs"]
 mod definition;
 #[path = "products/research.rs"]
@@ -22,6 +24,10 @@ use serde::Serialize;
 #[derive(Default)]
 pub struct Policy {
     pub workspace: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub generation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_broker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engineering_lead: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -47,6 +53,14 @@ pub fn routes() -> Router<Arc<App>> {
             get(admission::queue).post(decision),
         )
         .route("/v1/products/{id}", get(read))
+        .route(
+            "/v1/products/{id}/build",
+            get(build::status).post(build::request),
+        )
+        .route(
+            "/v1/products/build-broker",
+            axum::routing::post(build::broker),
+        )
         .route("/v1/products/{id}/commands", axum::routing::post(command))
         .route("/v1/products/{id}/events", get(events))
 }
@@ -62,11 +76,25 @@ impl<'a> Session<'a> {
         Self::start(app, h, false).await
     }
     async fn start(app: &'a App, h: &HeaderMap, engineering: bool) -> Api<Self> {
+        Self::authenticate(app, h, engineering, false).await
+    }
+    async fn authenticate(
+        app: &'a App,
+        h: &HeaderMap,
+        engineering: bool,
+        broker: bool,
+    ) -> Api<Self> {
         if !app.policy.products.as_ref().is_some_and(|p| p.workspace) {
             return Err(S::NOT_FOUND);
         }
         let actor = app.assertion(h)?;
-        let expected = if engineering {
+        let expected = if broker {
+            app.policy
+                .products
+                .as_ref()
+                .and_then(|p| p.build_broker.as_ref())
+                .ok_or(S::FORBIDDEN)?
+        } else if engineering {
             app.policy
                 .products
                 .as_ref()
@@ -87,7 +115,11 @@ impl<'a> Session<'a> {
             return Err(S::CONFLICT);
         }
         sqlx::query("SELECT set_config('factorium.product_owner',$1,true)")
-            .bind(&actor.sub)
+            .bind(if broker {
+                &app.policy.operator
+            } else {
+                &actor.sub
+            })
             .execute(&mut *tx)
             .await
             .map_err(offline)?;

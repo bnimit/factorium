@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Advisor } from "./Advisor";
 import type { Command } from "./Evidence";
-import type { Product } from "./Workspace";
+import type { Product, request } from "./Workspace";
+import { Build } from "./Build";
 
 type Options = {
   layout: string;
@@ -19,7 +20,11 @@ type DesignRecord = {
   screens: Screen[];
   states: string[];
 };
-type Review = { digest: string; subject: { until: number }; checks: unknown };
+type Review = {
+  digest: string;
+  subject: { until: number; starter?: string };
+  checks: unknown;
+};
 export type DesignData = {
   design?: DesignRecord;
   alternatives?: DesignRecord[];
@@ -189,12 +194,14 @@ export function Design({
   save,
   begin,
   enabled,
+  call,
   stale,
 }: {
   doc: Product;
   save: Command;
   begin: () => void;
   enabled: boolean;
+  call: typeof request;
   stale: boolean;
 }) {
   const saved = doc.design;
@@ -425,7 +432,14 @@ export function Design({
               </>
             )
           )}
-          <p>No code execution is available here.</p>
+          {admission?.state === "granted" && admission.subject.starter ? (
+            <Build doc={doc} call={call} />
+          ) : (
+            <p>
+              Project creation requires an enabled browser starter and current
+              engineering approval.
+            </p>
+          )}
         </>
       )}
     </section>

@@ -1,6 +1,8 @@
 //! Loopback-only Rust/Temporal decision experiment. No real provider or Git access.
 #[cfg(debug_assertions)]
 mod product_smoke;
+#[cfg(unix)]
+mod product_workflow;
 use factorium_experiment::{QUEUE, client, provider, state, workflow};
 
 use anyhow::{Result, bail, ensure};
@@ -64,6 +66,10 @@ async fn main() -> Result<()> {
     #[cfg(debug_assertions)]
     if matches!(command, "smoke-worker" | "smoke") {
         return product_smoke::run(command, id).await;
+    }
+    #[cfg(unix)]
+    if matches!(command, "product-worker" | "product-start") {
+        return product_workflow::run(command, id, args.get(2)).await;
     }
     let client = client().await?;
     if command == "worker" {

@@ -59,6 +59,20 @@ try {
     await page.getByRole("button", { name: "Request build review" }).click();
     await page.getByText("Build review · pending").waitFor();
   }
+  if (stage === "created") {
+    await page.getByText("Project scaffold created").waitFor();
+    await page.getByText("Build manifest", { exact: true }).click();
+    await page
+      .getByText(/src\/project\.json/)
+      .first()
+      .waitFor();
+  }
+  if (stage === "queue") {
+    await page
+      .getByRole("button", { name: "Create local project" })
+      .press("Enter");
+    await page.getByText("Waiting for the local builder").waitFor();
+  }
   if (stage === "approved") {
     const badge = page.getByText("Build review · granted");
     await badge.waitFor();

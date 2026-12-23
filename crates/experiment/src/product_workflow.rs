@@ -1,0 +1,103 @@
+//! Greenfield project queue. Only opaque run IDs and terminal states enter history.
+use super::*;
+use std::{
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    sync::Arc,
+};
+use temporalio_macros::{activities, workflow, workflow_methods};
+use temporalio_sdk::{
+    ActivityCloseTimeouts, ActivityOptions, ApplicationFailure, WorkflowContext, WorkflowResult,
+    activities::{ActivityContext, ActivityError},
+};
+
+pub struct BuildActivity {
+    run: String,
+    socket: String,
+}
+impl BuildActivity {
+    fn exchange(&self) -> Result<String> {
+        let mut stream = UnixStream::connect(&self.socket)?;
+        stream.set_read_timeout(Some(Duration::from_secs(140)))?;
+        stream.write_all(self.run.as_bytes())?;
+        stream.shutdown(std::net::Shutdown::Write)?;
+        let mut state = String::new();
+        stream.take(16).read_to_string(&mut state)?;
+        ensure!(
+            matches!(state.as_str(), "created" | "blocked" | "cancelled"),
+            "broker interrupted"
+        );
+        Ok(state)
+    }
+}
+#[activities]
+impl BuildActivity {
+    #[activity]
+    pub async fn assemble(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        id: String,
+    ) -> Result<String, ActivityError> {
+        if self.run != id {
+            return Err(anyhow::anyhow!("run mismatch").into());
+        }
+        Ok(tokio::task::spawn_blocking(move || self.exchange())
+            .await
+            .map_err(anyhow::Error::from)??)
+    }
+}
+#[workflow]
+#[derive(Default)]
+pub struct ProductBuildV1 {}
+#[workflow_methods]
+impl ProductBuildV1 {
+    #[run]
+    pub async fn run(ctx: &mut WorkflowContext<Self>, run: String) -> WorkflowResult<String> {
+        let options =
+            ActivityOptions::with_close_timeouts(ActivityCloseTimeouts::ScheduleAndStartToClose {
+                schedule_to_close: Duration::from_secs(600),
+                start_to_close: Duration::from_secs(150),
+            })
+            .activity_id("assemble-v1")
+            .build();
+        Ok(ctx
+            .execute_activity(BuildActivity::assemble, run, options)
+            .await
+            .map_err(|_| ApplicationFailure::new("project unavailable"))?)
+    }
+}
+
+pub async fn run(command: &str, id: &str, socket: Option<&String>) -> Result<()> {
+    ensure!(factorium_domain::discovery::uuid(id));
+    let client = client().await?;
+    let queue = format!("factorium-product-v1-{id}");
+    if command == "product-worker" {
+        let runtime = Runtime::from_current_tokio(Default::default())?;
+        let options = WorkerOptions::new(queue)
+            .register_workflow::<ProductBuildV1>()?
+            .register_activities(BuildActivity {
+                run: id.into(),
+                socket: socket
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("missing broker"))?,
+            })
+            .build();
+        Worker::new(&runtime, client, options)?.run().await?;
+    } else {
+        let options = WorkflowStartOptions::new(queue.clone(), queue.clone())
+            .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
+            .build();
+        let result = client
+            .start_workflow(ProductBuildV1::run, id.to_string(), options)
+            .await;
+        // Resume the existing workflow on duplicate outbox delivery.
+        let handle = client.get_workflow_handle::<ProductBuildV1>(queue);
+        if let Err(e) = result
+            && handle.describe(Default::default()).await.is_err()
+        {
+            return Err(e.into());
+        }
+        println!("{}", handle.get_result(Default::default()).await?);
+    }
+    Ok(())
+}

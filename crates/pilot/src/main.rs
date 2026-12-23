@@ -87,6 +87,18 @@ impl Policy {
         if let Some(p) = &self.products {
             ensure!(self.discovery.is_some());
             p.validate()?;
+            if p.generation {
+                let broker = p.build_broker.as_ref().context("build broker identity")?;
+                ensure!(
+                    p.workspace
+                        && p.trial_build_cap_micros == Some(0)
+                        && p.engineering_lead.is_some()
+                        && !broker.trim().is_empty()
+                        && broker.len() <= 256
+                        && ![&self.operator, &self.admin, &self.reviewer].contains(&broker)
+                        && Some(broker) != p.engineering_lead.as_ref()
+                );
+            }
             if let Some(lead) = &p.engineering_lead {
                 ensure!(
                     !lead.trim().is_empty()

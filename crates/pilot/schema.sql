@@ -113,3 +113,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS pilot_dispatch ON pilot_delivery(job,kind)
  WHERE state IN ('sending','confirmed');
 REVOKE ALL ON pilot_delivery FROM PUBLIC,pilot_api;
 GRANT SELECT,INSERT(subject,job,kind,proposal,requester),UPDATE(state,reviewer,reason,receipt) ON pilot_delivery TO pilot_api;
+
+-- The run row is also the transactional outbox. Only opaque IDs leave for Temporal.
+CREATE TABLE IF NOT EXISTS product_builds(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ revision integer NOT NULL, generation bigint NOT NULL, subject text NOT NULL,
+ command uuid NOT NULL, run uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','building','created','cancelled','blocked')),
+ attempt integer NOT NULL DEFAULT 0 CHECK(attempt BETWEEN 0 AND 3),
+ lease uuid, heartbeat timestamptz, deadline timestamptz NOT NULL,
+ received timestamptz NOT NULL DEFAULT clock_timestamp(), finished timestamptz,
+ input_hash text NOT NULL, manifest jsonb, artifact jsonb, cancellation uuid,
+ UNIQUE(tenant,project,owner,command), UNIQUE(tenant,project,owner,subject)
+);
+ALTER TABLE product_builds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE product_builds FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS build_scope ON product_builds;
+CREATE POLICY build_scope ON product_builds TO pilot_api USING(
+ tenant=current_setting('factorium.discovery_tenant',true)
+ AND project=current_setting('factorium.discovery_project',true)
+ AND owner=current_setting('factorium.product_owner',true));
+REVOKE ALL ON product_builds FROM PUBLIC,pilot_api;
+GRANT SELECT,INSERT,UPDATE(state,attempt,lease,heartbeat,finished,manifest,artifact,cancellation)
+ ON product_builds TO pilot_api;

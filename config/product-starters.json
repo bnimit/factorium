@@ -1,0 +1,27 @@
+{
+  "schema": "factorium.starter.v1",
+  "image": "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400",
+  "command": [
+    "sh",
+    "ci.sh"
+  ],
+  "network": "none",
+  "isolation": "disposable-v1",
+  "web": {
+    "README.md": "c5f4bc2d9add25074a6c6741c8ddde901804fdb192955fe4f86d7e44ca838589",
+    "ci.sh": "d60a43bdbd3d6cc89fee070b746d81ca1b83ebf19f74d0f11db37742a10116aa",
+    "index.html": "227d24b173759d7cc14969c69ad6387ea4be47199c9c1e1f7299ac54b0e79ff0",
+    "migrations/001.mjs": "08fd23d77cc331854662a19d48405e260fd63d716b62c2462be37eb6d5c85764",
+    "package-lock.json": "b1f87a1047f5bc045daa9018bd52ae22ad51358b3ed0eb744a5c2020bebaf8ee",
+    "package.json": "a6e13f75c34ac5f7b3cfedb32b7bfd01c0cc137406a1f86563e163b25db765b7",
+    "settings.example.json": "b1f2c83461f5d5135e91150d038775559fc8618fad68aaefd843e4b64d7399b0",
+    "src/main.tsx": "5f9a08af98a41ca22488b5608156d75a7b658c3f5b435c5e836e5a5a1376d6bc",
+    "tests/store.test.mjs": "b605fcd2df59c01854918f3327cc3b8e565e562d00fb6ef27f10d5eefdae6002"
+  },
+  "compact": {
+    "src/Layout.tsx": "96d241085baa91c303eae0c34c6a17bee4dd8d6e6eca7fe9fcc5281ac45f8b82"
+  },
+  "workspace": {
+    "src/Layout.tsx": "43aedc9b9e0dd77f9ee4aed996b6a09ab38652728d7e201ebcc2203d9c0b09f5"
+  }
+}

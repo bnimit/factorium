@@ -42,7 +42,9 @@ flowchart TD
       T -->|Supported| V[Select architecture and try a design]
       V -->|Creator accepts| W{Independent engineering review}
       W -->|Declined| V
-      W -->|Granted| X[Record trial approval without execution]
+      W -->|Granted| X[Record trial approval]
+      X -->|Enabled browser starter and owner request| Y[Create a private Git tree and rebuild twice]
+      Y --> Z[Inspect the build manifest]
       S -->|Copy goal only| A
     end
 ```
@@ -75,7 +77,7 @@ python3 -B tools/phase2.py --demo --factory --temporal temporal
 
 Open the printed **Factory** URL and select **Start local session**. Use fictional data only. Anyone with access to the demo can switch roles. Keep it on localhost and download your results before stopping it with Ctrl+C.
 
-To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Open **Product workspace** from the factory to save an idea, compare evidence, define requirements and try a browser design. A separate engineering role can review the saved design for a $0 trial. The workspace stops before code generation. Demo data disappears when the local services stop.
+To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Open **Product workspace** from the factory to save an idea, compare evidence, define requirements and try a browser design. A separate engineering role can review the saved design for a $0 trial. With [local project creation](docs/products.md#create-a-local-project) enabled, you can then create a private React starter and inspect its build manifest. The starter contains your approved screen labels and requirements. Product features still need implementation. Demo data disappears when the local services stop.
 
 ### Try the bill tracker example
 
