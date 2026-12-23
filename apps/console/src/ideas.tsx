@@ -320,6 +320,12 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
                 key={item.version}
                 id={item.id}
                 task={item.state.outline.task}
+                fork={() => {
+                  if (confirm("Start a separate draft with fresh approvals?"))
+                    void saveIdea(item.state.input).catch((e) =>
+                      alert(e.message),
+                    );
+                }}
               />
             )}
 

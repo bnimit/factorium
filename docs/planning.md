@@ -56,6 +56,12 @@ python3 -B tools/verify_idea.py idea.json --markdown idea.md --receipt CURRENT_W
 
 The JSON contains a Markdown copy and the SHA-256 of its exact UTF-8 bytes. The receipt covers the canonical JSON manifest. The offline checker cannot observe a later withdrawal, revoked membership or policy change. Confirm the current server record each time. Previously downloaded copies remain with the recipient. Keep them private. No receipt authorizes an engineering action.
 
+## Change a working preview
+
+Expand **Edit & compare**. Choose a starting view, rename the record or name field, or enter a short request like “Show me what is due this week too”. Select **Propose change**, inspect the changes, then **Apply revision** or **Discard changes**. The weekly filter for loans and tracked items includes today through Sunday in UTC. Overdue and closed records stay out of that list.
+
+**Undo last edit** and **Restore revision** both propose a new version and keep the latest records. Refresh after a conflict and compare again. You can save up to 20 layouts including the original. **Copy idea into a new draft** carries only the original inputs. Changing the scope requires a fresh discovery decision. See [optional layout advice](ai.md#optional-studio-layout-advice) for the separately authorized pilot.
+
 ## Quick plans
 
 On **New project**, describe one fictional idea. **Draft my plan** derives a name and editable acceptance checks from local templates. Edit the checks, add an audience and exclusions if helpful, and confirm the use of synthetic data. The default uses the example/idea reference, sample onboarding answers and a feature plan with $9.50 in simulated credit. Expand **Project settings** to open **Detailed setup** for repository, issue, requirements, profile and cap. Both routes use the same validation, durable run, 20-role canvas, review gates and handoff. The planning demo uses no paid services.

@@ -135,3 +135,30 @@
     }
   }
 }
+
+#factory-root .ideas .trial {
+  details {
+    margin: 14px 0;
+    min-width: 0;
+    border-top: 1px solid #dce2ef;
+  }
+  summary {
+    cursor: pointer;
+    padding: 12px 0;
+    color: #1844b3;
+    font-weight: 600;
+  }
+  .trial-nav {
+    flex-wrap: wrap;
+  }
+  .trial-edit fieldset {
+    min-width: 0;
+  }
+  .trial-diff {
+    background: #eef3ff;
+    padding: 16px;
+    border-radius: 8px;
+    margin: 12px 0;
+    overflow-wrap: anywhere;
+  }
+}

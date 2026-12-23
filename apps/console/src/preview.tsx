@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import library from "../../../config/studio-runtime.json";
 import type { Task } from "./studio";
 import "./preview.css";
+import { LayoutEditor, type Layout } from "./layout";
 
 type Row = {
   id: string;
@@ -19,6 +20,7 @@ type Spec = {
   zone: "UTC";
 };
 type Snapshot = {
+  history: Layout[];
   revision: string;
   definition: Spec;
   data_version: number;
@@ -36,6 +38,9 @@ type Command = {
 };
 
 const messages: Record<string, string> = {
+  stale_layout:
+    "The layout changed. Refresh and compare revisions before reapplying.",
+  revision_limit: "Revision limit reached. Copy this idea into a new draft.",
   stale_data:
     "A newer save exists. Refresh and check the current records before trying again.",
   stale_review:
@@ -72,7 +77,15 @@ function matches(a: unknown, b: unknown): boolean {
     )
   );
 }
-export function Preview({ id, task }: { id: string; task: Task }) {
+export function Preview({
+  id,
+  task,
+  fork,
+}: {
+  id: string;
+  task: Task;
+  fork: () => void;
+}) {
   const endpoint = "/v1/factory/ideas/" + encodeURIComponent(id) + "/previews";
   const [state, set] = useState<Snapshot>(),
     [busy, lock] = useState(false),
@@ -152,11 +165,13 @@ export function Preview({ id, task }: { id: string; task: Task }) {
         warn("Preview format changed. Reload this page before continuing.");
         return;
       }
+      const changed = s.revision !== state?.revision;
+      if (changed) select(s.history.at(-1)!.first);
       set(s);
       pending(undefined);
       if (cmd) {
         if (cmd.action.type !== "close") {
-          next("list");
+          next(changed ? s.history.at(-1)!.first : "list");
           rename("");
           who("");
           date("");
@@ -219,10 +234,20 @@ export function Preview({ id, task }: { id: string; task: Task }) {
   const filtered = book
     ? active.slice().sort((a, b) => a.start!.localeCompare(b.start!))
     : active.filter(dueBefore);
-  const shown = tab === "filtered" ? filtered : resources;
+  const layout = state?.history.at(-1);
+  const today = state?.today ?? "";
+  const sunday = new Date((today || "2000-01-01") + "T00:00:00Z");
+  sunday.setUTCDate(sunday.getUTCDate() + ((7 - sunday.getUTCDay()) % 7));
+  const weekEnd = sunday.toISOString().slice(0, 10);
+  const shown =
+    tab === "week"
+      ? active.filter((r) => r.due && r.due >= today && r.due <= weekEnd)
+      : tab === "filtered"
+        ? filtered
+        : resources;
   const catalog = (id: string) => resources.find((r) => r.id === id)?.name;
   const formAction = loan ? "Lend item" : book ? "Book time" : "Add item";
-  const title = task.record;
+  const title = layout?.title ?? task.record;
   const closedLabel = book
     ? "Cancel booking"
     : loan
@@ -262,7 +287,10 @@ export function Preview({ id, task }: { id: string; task: Task }) {
       </div>
     );
   }
-  const screens = state?.definition.app.screens ?? [];
+  const screens = [...(state?.definition.app.screens ?? [])].sort(
+    (a, b) => Number(b.id === layout?.first) - Number(a.id === layout?.first),
+  );
+  if (layout?.week) screens.push({ id: "week", title: "Due this week" });
   const current = screens.find((s) => s.id === tab);
   return (
     <section className="trial" aria-label="Working preview">
@@ -374,7 +402,7 @@ export function Preview({ id, task }: { id: string; task: Task }) {
               >
                 {track ? (
                   <label>
-                    Item name
+                    {layout?.field}
                     <input
                       required
                       maxLength={80}
@@ -406,7 +434,7 @@ export function Preview({ id, task }: { id: string; task: Task }) {
                       </select>
                     </label>
                     <label>
-                      {loan ? "Borrower" : "Guest"}
+                      {layout?.field}
                       <input
                         required
                         maxLength={80}
@@ -457,15 +485,18 @@ export function Preview({ id, task }: { id: string; task: Task }) {
               <>
                 {!shown.length && (
                   <p>
-                    {tab === "filtered"
-                      ? book
-                        ? "No bookings yet."
-                        : "Nothing overdue."
-                      : "No records yet. Choose New item above."}
+                    {tab === "week"
+                      ? "Nothing due this week."
+                      : tab === "filtered"
+                        ? book
+                          ? "No bookings yet."
+                          : "Nothing overdue."
+                        : "No records yet. Choose New item above."}
                   </p>
                 )}
                 {shown.map((r) => {
-                  if (track || tab === "filtered") return entry(r);
+                  if (track || tab === "week" || tab === "filtered")
+                    return entry(r);
                   const existing = active.filter((a) => a.resource === r.id);
                   if (loan && existing.length) return entry(existing[0]);
                   return (
@@ -507,6 +538,16 @@ export function Preview({ id, task }: { id: string; task: Task }) {
                 )}
               </>
             )}
+            <LayoutEditor
+              key={state.revision + ":" + state.data_version}
+              history={state.history}
+              dates={!book}
+              total={rows.length}
+              fork={fork}
+              apply={(layout) =>
+                commit({ type: "edit", layout, confirm: true })
+              }
+            />
             <div className="line trial-foot">
               <span>{state.today} · UTC</span>
               <button onClick={() => void sync()}>Refresh preview</button>
@@ -541,7 +582,7 @@ export function Preview({ id, task }: { id: string; task: Task }) {
           <label>
             Priority
             <select value={goal} onChange={(e) => setGoal(e.target.value)}>
-              <option value="monitor">Monitor due dates or bookings</option>
+              <option value="monitor">Monitor deadlines or bookings</option>
               <option value="find">Find records</option>
               <option value="enter">Add entries</option>
             </select>

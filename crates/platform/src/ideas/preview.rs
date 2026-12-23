@@ -1,7 +1,7 @@
 //! Trial rows never enter discovery, the idea list, or shared command receipts.
 use super::{
     outline::Task,
-    runtime::{self, Action, Row},
+    runtime::{self, Action, Layout, Row},
     *,
 };
 
@@ -125,10 +125,25 @@ async fn authorized(a: &mut auth::Access, id: &str) -> Api<Context> {
 struct Snapshot {
     version: i64,
     rows: Vec<Row>,
+    layouts: Vec<Layout>,
+}
+impl Snapshot {
+    fn revision(&self, c: &Context) -> String {
+        if self.layouts.is_empty() {
+            c.revision.clone()
+        } else {
+            hash(json!([c.revision, self.layouts]).to_string())
+        }
+    }
+    fn history(&self, c: &Context) -> Vec<Layout> {
+        let mut history = vec![Layout::initial(&c.task)];
+        history.extend(self.layouts.iter().cloned());
+        history
+    }
 }
 async fn snapshot(a: &mut auth::Access, id: &str, c: &Context) -> Api<Option<Snapshot>> {
-    let record: Option<(String, Value, i64, Value)> = sqlx::query_as(
-        "SELECT revision, definition, data_version, records FROM studio_previews
+    let record: Option<(String, Value, i64, Value, Value)> = sqlx::query_as(
+        "SELECT revision, definition, data_version, records,layouts FROM studio_previews
          WHERE idea=$1 AND run=$2 AND owner=$3",
     )
     .bind(id)
@@ -136,11 +151,16 @@ async fn snapshot(a: &mut auth::Access, id: &str, c: &Context) -> Api<Option<Sna
     .bind(&a.actor)
     .fetch_optional(&mut *a.tx)
     .await?;
-    if let Some((revision, spec, version, records)) = record {
+    if let Some((revision, spec, version, records, layouts)) = record {
+        let layouts: Vec<Layout> = serde_json::from_value(layouts).map_err(|_| Error::Conflict)?;
+        if !layouts.iter().all(|v| v.valid(&c.task)) {
+            return Err(Error::Conflict);
+        }
         if revision != c.revision || !runtime::valid(&spec, &c.task) {
             return Err(Error::Conflict);
         }
         Ok(Some(Snapshot {
+            layouts,
             version,
             rows: serde_json::from_value(records).map_err(|_| Error::Internal)?,
         }))
@@ -160,10 +180,15 @@ pub(super) async fn read(
     let opened = current.is_some();
     let snapshot = current.unwrap_or(Snapshot {
         version: -1,
+        layouts: vec![],
         rows: vec![],
     });
     let actions = if opened {
-        c.spec["app"]["actions"].clone()
+        let mut actions = c.spec["app"]["actions"].clone();
+        if snapshot.layouts.len() < 19 {
+            actions.as_array_mut().unwrap().push(json!("edit"));
+        }
+        actions
     } else {
         json!(["open"])
     };
@@ -175,7 +200,7 @@ pub(super) async fn read(
     Ok((
         [("cache-control", "no-store")],
         Json(
-            json!({"revision":c.revision,"definition":c.spec,"run":c.run,"data_version":snapshot.version,
+            json!({"revision":snapshot.revision(&c),"history":snapshot.history(&c),"definition":c.spec,"run":c.run,"data_version":snapshot.version,
  "actions":actions,"records":snapshot.rows,"today":today,"opened":opened}),
         ),
     ))
@@ -202,35 +227,61 @@ pub(super) async fn write(
     }
     let mut a = member(&app, &h).await?;
     let c = authorized(&mut a, &id).await?;
-    if b.revision != c.revision {
+    let current = snapshot(&mut a, &id, &c).await?;
+    let mut revision = current
+        .as_ref()
+        .map_or_else(|| c.revision.clone(), |s| s.revision(&c));
+    // An exact retry can reference a prior edit, but never a different approval or run.
+    if b.revision != c.revision
+        && !current.as_ref().is_some_and(|s| {
+            (1..=s.layouts.len())
+                .any(|i| hash(json!([c.revision, &s.layouts[..i]]).to_string()) == b.revision)
+        })
+    {
         return Err(Error::Conflict.into());
     }
     let request = json!({"preview":hash(json!([id,b]).to_string())});
     if let Some(receipt) = a.previous(&b.key, &request).await? {
         return Ok(Json(receipt));
     }
-    let current = snapshot(&mut a, &id, &c).await?;
+    if b.revision != revision {
+        return Err(Failure(StatusCode::CONFLICT, "stale_layout"));
+    }
     if current.as_ref().map_or(-1, |s| s.version) != b.data_version {
         return Err(Failure(StatusCode::CONFLICT, "stale_data"));
     }
-    let version = b.data_version + 1;
+    let mut version = b.data_version + 1;
     let action = json!(b.action)["type"].clone();
     if let Some(mut s) = current {
-        runtime::apply(c.task.mode, &c.spec, &mut s.rows, b.action, version).map_err(|reason| {
-            Failure(
-                if matches!(
-                    reason,
-                    "overlap" | "already_lent" | "duplicate_name" | "not_active"
-                ) {
-                    StatusCode::CONFLICT
-                } else {
-                    StatusCode::UNPROCESSABLE_ENTITY
+        if let Action::Edit { layout, confirm } = b.action {
+            if !confirm || !layout.valid(&c.task) || s.history(&c).last() == Some(&layout) {
+                return Err(Error::Invalid.into());
+            }
+            if s.layouts.len() >= 19 {
+                return Err(Failure(StatusCode::CONFLICT, "revision_limit"));
+            }
+            s.layouts.push(layout);
+            revision = s.revision(&c);
+            version = b.data_version;
+        } else {
+            runtime::apply(c.task.mode, &c.spec, &mut s.rows, b.action, version).map_err(
+                |reason| {
+                    Failure(
+                        if matches!(
+                            reason,
+                            "overlap" | "already_lent" | "duplicate_name" | "not_active"
+                        ) {
+                            StatusCode::CONFLICT
+                        } else {
+                            StatusCode::UNPROCESSABLE_ENTITY
+                        },
+                        reason,
+                    )
                 },
-                reason,
-            )
-        })?;
+            )?;
+        }
         let n = sqlx::query(
-            "UPDATE studio_previews SET data_version=$1,records=$2,check_results='[]'
+            "UPDATE studio_previews SET data_version=$1,records=$2,layouts=$8,check_results='[]'
          WHERE idea=$3 AND run=$4 AND revision=$5 AND data_version=$6 AND owner=$7",
         )
         .bind(version)
@@ -240,6 +291,7 @@ pub(super) async fn write(
         .bind(&c.revision)
         .bind(b.data_version)
         .bind(&a.actor)
+        .bind(json!(s.layouts))
         .execute(&mut *a.tx)
         .await?
         .rows_affected();
@@ -265,7 +317,7 @@ pub(super) async fn write(
         .execute(&mut *a.tx)
         .await?;
     }
-    let receipt = json!({"idea":id,"revision":c.revision,"data_version":version,"action":action});
+    let receipt = json!({"idea":id,"revision":revision,"data_version":version,"action":action});
     a.audit("studio.change", receipt.clone()).await?;
     Ok(a.finish(&b.key, request, receipt).await?)
 }

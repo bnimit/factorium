@@ -35,10 +35,45 @@ pub(super) fn valid(spec: &Value, task: &Task) -> bool {
     within_limits(&spec["app"], spec.to_string().len()) && spec == &definition(task)
 }
 
+// Presentation changes cannot modify fields, permissions or row constraints.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Layout {
+    first: String,
+    week: bool,
+    title: String,
+    field: String,
+}
+impl Layout {
+    pub(super) fn initial(task: &Task) -> Self {
+        let field = match task.mode {
+            Mode::Track => "Item name",
+            Mode::Loan => "Borrower",
+            Mode::Reserve => "Guest",
+        };
+        Self {
+            first: "list".into(),
+            week: false,
+            title: task.record.clone(),
+            field: field.into(),
+        }
+    }
+    pub(super) fn valid(&self, task: &Task) -> bool {
+        matches!(self.first.as_str(), "list" | "form" | "filtered")
+            && (!self.week || task.mode != Mode::Reserve)
+            && label(&self.title, 48)
+            && label(&self.field, 48)
+    }
+}
+
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Action {
     Open {},
+    Edit {
+        layout: Layout,
+        confirm: bool,
+    },
     Add {
         name: String,
         #[serde(default)]

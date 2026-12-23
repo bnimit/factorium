@@ -106,6 +106,55 @@ try {
     .getByText("Today", { exact: true })
     .waitFor({ state: "hidden" });
   assert.equal(await button("Lend").count(), 2);
+  await preview.getByText(/Edit & compare/).click();
+  await page
+    .getByLabel("Describe a change")
+    .fill("Show me what is due this week too");
+  await click("Propose change");
+  await preview.getByText(/Sunday inclusive/).waitFor();
+  await click("Apply revision");
+  await button("Due this week").waitFor();
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= 375),
+  );
+  for (const [name, day] of [
+    ["Past", 12],
+    ["Current", 13],
+    ["Sunday", 17],
+    ["Monday", 18],
+  ]) {
+    if (day > 13) {
+      await page.getByLabel("New Tool").fill("Tool " + day);
+      await click("Add to catalog");
+      await preview.getByText("Tool " + day, { exact: true }).waitFor();
+    }
+    await button("Lend").first().click();
+    await page.getByLabel("Borrower").fill(name);
+    await page.getByLabel("Due date").fill("2026-05-" + day);
+    await click("Lend item");
+    await preview.getByText(name, { exact: true }).waitFor();
+  }
+  async function checkWeek() {
+    await click("Due this week");
+    assert.deepEqual(
+      await preview
+        .locator(".trial-row div span:first-of-type")
+        .allTextContents(),
+      ["Current", "Sunday"],
+    );
+  }
+  await checkWeek();
+  await preview.getByText(/Edit & compare/).click();
+  await click("Undo last edit");
+  await click("Apply revision");
+  await button("Due this week").waitFor({ state: "detached" });
+  await preview.getByText("Monday", { exact: true }).waitFor();
+  await preview.getByText(/Edit & compare/).click();
+  await page.getByLabel("Restore revision").selectOption("1");
+  await click("Apply revision");
+  await checkWeek();
+  await click("Catalog");
+  console.log("PASS inclusive UTC week and non-destructive undo and restore");
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByLabel("New Tool").fill("Saw");
   await click("Add to catalog");

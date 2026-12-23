@@ -210,7 +210,30 @@ def preview_tests(env, user, reviewer, sample):
     assert get(sample) == state
     post(sample, body(state, "close", id="r1"))
     assert get(sample)["records"][-1]["closed"]
+    stable = get(sample)
+    base = stable["history"][0]
+
+    def edit(v, layout, confirm=True):
+        return body(v, "edit", layout=layout, confirm=confirm)
+
+    proposed = dict(base, week=True)
+    post(sample, edit(stable, proposed, False), 422)
+    post(sample, edit(stable, dict(proposed, first="execute")), 422)
+    post(sample, edit(stable, dict(proposed, drop="name")), 422)
+    cmd = edit(stable, proposed)
+    receipt = post(sample, cmd)
+    assert receipt == post(sample, cmd)
+    assert post(sample, edit(stable, proposed), 409)["reason"] == "stale_layout"
+    assert get(sample)["records"] == stable["records"]
     bookings = trial("reserve", "overlap")
+    book_view = get(bookings)
+    initial = book_view["history"][0]
+    post(bookings, edit(book_view, dict(initial, week=True)), 422)
+    for number in range(1, 20):
+        post(bookings, edit(get(bookings), dict(initial, title=f"Room {number}")))
+    assert (
+        post(bookings, edit(get(bookings), initial), 409)["reason"] == "revision_limit"
+    )
 
     def book(a, b, status=200, room="s0"):
         return post(
