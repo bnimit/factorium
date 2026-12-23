@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DiscoveryImport } from "../discovery-import";
 import "./workspace.css";
+import { Architecture, type ArchitectureData } from "./Architecture";
 import { Definition, type DefinitionData } from "./Definition";
 import { Evidence, type Research } from "./Evidence";
 
 type Draft = { note: string; goal: string; excluded: string };
 type Row = { id: string; revision: number; saved: string };
 export type Product = Draft &
+  ArchitectureData &
   DefinitionData &
   Research &
   Row & {
@@ -461,6 +463,15 @@ function Workspace() {
                         begin={() => begin("definition")}
                         stale={changed}
                         key={"definition-" + current.revision + "-" + resetKey}
+                        doc={current}
+                        save={change}
+                      />
+                    </fieldset>
+                  )}
+                  {current.definition && !changed && (
+                    <fieldset disabled={writing || !!editing}>
+                      <Architecture
+                        key={current.revision + "-arch"}
                         doc={current}
                         save={change}
                       />

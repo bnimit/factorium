@@ -28,6 +28,14 @@ Use **Open discovery** to assess the evidence and share the proposed release for
 
 The commands endpoint accepts `define` with a [structured specification](../crates/domain/src/product.rs) and `approve_definition` with the current digest and explicit consent. The server derives the check IDs, discovery source and digest. The digest covers compact UTF-8 JSON with sorted keys, excluding the digest, approval and current staleness flag. Read current approval from the authenticated product endpoint. Historical copies are for comparison only.
 
+## Choose an architecture
+
+In **Runtime needs**, confirm the local defaults or check every required capability before saving the definition. These boxes are the authoritative requirements. Review the free text for contradictions. An older definition without these choices needs a new save and approval. Native Android, automatic transcription, audio classification and third-party integrations remain unavailable. Choosing a browser alternative requires an explicit scope revision and review.
+
+After approval, compare a single screen with separate views for a private device. Both use local storage. A shared online product requires independent member accounts and concurrency checks. The technical plan lists toolchain pins, data handling, migrations, checks and limitations. Record a reason to choose one eligible plan. Selecting a plan installs nothing.
+
+**Ask the technical lead** optionally compares the filtered choices using a reviewed discovery call. Inspect the model request and cost before consenting. Use **Refresh advice** after independent approval. Only your selection changes the architecture. Existing discovery limits still apply. Changing the definition resets the choice.
+
 ## Operator setup
 
 Enable discovery and add `"products":{"workspace":true}` to the pilot policy. Apply the pilot migration before starting the service. Build the console assets first. A standalone release needs `products.js` and `products.css` in `/opt/factorium/`. Serve `/products` and both assets on the same pilot origin. Require the gateway to inject short-lived MFA assertions with a matching `project` claim for **all** pilot API requests including GET. Strip incoming credentials and require same-origin requests and `X-Factorium: pilot`. An admin stop locks the workspace. Renew access and reconnect to resume.

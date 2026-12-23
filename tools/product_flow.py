@@ -145,8 +145,8 @@ class Mirror(BaseHTTPRequestHandler):
         )
 
 
-def confirmed(api, note=NOTE):
-    d = dict(note=note, goal="Speak without typing", excluded="No sharing")
+def confirmed(api, note=NOTE, goal="Speak without typing", excluded="No sharing"):
+    d = dict(note=note, goal=goal, excluded=excluded)
     p = (
         "/"
         + api(
@@ -553,6 +553,208 @@ def definition_trace(api, browser, restart):
     )
 
 
+LOCAL = dict(
+    shared=False,
+    offline=True,
+    microphone=False,
+    transcription=False,
+    native=False,
+    external=False,
+)
+
+
+def funded(api, needs=LOCAL):
+    name = (
+        "Reserve a room"
+        if needs["shared"]
+        else "Save a recording"
+        if needs["microphone"]
+        else "Add an expense"
+    )
+    p = confirmed(api, name, name, "No payments" if needs["shared"] else "No sharing")
+
+    def book(op, role="operator", **more):
+        return api(
+            "/v1/discoveries",
+            dict(
+                action="book",
+                command=dict(op=op, id=p[1:], revision=api(p)["revision"], **more),
+            ),
+            role=role,
+        )
+
+    entry = dict(
+        branch="feasibility",
+        kind="measurement",
+        source="Local trial",
+        excerpt="Completed in one second",
+        expires=int(time.time()) + 3600,
+        allowed=True,
+    )
+    card = book("sources", cards=[entry])["cards"][0]
+    reports = {
+        k: dict(
+            claim=k + " trial",
+            opposition="Existing solution",
+            limitation="One measurement",
+            method="Observe",
+            reference="",
+            quote="",
+        )
+        for k in ["market", "research", "feasibility"]
+    }
+    reports["feasibility"].update(reference=card["id"], quote=entry["excerpt"])
+    book("join", reports=reports)
+    step = dict(
+        id="entry",
+        action=name,
+        benefit="See the record",
+        priority="first",
+        depends=[],
+        success="Saved",
+        failure="No space",
+        recovery="Retry",
+    )
+    common = dict(
+        estimates="Two days",
+        owner="Creator",
+        platform="Web",
+        data="Shared records" if needs["shared"] else "Device only",
+        metric="Save latency",
+        unit="seconds",
+    )
+    scope = dict(
+        **common,
+        personal=True,
+        items=[step],
+        recommendation="Define",
+        alternative="Keep notes",
+        tradeoff="Manual",
+        counter="Existing app",
+        experiment="Trial",
+        stop="Too slow",
+        access="Keyboard",
+        risk="Loss",
+        condition="Local",
+        method="Clock",
+        objections="Cost",
+        critical=False,
+    )
+    book("scope", scope=scope)
+    shared = book("share", consent=True)
+    book(
+        "decide",
+        "reviewer",
+        digest=shared["review"]["digest"],
+        decision="fund",
+        reason="Local trial",
+        challenge="Measure latency",
+        owner="Product",
+        rights=True,
+        supported=True,
+        costed=True,
+        low_risk=True,
+    )
+    spec = dict(
+        **common,
+        persona="Creator",
+        journey="Add then review",
+        value="Track entries",
+        rules="Avoid duplicates",
+        entities="Entries",
+        access="Members" if needs["shared"] else "Device owner",
+        offline="Required" if needs["offline"] else "Online",
+        accessibility="Keyboard",
+        target="2",
+        critical="",
+        resolution="",
+        items=[dict(step, confirmed=True)],
+        needs=needs,
+    )
+    issue(api, p, "define", spec=spec)
+    digest = api(p)["definition"]["digest"]
+    issue(api, p, "approve_definition", digest=digest, consent=True)
+    return p, digest, spec
+
+
+def select_profile(api, p, digest, profile="compact", status=200):
+    return issue(
+        api,
+        p,
+        "select_profile",
+        status,
+        definition=digest,
+        profile=profile,
+        consent=True,
+        reason="Approved local tradeoff",
+    )
+
+
+def advice(api, p, task, **extra):
+    def call(action, role="operator", **kwargs):
+        return api("/v1/discoveries", dict(action=action, **kwargs), role=role)
+
+    d = api(p)
+    args = dict(
+        id=p[1:],
+        revision=d["revision"],
+        key=str(uuid4()),
+        provider="openai",
+        mode="exact",
+        grant="",
+        task=task,
+        text=d["goal"],
+        **extra,
+    )
+    preview = call("book", command=dict(op="preview", **args))
+    before = len(Remote.calls)
+    digest = preview["digest"]
+    call("book", command=dict(op="send", **args, digest=digest, consent=True))
+    assert len(Remote.calls) == before
+    call("approve", "reviewer", digest=digest)
+    for _ in range(45):
+        row = next(x for x in call("list")["items"] if x["digest"] == digest)
+        if row.get("candidate"):
+            assert len(Remote.calls) == before + 1
+            return preview, row["candidate"]
+        time.sleep(0.1)
+    raise AssertionError(row["state"])
+
+
+def profile_fit(api, browser, restart):
+    Remote.demo = True
+    before = len(Remote.calls)
+    p, digest, spec = funded(api, dict(LOCAL, microphone=True))
+    fit = api(p)["fit"]
+    assert [v["id"] for v in fit["eligible"]] == ["compact", "workspace"]
+    assert all(v["resources"] == ["indexeddb", "microphone"] for v in fit["eligible"])
+    select_profile(api, p, digest, "service", 409)
+    select_profile(api, p, "wrong", status=409)
+    assert before == len(Remote.calls)
+    preview, candidate = advice(api, p, "lead")
+    assert candidate["profile"] == "compact" and '"service"' not in str(
+        preview["envelope"]
+    )
+    if not browser("profile", p):
+        select_profile(api, p, digest, "workspace")
+    restart()
+    record = api(p)["architecture"]
+    assert record["definition"] == digest and record["profile"]["id"] == "workspace"
+    assert record["graph"] and record["risks"] and record["digest"]
+    issue(api, p, "define", spec=dict(spec, needs=dict(LOCAL, native=True)))
+    assert not api(p).get("architecture") and api(p)["fit"]["state"] == "unavailable"
+    select_profile(api, p, digest, status=409)
+    q, qd, _ = funded(api, dict(LOCAL, shared=True, offline=False))
+    options = api(q)["fit"]["eligible"]
+    assert len(options) == 1 and "concurrency" in options[0]["checks"]
+    select_profile(api, q, qd, "service")
+    third, _, _ = funded(api, dict(LOCAL, transcription=True))
+    assert not api(third)["fit"]["eligible"]
+    print(
+        "PASS hard constraints, filtered AI comparison, alternate profile, concurrency and invalidation"
+    )
+
+
 def run(args):
     if args.faults and (args.all or args.case == "workspace_resume"):
         smoke()
@@ -610,18 +812,27 @@ def run(args):
             child = process([APP, "serve"], cfg, None)
             await_port(child.__enter__(), port)
 
-        def browser():
+        def browser(stage=None, path=None):
             if args.browser:
                 subprocess.run(
-                    ["node", "apps/console/product-flow.mjs"],
+                    [
+                        "node",
+                        "apps/console/product-review.mjs"
+                        if stage
+                        else "apps/console/product-flow.mjs",
+                    ],
                     input=json.dumps(
                         dict(
                             origin=f"http://127.0.0.1:{port}",
                             token=token(folder, "operator"),
+                            stage=stage,
+                            path=path,
                         )
                     ).encode(),
                     check=True,
                 )
+
+                return True
 
         try:
             restart()

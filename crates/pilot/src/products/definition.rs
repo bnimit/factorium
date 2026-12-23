@@ -69,6 +69,7 @@ pub(super) async fn change(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<
             && d["revision"].as_u64().is_some_and(|r| r < 100),
     )?;
     if a["action"] == "define" {
+        d["architecture"] = Value::Null;
         d["definition"] = draft(&d, a)?;
         d["definition_input"] = Value::Null;
     } else {

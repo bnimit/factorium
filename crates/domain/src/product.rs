@@ -20,6 +20,8 @@ pub struct Requirement {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<crate::profiles::Needs>,
     pub persona: String,
     pub journey: String,
     pub value: String,

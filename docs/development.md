@@ -82,6 +82,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Workspace continuity | `python3 -B tools/product_flow.py --case workspace_resume --browser --faults` also checks the fixed offline starter with Temporal and the pinned Node image. |
 | Research consent, provenance and withdrawal | `python3 -B tools/product_flow.py --case research_rights` |
 | Definition and approval | `python3 -B tools/product_flow.py --case definition_trace` |
+| Architecture options and constraints | `python3 -B tools/product_flow.py --case profile_fit --browser` |
 | Local pilot read and save timings | `python3 -B tools/discovery_pilot.py --load` |
 
 ### Comparing first actions

@@ -37,7 +37,27 @@ type Item = {
   failure: string;
   recovery: string;
 };
-type Spec = Record<keyof typeof labels, string> & { items: Item[] };
+const needsLabels = {
+  shared: "Shared records with separate member accounts",
+  offline: "Must save offline",
+  microphone: "Microphone capture",
+  transcription: "Automatic transcription or audio classification",
+  native: "Native device integration",
+  external: "Third-party service or payment",
+};
+type Needs = Record<keyof typeof needsLabels, boolean>;
+const local: Needs = {
+  shared: false,
+  offline: true,
+  microphone: false,
+  transcription: false,
+  native: false,
+  external: false,
+};
+type Spec = Record<keyof typeof labels, string> & {
+  items: Item[];
+  needs?: Needs;
+};
 type RecordView = {
   schema: string;
   digest: string;
@@ -267,6 +287,33 @@ export function Definition({
                 />
               </label>
             ))}
+            <h3>Runtime needs</h3>
+            <p>
+              Choose every hard requirement. Leave shared access off for a
+              private, local tool.
+            </p>
+            {(Object.keys(needsLabels) as (keyof Needs)[]).map((k) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  checked={(spec.needs || local)[k]}
+                  onChange={(e) =>
+                    edit({
+                      needs: {
+                        ...(spec.needs || local),
+                        [k]: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                {needsLabels[k]}
+              </label>
+            ))}
+            {!spec.needs && (
+              <button onClick={() => edit({ needs: local })}>
+                Confirm local-only defaults
+              </button>
+            )}
             <h3>What belongs in the first release?</h3>
             {spec.items.map((r, i) => (
               <div className="requirement" key={r.id}>

@@ -117,6 +117,13 @@ pub(super) async fn bound(app: &App, c: &mut PgConnection, r: &Value) -> Api<boo
     if (s["agent"] != "intake" && !evidence::current(&d)) || d["revision"] != s["revision"] {
         return Ok(false);
     }
+    if s["agent"] == "lead"
+        && (!review::fresh(&d, app, s["generation"].as_i64().unwrap_or(-1))
+            || !products::architecture::approved(&d)
+            || !app.policy.products.as_ref().is_some_and(|p| p.workspace))
+    {
+        return Ok(false);
+    }
     if let Some(root) = s["grant"].as_str().filter(|x| !x.is_empty()) {
         let original = row(c, root).await?;
         return Ok(original["state"] == "complete"
@@ -177,6 +184,11 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
             .any(|(k, val)| k != "questions" && !val.as_str().is_some_and(|s| safe(s, 800)))
     {
         return false;
+    }
+    if p.subject["agent"] == "lead" {
+        return input["profiles"]
+            .as_array()
+            .is_some_and(|profiles| profiles.iter().any(|p| p["id"] == v["profile"]));
     }
     if p.subject["agent"] == "product" {
         return v["counter"].is_string();
@@ -259,7 +271,12 @@ async fn request(
         json!({"input":{"untrusted_note":text,"answers":doc["answers"],"round":doc["round"]}});
     if task != "intake" {
         check(doc["excluded"] == "" || permitted(field(doc, "excluded")?))?;
-        payload["input"] = if task == "product" {
+        payload["input"] = if task == "lead" {
+            check(
+                app.policy.products.as_ref().is_some_and(|p| p.workspace) && text == doc["goal"],
+            )?;
+            products::architecture::comparison(doc)?
+        } else if task == "product" {
             scope::projection(doc, a)?
         } else {
             evidence::projection(doc, a, task)?
@@ -399,6 +416,7 @@ pub(in crate::pilot) async fn handle(
     }
     if d["review"].is_object() && (!on || !review::fresh(&d, app, generation)) {
         d["review"]["decision"] = json!("stale");
+        d["architecture"] = Value::Null;
         if d["definition"].is_object() {
             d["definition"]["approval"] = Value::Null;
             d["definition"]["stale"] = json!(true);
@@ -427,7 +445,9 @@ pub(in crate::pilot) async fn handle(
     if matches!(op, "share" | "revoke" | "verify" | "export") {
         return review::operator(app, c, a, d, generation, on).await;
     }
-    scope::invalidate(&mut d);
+    if !matches!(op, "preview" | "send") {
+        scope::invalidate(&mut d);
+    }
     match op {
         "scope" => {
             scope::apply(&mut d, &a["scope"])?;

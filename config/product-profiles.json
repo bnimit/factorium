@@ -1,0 +1,171 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "id": "compact",
+      "name": "Single screen",
+      "features": "One browser view with inline edits and local storage.",
+      "effort": "Lower for a short workflow",
+      "platforms": [
+        "Web",
+        "Browser"
+      ],
+      "licenses": [
+        "MIT",
+        "Apache-2.0"
+      ],
+      "toolchain": [
+        "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
+      ],
+      "resources": [
+        "indexeddb"
+      ],
+      "checks": [
+        "keyboard",
+        "offline writes",
+        "reload",
+        "deletion",
+        "quota recovery"
+      ],
+      "ownership": "Device owner controls one private browser store. Remove individual records or clear the store.",
+      "schema": "IndexedDB v1 keyed by local record ID. Migrate in a versionchange transaction and abort on failure.",
+      "api": "Records v1 in-process add, read, change and remove.",
+      "auth": "Local device boundary. No sign-in or service.",
+      "setup": "Use the pinned Node builder with React, TypeScript and Vite. Serve locally in a secure browser context.",
+      "bindings": [
+        "private browser origin"
+      ],
+      "cost": "No application service required",
+      "limits": "Single device. No sync, remote transcription or external integrations.",
+      "risks": [
+        "Clearing browser data loses records",
+        "On quota failure retain inputs and offer retry"
+      ],
+      "graph": [
+        [
+          "React",
+          "Records v1"
+        ],
+        [
+          "Records v1",
+          "IndexedDB"
+        ]
+      ]
+    },
+    {
+      "id": "workspace",
+      "name": "Separate views",
+      "features": "List and detail routes with local storage and back navigation.",
+      "effort": "More navigation and recovery tests",
+      "platforms": [
+        "Web",
+        "Browser"
+      ],
+      "licenses": [
+        "MIT",
+        "Apache-2.0"
+      ],
+      "toolchain": [
+        "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
+      ],
+      "resources": [
+        "indexeddb"
+      ],
+      "checks": [
+        "keyboard",
+        "offline writes",
+        "reload",
+        "deletion",
+        "quota recovery",
+        "back navigation"
+      ],
+      "ownership": "Device owner controls one private browser store. Remove individual records or clear the store.",
+      "schema": "IndexedDB v1 keyed by local record ID. Migrate in a versionchange transaction and abort on failure.",
+      "api": "Records v1 in-process add, read, change and remove.",
+      "auth": "Local device boundary. No sign-in or service.",
+      "setup": "Use the pinned Node builder with React, TypeScript and Vite. Serve locally in a secure browser context.",
+      "bindings": [
+        "private browser origin"
+      ],
+      "cost": "No application service required",
+      "limits": "Single device. No sync, remote transcription or external integrations.",
+      "risks": [
+        "Clearing browser data loses records",
+        "On quota failure retain inputs and offer retry"
+      ],
+      "graph": [
+        [
+          "React",
+          "Records v1"
+        ],
+        [
+          "Records v1",
+          "IndexedDB"
+        ]
+      ]
+    },
+    {
+      "id": "service",
+      "name": "Shared web service",
+      "features": "Member access with transactional updates and concurrent booking protection.",
+      "platforms": [
+        "Web",
+        "Browser"
+      ],
+      "licenses": [
+        "MIT",
+        "Apache-2.0",
+        "PostgreSQL"
+      ],
+      "toolchain": [
+        "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400",
+        "rust@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08"
+      ],
+      "resources": [
+        "app-api",
+        "app-auth",
+        "app-postgres"
+      ],
+      "checks": [
+        "keyboard",
+        "concurrency",
+        "member isolation",
+        "authorization",
+        "restore",
+        "deletion"
+      ],
+      "ownership": "App members own scoped records. Delete by member and record ID with an audited retention policy.",
+      "schema": "PostgreSQL v1 with tenant and record keys, revision checks and exclusion constraints for overlapping bookings. Transactional migration with backup and restore test.",
+      "api": "Axum /v1/records with authenticated CRUD. Return 409 for conflicts.",
+      "auth": "Independent app identities and scoped sessions. No factory credentials.",
+      "setup": "Build the React client and Rust API separately. Bind an isolated app database and app identity issuer before applying migrations.",
+      "bindings": [
+        "APP_DATABASE_URL",
+        "APP_SESSION_KEY",
+        "APP_ORIGIN"
+      ],
+      "effort": "Higher due to migrations and access control",
+      "cost": "Service and database capacity require a separate quote",
+      "limits": "Online writes only. No external integrations or remote transcription.",
+      "risks": [
+        "Conflicting writes require refresh",
+        "Reject cross-member reads",
+        "On service failure keep edits for retry"
+      ],
+      "graph": [
+        [
+          "React",
+          "Axum v1"
+        ],
+        [
+          "Axum v1",
+          "App identity"
+        ],
+        [
+          "Axum v1",
+          "App PostgreSQL"
+        ]
+      ]
+    }
+  ]
+}

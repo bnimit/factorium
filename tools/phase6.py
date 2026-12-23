@@ -21,6 +21,15 @@ APP = "target/debug/factorium-pilot"
 def guided_reply(data):
     src = json.loads(data.get("input") or data["messages"][0]["content"])
     note = src["untrusted_note"]
+    if "profiles" in src:
+        return dict(
+            profile=src["profiles"][0]["id"],
+            comparison="Scripted comparison",
+            simpler="Keep current process",
+            effort="Small local trial",
+            operating_cost="Verify capacity",
+            risks="Test recovery",
+        )
     if "reports" in src:
         return dict.fromkeys(
             [

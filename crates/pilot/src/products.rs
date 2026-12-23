@@ -1,5 +1,7 @@
 //! Product drafts share the encrypted discovery revision log, never local sessions.
 use super::*;
+#[path = "products/architecture.rs"]
+pub(super) mod architecture;
 #[path = "products/definition.rs"]
 mod definition;
 #[path = "products/research.rs"]
@@ -114,6 +116,9 @@ async fn read(
     let mut s = Session::begin(&app, &h).await?;
     let mut d = s.snapshot(&id).await?;
     if d["expired"] != true {
+        if d["definition"].is_object() {
+            d["fit"] = factorium_domain::profiles::fit(&d["definition"]);
+        }
         d["activity"] = s
             .book(json!({"op":"activity","id":id,"revision":d["revision"]}))
             .await?;
@@ -175,6 +180,7 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
                 | (
                     Some(_),
                     "define"
+                        | "select_profile"
                         | "approve_definition"
                         | "edit"
                         | "record"
@@ -208,6 +214,7 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
         Value::Null
     };
     let doc = match op {
+        "select_profile" => architecture::select(&mut s, current, &a).await?,
         "define" | "approve_definition" => definition::change(&mut s, current, &a).await?,
         "record" | "collect" | "withdraw_sources" | "research_plan" => {
             let mut d = current;
