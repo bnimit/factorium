@@ -130,7 +130,7 @@ export function Factory() {
         }
       } catch (e) {
         if (active) {
-          set(undefined);
+          if (page !== "ideas" || !(e instanceof TypeError)) set(undefined);
           say((e as Error).message);
         }
       }
@@ -204,6 +204,11 @@ export function Factory() {
           )
         ) : (
           <>
+            {error && (
+              <p role="alert">
+                Connection lost. Showing the last confirmed workspace.
+              </p>
+            )}
             {!data.open && (
               <p role="alert">
                 Workspace stopped. New runs and approvals are disabled.
@@ -586,11 +591,15 @@ function Intake({ data }: { data: Workspace }) {
                   >
                     Detailed setup
                   </button>
-                  <button className="primary" onClick={draftIdea}>
+                  <button
+                    className={data.ideas ? "" : "primary"}
+                    onClick={draftIdea}
+                  >
                     Draft my plan →
                   </button>
                   {data.ideas && (
                     <button
+                      className="primary"
                       disabled={!b.problem.trim()}
                       onClick={async () => {
                         lock(true);
@@ -612,6 +621,13 @@ function Intake({ data }: { data: Workspace }) {
                   )}
                 </div>
                 <p>
+                  {data.ideas && (
+                    <>
+                      Choose <b>Save idea</b> for discovery and a reviewed
+                      handoff, or <b>Draft my plan</b> for the quick planning
+                      walkthrough.{" "}
+                    </>
+                  )}
                   Local examples only. Use made-up data and leave out passwords
                   and private information.
                 </p>

@@ -1,4 +1,5 @@
 //! Private idea drafts and versioned local planning decisions.
+mod handoff;
 mod journey;
 mod product;
 mod technical;
@@ -10,7 +11,9 @@ pub fn enabled() -> bool {
     cfg!(debug_assertions) && env::var("FACTORIUM_IDEAS").as_deref() == Ok(PROJECT)
 }
 pub fn routes() -> Router<App> {
-    Router::new().route("/v1/factory/ideas", get(list).post(change))
+    Router::new()
+        .route("/v1/factory/ideas", get(list).post(change))
+        .route("/v1/factory/ideas/export", post(handoff::export))
 }
 async fn member(app: &App, h: &HeaderMap) -> Api<auth::Access> {
     if !enabled() {
@@ -168,6 +171,12 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
         journey::current(&mut a.tx, &old, now).await?;
     }
     let mut next = match b.action.as_str() {
+        "security" if a.role == "admin" && a.actor != owner && old["stage"] == "planned" => {
+            handoff::security(old, &b, &a.actor, now)?
+        }
+        "g2" if reviewer && old["stage"] == "planned" => {
+            handoff::review(&mut a.tx, old, &b, &a.actor, now).await?
+        }
         "plan" if own && matches!(old["stage"].as_str(), Some("validated" | "planned")) => {
             technical::generate(old, &b)?
         }

@@ -1,5 +1,8 @@
 """Local idea workflow. No external services."""
 import time
+import json
+from copy import deepcopy
+from verify_idea import verify, digest
 from contextlib import ExitStack
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -113,6 +116,24 @@ def decision(env, actor, item, action, choice, status=200, **extra):
     return change(env, actor, item, action, dict(data, **extra), status)
 
 
+def export(env, user, item, status=200):
+    return request(
+        env,
+        ROOT + "/export",
+        dict(id=item["id"], version=item["version"]),
+        user,
+        status,
+    )
+
+
+def rejected(packet, receipt):
+    try:
+        verify(packet, receipt)
+    except (ValueError, KeyError, TypeError):
+        return
+    raise AssertionError("invalid package accepted")
+
+
 def planning(env, user):
     reviewer = login(env, "maintainer")
     item = request(env, ROOT, cookie=user)["ideas"][0]
@@ -120,6 +141,7 @@ def planning(env, user):
     Mirror.bad = True
     change(env, user, item, "research", {"case": "supported", "consent": True}, 409)
     Mirror.bad = False
+    assert "Unreviewed" in verify(export(env, user, item))
     disputed = discover(env, user, item, "disputed")
     assert "versions" not in read(env, reviewer, disputed)["state"]
     assert disputed["state"]["reports"][2]["claims"][1]["status"] == "disputed"
@@ -187,6 +209,52 @@ def planning(env, user):
     change(env, user, short, "plan", dict(capacity=10, delay=0, use_fixture=True))
     planned = read(env, user, item)
     assert len(planned["state"]["technical"]["blockers"]) == 1
+    admin = login(env, "admin")
+    decision(env, reviewer, planned, "g2", "approve", 409, checks=True)
+    decision(env, user, planned, "security", "approve", 403)
+    decision(env, admin, planned, "security", "approve", checks=True)
+    ready = read(env, user, item)
+    decision(env, reviewer, ready, "g2", "approve", 409, checks=False)
+
+    def approve(_):
+        try:
+            decision(env, reviewer, ready, "g2", "approve", checks=True)
+            return 1
+        except AssertionError as exc:
+            assert exc.args[0][2] == 409
+            return 0
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(approve, range(2))) == 1
+    reviewed = read(env, user, item)
+    packet = export(env, user, reviewed)
+    receipt = reviewed["state"]["receipt"]
+    assert "Reviewed" in packet["markdown"] and "reviewed" in verify(packet, receipt)
+    assert "Help my parents" not in json.dumps(
+        packet
+    ) and "Restored both" not in json.dumps(packet)
+    export(env, reviewer, reviewed, 403)
+    export(env, user, ready, 409)
+    rejected(packet, "wrong")
+    rejected(dict(packet, markdown="changed"), receipt)
+    for mutation in ("expired", "source", "task"):
+        corrupt = deepcopy(packet)
+        m = corrupt["manifest"]
+        if mutation == "expired":
+            m["decisions"]["g2"]["expires"] = 1
+        if mutation == "source":
+            m["reports"][2]["claims"] = []
+        if mutation == "task":
+            m["technical"]["tasks"][0]["after"] = ["F2"]
+        corrupt["digest"] = digest(m)
+        rejected(corrupt, corrupt["digest"])
+    change(env, user, reviewed, "withdraw")
+    export(env, user, reviewed, 409)
+    assert not request(env, ROOT, cookie=reviewer)["ideas"]
+    print(
+        "PASS security, G2, trusted digest, redaction, expiry, missing source, stale exports",
+        flush=True,
+    )
     print("PASS pinned fixture, capacity, delay and security blockers", flush=True)
     print("PASS failed session, revision, waiver denial and retry", flush=True)
     print(
@@ -218,6 +286,9 @@ def main():
         with process([BINARY, "serve"], env, None) as server:
             await_port(server, port)
             user = drill(env)
+            draft = request(env, ROOT, cookie=user)["ideas"][0]
+            change(env, user, draft, "research", {"case": "missing", "consent": True})
+            change(env, user, read(env, user, draft), "pause")
         with process(
             [
                 ".factorium/bin/temporal",
@@ -246,9 +317,23 @@ def main():
             )
             server = stack.enter_context(process([BINARY, "serve"], env, None))
             await_port(server, port)
-            assert request(env, ROOT, cookie=user)["ideas"][0]["version"] == 2
+            paused = read(env, user, draft)
+            assert paused["version"] == 4 and paused["state"]["stage"] == "paused"
+            change(env, user, paused, "resume")
+            # A worker may return between reads. Retry withdrawal with the fresh version.
+            try:
+                change(env, user, read(env, user, draft), "withdraw")
+            except AssertionError as exc:
+                assert exc.args[0][2] == 409
+                change(env, user, read(env, user, draft), "withdraw")
+            assert read(env, user, draft)["state"]["stage"] == "draft"
             planning(env, user)
-            subprocess.run(["node", "apps/console/phase9.mjs", str(port)], check=True)
+            subprocess.run(
+                ["node", "apps/console/phase9.mjs", str(port)],
+                input=login(env, "admin"),
+                text=True,
+                check=True,
+            )
         with process(
             [BINARY, "serve"], dict(env, FACTORIUM_IDEAS="off"), None
         ) as server:

@@ -31,3 +31,45 @@
 #factory-root .prototype button {
   margin: 4px 6px 4px 0;
 }
+#factory-root .ideas {
+  .idea-track {
+    display: flex;
+    flex-wrap: wrap;
+    list-style: none;
+    padding: 0;
+    gap: 5px;
+    margin: 18px 0;
+  }
+  .idea-track li {
+    flex: 1 0 28%;
+    border-top: 3px solid #dce1ec;
+    color: #586475;
+    padding: 6px 0;
+    font-size: 12px;
+  }
+  .idea-track .done {
+    border-color: #00865a;
+    color: #006143;
+  }
+  .idea-track [aria-current] {
+    border-color: #2458e5;
+    font-weight: 700;
+    color: #1844b3;
+  }
+  .squad button[data-status="complete"] {
+    font-weight: 650;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .squad button[data-status="active"] {
+      animation: work-pulse 1.5s ease-in-out infinite alternate;
+    }
+  }
+}
+@keyframes work-pulse {
+  from {
+    background: #fff;
+  }
+  to {
+    background: #d9e8ff;
+  }
+}

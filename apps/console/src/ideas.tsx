@@ -86,6 +86,10 @@ type Idea = {
     scope?: string;
     brief?: Brief;
     g1?: Decision;
+    security?: Decision;
+    g2?: Decision & { expires: number };
+    receipt?: string;
+    revision_request?: Decision;
     journey?: {
       label: string;
       revision: number;
@@ -172,7 +176,7 @@ export function Ideas() {
       } catch (e) {
         if (live) {
           say((e as Error).message);
-          set(undefined);
+          if (!(e instanceof TypeError)) set(undefined);
         }
       }
     }
@@ -195,8 +199,16 @@ export function Ideas() {
   return (
     <div className="ideas layout">
       <div>
+        {error && (
+          <p role="alert">
+            Offline · Your unsaved answers are still here. Wait for reconnection
+            before continuing.
+          </p>
+        )}
         {item || ws.role === "operator" ? (
-          <Editor ws={ws} item={item} />
+          <fieldset disabled={!!error}>
+            <Editor key={ws.actor} ws={ws} item={item} />
+          </fieldset>
         ) : (
           <h2>Shared for review</h2>
         )}
@@ -271,6 +283,12 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
           "Start with a single note"}
       </h2>
       {error && <p role="alert">{error}</p>}
+      {item && dirty && (
+        <p role="status">
+          Save your edits to continue. Changing the note resets research and
+          approvals.
+        </p>
+      )}
       {stale && (
         <p role="alert">
           A newer version is available. Copy any unsaved text before you{" "}
@@ -279,6 +297,12 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       )}
       {item && (
         <fieldset disabled={busy || dirty || stale}>
+          <Handoff
+            key={"export" + item.version}
+            item={item}
+            role={ws.role}
+            act={act}
+          />
           {item.state.journey && (
             <Technical
               key={"plan" + item.version}
@@ -496,10 +520,62 @@ function Team({ item }: { item?: Idea }) {
       : undefined,
   };
   const agent = catalog.agents.find((a) => a.id === focus)!;
+  const s = item?.state;
+  const stage = s?.stage ?? "draft";
+  const progress: Record<string, string> = {
+    draft: "Clarify the note",
+    collecting: "Research in progress",
+    blocked: "Evidence unavailable",
+    paused: "Research paused",
+    evidence: "Product review",
+    investigate: "More evidence needed",
+    closed: "Decision recorded",
+    experiment: "Run an experiment",
+    funded: "Definition funded",
+    preview: "Try the prototype",
+    revise: "Revise the prototype",
+    validated: "Plan technical work",
+    planned: s?.technical?.blockers.length
+      ? "Resolve blockers"
+      : "Engineering review",
+    reviewed: "Handoff ready",
+  };
+  const steps = [
+    ["Idea", true],
+    ["Discovery", !!s?.reports],
+    ["Product review", !!s?.g1],
+    ["Prototype", !!s?.journey],
+    ["QA plan", !!s?.technical],
+    ["Handoff", !!s?.g2],
+  ] as const;
+  const next = steps.findIndex(([, done]) => !done);
+  const active = (id: string) =>
+    stage === "collecting" &&
+    ["intake", "market", "research", "feasibility"].includes(id);
+  const complete = (id: string) =>
+    !!findings[id] || s?.reports?.some((r) => r.role === id);
   return (
     <aside>
       <small>Planning team</small>
-      <h2>{item?.state.stage ?? "Awaiting an idea"}</h2>
+      <h2>{item ? progress[stage] : "Awaiting an idea"}</h2>
+      {item && (
+        <ol className="idea-track" aria-label="Planning progress">
+          {steps.map(([label, done], index) => (
+            <li
+              key={label}
+              aria-current={
+                index === next && !["closed", "investigate"].includes(stage)
+                  ? "step"
+                  : undefined
+              }
+              className={done ? "done" : ""}
+            >
+              {done ? "✓ " : ""}
+              {label}
+            </li>
+          ))}
+        </ol>
+      )}
       <p>
         Owner · {item?.author ?? "You"}
         <br />
@@ -541,9 +617,17 @@ function Team({ item }: { item?: Idea }) {
                 <button
                   key={a.id}
                   aria-pressed={a.id === focus}
+                  data-status={
+                    complete(a.id)
+                      ? "complete"
+                      : active(a.id)
+                        ? "active"
+                        : "waiting"
+                  }
                   style={{ borderLeftColor: t.color }}
                   onClick={() => select(a.id)}
                 >
+                  {complete(a.id) ? "✓ " : ""}
                   {a.name}
                 </button>
               ))}
@@ -1027,5 +1111,172 @@ function Technical({
         </>
       )}
     </section>
+  );
+}
+
+function Handoff({
+  item,
+  role,
+  act,
+}: {
+  item: Idea;
+  role: string;
+  act: Action;
+}) {
+  const s = item.state,
+    p = s.technical;
+  const [reason, explain] = useState(""),
+    [checks, check] = useState(false),
+    [error, say] = useState("");
+  const expired = Date.now() >= 1000 * (s.g2?.expires ?? s.expires ?? Infinity);
+  const security = role === "admin" && s.scope === "shared" && !s.security;
+  const canReview = role === "approver" || security;
+  async function download(md: boolean) {
+    try {
+      const packet = await api("/ideas/export", {
+        id: item.id,
+        version: item.version,
+      });
+      const a = document.createElement("a");
+      a.download =
+        "idea-" + item.id + "-v" + item.version + (md ? ".md" : ".json");
+      a.href = URL.createObjectURL(
+        new Blob([md ? packet.markdown : JSON.stringify(packet, null, 2)], {
+          type: md ? "text/markdown" : "application/json",
+        }),
+      );
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) {
+      say((e as Error).message);
+    }
+  }
+  const status = expired
+    ? "Superseded · repeat discovery"
+    : s.g2
+      ? "Reviewed"
+      : s.stage === "closed"
+        ? "Closed"
+        : s.stage === "planned" && !p?.blockers.length
+          ? "Ready for review"
+          : s.stage === "investigate" || p?.blockers.length
+            ? "Needs evidence"
+            : "Draft";
+  return (
+    <>
+      {p && (
+        <section>
+          <small>G2 · Planning only</small>
+          <h3>{status}</h3>
+          <p>
+            Handoff only. The engineering pilot handles a single function. It
+            cannot generate this application.
+          </p>
+          {s.scope === "shared" && !s.security && (
+            <p>
+              Shared access requires a separate workspace administrator. Ask the
+              administrator to open this idea and review permissions before
+              final approval.
+            </p>
+          )}
+          {s.security && (
+            <p>
+              Security reviewed by {s.security.actor} · {s.security.reason}
+            </p>
+          )}
+          {s.revision_request && (
+            <p>Revision requested · {s.revision_request.reason}</p>
+          )}
+          {s.g2 ? (
+            <>
+              <p>
+                Reviewed by {s.g2.actor} · {s.g2.reason} · expires{" "}
+                {new Date(s.g2.expires * 1000).toLocaleString()}
+              </p>
+              {!expired && (
+                <details>
+                  <summary>Verification receipt</summary>
+                  <code data-receipt>{s.receipt}</code>
+                </details>
+              )}
+            </>
+          ) : (
+            s.stage === "planned" &&
+            !expired &&
+            (canReview ? (
+              <>
+                <label>
+                  Readiness review reason
+                  <input
+                    value={reason}
+                    onChange={(e) => explain(e.target.value)}
+                  />
+                </label>
+                <label className="option">
+                  <input
+                    type="checkbox"
+                    checked={checks}
+                    onChange={(e) => check(e.target.checked)}
+                  />
+                  I checked scope, permissions, accessibility, tests, risks and
+                  rollback.
+                </label>
+                <div className="line">
+                  <button
+                    className="primary"
+                    disabled={
+                      !checks ||
+                      !reason.trim() ||
+                      (!security && !!p.blockers.length)
+                    }
+                    onClick={() =>
+                      act(security ? "security" : "g2", {
+                        choice: "approve",
+                        checks,
+                        reason,
+                      })
+                    }
+                  >
+                    {security
+                      ? "Approve security scope"
+                      : "Approve planning handoff"}
+                  </button>
+                  {!security && (
+                    <button
+                      disabled={!reason.trim()}
+                      onClick={() => act("g2", { choice: "revise", reason })}
+                    >
+                      Request revision
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p>
+                Independent reviewer needed. Review the plan below before
+                approval.
+              </p>
+            ))
+          )}
+        </section>
+      )}
+      {role === "operator" && !expired && (
+        <details>
+          <summary>
+            {s.g2 ? "Download reviewed handoff" : "Export draft · Unreviewed"}
+          </summary>
+          <p>
+            Includes summary, planning answers and reviewer reasons when
+            available. Check them before sharing. Private note text and
+            observation notes are omitted.
+          </p>
+          <div className="line">
+            <button onClick={() => download(false)}>Download JSON</button>
+            <button onClick={() => download(true)}>Download Markdown</button>
+          </div>
+          {error && <p role="alert">{error}</p>}
+        </details>
+      )}
+    </>
   );
 }
