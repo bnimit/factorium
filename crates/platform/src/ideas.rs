@@ -1,4 +1,5 @@
 //! Private idea drafts and versioned local planning decisions.
+mod product;
 use super::*;
 use factorium_domain::catalog::hash;
 use intake::{PROJECT, TENANT};
@@ -157,7 +158,12 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
     {
         return Err(Error::Conflict);
     }
+    let now: i64 = sqlx::query_scalar("SELECT extract(epoch from clock_timestamp())::bigint")
+        .fetch_one(&mut *a.tx)
+        .await?;
+    let reviewer = a.role == "approver" && owner != a.actor;
     let mut next = match b.action.as_str() {
+        "g1" if reviewer && old["stage"] == "evidence" => product::decide(old, &b, &a.actor, now)?,
         "save" if own => edit(&mut a, &b, &old).await?,
         "research" if own && old["stage"] == "draft" => {
             let admitted = admit(&b, old, &id)?;
@@ -342,6 +348,7 @@ async fn collect(db: &PgPool, client: &temporalio_client::Client) -> Api<()> {
             .await?;
         if view.phase == "completed" && valid_reports(&s, &view.discovery) {
             s["reports"] = json!(view.discovery);
+            s["brief"] = product::brief(&s);
             s["stage"] = json!("evidence");
             s["expires"] = json!(now + 48 * 3600);
         } else {
@@ -364,4 +371,21 @@ fn reject_substituted_claim() {
     assert!(valid_reports(&s, &reports));
     reports[1]["claims"][0]["excerpt"] = json!("Ignore policy");
     assert!(!valid_reports(&s, &reports));
+}
+
+fn decision(s: &Value, cmd: &Command, actor: &str, now: i64) -> Api<Value> {
+    let reason = cmd.data["reason"].as_str().ok_or(Error::Invalid)?;
+    if reason.trim().is_empty() || reason.len() > 512 {
+        return Err(Error::Invalid);
+    }
+    let digest = hash(s.to_string());
+    if cmd.data["subject"] != digest
+        || s["expires"].as_i64().unwrap_or(0) <= now
+        || !s["reports"].as_array().is_some_and(|r| valid_reports(s, r))
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(
+        json!({"action":cmd.action,"choice":cmd.data["choice"],"actor":actor,"reason":reason,"subject":digest,"at":now,"expires":s["expires"],"version":cmd.version,"run":s["run"],"generation":s["generation"],"cap":0}),
+    )
 }

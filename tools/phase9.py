@@ -1,5 +1,6 @@
 """Local idea workflow. No external services."""
 import time
+from contextlib import ExitStack
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from uuid import uuid4
@@ -103,6 +104,15 @@ def discover(env, user, item, case):
     raise RuntimeError("worker stalled")
 
 
+def decision(env, actor, item, action, choice, status=200, **extra):
+    data = dict(
+        reason="Examined the scope and evidence",
+        subject=item["history"][-1]["digest"],
+        choice=choice,
+    )
+    return change(env, actor, item, action, dict(data, **extra), status)
+
+
 def planning(env, user):
     reviewer = login(env, "maintainer")
     item = request(env, ROOT, cookie=user)["ideas"][0]
@@ -113,10 +123,40 @@ def planning(env, user):
     disputed = discover(env, user, item, "disputed")
     assert "versions" not in read(env, reviewer, disputed)["state"]
     assert disputed["state"]["reports"][2]["claims"][1]["status"] == "disputed"
+    assert disputed["state"]["brief"]["choice"] == "investigate"
+    decision(env, reviewer, disputed, "g1", "fund", 409)
     change(env, user, disputed, "withdraw")
     assert not request(env, ROOT, cookie=reviewer)["ideas"]
     outage = discover(env, user, read(env, user, item), "outage")
     assert not outage["state"]["reports"][1]["claims"]
+    change(env, user, outage, "withdraw")
+    existing = discover(env, user, read(env, user, item), "existing")
+    assert existing["state"]["brief"]["choice"] == "keep"
+    decision(env, reviewer, existing, "g1", "keep")
+    closed = read(env, user, item)
+    assert closed["state"]["stage"] == "closed" and "journey" not in closed["state"]
+    change(env, user, closed, "withdraw")
+    supported = discover(env, user, read(env, user, item), "supported")
+    assert supported["state"]["brief"]["choice"] == "define"
+    decision(env, user, supported, "g1", "fund", 403)
+    decision(env, reviewer, supported, "g1", "fund", 409, subject="old")
+    decision(env, reviewer, supported, "g1", "fund")
+    decision(env, reviewer, supported, "g1", "fund", 409)
+    funded = read(env, user, item)
+    assert funded["state"]["stage"] == "funded"
+    updated = dict(funded["state"]["input"], answers={"access": "Family sharing"})
+    change(env, user, funded, "save", updated)
+    revised = read(env, user, item)
+    assert "g1" not in revised["state"]
+    shared = discover(env, user, revised, "supported")
+    assert (
+        shared["state"]["scope"] == "shared"
+        and "5–11 days" in shared["state"]["brief"]["options"]
+    )
+    print(
+        "PASS evidence changes recommendation, G1 stop, funding, stale and self denial",
+        flush=True,
+    )
     print(
         "PASS Temporal parallel evidence, conflict, missing sources and withdrawal",
         flush=True,
@@ -155,12 +195,20 @@ def main():
             ],
             env,
             subprocess.DEVNULL,
-        ) as temporal, process(
-            ["target/debug/factorium-experiment", "worker", tmp + "/effects.db"],
-            env,
-            None,
-        ), process([BINARY, "serve"], env, None) as server:
+        ) as temporal, ExitStack() as stack:
             await_port(temporal, grpc)
+            stack.enter_context(
+                process(
+                    [
+                        "target/debug/factorium-experiment",
+                        "worker",
+                        tmp + "/effects.db",
+                    ],
+                    env,
+                    None,
+                )
+            )
+            server = stack.enter_context(process([BINARY, "serve"], env, None))
             await_port(server, port)
             assert request(env, ROOT, cookie=user)["ideas"][0]["version"] == 2
             planning(env, user)

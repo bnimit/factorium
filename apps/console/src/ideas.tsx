@@ -22,6 +22,34 @@ type Report = {
     status: string;
   }[];
 };
+type Feature = {
+  id: string;
+  bucket: string;
+  title: string;
+  story: string;
+  why: string;
+  ac: string;
+  pass: string;
+  fail: string;
+  source: string;
+};
+type Brief = {
+  choice: string;
+  reason: string;
+  audience: string;
+  need: string;
+  outcome: string;
+  current: string;
+  constraints: string;
+  commercial: string;
+  position: string;
+  measurement: string;
+  options: string;
+  confidence: string;
+  features: Feature[];
+  questions: string[];
+};
+type Decision = { choice: string; actor: string; reason: string };
 type Idea = {
   id: string;
   version: number;
@@ -32,6 +60,9 @@ type Idea = {
     versions?: Note[];
     reports?: Report[];
     scope?: string;
+    brief?: Brief;
+    g1?: Decision;
+    expires?: number;
     run?: string;
   };
   history: {
@@ -182,7 +213,7 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
           key: crypto.randomUUID(),
           id: item?.id,
           version: item?.version,
-          data,
+          data: { ...data, subject: item?.history.at(-1)?.digest },
         });
         location.assign(action === "delete" ? "/?page=ideas" : url(item!.id));
       }
@@ -215,6 +246,14 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       )}
       {item && (
         <fieldset disabled={busy || dirty || stale}>
+          {item.state.brief && (
+            <Strategy
+              key={item.version}
+              item={item}
+              reviewer={ws.role === "approver"}
+              act={act}
+            />
+          )}
           <Research item={item} own={own} act={act} />
         </fieldset>
       )}
@@ -399,6 +438,9 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
 }
 function Team({ item }: { item?: Idea }) {
   const [focus, select] = useState("intake");
+  const findings: Record<string, string | undefined> = {
+    product: item?.state.brief?.reason,
+  };
   const agent = catalog.agents.find((a) => a.id === focus)!;
   return (
     <aside>
@@ -427,7 +469,8 @@ function Team({ item }: { item?: Idea }) {
           "lead",
           "qa",
         ].includes(focus)
-          ? (item?.state.reports?.find((r) => r.role === focus)?.finding ??
+          ? (findings[focus] ??
+            item?.state.reports?.find((r) => r.role === focus)?.finding ??
             (item?.state.stage === "collecting" &&
             ["intake", "market", "research", "feasibility"].includes(focus)
               ? "Research requested"
@@ -549,6 +592,106 @@ function Research({
             Withdraw and return to draft
           </button>
         </div>
+      )}
+    </section>
+  );
+}
+
+type Props = { item: Idea; reviewer: boolean; act: Action };
+function Strategy({ item, reviewer, act }: Props) {
+  const s = item.state,
+    b = s.brief!;
+  const [reason, explain] = useState("");
+  const expired = Date.now() > 1000 * (s.expires ?? 0);
+  return (
+    <section>
+      <small>G1 · Product decision</small>
+      <h3>
+        {
+          (
+            {
+              define: "Test a first release",
+              keep: "Keep the existing option",
+              investigate: "Gather more evidence",
+            } as Record<string, string>
+          )[b.choice]
+        }
+      </h3>
+      <p>{b.reason}</p>
+      <p>
+        <b>{b.audience}</b> · {b.need}
+        <br />
+        Goal · {b.outcome}
+      </p>
+      <details>
+        <summary>Alternatives, economics and validation</summary>
+        {[
+          b.current,
+          b.position,
+          b.constraints,
+          b.commercial,
+          b.options,
+          b.confidence,
+          b.measurement,
+        ].map((v, i) => (
+          <p key={i}>{v}</p>
+        ))}
+      </details>
+      {b.features.map((f) => (
+        <details key={f.id}>
+          <summary>
+            {f.bucket} · {f.title}
+          </summary>
+          <p>
+            {f.story} · {f.source}
+          </p>
+          <p>{f.why}</p>
+          <p>
+            {f.ac} · {f.pass} {f.fail}
+          </p>
+        </details>
+      ))}
+      <p>Open questions · {b.questions.join(", ") || "None recorded"}</p>
+      {s.g1 ? (
+        <p>
+          <b>
+            {s.g1.actor} · {s.g1.choice}
+          </b>{" "}
+          · {s.g1.reason}
+        </p>
+      ) : expired ? (
+        <p>Review expired. Withdraw and repeat discovery.</p>
+      ) : reviewer ? (
+        <>
+          <label>
+            Product decision reason
+            <input value={reason} onChange={(e) => explain(e.target.value)} />
+          </label>
+          <div className="line">
+            {[
+              ["fund", "Fund definition"],
+              ["experiment", "Test the idea"],
+              ["investigate", "Request evidence"],
+              ["keep", "Use existing option"],
+              ["stop", "Stop"],
+            ].map(([choice, label]) => (
+              <button
+                key={choice}
+                disabled={
+                  !reason.trim() || (choice === "fund" && b.choice !== "define")
+                }
+                onClick={() => act("g1", { reason, choice })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <p>
+          Waiting for an independent reviewer to decide whether to fund
+          definition, investigate or close.
+        </p>
       )}
     </section>
   );
