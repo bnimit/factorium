@@ -27,6 +27,13 @@ fn pilot_link(key: &str, path: &str) -> axum::response::Response {
         u.set_path(path);
         return axum::response::Redirect::temporary(u.as_str()).into_response();
     }
+    if path == "/products" {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Product workspace requires a configured pilot origin.",
+        )
+            .into_response();
+    }
     if path == "/" {
         return (StatusCode::SERVICE_UNAVAILABLE,"Engineering requires an approved gateway or the disposable --demo --factory --engineering launcher.").into_response();
     }

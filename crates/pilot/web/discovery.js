@@ -721,7 +721,22 @@ function handoff(panel, d, data) {
 }
 function releaseEditor(panel, d, data, results) {
   add(panel, "h3", "Define your smallest release");
-  const s = d.scope || {};
+  const proposal = d.definition?.spec || d.definition_input;
+  const s =
+    d.scope ||
+    (proposal
+      ? {
+          ...proposal,
+          access: proposal.accessibility,
+          critical: !!proposal.critical,
+        }
+      : {});
+  if (proposal && !d.scope)
+    add(
+      panel,
+      "p",
+      "Draft steps copied for review. Check every field before sharing.",
+    );
   if (d.brief) {
     add(
       panel,

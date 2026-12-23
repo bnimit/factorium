@@ -145,8 +145,8 @@ class Mirror(BaseHTTPRequestHandler):
         )
 
 
-def confirmed(api):
-    d = dict(note=NOTE, goal="Speak without typing", excluded="No sharing")
+def confirmed(api, note=NOTE):
+    d = dict(note=note, goal="Speak without typing", excluded="No sharing")
     p = (
         "/"
         + api(
@@ -261,6 +261,10 @@ def research_rights(api, browser, restart):
         time.sleep(0.1)
     else:
         raise AssertionError("missing cached response")
+    versions = api(
+        "/v1/discoveries", dict(action="book", command=dict(op="history", id=p[1:]))
+    )
+    assert len(versions) == saved["revision"]
     issue(api, p, "withdraw_sources")
     for role in ("operator", "reviewer"):
         assert "catalog works" not in str(discovery("list", role))
@@ -306,6 +310,246 @@ def research_rights(api, browser, restart):
     assert api(p)["cards"][0]["kind"] == "measurement"
     print(
         "PASS research rights, stale data, hostile mirror, alternatives, withdrawal and manual fallback"
+    )
+
+
+def definition_trace(api, browser, restart):
+    step = dict(
+        id="capture",
+        action="Capture voice",
+        benefit="Save memories",
+        priority="first",
+        depends=[],
+        success="Entry is visible",
+        failure="Permission denied",
+        recovery="Grant permission and retry",
+    )
+    fields = dict(
+        persona="Journal owner",
+        journey="Speak then review",
+        value="Keep memories",
+        rules="Only explicit recording",
+        entities="Entries",
+        data="Local",
+        access="Only owner",
+        offline="No upload",
+        accessibility="Keyboard",
+        metric="Save latency",
+        unit="seconds",
+        target="2",
+        estimates="Two days",
+        owner="Creator",
+        platform="Android",
+        critical="",
+        resolution="",
+        items=[dict(step, confirmed=True)],
+    )
+    p = confirmed(api)
+    issue(api, p, "define", spec=fields)
+
+    def snapshot():
+        return api(p)["definition"]
+
+    assert (
+        "Unsupported platform" in snapshot()["blockers"] and not snapshot()["approval"]
+    )
+    issue(api, p, "approve_definition", 409, digest=snapshot()["digest"], consent=True)
+    for bad in [
+        dict(items=[dict(step, confirmed=True, depends=["capture"])]),
+        dict(checks=[{"requirement": "orphan"}]),
+    ]:
+        issue(api, p, "define", 422, spec=dict(fields, **bad))
+    web = dict(fields, platform="Web")
+
+    def book(op, role="operator", **more):
+        return api(
+            "/v1/discoveries",
+            dict(
+                action="book",
+                command=dict(op=op, id=p[1:], revision=api(p)["revision"], **more),
+            ),
+            role=role,
+        )
+
+    p = confirmed(api, "Capture a voice journal in my browser")
+    entry = dict(
+        branch="feasibility",
+        kind="measurement",
+        source="Browser trial",
+        excerpt="Saved in two seconds",
+        expires=int(time.time()) + 3600,
+        allowed=True,
+    )
+    issue(api, p, "define", spec=web)
+    card = book("sources", cards=[entry])["cards"][0]
+    assert api(p)["definition_input"]["items"][0]["id"] == "capture"
+    assert not api(p)["definition_input"]["items"][0]["confirmed"]
+    reports = {
+        k: dict(
+            claim=k + " uncertain",
+            opposition="Check alternatives",
+            limitation="One trial",
+            method="Observe",
+            reference="",
+            quote="",
+        )
+        for k in ["market", "research", "feasibility"]
+    }
+    reports["feasibility"].update(reference=card["id"], quote=entry["excerpt"])
+    book("join", reports=reports)
+    scope = dict(
+        personal=True,
+        items=[step],
+        recommendation="Define a personal tool",
+        alternative="Keep recorder",
+        tradeoff="No sync",
+        counter="Existing recorder",
+        experiment="Time capture",
+        stop="Too slow",
+        estimates="Two days",
+        owner="Creator",
+        platform="Web",
+        access="Keyboard",
+        data="Local",
+        risk="Permission",
+        metric="Save latency",
+        unit="seconds",
+        condition="Offline",
+        method="Clock",
+        objections="Unproven demand",
+        critical=False,
+    )
+    assert book("scope", scope=scope)["blockers"] == []
+    for decision in ["stop", "experiment", "fund"]:
+        shared = book("share", consent=True, response="Check offline")
+        book(
+            "decide",
+            "reviewer",
+            digest=shared["review"]["digest"],
+            decision=decision,
+            reason="Review trial",
+            challenge="Check offline",
+            owner="Product",
+            rights=True,
+            supported=True,
+            costed=True,
+            low_risk=True,
+            cap=0,
+            end=int(time.time()) + 86400,
+            method="Trial",
+            uncertainty="Speed",
+            stop="Timeout",
+            **{"pass": "Saved"},
+        )
+        assert api(p)["definition_input"]["rules"] == web["rules"]
+        issue(api, p, "define", spec=web)
+        if decision != "fund":
+            issue(
+                api,
+                p,
+                "approve_definition",
+                409,
+                digest=snapshot()["digest"],
+                consent=True,
+            )
+            assert not snapshot()["approval"] and all(
+                n["state"] == "unused"
+                for n in api(p)["activity"]["nodes"]
+                if n["key"] == "backend"
+            )
+    draft = snapshot()
+    assert not draft["blockers"], draft["blockers"]
+    import hashlib
+
+    immutable = {k: v for k, v in draft.items() if k not in ("approval", "digest")}
+    assert (
+        hashlib.sha256(
+            json.dumps(
+                immutable, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+            ).encode()
+        ).hexdigest()
+        == draft["digest"]
+    )
+    assert (
+        draft["schema"] == "factorium.definition.v1"
+        and draft["checks"][0]["requirement"] == "capture"
+        and draft["source"]["receipt"]
+    )
+    issue(api, p, "approve_definition", 409, digest="downloaded", consent=True)
+    issue(api, p, "approve_definition", digest=draft["digest"], consent=True)
+    restart()
+    assert snapshot()["approval"]["digest"] == draft["digest"]
+    for edit in [
+        dict(critical="Unresolved permission"),
+        dict(
+            items=[
+                dict(step, confirmed=True),
+                dict(step, id="exclude", priority="excluded", confirmed=True),
+            ]
+        ),
+    ]:
+        issue(api, p, "define", spec=dict(web, **edit))
+        assert snapshot()["blockers"] and not snapshot()["approval"]
+    issue(
+        api,
+        p,
+        "define",
+        spec=dict(web, items=[dict(step, confirmed=True, success="Playback starts")]),
+    )
+    changed = snapshot()
+    assert (
+        "Entry is visible" not in str(changed["checks"])
+        and changed["checks"][0]["requirement"] == "capture"
+    )
+    assert changed["blockers"] and not changed["approval"]
+    issue(api, p, "approve_definition", 409, digest=draft["digest"], consent=True)
+    issue(api, p, "define", spec=web)
+    api("/pilot", dict(action="stop"), role="admin")
+    api("/pilot", dict(action="resume"), role="admin")
+    issue(api, p, "approve_definition", 409, digest=snapshot()["digest"], consent=True)
+    assert snapshot()["stale"] and not snapshot()["approval"]
+    book("revoke")
+    assert api(p)["definition"] is None
+    issue(
+        api,
+        p,
+        "record",
+        consent=True,
+        classification="observed",
+        branch="market",
+        position="contrary",
+        source="Trial",
+        excerpt="Most preferred the existing tool",
+        claim="No gain",
+        opposition="Offline may help",
+        uncertainty="Short trial",
+        expires=int(time.time()) + 3600,
+    )
+    issue(api, p, "define", spec=web)
+    assert "Explain how contrary evidence was resolved" in snapshot()["blockers"]
+    # Expired evidence cannot authorize a definition, even from an open tab.
+    issue(
+        api,
+        p,
+        "record",
+        consent=True,
+        classification="observed",
+        branch="research",
+        position="support",
+        source="Trial",
+        excerpt="Participant tried a voice note",
+        claim="Observed use",
+        opposition="Small group",
+        uncertainty="One trial",
+        expires=int(time.time()) + 2,
+    )
+    issue(api, p, "define", spec=web)
+    prior = snapshot()["digest"]
+    time.sleep(2.1)
+    assert api(p)["expired"] and "definition" not in api(p)
+    issue(api, p, "approve_definition", 409, digest=prior, consent=True)
+    print(
+        "PASS definition traces, current authority, unsupported platform, conflict and edit invalidation"
     )
 
 

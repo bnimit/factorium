@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DiscoveryImport } from "../discovery-import";
 import "./workspace.css";
+import { Definition, type DefinitionData } from "./Definition";
 import { Evidence, type Research } from "./Evidence";
 
 type Draft = { note: string; goal: string; excluded: string };
 type Row = { id: string; revision: number; saved: string };
 export type Product = Draft &
+  DefinitionData &
   Research &
   Row & {
     confirmed: boolean;
@@ -19,12 +21,12 @@ export type Product = Draft &
       held: number;
       nodes: Array<{ key: string; state: string; next: string }>;
     };
-    review?: { decision: string };
-    scope?: unknown;
+    review?: { decision: string; until: number };
   };
 type Index = {
   sources: string[];
   project: string;
+  generation: number;
   valid_for: number;
   simulation: boolean;
   items: Row[];
@@ -75,6 +77,9 @@ function Workspace() {
     [id, identify] = useState(here),
     [current, setCurrent] = useState<Product>(),
     [form, update] = useState<Draft>(empty),
+    [editing, begin] = useState(""),
+    [writing, write] = useState(false),
+    [resetKey, resetFields] = useState(0),
     [dirty, mark] = useState(false),
     [busy, setBusy] = useState(false),
     [error, fail] = useState(""),
@@ -88,6 +93,7 @@ function Workspace() {
     version.current = d.revision;
     update({ note: d.note, goal: d.goal, excluded: d.excluded });
     mark(false);
+    begin("");
     conflict(false);
     fail("");
     pending.current = undefined;
@@ -132,6 +138,7 @@ function Workspace() {
     const poll = setInterval(async () => {
       try {
         const fresh = await request<Index>("");
+        if (fresh.generation !== index.generation) throw Error();
         if (id) {
           const e = await request<{ cursor: number }>(
             "/" + id + "/events?after=" + version.current,
@@ -149,16 +156,18 @@ function Workspace() {
     };
   }, [index, id, locked]);
   useEffect(() => {
-    if (!current?.cards?.length) return;
-    const seconds =
-      Math.min(...current.cards.map((c) => c.expires)) - Date.now() / 1000;
-    if (seconds > 2147483) return;
+    if (!current) return;
+    const limits = (current.cards || []).map((c) => c.expires);
+    if (current.review && current.review.decision !== "stale")
+      limits.push(current.review.until);
+    const seconds = Math.min(...limits) - Date.now() / 1000;
+    if (!Number.isFinite(seconds)) return;
     const timeout = setTimeout(
       () => {
         conflict(true);
         inspect(false);
       },
-      Math.max(0, seconds * 1000),
+      Math.min(2147483647, Math.max(0, seconds * 1000)),
     );
     return () => clearTimeout(timeout);
   }, [current]);
@@ -213,14 +222,14 @@ function Workspace() {
   }, [dirty, busy, error, changed, form, locked]);
   useEffect(() => {
     function warn(e: BeforeUnloadEvent) {
-      if (dirty || busy) {
+      if (!locked && (dirty || busy || editing || writing)) {
         e.preventDefault();
         e.returnValue = true;
       }
     }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, busy]);
+  }, [dirty, busy, editing, writing, locked]);
   if (locked)
     return (
       <main>
@@ -236,9 +245,22 @@ function Workspace() {
     return <main role="status">Opening your private workspace…</main>;
   const ready = current && !dirty && !busy && !changed;
   const change = async (action: string, fields: object) => {
-    if (!current || !ready) throw Error();
-    await send(current, action, fields);
-    open(await request<Product>("/" + current.id));
+    if (!current || !ready || writing) throw Error();
+    write(true);
+    try {
+      const receipt = await send<Receipt>(current, action, fields);
+      const fresh = await request<Product>("/" + current.id);
+      if (receipt.revision !== fresh.revision) {
+        conflict(true);
+        throw Error();
+      }
+      open(fresh);
+    } catch (e) {
+      if ((e as Error).message.includes("changed")) conflict(true);
+      throw e;
+    } finally {
+      write(false);
+    }
   };
   const discovery = "/discovery" + (id ? href(id) : "");
   const activity = current?.activity;
@@ -284,9 +306,9 @@ function Workspace() {
                 ? "Newer version available"
                 : error
                   ? "Save failed"
-                  : busy
+                  : busy || writing
                     ? "Syncing…"
-                    : dirty
+                    : dirty || editing
                       ? "Unsaved changes"
                       : current
                         ? "Saved · v" + current.revision
@@ -304,7 +326,21 @@ function Workspace() {
             </p>
           ) : (
             <>
-              <fieldset>
+              {editing && (
+                <p role="status">
+                  Save this section before editing another.{" "}
+                  <button
+                    disabled={writing}
+                    onClick={() => {
+                      begin("");
+                      resetFields((k) => k + 1);
+                    }}
+                  >
+                    Discard section edits
+                  </button>
+                </p>
+              )}
+              <fieldset disabled={!!editing || writing}>
                 <label>
                   Idea
                   <textarea
@@ -376,7 +412,7 @@ function Workspace() {
                   workspace
                 />
               )}
-              {ready && (
+              {current && (ready || editing || writing) && (
                 <>
                   <section>
                     <h2>
@@ -399,12 +435,36 @@ function Workspace() {
                     </p>
                   </section>
                   {current.confirmed && (
-                    <Evidence
-                      key={current.revision}
-                      doc={current}
-                      sources={index.sources}
-                      save={change}
-                    />
+                    <fieldset
+                      disabled={writing || changed || editing === "definition"}
+                    >
+                      <Evidence
+                        editing={editing}
+                        begin={begin}
+                        stale={changed}
+                        key={current.revision + "-" + resetKey}
+                        doc={current}
+                        sources={index.sources}
+                        save={change}
+                      />
+                    </fieldset>
+                  )}
+                  {current.confirmed && (
+                    <fieldset
+                      disabled={
+                        writing ||
+                        changed ||
+                        (!!editing && editing !== "definition")
+                      }
+                    >
+                      <Definition
+                        begin={() => begin("definition")}
+                        stale={changed}
+                        key={"definition-" + current.revision + "-" + resetKey}
+                        doc={current}
+                        save={change}
+                      />
+                    </fieldset>
                   )}
                 </>
               )}
@@ -475,6 +535,12 @@ function Inspector({ doc }: { doc: Product }) {
         <details key={r.revision}>
           <summary>Revision {r.revision}</summary>
           <p>{r.note}</p>
+          {r.definition && (
+            <details>
+              <summary>Historical definition</summary>
+              <pre>{JSON.stringify(r.definition.spec, null, 2)}</pre>
+            </details>
+          )}
           <p>{r.goal}</p>
           <p>{r.excluded}</p>
           <pre>{JSON.stringify(r.answers, null, 2)}</pre>

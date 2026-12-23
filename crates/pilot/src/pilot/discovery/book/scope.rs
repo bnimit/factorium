@@ -19,8 +19,20 @@ fn filled(v: &Value, fields: &[&str]) -> bool {
         .iter()
         .all(|k| v[k].as_str().is_some_and(|s| safe(s, 350) && permitted(s)))
 }
+pub(super) fn reopen(d: &mut Value) {
+    if let Some(mut spec) = d["definition"].get("spec").cloned() {
+        if let Some(items) = spec["items"].as_array_mut() {
+            for item in items {
+                item["confirmed"] = json!(false)
+            }
+        }
+        d["definition_input"] = spec;
+        d["definition"] = Value::Null;
+    }
+}
 pub fn invalidate(d: &mut Value) {
-    for k in ["scope", "blockers", "brief", "review"] {
+    reopen(d);
+    for k in ["scope", "blockers", "brief", "review", "definition"] {
         d[k] = Value::Null;
     }
 }

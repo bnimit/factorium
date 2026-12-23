@@ -1,0 +1,395 @@
+import { useState } from "react";
+import type { Product } from "./Workspace";
+import type { Command } from "./Evidence";
+
+const labels = {
+  persona: "Who will use it?",
+  journey: "What will they do from start to finish?",
+  value: "Why does it matter?",
+  platform: "Platform",
+  owner: "Who owns this?",
+  estimates: "Estimated cost and assumptions",
+  rules: "Business rules",
+  entities: "Records to keep",
+  data: "Data classes",
+  access: "Who may read or change them?",
+  offline: "What should work offline?",
+  accessibility: "Accessibility needs",
+  metric: "Performance measure",
+  target: "Target number",
+  unit: "Unit",
+  critical: "What important decisions are still open?",
+  resolution: "How did you resolve conflicting evidence?",
+};
+const examples = {
+  success: "Success",
+  failure: "Failure",
+  recovery: "Recovery",
+};
+type Item = {
+  id: string;
+  action: string;
+  benefit: string;
+  priority: string;
+  depends: string[];
+  confirmed: boolean;
+  success: string;
+  failure: string;
+  recovery: string;
+};
+type Spec = Record<keyof typeof labels, string> & { items: Item[] };
+type RecordView = {
+  schema: string;
+  digest: string;
+  stale?: boolean;
+  spec: Spec;
+  blockers: string[];
+  source: {
+    revision: number;
+    goal: string;
+    receipt?: string;
+    excluded: string;
+  };
+  checks: Array<{ id: string; requirement: string; example: string }>;
+  approval?: { digest: string; until: number };
+};
+export type DefinitionData = {
+  definition?: RecordView;
+  definition_input?: Spec;
+  scope?: Partial<Spec> & { personal: boolean; access: string };
+  blockers?: string[];
+};
+const blank = (action = ""): Item => ({
+  id: "req-" + crypto.randomUUID().slice(0, 8),
+  action,
+  priority: "first",
+  depends: [],
+  benefit: "",
+  confirmed: false,
+  success: "",
+  failure: "",
+  recovery: "",
+});
+function initial(doc: Product): Spec {
+  if (doc.definition) return doc.definition.spec;
+  if (doc.definition_input) return doc.definition_input;
+  const s = doc.scope;
+  const values = Object.fromEntries(
+    Object.keys(labels).map((k) => [k, s?.[k as keyof typeof labels] || ""]),
+  ) as Record<keyof typeof labels, string>;
+  return {
+    ...values,
+    persona: doc.answers.audience || "",
+    access: "",
+    accessibility: s?.access || "",
+    items: s?.items?.map((r) => ({ ...r, confirmed: false })) || [
+      blank(doc.goal.slice(0, 350)),
+    ],
+  };
+}
+function Brief({ record: r }: { record: RecordView }) {
+  return (
+    <div className="brief">
+      <h3>{r.approval ? "Definition approved" : "Saved definition"}</h3>
+      <p>
+        {r.spec.persona || "Audience open"} · {r.spec.value || r.source.goal}
+      </p>
+      <p>{r.spec.journey}</p>
+      <p>Excluded · {r.source.excluded || "None listed"}</p>
+      {r.stale && (
+        <p role="alert">Refresh the independent review before approval.</p>
+      )}
+      {r.blockers.length > 0 && (
+        <ul>
+          {r.blockers.map((b) => (
+            <li key={b}>{b}</li>
+          ))}
+        </ul>
+      )}
+      <details>
+        <summary>Backlog and proposed checks</summary>
+        {r.spec.items.map((item) => (
+          <div key={item.id}>
+            <h4>
+              {item.id} · {item.priority} ·{" "}
+              {item.confirmed ? "confirmed" : "proposed"}
+            </h4>
+            <p>
+              {item.action} · {item.benefit}
+            </p>
+            {!!item.depends.length && <p>After {item.depends.join(", ")}</p>}
+            <ul>
+              {r.checks
+                .filter((c) => c.requirement === item.id)
+                .map((c) => (
+                  <li key={c.id}>
+                    {c.id} · {c.example}
+                  </li>
+                ))}
+            </ul>
+            <p>
+              From revision {r.source.revision} · {r.source.goal}
+            </p>
+          </div>
+        ))}
+        <p>Discovery receipt · {r.source.receipt || "Unreviewed"}</p>
+        <code>
+          {r.schema} · {r.digest}
+        </code>
+      </details>
+    </div>
+  );
+}
+export function Definition({
+  doc,
+  save,
+  begin,
+  stale,
+}: {
+  doc: Product;
+  save: Command;
+  begin: () => void;
+  stale: boolean;
+}) {
+  const [spec, set] = useState(() => initial(doc)),
+    [busy, lock] = useState(false),
+    [error, fail] = useState(""),
+    [dirty, mark] = useState(false);
+  const record = stale ? undefined : doc.definition;
+  function edit(p: Partial<Spec>) {
+    set({ ...spec, ...p });
+    mark(true);
+    begin();
+  }
+  function update(id: string, patch: Partial<Item>) {
+    edit({
+      items: spec.items.map((r) =>
+        r.id === id
+          ? { ...r, confirmed: false, ...patch }
+          : patch.priority && r.depends.includes(id)
+            ? {
+                ...r,
+                confirmed: false,
+                depends: r.depends.filter((k) => k !== id),
+              }
+            : r,
+      ),
+    });
+  }
+  async function act(approve = false) {
+    lock(true);
+    fail("");
+    try {
+      await (approve
+        ? save("approve_definition", { digest: record?.digest, consent: true })
+        : save("define", { spec }));
+    } catch {
+      fail(
+        "Could not save. Check review status, field lengths and dependencies, then compare the saved version.",
+      );
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <section>
+      <h2>03 / Define your product</h2>
+      <p>
+        Save a draft with open questions. Get independent funding for this scope
+        in Discovery before approving the definition. No code will run.
+      </p>
+      <p>
+        {doc.scope?.personal
+          ? "Personal tool · measured feasibility required."
+          : "Commercial plans need comparison evidence, observed demand and measured feasibility."}{" "}
+        {doc.blockers?.join(" · ")}
+      </p>
+      {doc.definition_input && (
+        <p>
+          Earlier details restored for editing. Review each requirement and save
+          a new definition.
+        </p>
+      )}
+      {record && <Brief record={record} />}
+      {record &&
+        !record.stale &&
+        !record.approval &&
+        !record.blockers.length && (
+          <button
+            disabled={busy || dirty}
+            className="primary"
+            onClick={() => void act(true)}
+          >
+            Approve this saved definition
+          </button>
+        )}
+      {error && <p role="alert">{error}</p>}
+      {doc.review?.decision === "pending" ? (
+        <p>Waiting for the reviewer.</p>
+      ) : (
+        <details>
+          <summary>{record ? "Edit definition" : "Draft definition"}</summary>
+          <p>
+            Enter Web or Browser for a web product. You can still plan an
+            unsupported platform. Save changes before leaving this section.
+          </p>
+          <fieldset disabled={busy}>
+            {doc.scope && (
+              <button
+                onClick={() => {
+                  const reviewed = initial({
+                    ...doc,
+                    definition: undefined,
+                    definition_input: undefined,
+                  });
+                  edit({
+                    items: reviewed.items,
+                    accessibility: reviewed.accessibility,
+                    platform: reviewed.platform,
+                    metric: reviewed.metric,
+                    unit: reviewed.unit,
+                    owner: reviewed.owner,
+                    estimates: reviewed.estimates,
+                    data: reviewed.data,
+                  });
+                }}
+              >
+                Use current Discovery steps and targets
+              </button>
+            )}
+            {(Object.keys(labels) as (keyof typeof labels)[]).map((k) => (
+              <label key={k}>
+                {labels[k]}
+                <input
+                  value={spec[k]}
+                  maxLength={350}
+                  onChange={(e) => edit({ [k]: e.target.value })}
+                />
+              </label>
+            ))}
+            <h3>What belongs in the first release?</h3>
+            {spec.items.map((r, i) => (
+              <div className="requirement" key={r.id}>
+                <strong>{r.id}</strong>
+                <label>
+                  Release
+                  <select
+                    value={r.priority}
+                    onChange={(e) =>
+                      update(r.id, {
+                        priority: e.target.value,
+                        depends: [],
+                        success: "",
+                        failure: "",
+                        recovery: "",
+                      })
+                    }
+                  >
+                    <option value="first">First release</option>
+                    <option value="later">Later</option>
+                    <option value="excluded">Excluded</option>
+                  </select>
+                </label>
+                <label>
+                  Action
+                  <input
+                    maxLength={350}
+                    value={r.action}
+                    onChange={(e) => update(r.id, { action: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Benefit
+                  <input
+                    maxLength={350}
+                    value={r.benefit}
+                    onChange={(e) => update(r.id, { benefit: e.target.value })}
+                  />
+                </label>
+                {r.priority === "first" && (
+                  <>
+                    {spec.items
+                      .slice(0, i)
+                      .filter((p) => p.priority === "first")
+                      .map((p) => (
+                        <label key={p.id}>
+                          <input
+                            type="checkbox"
+                            checked={r.depends.includes(p.id)}
+                            onChange={(e) =>
+                              update(r.id, {
+                                depends: e.target.checked
+                                  ? [...r.depends, p.id]
+                                  : r.depends.filter((id) => id !== p.id),
+                              })
+                            }
+                          />{" "}
+                          Requires {p.action}
+                        </label>
+                      ))}
+                    {(Object.keys(examples) as (keyof typeof examples)[]).map(
+                      (k) => (
+                        <label key={k}>
+                          {examples[k]} example
+                          <input
+                            maxLength={350}
+                            value={r[k]}
+                            onChange={(e) =>
+                              update(r.id, { [k]: e.target.value })
+                            }
+                          />
+                        </label>
+                      ),
+                    )}
+                  </>
+                )}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={r.confirmed}
+                    onChange={(e) =>
+                      update(r.id, { confirmed: e.target.checked })
+                    }
+                  />{" "}
+                  I confirm this requirement
+                </label>
+                {spec.items.length > 1 && (
+                  <button
+                    onClick={() =>
+                      edit({
+                        items: spec.items
+                          .filter((item) => item.id !== r.id)
+                          .map((item) =>
+                            item.depends.includes(r.id)
+                              ? {
+                                  ...item,
+                                  confirmed: false,
+                                  depends: item.depends.filter(
+                                    (id) => id !== r.id,
+                                  ),
+                                }
+                              : item,
+                          ),
+                      })
+                    }
+                  >
+                    Remove requirement
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              disabled={spec.items.length >= 12}
+              onClick={() => edit({ items: [...spec.items, blank()] })}
+            >
+              Add requirement
+            </button>
+            <button className="primary" onClick={() => void act()}>
+              Save definition
+            </button>
+          </fieldset>
+        </details>
+      )}
+    </section>
+  );
+}

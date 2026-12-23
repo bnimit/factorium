@@ -16,6 +16,18 @@ Use **Add evidence** to enter an excerpt, choose the assessment allowed to see i
 
 Manual entry works without a connection to a source. If your administrator has enabled public feeds, you can authorize one read of the displayed destination. No idea or query text is sent. A feed can supply a reported excerpt only. Review the saved quotation before using it in Discovery. Use **Withdraw all sources** to retire dependent assessments and approvals. Use Discovery to clear expired evidence. Withdrawal cannot recall copies already sent.
 
+## Define a product
+
+After confirming a goal, open **Draft definition**. Describe who will use the product, the journey, business rules, stored data, access and offline behavior. Set accessibility needs separately from access permissions. Give performance a positive numeric target and a unit. Use **Save definition** even if you still have questions. Save each section before switching to another one.
+
+Give each first-release action an observable success, failure and recovery example. You can add up to 12 requirements, choose later or excluded scope, and require earlier steps. **Backlog and proposed checks** connects each saved example to its requirement and the original goal revision. These checks describe expected behavior. They have not run.
+
+Use **Open discovery** to assess the evidence and share the proposed release for independent review. Personal plans need measured feasibility. Commercial plans also need evidence of alternatives and observed demand. Resolve contrary findings explicitly. Returning from review, check the draft details, use current Discovery steps and targets if needed, confirm each requirement and save again.
+
+**Approve this saved definition** accepts that exact version for planning only. It requires current funding, matching reviewed scope, no blocking conflicts or critical questions, and Web or Browser as the platform. You can keep a readable Android draft. A stop, experiment or expired review cannot approve a definition. Editing creates another version needing approval. An accepted definition never starts a build or spends money.
+
+The commands endpoint accepts `define` with a [structured specification](../crates/domain/src/product.rs) and `approve_definition` with the current digest and explicit consent. The server derives the check IDs, discovery source and digest. The digest covers compact UTF-8 JSON with sorted keys, excluding the digest, approval and current staleness flag. Read current approval from the authenticated product endpoint. Historical copies are for comparison only.
+
 ## Operator setup
 
 Enable discovery and add `"products":{"workspace":true}` to the pilot policy. Apply the pilot migration before starting the service. Build the console assets first. A standalone release needs `products.js` and `products.css` in `/opt/factorium/`. Serve `/products` and both assets on the same pilot origin. Require the gateway to inject short-lived MFA assertions with a matching `project` claim for **all** pilot API requests including GET. Strip incoming credentials and require same-origin requests and `X-Factorium: pilot`. An admin stop locks the workspace. Renew access and reconnect to resume.

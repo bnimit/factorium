@@ -252,3 +252,19 @@ article blockquote {
   padding: 8px 16px;
   border-left: 4px solid #653dda;
 }
+.brief,
+.requirement {
+  overflow-wrap: anywhere;
+  background: #f7f7fc;
+  padding: 1rem;
+  margin: 1rem 0;
+  border-left: 4px solid #6841df;
+}
+.brief h3,
+.brief h4 {
+  margin: 0.5rem 0;
+}
+article button {
+  max-width: 100%;
+  white-space: normal;
+}

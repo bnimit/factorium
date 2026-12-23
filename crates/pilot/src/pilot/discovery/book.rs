@@ -60,21 +60,41 @@ pub(in crate::pilot) async fn replace_research(
     app: &App,
     c: &mut PgConnection,
     mut d: Value,
-    changed: bool,
+    action: &str,
 ) -> Api<Value> {
     let id = field(&d, "id")?;
     cancel(c, id).await?;
-    if changed {
+    if action == "withdraw_sources" {
         sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2")
             .bind(id)
             .bind(&app.policy.operator)
             .execute(&mut *c)
             .await
             .map_err(offline)?;
+    }
+    if action != "research_plan" {
         d["reports"] = Value::Null;
         d["feedback"] = Value::Null;
     }
     scope::invalidate(&mut d);
+    if action == "withdraw_sources" {
+        d["definition_input"] = Value::Null;
+    }
+    save(app, c, d).await
+}
+pub(in crate::pilot) fn eligible(d: &Value) -> bool {
+    d["review"]["decision"] == "fund"
+        && d["review"]["receipt"].is_string()
+        && d["review"]["until"].as_u64().is_some_and(|t| t > now())
+        && d["blockers"] == json!([])
+        && evidence::current(d)
+}
+pub(in crate::pilot) async fn save_definition(
+    app: &App,
+    c: &mut PgConnection,
+    d: Value,
+) -> Api<Value> {
+    cancel(c, field(&d, "id")?).await?;
     save(app, c, d).await
 }
 async fn cancel(c: &mut PgConnection, id: &str) -> Api<()> {
@@ -379,12 +399,16 @@ pub(in crate::pilot) async fn handle(
     }
     if d["review"].is_object() && (!on || !review::fresh(&d, app, generation)) {
         d["review"]["decision"] = json!("stale");
+        if d["definition"].is_object() {
+            d["definition"]["approval"] = Value::Null;
+            d["definition"]["stale"] = json!(true);
+        }
     }
     if op == "read" {
         return Ok(d);
     }
     if op == "history" {
-        let rs:Vec<(i32,Value)>=sqlx::query_as("SELECT revision,content FROM discovery_versions WHERE id=$1 AND owner=$2 AND content IS NOT NULL ORDER BY revision DESC").bind(id).bind(owner).fetch_all(c).await.map_err(offline)?;
+        let rs:Vec<(i32,Value)>=sqlx::query_as("SELECT revision,content FROM discovery_versions WHERE id=$1 AND owner=$2 AND content IS NOT NULL AND saved>now()-interval '30 days' ORDER BY revision DESC").bind(id).bind(owner).fetch_all(c).await.map_err(offline)?;
         return Ok(Value::Array(
             rs.into_iter()
                 .map(|(n, v)| open(app, &label(app, id, n.into()), &v))
@@ -470,6 +494,9 @@ pub(in crate::pilot) async fn handle(
         "sources" | "join" => {
             check(d["confirmed"] == true || (op == "sources" && a["cards"] == json!([])))?;
             if op == "sources" {
+                if d["cards"].as_array().is_some_and(|v| !v.is_empty()) {
+                    d["definition_input"] = Value::Null;
+                }
                 evidence::cards(&mut d, a)?;
                 d["research"] = Value::Null;
                 d["feedback"] = Value::Null;
@@ -494,6 +521,7 @@ pub(in crate::pilot) async fn handle(
                         .await
                         .map_err(offline)?;
                     }
+                    d["definition_input"] = Value::Null;
                     d["note"] = note.clone();
                     d["answers"] = json!({});
                     d["round"] = json!(0);

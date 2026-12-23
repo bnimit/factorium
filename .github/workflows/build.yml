@@ -17,6 +17,23 @@ jobs:
       - run: python3 tools/check_public_docs.py --history
       - run: python3 tools/test_public_docs.py
       - run: python3 tools/check_handoff.py
+  workspace:
+    needs: documentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.94.0 --profile minimal
+          cargo +1.94.0 build --locked -p factorium-pilot
+          npm --prefix apps/console ci
+          npm --prefix apps/console run build
+      - name: Check the local product journey
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python3 -B tools/product_flow.py --all --browser
   pilot:
     needs: documentation
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'

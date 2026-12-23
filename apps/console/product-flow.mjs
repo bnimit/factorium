@@ -56,6 +56,33 @@ try {
   await page.getByLabel(/I authorize/).check();
   await page.getByText("Save manual evidence").click();
   await page.getByText("market · reported · Trial").waitFor();
+  await page.getByText("Draft definition", { exact: true }).click();
+  await page.getByLabel("Platform", { exact: true }).fill("Android");
+  await page.getByLabel("Success example").fill("The tide chart appears");
+  assert(await idea.isDisabled());
+  await page.getByRole("button", { name: "Save definition" }).click();
+  await page.getByText("Unsupported platform", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByText("Backlog and proposed checks").click();
+  await page.getByText(/success · The tide chart appears/).waitFor();
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= 375),
+  );
+  await page.setViewportSize({ width: 320, height: 720 });
+  assert(
+    await page.evaluate(() => document.documentElement.scrollWidth <= 320),
+  );
+  const rival = await ctx.newPage();
+  await rival.goto(page.url());
+  await rival.getByText("Edit definition", { exact: true }).click();
+  await rival.getByLabel("Target number").fill("42");
+  await page.getByText("Edit definition", { exact: true }).click();
+  await page.getByLabel("Target number").fill("9");
+  await page.getByRole("button", { name: "Save definition" }).click();
+  await page.getByText("Saved · v6", { exact: true }).waitFor();
+  await rival.getByRole("button", { name: "Save definition" }).click();
+  await rival.getByText(/Compare saved version/).waitFor();
+  assert.equal(await rival.getByLabel("Target number").inputValue(), "42");
   await page.getByRole("link", { name: "Open discovery" }).click();
   await page
     .getByText("Map tide pools by moon phase", { exact: true })

@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod discovery;
+pub mod product;
 // Only the synthetic AC3 pilot is supported. No connectors or credentials.
 use serde::Deserialize;
 

@@ -613,7 +613,7 @@ def preview(engineering=False):
                     ):
                         return self.send_error(403)
                     size = int(self.headers.get("Content-Length", "0"))
-                    if not 0 < size <= 16384:
+                    if not 0 < size <= (65536 if product else 16384):
                         return self.send_error(400)
                     body = self.rfile.read(size)
                     headers = {

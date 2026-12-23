@@ -246,12 +246,12 @@ async fn start() -> Result<()> {
     tokio::spawn(pilot::discovery::worker(app.clone()));
     let router = Router::new()
         .route("/v1/discoveries", post(pilot::discovery::handle))
-        .merge(pilot::products::routes())
         .merge(web::routes())
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(runtime::ready))
         .route("/pilot", post(pilot::handle))
         .layer(DefaultBodyLimit::max(16384))
+        .merge(pilot::products::routes().layer(DefaultBodyLimit::max(65536)))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, web::secure(router))

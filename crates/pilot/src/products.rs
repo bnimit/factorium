@@ -1,5 +1,7 @@
 //! Product drafts share the encrypted discovery revision log, never local sessions.
 use super::*;
+#[path = "products/definition.rs"]
+mod definition;
 #[path = "products/research.rs"]
 mod research;
 use axum::{
@@ -101,7 +103,7 @@ impl<'a> Session<'a> {
 async fn index(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
     let items = s.book(json!({"op":"index"})).await?;
-    let out = json!({"items":items,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
+    let out = json!({"items":items,"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
     s.finish(out).await
 }
 async fn read(
@@ -172,7 +174,13 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
             (None, "create")
                 | (
                     Some(_),
-                    "edit" | "record" | "collect" | "withdraw_sources" | "research_plan"
+                    "define"
+                        | "approve_definition"
+                        | "edit"
+                        | "record"
+                        | "collect"
+                        | "withdraw_sources"
+                        | "research_plan"
                 )
         )
     {
@@ -200,6 +208,7 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
         Value::Null
     };
     let doc = match op {
+        "define" | "approve_definition" => definition::change(&mut s, current, &a).await?,
         "record" | "collect" | "withdraw_sources" | "research_plan" => {
             let mut d = current;
             check(d["confirmed"] == true && version < 100)?;
@@ -233,7 +242,7 @@ async fn apply(app: &App, h: HeaderMap, target: Option<&str>, raw: Bytes) -> Api
                 )?;
             }
             research::update(&mut d, &a, page, &app.policy.operator)?;
-            book::replace_research(app, &mut s.tx, d, op != "research_plan").await?
+            book::replace_research(app, &mut s.tx, d, op).await?
         }
         "edit" | "create" => {
             let note = field(&a, "note")?;

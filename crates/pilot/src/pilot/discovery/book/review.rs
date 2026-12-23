@@ -110,11 +110,12 @@ pub async fn operator(
     generation: i64,
     on: bool,
 ) -> Api<Value> {
-    let id = field(&d, "id")?;
+    let id = field(&d, "id")?.to_owned();
     check(d["brief"].is_string() && evidence::current(&d))?;
     let owner = &app.policy.operator;
     match field(a, "op")? {
         "share" => {
+            scope::reopen(&mut d);
             check(on && a["consent"] == true && d["review"]["decision"] != "pending")?;
             let response = if d["feedback"].is_string() {
                 safe_field(a, "response")?
@@ -135,6 +136,7 @@ pub async fn operator(
             audit(c, owner, "discovery.shared", &digest).await?;
         }
         "revoke" => {
+            scope::reopen(&mut d);
             let digest = field(&d["review"], "digest")?.to_owned();
             d["review"] = Value::Null;
             audit(c, owner, "discovery.revoked", &digest).await?;
