@@ -232,7 +232,7 @@ pub(super) async fn broker(
     h: HeaderMap,
     Json(op): Json<Operation>,
 ) -> Api<Json<Value>> {
-    let mut s = Session::authenticate(&app, &h, false, true).await?;
+    let mut s = Session::authenticate(&app, &h, Access::Builder).await?;
     let policy = app.policy.products.as_ref().ok_or(BAD)?;
     check(policy.generation)?;
     let actor = policy.build_broker.as_deref().ok_or(BAD)?;
@@ -310,7 +310,11 @@ pub(super) async fn broker(
     if state != "building" {
         audit(&mut s.tx, actor, &format!("project.{state}"), &run).await?;
     }
-    s.finish(json!({"state":state})).await
+    let mut result = json!({"state":state});
+    if state == "created" && row["parent"].is_string() && policy.evaluator.is_some() {
+        result["evaluate"] = row["id"].clone();
+    }
+    s.finish(result).await
 }
 pub(super) fn main_digest() -> Value {
     CATALOG["web"]["src/main.tsx"].clone()

@@ -99,7 +99,10 @@ fn checks(app: &App, d: &Value) -> Api<(Value, Value)> {
     }
     probes.sort_by_key(|p| hash(json!([nonce, p]).to_string()));
     let cases = json!({"definition":d["definition"]["digest"],"probes":probes});
-    let frozen = json!({"examples":d["definition"]["checks"],"suite":d["architecture"]["profile"]["checks"],"baseline":{"metric":d["definition"]["spec"]["metric"],"unit":d["definition"]["spec"]["unit"],"target":d["definition"]["spec"]["target"],"states":product_design::STATES,"widths":[320,1280]},"held_out":hash(cases.to_string())});
+    let mut frozen = json!({"examples":d["definition"]["checks"],"suite":d["architecture"]["profile"]["checks"],"baseline":{"metric":d["definition"]["spec"]["metric"],"unit":d["definition"]["spec"]["unit"],"target":d["definition"]["spec"]["target"],"states":product_design::STATES,"widths":[320,1280]},"held_out":hash(cases.to_string())});
+    if d["definition"]["spec"]["record"].is_object() {
+        frozen["verification"] = verdicts::plan();
+    }
     Ok((
         frozen,
         json!(app.vault.seal("evaluation/v1", &cases.to_string())?),

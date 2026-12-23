@@ -59,6 +59,16 @@ try {
     await page.getByRole("button", { name: "Request build review" }).click();
     await page.getByText("Build review · pending").waitFor();
   }
+  if (stage === "verified") {
+    await page
+      .getByText("Independent checks · pass", { exact: true })
+      .waitFor();
+    await page.getByText("Evaluation record", { exact: true }).click();
+    await page
+      .getByText(/"artifact":/)
+      .first()
+      .waitFor();
+  }
   if (stage === "changes") {
     const integrate = page.getByRole("button", {
       name: "Integrate approved changes",

@@ -92,6 +92,31 @@ After the starter builds, use **Prepare changes**. Inspect the files under each 
 
 Owners can read and submit changes at `/v1/products/{id}/changes`. Use a fresh command UUID, current revision as `expected_revision`, and the returned `base` and `version`. Use action `prepare` to fill missing tasks or `propose` with a returned task's `operation` (variant `standard` or `reverse`). Operations describe predefined changes only. Use `integrate` with `consent: true` and an array of approved proposal digests in `selection`, or `cancel` to stop a pending candidate. Refresh after a conflict.
 
+### Independent record checks
+
+To include verification in the local demo, pull the pinned browser image and add the evaluation flag to the [local demo command](#try-it-on-localhost). Keep both the product and generation flags. Use fictional data throughout.
+
+```sh
+docker pull mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+FACTORIUM_PRODUCTS=visualizer-import-pilot FACTORIUM_GENERATION=visualizer-import-pilot \
+  FACTORIUM_EVALUATION=visualizer-import-pilot \
+  python3 -B tools/phase2.py --demo --factory --temporal temporal
+```
+
+**Independent checks** shows results for the current candidate. Inspect any check for its expected outcome, observed status, duration and evidence digest. The evaluation record includes the source tree, execution conditions and receipt. The demo simulates distinct identities on one machine. The container builds and browser interactions are real.
+
+The evaluator checks the private record contract, storage and recovery, denied operations, dependencies, credential patterns and keyboard interaction. It compares reload screenshots and checks for horizontal overflow at 320 and 1280 pixels. Visual checks cover repeatability on that browser. They cannot determine whether the design looks right. Save latency measures one offline keyboard save on the local host, with a maximum of two seconds or the approved target if lower.
+
+For this limited record workflow, the executable success, failure and recovery examples are **Saved**, **No space** and **Retry** respectively. They cover a saved record, a simulated full store without a partial write, and retry with the input preserved. The metric is **Save latency** in **seconds**, with a numeric target. Use these only when they describe your actual requirement. Other examples or metrics remain **untested**. Any failed, skipped, untested or unavailable check prevents a pass. A pass covers these local technical checks only. Human acceptance, accessibility review and release approval are separate.
+
+If a repair is available, compare the replacement with the current files before choosing **Approve repair and rebuild**. This authorizes one predefined change for the indicated role and requires fresh checks. Repeated failures, safety findings or two used rounds stop repair. An unresolvable or blocked result needs investigation and a revised approval. No preview or publication follows automatically.
+
+### Run a local evaluator
+
+Outside the demo, add `"evaluator":"dedicated-evaluator"` to `products` before approval. Give this service a separate identity from the owner, administrator, engineering lead, reviewer, Studio operator and builder. Restrict `POST /v1/products/evaluation` to that trusted service. Use a matching checkout, locked console dependencies, the builder cache and both pinned container images. Supply `PILOT_PORT` and `EVALUATOR_ASSERTION_FILE` with a refreshed, project-scoped MFA assertion. Run `python3 -B tools/product_checks.py PRODUCT_ID` after the candidate is created. The worker retrieves the protected cases, reconstructs the approved source, checks its commit and tree and submits results for that exact run. Keep evaluator credentials and case data away from the builder. A changed approval or a new candidate invalidates late results.
+
+The owner reads the verdict at the changes endpoint. To accept a proposed repair through the API, use the current base and version, action `repair`, `consent: true` and only the repair digest in `selection`. Run the builder and evaluator again for the new candidate.
+
 ### Run a local builder
 
 Outside the demo, run `python3 -B tools/product_runner.py once` from the checkout for one eligible job. Provide `PILOT_PORT`, `FACTORIUM_TEMPORAL_PORT`, `PRODUCT_WORKER` (path to the experiment binary) and `BROKER_ASSERTION_FILE` (a protected, refreshed project-scoped MFA assertion for the broker). Keep both services on loopback and restrict `/v1/products/build-broker` to that identity. Do not expose it through a user gateway. The trusted broker needs Docker access. The containers get neither its management socket nor credentials. This local setup is for trusted starters on one machine. It has no production isolation certification.

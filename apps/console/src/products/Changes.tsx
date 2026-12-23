@@ -14,6 +14,27 @@ type Task = {
 type View = {
   base: string;
   version: string;
+  round: number;
+  enabled: boolean;
+  verdict?: {
+    state: string;
+    receipt: string;
+    checks: {
+      id: string;
+      state: string;
+      expected: string;
+      observed: string;
+      duration_ms: number;
+      artifact: string;
+    }[];
+  };
+  repair?: {
+    role: string;
+    failed: string;
+    files: Record<string, string>;
+    before: Record<string, string>;
+    digest: string;
+  };
   tasks: Task[];
   before: Record<string, string>;
   conflicts: string[];
@@ -55,7 +76,10 @@ export function Changes({ doc, call }: { doc: Product; call: typeof request }) {
         const next = await call<View>(path);
         if (stopped) return;
         show(next);
-        if (["queued", "building"].includes(next.candidate?.state || ""))
+        if (
+          ["queued", "building"].includes(next.candidate?.state || "") ||
+          (next.enabled && next.candidate?.state === "created" && !next.verdict)
+        )
           timer = setTimeout(read, 2500);
       } catch {
         if (!stopped) {
@@ -83,6 +107,9 @@ export function Changes({ doc, call }: { doc: Product; call: typeof request }) {
         base: v.base,
         version: v.version,
         ...(action === "integrate" ? { selection, consent: true } : {}),
+        ...(action === "repair"
+          ? { selection: [v.repair?.digest], consent: true }
+          : {}),
       });
     } catch {
       fail(true);
@@ -182,6 +209,73 @@ export function Changes({ doc, call }: { doc: Product; call: typeof request }) {
                 Candidate {v.candidate.state} ·{" "}
                 {v.candidate.tree?.slice(0, 12) || v.candidate.run.slice(0, 8)}
               </p>
+              {v.candidate.state === "created" && (
+                <section>
+                  <h3>09 / Independent checks</h3>
+                  <p>Repair rounds used · {v.round} of 2</p>
+                  {v.verdict ? (
+                    <>
+                      <p role="status">
+                        Independent checks · {v.verdict.state}
+                      </p>
+                      <p>
+                        Receipt {v.verdict.receipt.slice(0, 12)} · Local
+                        evaluation only. Human acceptance is separate.
+                      </p>
+                      {v.verdict.checks.map((c) => (
+                        <details key={c.id}>
+                          <summary>
+                            {c.id} · {c.state} · {c.duration_ms} ms
+                          </summary>
+                          <p>
+                            {c.expected} · {c.observed} · Evidence{" "}
+                            {c.artifact.slice(0, 12)}
+                          </p>
+                        </details>
+                      ))}
+                      <details>
+                        <summary>Evaluation record</summary>
+                        <pre>{JSON.stringify(v.verdict, null, 2)}</pre>
+                      </details>
+                      {v.repair ? (
+                        <>
+                          <p>
+                            Review the {v.repair.role} repair for{" "}
+                            {v.repair.failed}. Approval rebuilds the candidate
+                            and requires new checks.
+                          </p>
+                          {Object.entries(v.repair.files).map(([path, src]) => (
+                            <details key={path}>
+                              <summary>{path}</summary>
+                              <pre>{diff(v.repair!.before[path], src)}</pre>
+                            </details>
+                          ))}
+                          <button
+                            disabled={busy}
+                            onClick={() => void act("repair")}
+                          >
+                            Approve repair and rebuild
+                          </button>
+                        </>
+                      ) : (
+                        v.verdict.state !== "pass" && (
+                          <p>
+                            Stopped. Review the evidence with the operator
+                            before requesting a new build.
+                          </p>
+                        )
+                      )}
+                    </>
+                  ) : (
+                    <p>
+                      {v.enabled
+                        ? "Waiting for an independent evaluator"
+                        : "Independent evaluator unavailable"}{" "}
+                      · Product {doc.id}
+                    </p>
+                  )}
+                </section>
+              )}
               {["queued", "building"].includes(v.candidate.state) && (
                 <button disabled={busy} onClick={() => void act("cancel")}>
                   Cancel candidate

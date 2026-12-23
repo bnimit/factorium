@@ -12,6 +12,8 @@ mod definition;
 mod research;
 #[path = "products/tasks.rs"]
 mod tasks;
+#[path = "products/verdicts.rs"]
+mod verdicts;
 use axum::{
     Router,
     extract::{Path, RawQuery},
@@ -30,6 +32,8 @@ pub struct Policy {
     pub generation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build_broker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evaluator: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engineering_lead: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -67,8 +71,18 @@ pub fn routes() -> Router<Arc<App>> {
             "/v1/products/build-broker",
             axum::routing::post(build::broker),
         )
+        .route(
+            "/v1/products/evaluation",
+            axum::routing::post(verdicts::evaluate),
+        )
         .route("/v1/products/{id}/commands", axum::routing::post(command))
         .route("/v1/products/{id}/events", get(events))
+}
+enum Access {
+    Owner,
+    Lead,
+    Builder,
+    Evaluator,
 }
 struct Session<'a> {
     app: &'a App,
@@ -82,25 +96,36 @@ impl<'a> Session<'a> {
         Self::start(app, h, false).await
     }
     async fn start(app: &'a App, h: &HeaderMap, engineering: bool) -> Api<Self> {
-        Self::authenticate(app, h, engineering, false).await
+        Self::authenticate(
+            app,
+            h,
+            if engineering {
+                Access::Lead
+            } else {
+                Access::Owner
+            },
+        )
+        .await
     }
-    async fn authenticate(
-        app: &'a App,
-        h: &HeaderMap,
-        engineering: bool,
-        broker: bool,
-    ) -> Api<Self> {
+    async fn authenticate(app: &'a App, h: &HeaderMap, access: Access) -> Api<Self> {
         if !app.policy.products.as_ref().is_some_and(|p| p.workspace) {
             return Err(S::NOT_FOUND);
         }
         let actor = app.assertion(h)?;
-        let expected = if broker {
+        let broker = matches!(access, Access::Builder | Access::Evaluator);
+        let expected = if matches!(access, Access::Evaluator) {
+            app.policy
+                .products
+                .as_ref()
+                .and_then(|p| p.evaluator.as_ref())
+                .ok_or(S::FORBIDDEN)?
+        } else if broker {
             app.policy
                 .products
                 .as_ref()
                 .and_then(|p| p.build_broker.as_ref())
                 .ok_or(S::FORBIDDEN)?
-        } else if engineering {
+        } else if matches!(access, Access::Lead) {
             app.policy
                 .products
                 .as_ref()

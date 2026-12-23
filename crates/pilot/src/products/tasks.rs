@@ -10,6 +10,12 @@ pub(super) struct Journal {
     operations: Vec<Value>,
     selection: Vec<String>,
     pub run: Option<String>,
+    #[serde(default)]
+    pub verdict: Option<Value>,
+    #[serde(default)]
+    pub history: Vec<Value>,
+    #[serde(default)]
+    pub proofs: Vec<Value>,
 }
 
 pub(super) struct Review {
@@ -51,6 +57,7 @@ impl Review {
             serde_json::from_str(&s.app.vault.open(&format!("changes/{parent}"), &blob)?)
                 .map_err(offline)?
         };
+        verdicts::verify(s.app, &log)?;
         Ok(Self {
             parent,
             base,
@@ -74,6 +81,36 @@ impl Review {
     }
     fn version(&self) -> String {
         hash(json!([self.base, self.log]).to_string())
+    }
+    fn repair(&self) -> Api<Value> {
+        let Some(report) = &self.log.verdict else {
+            return Ok(Value::Null);
+        };
+        let Some((role, failed)) = verdicts::assignment(report, &self.log.history) else {
+            return Ok(Value::Null);
+        };
+        let Some(mut operation) = self
+            .log
+            .operations
+            .iter()
+            .find(|op| op["task"] == role)
+            .cloned()
+        else {
+            return Err(BAD);
+        };
+        if self
+            .log
+            .operations
+            .iter()
+            .any(|op| op["task"] == role && op["variant"] == "guarded")
+        {
+            return Ok(Value::Null);
+        }
+        operation["variant"] = json!("guarded");
+        let mut repair = self.proposal(&operation)?;
+        repair["failed"] = json!(failed);
+        repair["before"] = self.work()?["patch"]["files"].clone();
+        Ok(repair)
     }
     fn proposal(&self, op: &Value) -> Api<Value> {
         changeset::proposal(&self.tasks, op, &self.input["project"]["record"]).ok_or(BAD)
@@ -139,6 +176,8 @@ pub(super) async fn view(
     let old = include_str!("../../../../fixtures/product-starters/web/src/main.tsx");
     check(build::main_digest() == hash(old))?;
     s.finish(json!({"version":r.version(),"base":r.base,"tasks":r.tasks,"proposals":proposals,"conflicts":conflicts,
+        "enabled":app.policy.products.as_ref().is_some_and(|p|p.evaluator.is_some()),
+        "verdict":r.log.verdict,"round":r.log.history.len(),"repair":r.repair()?,
         "before":{"src/main.tsx":old},"selection":r.log.selection,"candidate":candidate})).await
 }
 
@@ -202,6 +241,7 @@ pub(super) async fn apply(
                     check(r.log.operations.len() > before)?;
                 } else if a.action == "propose" {
                     let op = a.operation.as_ref().ok_or(BAD)?;
+                    check(op["variant"] != "guarded")?;
                     r.proposal(op)?;
                     check(!r.log.operations.contains(op))?;
                     r.log.operations.push(op.clone());
@@ -212,6 +252,32 @@ pub(super) async fn apply(
             "integrate" => {
                 check(r.log.run.is_none() && a.consent == Some(true) && a.operation.is_none())?;
                 r.log.selection = a.selection.clone().ok_or(BAD)?;
+                r.queue(&mut s, &d, &a).await?;
+            }
+            "repair" => {
+                let fix = r.repair()?;
+                check(
+                    fix.is_object()
+                        && a.consent == Some(true)
+                        && a.operation.is_none()
+                        && json!(a.selection) == json!([fix["digest"]]),
+                )?;
+                let current = r.work()?;
+                let old = current["patch"]["chunks"]
+                    .as_array()
+                    .ok_or(BAD)?
+                    .iter()
+                    .find(|c| c["role"] == fix["role"])
+                    .ok_or(BAD)?;
+                let selected = r
+                    .log
+                    .selection
+                    .iter_mut()
+                    .find(|v| old["digest"] == **v)
+                    .ok_or(BAD)?;
+                *selected = field(&fix, "digest")?.to_owned();
+                r.log.operations.push(fix["operation"].clone());
+                r.log.history.push(r.log.verdict.take().ok_or(BAD)?);
                 r.queue(&mut s, &d, &a).await?;
             }
             "cancel" => {
@@ -232,7 +298,7 @@ pub(super) async fn apply(
         .await?;
     }
     Ok((
-        if a.action == "integrate" {
+        if matches!(a.action.as_str(), "integrate" | "repair") {
             S::ACCEPTED
         } else {
             S::OK

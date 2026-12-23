@@ -35,6 +35,7 @@ jobs:
           echo "aa4f18975ef08c367052549568e06f94038a6c3755c4581fa1556f5eb62fa24f  $RUNNER_TEMP/temporal.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/temporal.tar.gz" -C .factorium/bin temporal
           docker pull node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+          docker pull mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
           python3 -B tools/product_runner.py prepare
           npm --prefix apps/console ci
           npm --prefix apps/console run build

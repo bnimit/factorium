@@ -229,7 +229,7 @@ def archive(entries):
     return buf.getvalue()
 
 
-def container(name, entries):
+def isolated(name, entries, image, script):
     command = DOCKER + [
         "run",
         "--name",
@@ -250,17 +250,22 @@ def container(name, entries):
         "--tmpfs",
         "/tmp:rw,exec,nosuid,nodev,size=384m",
         "--entrypoint=/usr/bin/timeout",
-        POLICY["image"],
+        image,
         "-k",
         "1",
         "45",
         "sh",
         "-ec",
-        SCRIPT,
+        script,
     ]
     output = subprocess.run(
         command, env=ENV, input=archive(entries), capture_output=True, timeout=50
     )
+    return output
+
+
+def container(name, entries):
+    output = isolated(name, entries, POLICY["image"], SCRIPT)
     if output.returncode:
         raise RuntimeError("isolated build failed")
     require(len(output.stdout) < 65536)
@@ -461,13 +466,13 @@ class Fenced(Exception):
     pass
 
 
-def connect(port, read_token):
+def connect(port, read_token, endpoint="/v1/products/build-broker"):
     def call(action, **fields):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
         try:
             conn.request(
                 "POST",
-                "/v1/products/build-broker",
+                endpoint,
                 canonical(dict(action=action, **fields)),
                 {
                     "Authorization": "Bearer " + read_token(),

@@ -67,6 +67,10 @@ pub fn proposal(tasks: &Value, operation: &Value, record: &Value) -> Option<Valu
     let task = tasks.as_array()?.iter().find(|t| t["role"] == role)?;
     let mut expected = task["operation"].clone();
     let alternate = operation["variant"] == "reverse";
+    let guarded = operation["variant"] == "guarded";
+    if guarded {
+        expected["variant"] = json!("guarded");
+    }
     if alternate {
         expected["variant"] = json!("reverse");
     }
@@ -77,7 +81,35 @@ pub fn proposal(tasks: &Value, operation: &Value, record: &Value) -> Option<Valu
     if !record.valid() {
         return None;
     }
-    let files = compile(role, &record, alternate);
+    let mut files = compile(role, &record, alternate);
+    if guarded {
+        match role {
+            "backend" => {
+                let store = files.get_mut("src/records.mjs")?;
+                *store=store.replace("value === null || !date", "value === null || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || new Date(date).toISOString().slice(0,10) !== date");
+                let rule = files.get_mut("src/rules.mjs")?;
+                *rule = rule.replace(
+                    "function parse(raw) {",
+                    "function parse(raw) {\n  if (typeof raw !== \"string\") return null;",
+                );
+            }
+            "frontend" => {
+                let entry = files.get_mut("src/Entry.tsx")?;
+                *entry = entry
+                    .replace("<form onSubmit", "<form aria-label=\"Record\" onSubmit")
+                    .replace(
+                        "<input required",
+                        "<input aria-describedby=\"feedback\" required",
+                    )
+                    .replace("<p role=\"status\"", "<p id=\"feedback\" role=\"status\"");
+            }
+            "integration" => {
+                let main = files.get_mut("src/main.tsx")?;
+                *main=main.replace("Local storage unavailable","Local storage unavailable <button onClick={() => location.reload()}>Retry</button>");
+            }
+            _ => return None,
+        }
+    }
     if files.len() != task["paths"].as_array()?.len()
         || files.iter().any(|(path, s)| {
             !task["paths"].as_array().unwrap().contains(&json!(path)) || s.len() > 8192
@@ -178,7 +210,7 @@ assert.equal(summary([{{}}]), "1");"#,
             files.insert("src/examples.test.mjs", TEST.replace("CASES", &cases));
         }
         "frontend" => {
-            files.insert("src/Entry.tsx",ENTRY.replace("EXTRA",if decimal{r#"<label>Date<input type="date" required value={date} onChange={e => setDate(e.target.value)} /></label>
+            files.insert("src/Entry.tsx",ENTRY.replace("      EXTRA",if decimal{r#"      <label>Date<input type="date" required value={date} onChange={e => setDate(e.target.value)} /></label>
       <label>Month<input type="month" required value={month} onChange={e => setMonth(e.target.value)} /></label>"#}else{""})
             .replace("INPUT_KIND",if decimal{"decimal"}else{"text"})
             .replace("DIRECTION",if alternate{"[...rows].reverse()"}else{"rows"})
@@ -297,3 +329,28 @@ records(project.store,true).then(
   () => root.render(<p role="alert">Local storage unavailable</p>)
 );
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn record_sources_follow_format_contract() {
+        for (kind, unit) in [("text", ""), ("decimal", "USD")] {
+            let record = json!({"kind":kind,"unit":unit,"limit":20});
+            for task in tasks("tree", "entry").as_array().unwrap() {
+                for variant in ["standard", "reverse", "guarded"] {
+                    let mut op = task["operation"].clone();
+                    op["variant"] = json!(variant);
+                    let files = proposal(&tasks("tree", "entry"), &op, &record).unwrap();
+                    for (path, value) in files["files"].as_object().unwrap() {
+                        let source = value.as_str().unwrap();
+                        assert!(
+                            source.ends_with('\n') && source.lines().all(|s| s.trim_end() == s),
+                            "{kind} {variant} {path}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

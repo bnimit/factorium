@@ -560,6 +560,8 @@ def fixture(demo=False, remote=Remote, engineering=None):
                 )
                 if os.environ.get("FACTORIUM_GENERATION") == PROJECT:
                     profile["products"].update(generation=True, build_broker="builder")
+                    if os.environ.get("FACTORIUM_EVALUATION") == PROJECT:
+                        profile["products"]["evaluator"] = "evaluator"
             Remote.demo = True
         (folder / "policy.json").write_text(json.dumps(profile))
         (folder / "settings.key").write_bytes(os.urandom(32))
@@ -706,11 +708,30 @@ def preview(engineering=False, temporal_port=None):
             import product_runner
 
             stop = threading.Event()
-            call = product_runner.connect(port_number, lambda: token(folder, "builder"))
+            broker = product_runner.connect(port_number, lambda: token(folder, "builder"))
+            # Only the local simulation supervises both identities. Never forward
+            # the evaluator assertion or evidence to a build worker.
+            pending = []
+
+            def call(action, **fields):
+                result = broker(action, **fields)
+                if result.get("evaluate"):
+                    pending.append(result["evaluate"])
+                return result
 
             def poll():
                 while not stop.wait(1):
                     try:
+                        if pending:
+                            import product_checks
+
+                            evaluator = product_runner.connect(
+                                port_number,
+                                lambda: token(folder, "evaluator"),
+                                "/v1/products/evaluation",
+                            )
+                            product_checks.once(evaluator, pending.pop(0))
+                            continue
                         product_runner.once(
                             call,
                             temporal_port,

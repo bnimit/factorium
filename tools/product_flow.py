@@ -1216,6 +1216,109 @@ def parallel_patch(api, browser, restart, broker):
     )
 
 
+def repair_boundary(api, browser, restart, broker):
+    import product_runner as runner
+
+    p = staged(api, broker, dict(kind="decimal", limit=50, unit="USD"))
+    uri = p + "/changes"
+    patch(api, p, api(uri), "prepare")
+    v = api(uri)
+    patch(
+        api,
+        p,
+        v,
+        "integrate",
+        202,
+        consent=True,
+        selection=[item["digest"] for item in v["proposals"]],
+    )
+    run = api(uri)["candidate"]["run"]
+    assert runner.perform(broker, run) == "created"
+    req = dict(action="inspect", id=p[1:])
+    for role in ("builder", "operator", "engineer", "reviewer"):
+        api("/evaluation", req, role=role, status=403)
+    import product_checks as qa
+
+    def evaluate(fields, status=200):
+        return api("/evaluation", fields, role="evaluator", status=status)
+
+    job = evaluate(req)
+    assert "probes" not in str(job["input"]) and "probes" not in str(api(uri))
+    evidence = qa.observe(job)
+    assert all(item["state"] == "pass" for item in evidence), [
+        (i["id"], i["state"]) for i in evidence if i["state"] != "pass"
+    ]
+
+    from unittest.mock import patch as replace
+
+    # Real mutation run. A unit test that returns success unconditionally must
+    # fail the trusted control even if all regular tests look green.
+    source = runner.materialize(job)
+    broken = qa.BUILD.replace(
+        "node qa.mjs",
+        "sed -i 's/function boundaries({ parse, summary }) {/function boundaries({ parse, summary }) { return;/' qa.mjs && node qa.mjs",
+    )
+    with replace.object(qa, "BUILD", broken):
+        _, _, controls = qa.build(source, job["cases"])
+        assert controls["unit"][0] and not controls["controls"][0]
+    # Isolate the two infrastructure fault paths without repeating all builds.
+    for fault, reason in [
+        (FileNotFoundError(), "unavailable"),
+        (TimeoutError(), "timeout"),
+    ]:
+        with replace.object(
+            qa, "build", return_value=(job["dist"], {}, {})
+        ), replace.object(qa, "browser", side_effect=fault) as launch:
+            rows = qa.observe(job)
+            launch.assert_called_once()
+            assert any(
+                r["id"] == "journey"
+                and r["state"] == "blocked"
+                and r["observed"] == reason
+                for r in rows
+            )
+
+    def submission(job, checks):
+        return dict(action="submit", id=p[1:], target=job["target"], checks=checks)
+
+    report = submission(job, evidence)
+    evaluate(dict(report, target="stale"), 409)
+    evaluate(dict(report, checks=evidence[:-1]), 409)
+    evaluate(
+        dict(report, checks=[dict(evidence[0], input="wrong"), *evidence[1:]]), 409
+    )
+    evaluate(
+        dict(report, checks=[dict(evidence[0], id="unrelated-ci"), *evidence[1:]]), 409
+    )
+    # Exercise an independently reported failure, not a production fault switch.
+    failed = [
+        dict(i, state="fail", observed="mismatch") if i["id"] == "unit" else i
+        for i in evidence
+    ]
+    result = evaluate(submission(job, failed))
+    assert result["state"] == "fail"
+    evaluate(report, 409)
+    restart()
+    v = api(uri)
+    assert v["repair"]["role"] == "backend" and v["round"] == 0
+    patch(api, p, v, "repair", 409, consent=True, selection=["wrong"])
+    patch(api, p, v, "repair", 202, consent=True, selection=[v["repair"]["digest"]])
+    after = api(uri)
+    assert after["round"] == 1 and not after["verdict"]
+    assert runner.perform(broker, after["candidate"]["run"]) == "created"
+    new = evaluate(req)
+    assert job["tree"] != new["tree"]
+    evaluate(report, 409)
+    report = submission(new, qa.observe(new))
+    assert evaluate(report)["state"] == "pass"
+    assert evaluate(report) == api(uri)["verdict"]
+    assert not api(uri)["repair"]
+    browser("verified", p)
+    print(
+        "PASS independent exact-tree checks, broken controls, stale verdict, scoped repair and full retest"
+    )
+
+
 def run(args):
     if args.faults and (args.all or args.case == "workspace_resume"):
         smoke()
@@ -1261,6 +1364,7 @@ def run(args):
             trial_build_cap_micros=0,
             generation=True,
             build_broker="builder",
+            evaluator="evaluator",
         )
         if args.all or args.case == "research_rights":
             policy["products"]["sources"] = [
@@ -1311,7 +1415,7 @@ def run(args):
         try:
             restart()
             for case in CASES if args.all else [args.case]:
-                if case in ("clean_build", "parallel_patch"):
+                if case in ("clean_build", "parallel_patch", "repair_boundary"):
                     from product_runner import connect
 
                     globals()[case](
