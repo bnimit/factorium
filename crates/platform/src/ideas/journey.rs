@@ -8,7 +8,10 @@ pub(super) async fn current(tx: &mut Tx, s: &Value, now: i64) -> Api<()> {
     .fetch_one(&mut **tx)
     .await?
         || s["expires"].as_i64().unwrap_or(0) <= now
-        || s["library"] != hash(factorium_experiment::ideas::LIBRARY)
+        || s["library"]
+            != hash(factorium_experiment::ideas::library(
+                s["case"].as_str().ok_or(Error::Conflict)?,
+            ))
         || s["g1"]["run"] != s["run"]
         || s["g1"]["generation"] != s["generation"]
         || !matches!(s["g1"]["choice"].as_str(), Some("fund" | "experiment"))

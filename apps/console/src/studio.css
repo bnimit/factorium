@@ -1,0 +1,67 @@
+#factory-root .studio {
+  border-top: 3px solid #2458e5;
+  padding: 18px 0 0;
+  .studio-tag {
+    background: #ddf9ee;
+    color: #005945;
+    padding: 3px 10px;
+    border-radius: 15px;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  h3 {
+    font-size: 23px;
+    margin: 16px 0 8px;
+  }
+  .studio-modes {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 9px;
+  }
+  .studio-modes button {
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: start;
+    border-top: 4px solid #2458e5;
+  }
+  .studio-modes button:nth-child(2) {
+    border-top-color: #9a43ed;
+  }
+  .studio-modes button:nth-child(3) {
+    border-top-color: #ff6045;
+  }
+  .studio-modes span {
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .studio-checks {
+    list-style: none;
+    padding: 0;
+    border: 1px solid #dbe2f0;
+    border-radius: 10px;
+  }
+  .studio-checks li {
+    padding: 12px 16px;
+  }
+  .studio-checks li + li {
+    border-top: 1px solid #dbe2f0;
+  }
+  .studio-warning {
+    background: #fff5d9;
+    padding: 12px;
+    color: #604000;
+  }
+  @media (max-width: 600px) {
+    .studio-modes {
+      grid-template-columns: 1fr;
+    }
+    .studio-modes button {
+      gap: 2px;
+    }
+    .studio-modes small {
+      display: none;
+    }
+  }
+}

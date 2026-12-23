@@ -8,13 +8,20 @@ use factorium_domain::catalog::hash;
 use serde_json::{Value, json};
 use temporalio_sdk::{WorkflowContext, WorkflowResult};
 pub const LIBRARY: &str = include_str!("../../../config/idea-research.json");
+pub const STUDIO: &str = include_str!("../../../config/idea-studio.json");
+pub fn library(case: &str) -> &'static str {
+    match case {
+        "studio-loan" | "studio-missing" => STUDIO,
+        _ => LIBRARY,
+    }
+}
 pub fn report(role: &str, case: &str, shared: bool) -> Value {
-    let sources: Value = serde_json::from_str(LIBRARY).expect("reviewed evidence");
+    let sources: Value = serde_json::from_str(library(case)).expect("reviewed evidence");
     let ids: &[&str] = match role {
         "market" if case == "outage" => &[],
         "market" => &["M1", "M2"],
         "research" => match case {
-            "supported" => &["U1"],
+            "supported" | "studio-loan" => &["U1"],
             "disputed" => &["U1", "U2"],
             "existing" => &["U3"],
             _ => &[],

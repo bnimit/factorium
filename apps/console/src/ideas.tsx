@@ -3,6 +3,7 @@ import { api } from "./factory";
 import catalog from "../../../config/agents.json";
 import vivid from "../../../design/vivid.json";
 import "./ideas.css";
+import { Studio, type Outline } from "./studio";
 
 type Note = {
   note: string;
@@ -80,6 +81,7 @@ type Idea = {
   state: {
     stage: string;
     input: Note;
+    outline?: Outline;
     versions?: Note[];
     reports?: Report[];
     technical?: Plan;
@@ -297,12 +299,25 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
       )}
       {item && (
         <fieldset disabled={busy || dirty || stale}>
-          <Handoff
-            key={"export" + item.version}
-            item={item}
-            role={ws.role}
-            act={act}
-          />
+          {(item.state.stage === "draft" || item.state.outline) && (
+            <Studio
+              key={"studio" + item.version}
+              note={item.state.input.note}
+              answers={item.state.input.answers}
+              outline={item.state.outline}
+              stage={item.state.stage}
+              own={own}
+              act={act}
+            />
+          )}
+          {!item.state.outline && (
+            <Handoff
+              key={"export" + item.version}
+              item={item}
+              role={ws.role}
+              act={act}
+            />
+          )}
           {item.state.journey && (
             <Technical
               key={"plan" + item.version}
@@ -311,7 +326,7 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
               act={act}
             />
           )}
-          {item.state.g1 && (
+          {item.state.g1 && !item.state.outline && (
             <Journey
               key={item.version}
               item={item}
@@ -327,7 +342,9 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
               act={act}
             />
           )}
-          <Research item={item} own={own} act={act} />
+          {(!item.state.outline || item.state.stage !== "draft") && (
+            <Research item={item} own={own} act={act} />
+          )}
         </fieldset>
       )}
       {own && (
@@ -655,7 +672,7 @@ function Research({
   if (s.stage === "draft")
     return (
       <section>
-        <h3>Explore the evidence</h3>
+        <h3>Plan only · Explore the evidence</h3>
         <p>
           Local reference library · $0 maximum. No public search or model calls.
           Only the selected example and sharing mode go to the local worker.

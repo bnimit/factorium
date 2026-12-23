@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "classification": "synthetic",
+  "date": "2026-12-01",
+  "sample": {
+    "note": "I lend tools to neighbors. I want to know who has each tool and when it is due back.",
+    "task": {
+      "mode": "loan",
+      "record": "Tool",
+      "audience": "Neighborhood tool librarian",
+      "outcome": "Find overdue tools and record returns",
+      "rule": "one"
+    }
+  },
+  "roles": {
+    "intake": "Use only the chosen local case.",
+    "market": "Compare existing local alternatives.",
+    "research": "Report only supplied observations.",
+    "feasibility": "Check the proposed rule within a local trial."
+  },
+  "library": [
+    [
+      "M1",
+      "market",
+      "Local example · paper",
+      "A paper register works offline but requires a manual search."
+    ],
+    [
+      "M2",
+      "market",
+      "Local example · spreadsheet",
+      "A spreadsheet supports date filters but needs a separate conflict check."
+    ],
+    [
+      "U1",
+      "research",
+      "Tool library walkthrough · fictional",
+      "A fictional tool librarian found an overdue drill using a due date and an active loan. Repeat use remains untested."
+    ],
+    [
+      "T1",
+      "feasibility",
+      "Local trial · technical review",
+      "Use fictional data on one device. Verify conflicts and recovery before claiming success."
+    ]
+  ]
+}

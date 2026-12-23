@@ -2,6 +2,20 @@
 
 Use **Ideas** to explore whether to build something. Choose [Quick plans](#quick-plans) when you already have a feature in mind. Both paths work with fictional data in the [local workspace](../README.md#create-a-project-locally). Keep the printed links private. Role changes affect other tabs in the same session. Stopping the disposable demo clears your data.
 
+## Define a task in Product Studio
+
+Choose **Save idea**. In **Product Studio**, choose **Lend & return**, **Book a time** or **Track progress**. Suggestions are based on words in your note. You can choose another task and rename the record. Resolve the conflict rule, then enter the intended user and outcome. Select **Review task** to save a private outline with three expected results. Edit it before sharing if the examples do not match your goal.
+
+Select the confirmation box and **Start discovery**. This shares the current idea and answers with workspace reviewers. The local service compares fictional alternatives. No API key or repository is required. The trial is for one operator using fictional records. Real reminders, payments, shared accounts and external integrations are unavailable.
+
+A reviewer can use **Test the idea** with a reason to authorize an experiment when demand is unknown. Use **Switch to demo reviewer** and then **Switch to demo operator** in the disposable demo. An experiment cannot authorize a build. **Reopen discovery** keeps the proposed rules and requires a fresh decision. Editing the original note resets the task and approvals.
+
+To try a simulated funding decision, save this exact note in a fresh project and keep the suggested task, audience and outcome. Choose the single active loan rule and select the fictional study after reviewing the task.
+
+> I lend tools to neighbors. I want to know who has each tool and when it is due back.
+
+The observation applies only to this sample. For the original planning exercise below, use **Plan only** on a draft without a saved Studio task.
+
 ## Walkthrough
 
 1. Open the printed Factory URL and start a local session. Use **Save idea** with “Help my parents track bills”. Set **New product** and try “Monthly tracker” as a summary. Give the audience, current method and success condition or leave them unknown. Save changes.

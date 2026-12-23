@@ -1,5 +1,8 @@
 use super::*;
 pub(super) fn brief(s: &Value) -> Value {
+    if s["outline"].is_object() {
+        return outline::brief(s);
+    }
     let a = &s["input"]["answers"];
     let answer = |k: &str, default: &str| {
         a[k].as_str()
@@ -81,7 +84,7 @@ pub(super) fn brief(s: &Value) -> Value {
 }
 pub(super) fn decide(mut s: Value, cmd: &Command, actor: &str, now: i64) -> Api<Value> {
     let choice = cmd.data["choice"].as_str().ok_or(Error::Invalid)?;
-    if choice == "fund" && s["brief"]["choice"] != "define" {
+    if s["brief"] != brief(&s) || (choice == "fund" && s["brief"]["choice"] != "define") {
         return Err(Error::Conflict);
     }
     let stage = match choice {

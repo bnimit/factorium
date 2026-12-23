@@ -1,6 +1,7 @@
 //! Private idea drafts and versioned local planning decisions.
 mod handoff;
 mod journey;
+mod outline;
 mod product;
 mod technical;
 use super::*;
@@ -158,8 +159,10 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
     };
     let own = a.role == "operator" && owner == a.actor;
     let version = b.version + 1;
-    if !matches!(b.action.as_str(), "save" | "delete" | "withdraw")
-        && old["generation"] != generation
+    if !matches!(
+        b.action.as_str(),
+        "save" | "delete" | "withdraw" | "reconsider"
+    ) && old["generation"] != generation
     {
         return Err(Error::Conflict);
     }
@@ -167,10 +170,26 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
         .fetch_one(&mut *a.tx)
         .await?;
     let reviewer = a.role == "approver" && owner != a.actor;
-    if old["g1"].is_object() && !matches!(b.action.as_str(), "save" | "withdraw" | "delete") {
+    if old["g1"].is_object()
+        && !matches!(
+            b.action.as_str(),
+            "save" | "withdraw" | "delete" | "reconsider"
+        )
+    {
         journey::current(&mut a.tx, &old, now).await?;
     }
     let mut next = match b.action.as_str() {
+        "outline" if own && old["stage"] == "draft" => outline::draft(old, &b)?,
+        "reconsider"
+            if own
+                && old["outline"].is_object()
+                && matches!(
+                    old["stage"].as_str(),
+                    Some("experiment" | "funded" | "investigate")
+                ) =>
+        {
+            json!({"stage":"draft","input":old["input"],"versions":old["versions"],"outline":old["outline"],"prior_run":old["run"]})
+        }
         "security" if a.role == "admin" && a.actor != owner && old["stage"] == "planned" => {
             handoff::security(old, &b, &a.actor, now)?
         }
@@ -182,6 +201,7 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
         }
         "preview"
             if own
+                && old["outline"].is_null()
                 && matches!(
                     old["stage"].as_str(),
                     Some("funded" | "experiment" | "revise")
@@ -248,36 +268,41 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
 
 fn admit(b: &Command, mut s: Value, id: &str) -> Api<Value> {
     let case = b.data["case"].as_str().ok_or(Error::Invalid)?;
-    if b.data["consent"] != true
-        || !matches!(
+    if b.data["consent"] != true {
+        return Err(Error::Invalid);
+    }
+    if s["outline"].is_object() {
+        outline::admit(&mut s, b, case)?;
+    } else {
+        if !matches!(
             case,
             "missing" | "disputed" | "existing" | "supported" | "outage"
-        )
-    {
-        return Err(Error::Invalid);
+        ) {
+            return Err(Error::Invalid);
+        }
+        let text = s["input"].to_string().to_lowercase();
+        if case != "missing"
+            && !s["input"]["note"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .contains("bill")
+        {
+            return Err(Error::Invalid);
+        }
+        s["scope"] = json!(if ["family", "shar", "access granted", "together", "yes"]
+            .iter()
+            .any(|w| text.contains(w))
+        {
+            "shared"
+        } else {
+            "solo"
+        });
     }
-    let text = s["input"].to_string().to_lowercase();
-    if case != "missing"
-        && !s["input"]["note"]
-            .as_str()
-            .unwrap_or_default()
-            .to_lowercase()
-            .contains("bill")
-    {
-        return Err(Error::Invalid);
-    }
-    s["scope"] = json!(if ["family", "shar", "access granted", "together", "yes"]
-        .iter()
-        .any(|w| text.contains(w))
-    {
-        "shared"
-    } else {
-        "solo"
-    });
     s["stage"] = json!("collecting");
     s["case"] = json!(case);
     s["run"] = json!(format!("idea-{id}-{}", b.version));
-    s["library"] = json!(hash(factorium_experiment::ideas::LIBRARY));
+    s["library"] = json!(hash(factorium_experiment::ideas::library(case)));
     s["max_cost"] = json!(0);
     Ok(s)
 }
@@ -300,7 +325,7 @@ async fn source_check(s: &Value) -> Api<()> {
         .await
         .map_err(|_| Error::Upstream)?;
     if r.status() != StatusCode::OK
-        || r.content_length() != Some(factorium_experiment::ideas::LIBRARY.len() as u64)
+        || r.content_length() != Some(factorium_experiment::ideas::library(case).len() as u64)
         || hash(r.bytes().await.map_err(|_| Error::Upstream)?) != s["library"]
     {
         return Err(Error::Conflict);
@@ -310,7 +335,7 @@ async fn source_check(s: &Value) -> Api<()> {
 fn valid_reports(s: &Value, reports: &[Value]) -> bool {
     let case = s["case"].as_str().unwrap_or_default();
     reports.len() == 4
-        && s["library"] == hash(factorium_experiment::ideas::LIBRARY)
+        && s["library"] == hash(factorium_experiment::ideas::library(case))
         && ["intake", "market", "research", "feasibility"]
             .iter()
             .zip(reports)
