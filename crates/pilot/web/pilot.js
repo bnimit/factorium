@@ -105,6 +105,25 @@ function render(d) {
   el("budget").textContent = money(d.committed) + " / " + money(d.cap);
   el("meter").max = d.cap;
   el("meter").value = d.committed;
+  const box = el("idea");
+  const oldNote = box.querySelector("textarea")?.value;
+  box.replaceChildren();
+  if (d.engineering && d.role === "operator" && d.enabled) {
+    add(box, "h2", "What would you like to change?");
+    add(
+      box,
+      "p",
+      "Describe the result in your own words. A reviewer approves sharing the note, issue and selected file before an AI call.",
+    );
+    const note = add(box, "textarea");
+    note.placeholder = "Make negative numbers display as positive distances.";
+    note.setAttribute("aria-label", "Your idea");
+    note.maxLength = 1500;
+    note.value = oldNote || "";
+    requestFor(box, d, "product", "Request a plan", () =>
+      note.value.trim() ? { kind: "idea", note: note.value } : null,
+    );
+  }
   const actions = el("actions");
   const prior = Array.from(
     actions.querySelectorAll("select"),
@@ -277,7 +296,19 @@ function render(d) {
     j.test ? "Synthetic test input" : "Issue text for model",
     "label",
   );
-  add(detail, "pre", j.evidence);
+  if (j.inspection) {
+    const content = JSON.parse(j.evidence);
+    if (content.untrusted_idea) add(detail, "pre", content.untrusted_idea);
+    if (content.proposed_plan)
+      add(
+        detail,
+        "pre",
+        content.proposed_plan.criteria + "\\n" + content.operator_answers,
+      );
+    const disclosure = add(detail, "details");
+    add(disclosure, "summary", "Exact input for the provider");
+    add(disclosure, "pre", j.evidence);
+  } else add(detail, "pre", j.evidence);
   add(
     detail,
     "small",
@@ -319,7 +350,36 @@ function render(d) {
       "small",
       "Full amount held. Reconcile with the provider before another request.",
     );
-  if (j.inspection) engineering(detail, j, d);
+  if (j.intent?.kind === "idea") {
+    if (
+      j.result &&
+      d.role === "operator" &&
+      d.enabled &&
+      j.generation === d.generation
+    ) {
+      const plan = add(detail, "section", "", "engineering");
+      add(plan, "h3", "Review the plan");
+      add(
+        plan,
+        "p",
+        "Confirm what to build and answer any questions. Request a new plan above if the scope is wrong.",
+      );
+      const answers = add(plan, "textarea");
+      answers.placeholder = "What should we keep or change?";
+      answers.maxLength = 1000;
+      answers.setAttribute("aria-label", "Plan feedback");
+      requestFor(
+        plan,
+        d,
+        "backend",
+        "Request code review and generation",
+        () =>
+          answers.value.trim()
+            ? { kind: "build", plan: j.digest, answers: answers.value }
+            : null,
+      );
+    }
+  } else if (j.inspection) engineering(detail, j, d);
   if (j.reviewer) add(detail, "small", "Reviewed by " + j.reviewer);
   const info = add(detail, "details");
   add(info, "summary", "Review record");
@@ -349,6 +409,41 @@ function render(d) {
       else add(opts, "small", "Insufficient remaining budget");
     }
   }
+}
+function requestFor(panel, d, agent, label, task) {
+  const r = d.routing,
+    choice = r.agents[agent] || {};
+  const providers = Object.keys(r.keys).filter(
+    (p) =>
+      ["mounted", "saved"].includes(r.keys[p]) &&
+      (!choice.provider || choice.provider === p) &&
+      r.models.some(
+        (t) => t.provider === p && (!choice.model || choice.model === t.model),
+      ),
+  );
+  const row = add(panel, "div", "", "row");
+  if (!providers.length) {
+    add(row, "p", "Ask the administrator to configure a provider in Settings.");
+    return;
+  }
+  const picker = add(row, "select");
+  picker.setAttribute("aria-label", agent + " provider");
+  for (const p of providers)
+    add(picker, "option", p === "openai" ? "OpenAI" : "Anthropic").value = p;
+  add(row, "small", choice.model || "Auto · choose a model for this task");
+  button(
+    row,
+    label,
+    () => {
+      const intent = task();
+      if (!intent) {
+        panel.querySelector("textarea").focus();
+        return;
+      }
+      update({ action: "request", agent, provider: picker.value, intent });
+    },
+    "primary",
+  );
 }
 function engineering(panel, j, d) {
   const v = j.verification;

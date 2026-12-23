@@ -30,6 +30,18 @@ try {
   }
 
   const op = await pageFor(operator, 1180);
+  await op
+    .getByLabel("Your idea")
+    .fill("Always display distances as positive values");
+  await op.getByLabel("product provider").selectOption("openai");
+  await op.getByRole("button", { name: "Request a plan" }).click();
+  await op.getByText("Should zero stay zero?", { exact: true }).waitFor();
+  await op.getByLabel("Plan feedback").fill("Keep zero unchanged.");
+  await op.getByLabel("backend provider").selectOption("anthropic");
+  await op
+    .getByRole("button", { name: "Request code review and generation" })
+    .click();
+  await op.getByText("Verification passed").waitFor();
   await op.getByLabel("Source").selectOption("code");
   assert.equal(
     await op.getByLabel("Agent", { exact: true }).inputValue(),

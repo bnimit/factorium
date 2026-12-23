@@ -148,6 +148,19 @@ fn complexity(agent: &str, src: &Value) -> (Class, &'static str) {
     {
         return (Class::Advanced, "Sensitive task");
     }
+    if src["intent"]["kind"] == "idea" {
+        return (Class::Standard, "Draft a project plan");
+    }
+    if src["intent"]["kind"] == "build" {
+        return if src["complexity"] == "advanced" {
+            (Class::Advanced, "Planner identified a complex change")
+        } else {
+            (
+                Class::Standard,
+                "Planner suggested a routine change, with a standard minimum for code",
+            )
+        };
+    }
     if src["inspection"].is_object() && src["test"] != true {
         return (Class::Advanced, "Repository code change");
     }

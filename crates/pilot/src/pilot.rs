@@ -63,6 +63,7 @@ pub enum Command {
         agent: String,
         provider: String,
         model: Option<String>,
+        intent: Option<Intent>,
         #[serde(default)]
         test: bool,
     },
@@ -76,6 +77,12 @@ pub enum Command {
     Resume,
 }
 
+#[derive(serde::Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Intent {
+    Idea { note: String },
+    Build { plan: String, answers: String },
+}
 impl App {
     fn auth(&self, headers: &HeaderMap) -> Api<(Claims, &'static str)> {
         let p = &self.policy;
@@ -137,9 +144,22 @@ impl App {
         agent: &str,
         name: &str,
         model: Option<&str>,
-        test: bool,
+        input: (bool, Option<Intent>),
         generation: i64,
     ) -> Api<(Value, Provider, i64)> {
+        let (test, intent) = input;
+        let planning = matches!(intent, Some(Intent::Idea { .. }));
+        if intent.is_some()
+            && (test
+                || self.policy.engineering.is_none()
+                || if planning {
+                    agent != "product"
+                } else {
+                    agent != "backend"
+                })
+        {
+            return Err(S::BAD_REQUEST);
+        }
         if factorium_domain::catalog::role(agent).is_err() {
             return Err(S::BAD_REQUEST);
         }
@@ -147,14 +167,56 @@ impl App {
             return Err(S::FORBIDDEN);
         }
         let edit = !test && agent == "backend" && self.policy.engineering.is_some();
-        if !test && !edit && !matches!(agent, "intake" | "feasibility") {
+        if !test && !edit && !planning && !matches!(agent, "intake" | "feasibility") {
             return Err(S::BAD_REQUEST);
         }
         let src = if test {
             json!({"test":true,"evidence":SAMPLE})
-        } else if edit {
+        } else if edit || planning {
             let mut source = self.inspect().await?;
-            source["evidence"]=json!({"untrusted_issue":source["evidence"],"path":source["inspection"]["source"],"untrusted_module":source["inspection"]["content"]}).to_string().into();
+            let mut request = json!({"untrusted_issue":source["evidence"],"path":source["inspection"]["source"],"untrusted_module":source["inspection"]["content"]});
+            if let Some(task) = &intent {
+                source["intent"] = json!(task);
+                match task {
+                    Intent::Idea { note } => {
+                        if note.trim().is_empty() || note.len() > 1500 || note.contains('\0') {
+                            return Err(S::UNPROCESSABLE_ENTITY);
+                        }
+                        request["untrusted_idea"] = json!(note);
+                    }
+                    Intent::Build { plan, answers } => {
+                        if answers.trim().is_empty()
+                            || answers.len() > 1000
+                            || answers.contains('\0')
+                        {
+                            return Err(S::UNPROCESSABLE_ENTITY);
+                        }
+                        let mut conn = self.db.acquire().await.map_err(offline)?;
+                        let prior = job(&mut conn, plan).await?;
+                        let sent: Value = serde_json::from_str(field(&prior, "evidence")?)
+                            .map_err(|_| S::CONFLICT)?;
+                        if prior["agent"] != "product"
+                            || prior["intent"]["kind"] != "idea"
+                            || prior["state"] != "complete"
+                            || prior["generation"] != generation
+                            || prior["policy"] != self.pin
+                            || prior["branch"] != source["branch"]
+                            || prior["revision"] != source["revision"]
+                            || prior["inspection"] != source["inspection"]
+                            || prior["issue_id"] != source["issue_id"]
+                            || prior["updated"] != source["updated"]
+                            || sent["untrusted_issue"] != source["evidence"]
+                        {
+                            return Err(S::CONFLICT);
+                        }
+                        request["untrusted_idea"] = prior["intent"]["note"].clone();
+                        request["proposed_plan"] = prior["result"]["answer"].clone();
+                        request["operator_answers"] = json!(answers);
+                        source["complexity"] = request["proposed_plan"]["complexity"].clone();
+                    }
+                }
+            }
+            source["evidence"] = json!(request.to_string());
             source
         } else {
             let _permit = self.reads.try_acquire().map_err(|_| S::TOO_MANY_REQUESTS)?;
@@ -172,7 +234,13 @@ impl App {
         let (tariff, transport, selection) = settings.route(self, agent, name, model, &src)?;
         let request = transport
             .digest(
-                if edit { "backend_edit" } else { agent },
+                if planning {
+                    "idea_plan"
+                } else if edit {
+                    "backend_edit"
+                } else {
+                    agent
+                },
                 field(&src, "evidence")?,
             )
             .map_err(|_| S::UNPROCESSABLE_ENTITY)?;
@@ -336,6 +404,7 @@ pub async fn handle(
             agent,
             provider,
             model,
+            intent,
             test,
         } if role == "operator" => {
             if !enabled {
@@ -348,7 +417,7 @@ pub async fn handle(
                     &agent,
                     &provider,
                     model.as_deref(),
-                    test,
+                    (test, intent),
                     generation,
                 )
                 .await?;
@@ -406,7 +475,10 @@ pub async fn handle(
                     } else {
                         None
                     },
-                    item["test"] == true,
+                    (
+                        item["test"] == true,
+                        serde_json::from_value(item["intent"].clone()).map_err(|_| S::CONFLICT)?,
+                    ),
                     generation,
                 )
                 .await?;
@@ -437,7 +509,9 @@ pub async fn handle(
             tx.commit().await.map_err(offline)?;
             let receipt = transport
                 .invoke(
-                    if subject["inspection"].is_object() {
+                    if subject["intent"]["kind"] == "idea" {
+                        "idea_plan"
+                    } else if subject["inspection"].is_object() {
                         "backend_edit"
                     } else {
                         agent

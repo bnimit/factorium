@@ -310,3 +310,7 @@ nav {
 .engineering button { margin:10px 10px 0 0; }
 .engineering details { padding:12px 0; }
 .engineering a {color:var(--blue)}
+
+#idea:not(:empty){border-left:4px solid #7641f4;background:#f7f7ff;padding:24px;margin:26px 0}
+#idea p{color:var(--muted);margin-top:8px}
+#idea textarea{font:inherit;display:block;width:100%;min-height:88px;border:1px solid #bac4d4;border-radius:8px;padding:12px;margin:12px 0}

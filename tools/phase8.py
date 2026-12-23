@@ -137,16 +137,34 @@ class Forge(Remote):
         else:
             assert self.headers["x-api-key"] == "test-only"
         body = json.loads(data["input"] if ai else data["messages"][0]["content"])
+        idea = body.pop("untrusted_idea", None)
+        plan = body.pop("proposed_plan", None)
+        answers = body.pop("operator_answers", None)
         assert body == dict(
             untrusted_issue=self.title, path=scope["source"], untrusted_module=BASE
         )
         assert "tools" not in data and "PRIVATE BODY" not in str(data)
         schema = data["text"]["format"] if ai else data["output_config"]["format"]
-        assert schema["schema"]["required"] == ["replacement", "rationale"]
         self.calls.append(self.path)
-        text = json.dumps(
-            dict(replacement=self.answer, rationale="Handle negative numbers.")
-        )
+        if "complexity" in schema["schema"]["required"]:
+            assert idea and not plan
+            text = json.dumps(
+                dict(
+                    outcome="Show distances as positive values.",
+                    criteria="A negative distance returns its magnitude. Positive values stay unchanged.",
+                    steps="Check signs then verify zero.",
+                    questions="Should zero stay zero?",
+                    risks="Non-numeric input is outside this change.",
+                    complexity="standard",
+                )
+            )
+        else:
+            assert schema["schema"]["required"] == ["replacement", "rationale"]
+            if idea:
+                assert plan["complexity"] == "standard" and answers
+            text = json.dumps(
+                dict(replacement=self.answer, rationale="Handle negative numbers.")
+            )
         usage = dict(input_tokens=25, output_tokens=18)
         if ai:
             return self.reply(
@@ -321,8 +339,8 @@ def main():
             flush=True,
         )
 
-        def generate(provider):
-            req = call("request", agent="backend", provider=provider)
+        def generate(provider, **options):
+            req = call("request", agent="backend", provider=provider, **options)
             assert req["state"] == "review" and "expected" not in req["evidence"]
             key = req["digest"]
             call("approve", expected=403, digest=key)
@@ -358,17 +376,35 @@ def main():
             and manual["tariff"]["model"] == "gpt-small"
         )
         Forge.title = "Calculate absolute values"
-        a = generate("anthropic")
+        note = dict(kind="idea", note="Always display distances as positive values")
+        planning = call("request", agent="product", provider="openai", intent=note)
+        intent = dict(
+            kind="build", plan=planning["digest"], answers="Keep zero unchanged."
+        )
+        call(
+            "request",
+            agent="backend",
+            provider="anthropic",
+            intent=intent,
+            expected=409,
+        )
+        result = call("approve", "reviewer", digest=planning["digest"])
+        assert result["result"]["answer"]["criteria"]
+        a = generate("anthropic", intent=intent)
+        assert (
+            a["selection"]["target"] == "standard"
+            and "Keep zero unchanged" in a["evidence"]
+        )
         assert a["result"]["answer"]["replacement"] == FIX
         Forge.answer = "module.exports = n => 3;\n"
         b = generate("openai")
         assert b["result"]["answer"]["replacement"] == Forge.answer
-        assert Forge.calls == ["/v1/messages", "/v1/responses"]
-        assert call("list")["committed"] == 690
+        assert Forge.calls == ["/v1/responses", "/v1/messages", "/v1/responses"]
+        assert call("list")["committed"] == 1035
         Forge.title = "Ineligible output"
         Forge.answer = "\x60\x60\x60js\\nmodule.exports = x => x;"
         assert generate("openai")["state"] == "uncertain"
-        assert len(Forge.calls) == 3 and call("list")["committed"] == 61362
+        assert len(Forge.calls) == 4 and call("list")["committed"] == 61707
         Forge.title = "Calculate absolute values"
         Forge.answer = FIX
         print(
