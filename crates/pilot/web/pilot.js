@@ -132,6 +132,41 @@ function render(d) {
       note.value.trim() ? { kind: "idea", note: note.value } : null,
     );
   }
+  if (d.studio && d.enabled && d.role === "operator") {
+    const panel = add(box, "details");
+    add(panel, "summary", "Product Studio · Suggest a starting view");
+    add(
+      panel,
+      "p",
+      "Paste the Studio request. Only mode and goal go to the provider after independent review. Confirm any suggestion separately in Studio.",
+    );
+    const input = add(panel, "textarea");
+    input.setAttribute("aria-label", "Studio request");
+    const agree = add(
+      panel,
+      "label",
+      "I authorize sharing this task type and goal",
+    );
+    const consent = add(agree, "input");
+    consent.type = "checkbox";
+    const warning = add(panel, "small");
+    requestFor(panel, d, "product", "Request layout review", () => {
+      try {
+        const { revision, mode, goal } = JSON.parse(input.value);
+        if (
+          consent.checked &&
+          /^[a-f0-9]{64}$/.test(revision) &&
+          ["loan", "reserve", "track"].includes(mode) &&
+          ["find", "enter", "monitor"].includes(goal)
+        )
+          return { kind: "studio", revision, mode, goal, consent: true };
+      } catch {
+        /* Local validation only */
+      }
+      warning.textContent = "Check the Studio request and confirm sharing.";
+      return null;
+    });
+  }
   const actions = el("actions");
   const prior = Array.from(
     actions.querySelectorAll("select"),
@@ -301,7 +336,11 @@ function render(d) {
   add(
     detail,
     "span",
-    j.test ? "Synthetic test input" : "Issue text for model",
+    j.intent?.kind === "studio"
+      ? "Studio input for model"
+      : j.test
+        ? "Synthetic test input"
+        : "Issue text for model",
     "label",
   );
   if (j.inspection) {
@@ -320,9 +359,14 @@ function render(d) {
   add(
     detail,
     "small",
-    j.test
-      ? "Uses the agent prompt and sample text only. No GitHub access."
-      : j.repository + " #" + j.issue + " · " + j.branch + " · " + j.revision,
+    j.intent?.kind === "studio"
+      ? "Studio revision " +
+          j.intent.revision +
+          " · Policy generation " +
+          j.generation
+      : j.test
+        ? "Uses the agent prompt and sample text only. No GitHub access."
+        : j.repository + " #" + j.issue + " · " + j.branch + " · " + j.revision,
   );
   if (j.selection)
     add(
@@ -336,7 +380,12 @@ function render(d) {
         " · Selected " +
         j.selection.class,
     );
-  if (j.result) {
+  if (
+    j.intent?.kind === "studio" &&
+    (j.expired || !d.enabled || j.generation !== d.generation)
+  ) {
+    add(detail, "p", "Expired suggestion. Request a new review.");
+  } else if (j.result) {
     for (const [name, text] of Object.entries(j.result.answer)) {
       add(detail, "span", "Model output / " + name, "label");
       add(detail, "pre", text);
@@ -435,7 +484,10 @@ function requestFor(panel, d, agent, label, task) {
     return;
   }
   const picker = add(row, "select");
-  picker.setAttribute("aria-label", agent + " provider");
+  picker.setAttribute(
+    "aria-label",
+    panel.tagName === "DETAILS" ? "Studio AI service" : agent + " provider",
+  );
   for (const p of providers)
     add(picker, "option", p === "openai" ? "OpenAI" : "Anthropic").value = p;
   add(row, "small", choice.model || "Auto · choose a model for this task");

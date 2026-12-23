@@ -24,6 +24,7 @@ class Remote(BaseHTTPRequestHandler):
     calls = []
     broken = False
     demo = False
+    delay_studio = False
     hang = False
     sent = threading.Event()
     release = threading.Event()
@@ -86,8 +87,17 @@ class Remote(BaseHTTPRequestHandler):
                 201,
             )
             return
-        assert "PRIVATE BODY" not in str(data) and (
-            self.title in str(data) or "Synthetic exercise." in str(data)
+        studio = "Suggest the first screen" in str(data)
+        if studio:
+            prompt = data.get("input") or data["messages"][0]["content"]
+            assert json.loads(prompt) == dict(mode="loan", goal="monitor")
+            if self.delay_studio:
+                self.sent.set()
+                self.release.wait(10)
+        assert (
+            studio
+            or "PRIVATE BODY" not in str(data)
+            and (self.title in str(data) or "Synthetic exercise." in str(data))
         )
         self.calls.append(self.path)
         if self.hang:
@@ -113,7 +123,9 @@ class Remote(BaseHTTPRequestHandler):
                         dict(
                             type="text",
                             text=json.dumps(
-                                dict(problem="Slow search", criterion="100ms")
+                                dict(first="filtered")
+                                if studio
+                                else dict(problem="Slow search", criterion="100ms")
                                 if "problem"
                                 in data["output_config"]["format"]["schema"][
                                     "properties"
@@ -149,7 +161,11 @@ class Remote(BaseHTTPRequestHandler):
                                 dict(
                                     type="output_text",
                                     text=json.dumps(
-                                        dict(approach="Profile", risk="No baseline")
+                                        dict(first="filtered")
+                                        if studio
+                                        else dict(
+                                            approach="Profile", risk="No baseline"
+                                        )
                                         if "approach"
                                         in data["text"]["format"]["schema"][
                                             "properties"
@@ -428,6 +444,8 @@ def fixture(demo=False, remote=Remote, engineering=None):
                 ]
             ],
         )
+        if not engineering:
+            profile["studio_operator"] = "operator"
         if engineering:
             profile["engineering"] = engineering
         if demo:
@@ -645,6 +663,55 @@ def main():
             await_port(child, int(cfg["PILOT_PORT"]))
             assert not call("list")["routing"]["issues"]
             call("request", expected=403, agent="intake", provider="anthropic")
+            intent = dict(
+                kind="studio",
+                revision="a" * 64,
+                mode="loan",
+                goal="monitor",
+                consent=True,
+            )
+
+            def suggest(provider, expected=200, **override):
+                return call(
+                    "request",
+                    expected=expected,
+                    agent="product",
+                    provider=provider,
+                    intent={**intent, **override},
+                )
+
+            suggest("openai", 403, consent=False)
+            suggest("openai", 400, records=["private"])
+            suggest("openai", 400, goal="send")
+            for provider in ["openai", "anthropic"]:
+                draft = suggest(provider)
+                assert "repository" not in draft and draft["intent"] == intent
+                call("approve", expected=403, digest=draft["digest"])
+                done = call("approve", "reviewer", digest=draft["digest"])
+                assert done["result"]["answer"] == {"first": "filtered"}
+            late = suggest("openai", revision="b" * 64)
+            Remote.sent.clear()
+            Remote.release.clear()
+            Remote.delay_studio = True
+            with ThreadPoolExecutor(1) as pool:
+                pending = pool.submit(
+                    call, "approve", "reviewer", digest=late["digest"]
+                )
+                assert Remote.sent.wait(6)
+                call("stop", "admin")
+                Remote.release.set()
+                result = pending.result(timeout=5)
+                assert result["state"] == "uncertain" and not result["result"]
+            call("resume", "admin")
+            count = len(Remote.calls)
+            assert (
+                call("approve", "reviewer", digest=late["digest"])["state"]
+                == "uncertain"
+                and len(Remote.calls) == count
+            )
+            print(
+                "PASS scoped Studio consent, model routes, stale completion and no resend"
+            )
             for agent in call("settings", "admin")["catalog"]:
                 trial = call("request", agent=agent["id"], provider="openai", test=True)
                 assert trial["test"] and "repository" not in trial

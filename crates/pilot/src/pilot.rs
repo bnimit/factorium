@@ -80,8 +80,19 @@ pub enum Command {
 #[derive(serde::Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Intent {
-    Idea { note: String },
-    Build { plan: String, answers: String },
+    Studio {
+        revision: String,
+        mode: String,
+        goal: String,
+        consent: bool,
+    },
+    Idea {
+        note: String,
+    },
+    Build {
+        plan: String,
+        answers: String,
+    },
 }
 impl App {
     fn auth(&self, headers: &HeaderMap) -> Api<(Claims, &'static str)> {
@@ -149,7 +160,9 @@ impl App {
     ) -> Api<(Value, Provider, i64)> {
         let (test, intent) = input;
         let planning = matches!(intent, Some(Intent::Idea { .. }));
-        if intent.is_some()
+        let studio = matches!(intent, Some(Intent::Studio { .. }));
+        if !studio
+            && intent.is_some()
             && (test
                 || self.policy.engineering.is_none()
                 || if planning {
@@ -167,10 +180,32 @@ impl App {
             return Err(S::FORBIDDEN);
         }
         let edit = !test && agent == "backend" && self.policy.engineering.is_some();
-        if !test && !edit && !planning && !matches!(agent, "intake" | "feasibility") {
+        if !studio && !test && !edit && !planning && !matches!(agent, "intake" | "feasibility") {
             return Err(S::BAD_REQUEST);
         }
-        let src = if test {
+        let src = if let Some(Intent::Studio {
+            revision,
+            mode,
+            goal,
+            consent,
+        }) = &intent
+        {
+            if self.policy.studio_operator.as_ref() != Some(&self.policy.operator) || !consent {
+                return Err(S::FORBIDDEN);
+            }
+            if test
+                || agent != "product"
+                || revision.len() != 64
+                || !revision
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                || !matches!(mode.as_str(), "loan" | "reserve" | "track")
+                || !matches!(goal.as_str(), "find" | "enter" | "monitor")
+            {
+                return Err(S::BAD_REQUEST);
+            }
+            json!({"intent":intent,"evidence":json!({"mode":mode,"goal":goal}).to_string()})
+        } else if test {
             json!({"test":true,"evidence":SAMPLE})
         } else if edit || planning {
             let mut source = self.inspect().await?;
@@ -178,6 +213,7 @@ impl App {
             if let Some(task) = &intent {
                 source["intent"] = json!(task);
                 match task {
+                    Intent::Studio { .. } => return Err(S::BAD_REQUEST),
                     Intent::Idea { note } => {
                         if note.trim().is_empty() || note.len() > 1500 || note.contains('\0') {
                             return Err(S::UNPROCESSABLE_ENTITY);
@@ -234,7 +270,9 @@ impl App {
         let (tariff, transport, selection) = settings.route(self, agent, name, model, &src)?;
         let request = transport
             .digest(
-                if planning {
+                if studio {
+                    "studio_view"
+                } else if planning {
                     "idea_plan"
                 } else if edit {
                     "backend_edit"
@@ -381,7 +419,7 @@ pub async fn handle(
             Ok(Json(json!({
             "simulation":cfg!(debug_assertions),
             "valid_for":actor.exp.min(actor.auth_time+300).saturating_sub(now()),
-            "enabled":enabled, "generation":generation, "actor":who, "role":role,
+            "studio":p.studio_operator.as_ref()==Some(&p.operator), "enabled":enabled, "generation":generation, "actor":who, "role":role,
             "project":p.project, "repository":p.name, "issue":p.issue,
             "publishing":p.engineering.as_ref().is_some_and(|s|s.delivery.is_some()),"engineering":p.engineering.is_some(),"share_body":p.share_body, "cap":settings.cap(p), "committed":spent.values().sum::<i64>(), "routing":routing,
             "providers":p.tariffs, "jobs":jobs
@@ -509,7 +547,9 @@ pub async fn handle(
             tx.commit().await.map_err(offline)?;
             let receipt = transport
                 .invoke(
-                    if subject["intent"]["kind"] == "idea" {
+                    if subject["intent"]["kind"] == "studio" {
+                        "studio_view"
+                    } else if subject["intent"]["kind"] == "idea" {
                         "idea_plan"
                     } else if subject["inspection"].is_object() {
                         "backend_edit"
@@ -520,11 +560,14 @@ pub async fn handle(
                     field(&subject, "request")?,
                 )
                 .await;
+            let (mut tx, on, current) = app.lock().await?;
+            let stale = subject["intent"]["kind"] == "studio"
+                && (!on || current != generation || job(&mut tx, digest).await?["expired"] == true);
             let (state, cost, result) = match receipt {
+                Ok(_) if stale => ("uncertain", None, None),
                 Ok(r) => ("complete", Some(r.micros), Some(json!(r))),
                 Err(_) => ("uncertain", None, None),
             };
-            let mut tx = app.db.begin().await.map_err(offline)?;
             sqlx::query("UPDATE pilot_jobs SET state=$2,charged=$3,result=$4 WHERE digest=$1 AND state='sending'").bind(digest).bind(state).bind(cost).bind(result).execute(&mut *tx).await.map_err(offline)?;
             audit(&mut tx, who, state, digest).await?;
             let row = job(&mut tx, digest).await?;

@@ -62,6 +62,8 @@ struct Policy {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     allow_agent_tests: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    studio_operator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     engineering: Option<engineering::Scope>,
     cap_micros: i64,
     tariffs: Vec<Tariff>,

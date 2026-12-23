@@ -86,6 +86,7 @@ export function Preview({ id, task }: { id: string; task: Task }) {
     [due, date] = useState(""),
     [start, from] = useState(""),
     [end, to] = useState("");
+  const [goal, setGoal] = useState("monitor");
   const seq = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const next = (t: string) => {
@@ -529,6 +530,37 @@ export function Preview({ id, task }: { id: string; task: Task }) {
           </>
         )}
       </fieldset>
+      {state?.opened && (
+        <details>
+          <summary>Optional model advice · Starting view</summary>
+          <p>
+            Guided mode costs $0. If you have a separate pilot operator account,
+            copy this request into Product Studio in Pilot review. Only task
+            type and goal reach the model after consent and review.
+          </p>
+          <label>
+            Priority
+            <select value={goal} onChange={(e) => setGoal(e.target.value)}>
+              <option value="monitor">Monitor due dates or bookings</option>
+              <option value="find">Find records</option>
+              <option value="enter">Add entries</option>
+            </select>
+          </label>
+          <textarea
+            readOnly
+            aria-label="Layout request"
+            value={JSON.stringify({
+              revision: state.revision,
+              mode: task.mode,
+              goal,
+            })}
+          />
+          <p>
+            Use advice only for the matching revision. No change is applied
+            automatically.
+          </p>
+        </details>
+      )}
     </section>
   );
 }
