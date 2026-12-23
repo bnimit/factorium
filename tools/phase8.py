@@ -1,5 +1,9 @@
 """Isolated engineering exercises using the pilot's real HTTP clients."""
 import json
+import subprocess
+import sys
+from phase2 import sql
+from engineering_runner import check
 import hashlib
 import base64
 import http.client
@@ -204,8 +208,9 @@ def main():
         )
         a = generate("anthropic")
         assert a["result"]["answer"]["replacement"] == FIX
+        Forge.answer = "module.exports = n => 3;\n"
         b = generate("openai")
-        assert b["result"]["answer"]["replacement"] == FIX
+        assert b["result"]["answer"]["replacement"] == Forge.answer
         assert Forge.calls == ["/v1/messages", "/v1/responses"]
         assert call("list")["committed"] == 690
         Forge.title = "Ineligible output"
@@ -216,6 +221,48 @@ def main():
         Forge.answer = FIX
         print(
             "PASS coding routes, held-out cases, stale source, concurrent approval and cost",
+            flush=True,
+        )
+
+        sql(
+            env,
+            "CREATE ROLE pilot_runner LOGIN; GRANT SELECT ON pilot_pending TO pilot_runner; GRANT EXECUTE ON FUNCTION pilot_record_check(text,jsonb) TO pilot_runner",
+        )
+        assert (
+            sql(
+                env,
+                "SELECT has_table_privilege('pilot_runner','pilot_control','SELECT') OR has_table_privilege('pilot_api','pilot_checks','INSERT') OR has_function_privilege('pilot_api','pilot_record_check(text,jsonb)','EXECUTE')",
+            )
+            == "f"
+        )
+        for _ in range(3):
+            subprocess.run(
+                [sys.executable, "-B", "tools/engineering_runner.py"],
+                env=dict(
+                    env,
+                    PGHOST=str(folder),
+                    PGPORT="5432",
+                    PGUSER="pilot_runner",
+                    PGDATABASE="postgres",
+                ),
+                check=True,
+            )
+        rows = {j["digest"]: j["verification"] for j in call("list")["jobs"]}
+        good = rows[a["digest"]]
+        assert (
+            good["status"] == "passed"
+            and good["baseline"] == [False, True]
+            and good["candidate"] == digest(FIX)
+        )
+        assert rows[b["digest"]]["status"] == "failed"
+        assert rows[b["digest"]]["results"] == [True, False]
+        assert sql(env, "SELECT count(*) FROM pilot_checks") == "2"
+        assert (
+            check(dict(inspection=inspection["inspection"], replacement=BASE))["status"]
+            == "blocked"
+        )
+        print(
+            "PASS isolated baseline, fix, regression, no-op, privilege separation and replay",
             flush=True,
         )
 

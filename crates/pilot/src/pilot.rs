@@ -185,6 +185,7 @@ macro_rules! job_view {
             "SELECT subject || jsonb_build_object(
              'digest',digest,'state',state,'maximum',maximum,'result',result,
              'requested_by',requested_by,'reviewer',reviewer,'expires',expires,
+             'verification',(SELECT evidence FROM pilot_checks WHERE digest=pilot_jobs.digest),
              'expired',expires<=clock_timestamp()) FROM pilot_jobs ",
             $suffix
         )

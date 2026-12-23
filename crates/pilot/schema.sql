@@ -20,3 +20,31 @@ REVOKE ALL ON pilot_control,pilot_jobs,pilot_audit FROM PUBLIC,pilot_api;
 GRANT SELECT,UPDATE(enabled,generation,settings) ON pilot_control TO pilot_api;
 GRANT SELECT,INSERT(digest,subject,requested_by,maximum),UPDATE(state,reviewer,result,charged) ON pilot_jobs TO pilot_api;
 GRANT INSERT(actor,event,subject) ON pilot_audit TO pilot_api;
+
+-- The engineering runner has no provider keys, session keys, or GitHub credentials.
+CREATE TABLE IF NOT EXISTS pilot_checks(
+ digest text PRIMARY KEY REFERENCES pilot_jobs, evidence jsonb NOT NULL,
+ created timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE OR REPLACE VIEW pilot_pending AS
+ SELECT j.digest, j.subject->'inspection' AS inspection,
+ j.result#>>'{answer,replacement}' AS replacement
+ FROM pilot_jobs j CROSS JOIN pilot_control c
+ WHERE c.enabled AND c.policy=j.subject->>'policy'
+ AND c.generation=(j.subject->>'generation')::bigint
+ AND j.state='complete' AND j.subject->>'agent'='backend'
+ AND j.subject ? 'inspection' AND NOT EXISTS(SELECT 1 FROM pilot_checks x WHERE x.digest=j.digest);
+REVOKE ALL ON pilot_checks,pilot_pending FROM PUBLIC,pilot_api;
+GRANT SELECT ON pilot_checks TO pilot_api;
+
+CREATE OR REPLACE FUNCTION pilot_record_check(key text, report jsonb) RETURNS boolean
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+BEGIN
+ PERFORM 1 FROM pilot_control WHERE enabled FOR SHARE;
+ IF NOT EXISTS(SELECT 1 FROM pilot_pending WHERE digest=key) THEN RETURN false; END IF;
+ INSERT INTO pilot_checks(digest,evidence) VALUES(key,report) ON CONFLICT DO NOTHING;
+ IF NOT FOUND THEN RETURN false; END IF;
+ INSERT INTO pilot_audit(actor,event,subject) VALUES(session_user,'verification.'||(report->>'status'),key);
+ RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION pilot_record_check(text,jsonb) FROM PUBLIC,pilot_api;
