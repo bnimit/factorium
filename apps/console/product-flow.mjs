@@ -36,6 +36,11 @@ try {
   await losing.fill("An unsaved edit");
   await other.getByText(/Compare saved version/).waitFor({ timeout: 6000 });
   assert.equal(await losing.inputValue(), "An unsaved edit");
+  // Exercise a numeric UUID prefix when the confirmed goal seeds a requirement.
+  await page.evaluate(() => {
+    const uuid = crypto.randomUUID.bind(crypto);
+    crypto.randomUUID = () => "12345678" + uuid().slice(8);
+  });
   await page.getByRole("button", { name: "Confirm goal" }).click();
   await page.getByText("Goal confirmed", { exact: true }).waitFor();
   await page.getByText("Inspect history").click();
@@ -60,7 +65,13 @@ try {
   await page.getByLabel("Platform", { exact: true }).fill("Android");
   await page.getByLabel("Success example").fill("The tide chart appears");
   assert(await idea.isDisabled());
+  const saving = page.waitForResponse(
+    (res) =>
+      res.url().endsWith("/commands") &&
+      res.request().postDataJSON()?.action === "define",
+  );
   await page.getByRole("button", { name: "Save definition" }).click();
+  assert.equal((await saving).status(), 200);
   await page.getByText("Unsupported platform", { exact: true }).waitFor();
   await page.reload();
   await page.getByText("Backlog and proposed checks").click();

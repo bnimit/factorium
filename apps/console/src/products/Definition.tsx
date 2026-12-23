@@ -80,8 +80,20 @@ export type DefinitionData = {
   scope?: Partial<Spec> & { personal: boolean; access: string };
   blockers?: string[];
 };
+function requirementId() {
+  // Encode every hex digit as a letter so generated IDs pass the same
+  // phone-number screening as the rest of the definition.
+  const prefix = crypto.randomUUID().slice(0, 8);
+  return (
+    "req-" +
+    prefix.replace(
+      /[0-9a-f]/g,
+      (digit) => "abcdefghijklmnop"[parseInt(digit, 16)],
+    )
+  );
+}
 const blank = (action = ""): Item => ({
-  id: "req-" + crypto.randomUUID().slice(0, 8),
+  id: requirementId(),
   action,
   priority: "first",
   depends: [],
