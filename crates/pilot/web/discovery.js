@@ -42,6 +42,7 @@ async function api(body) {
     if ([401, 403, 404].includes(response.status)) clear();
     throw Error(
       {
+        507: "Draft limit reached. Export before starting a new draft or deleting an older one.",
         401: "Sign in again with MFA.",
         403: "Your pilot role cannot perform this action.",
         404: "Discovery unavailable.",
@@ -150,6 +151,12 @@ function display(parent, r, role) {
       r.digest.slice(0, 12) +
       (r.charged != null ? " · charged " + money(r.charged) : ""),
   );
+  if (r.book && r.candidate)
+    add(
+      card,
+      "small",
+      "Refresh to review in the editor. Save other edits first.",
+    );
   if (r.state === "review")
     add(
       card,
@@ -209,7 +216,7 @@ function display(parent, r, role) {
       );
   }
 }
-async function load() {
+async function load(poll = false) {
   clearTimeout(refresh);
   const d = await api({ action: "list" });
   if (!session || session !== d.role) {
@@ -249,11 +256,11 @@ async function load() {
       d.role === "reviewer" ? "No pending reviews" : "No requests yet",
     );
   for (const r of d.items) display(list, r, d.role);
-  await editor(d);
+  if (!poll || !d.enabled) await editor(d);
   if (!session) return;
   el("workspace").hidden = false;
   if (d.items.some((i) => ["queued", "sending"].includes(i.state)))
-    refresh = setTimeout(() => run(load), 700);
+    refresh = setTimeout(() => run(() => load(true)), 700);
 }
 for (const id of ["note", "vendor"])
   el(id).oninput = () => el("preview").replaceChildren();
@@ -463,6 +470,11 @@ async function editor(data) {
         true,
       );
   }
+  if (d.grant)
+    button(panel, "End session", async () => {
+      await api({ action: "withdraw", digest: d.grant });
+      await load();
+    });
   if (data.enabled && !d.confirmed) {
     const box = add(panel, "article", "", "intake");
     const text = input(
@@ -499,6 +511,48 @@ async function editor(data) {
   if (d.confirmed) research(panel, d, data, results);
   if (d.reports) releaseEditor(panel, d, data, results);
   if (d.brief) handoff(panel, d, data);
+  const status = await book("activity");
+  if (!session) return;
+  const ops = fold(
+    panel,
+    "Workflow · " +
+      status.requests +
+      "/8 calls · " +
+      status.approvals +
+      " approvals · " +
+      money(status.charged) +
+      " charged · " +
+      money(status.held) +
+      " held",
+  );
+  add(
+    ops,
+    "p",
+    "Current inputs · revision " +
+      d.revision +
+      ". Earlier receipts remain in history. Unused roles have no measured result.",
+  );
+  add(
+    ops,
+    "p",
+    "Outstanding · " +
+      (status.blocked?.join(", ") || "Check evidence and next owner"),
+  );
+  for (const n of status.nodes) {
+    const row = fold(
+      ops,
+      (n.label || n.key) + " · " + n.state + " · " + n.producer,
+    );
+    add(
+      row,
+      "p",
+      "After " +
+        (n.after.join(", ") || "admission") +
+        " · Next owner · " +
+        n.next,
+    );
+    for (const call of n.calls) add(row, "pre", JSON.stringify(call, null, 2));
+  }
   const history = fold(panel, "Revision history");
   button(history, "Show saved versions", async () => {
     const rows = await book("history");

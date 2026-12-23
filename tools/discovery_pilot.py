@@ -167,6 +167,17 @@ def conversation(call, wait):
     call("approve", "reviewer", digest=p["digest"])
     result = wait(p["digest"], "complete")["candidate"]
     assert result["quote"] == card["excerpt"]
+
+    def parallel_branch(role):
+        values = dict(args, task=role, key=str(uuid4()), refs=[])
+        plan = book("preview", **values)
+        book("send", **values, consent=True, digest=plan["digest"])
+        call("approve", "reviewer", digest=plan["digest"])
+        candidate = wait(plan["digest"], "complete")["candidate"]
+        assert candidate["quote"] == "unknown"
+
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(parallel_branch, ["research", "feasibility"]))
     reports = {
         k: dict(
             claim=k + " uncertain",
@@ -278,9 +289,164 @@ def conversation(call, wait):
     print(
         "PASS independent review, challenge, resubmission, funding denial and stale export"
     )
+    audit = book("activity", **ref)
+    assert (
+        len(audit["nodes"]) == 27
+        and note not in str(audit)
+        and "Unsure" not in str(audit)
+    )
+    assert audit["requests"] == 7 and audit["held"] == 0
+    for node in audit["nodes"]:
+        if node["key"] in ("backend", "G4", "draft_pr_receipt"):
+            assert node["state"] == "unused" and not node["calls"]
+    for decision in ("keep", "experiment"):
+        digest = share("Recheck microphone")
+        decide(
+            decision,
+            digest,
+            rights=True,
+            end=int(time.time()) + 86400,
+            cap=0,
+            **{
+                "pass": "saved",
+                "stop": "lost",
+                "method": "try a note",
+                "uncertainty": "noise",
+            },
+        )
+        ref["revision"] += 1
+    print("PASS scoped workflow activity, keep and bounded experiment")
+    # A new, manual decision with separate evidence. No inferred approvals.
+    entries = [
+        card,
+        dict(
+            card,
+            branch="research",
+            kind="observation",
+            excerpt="A fictional tester saved audio",
+        ),
+        dict(
+            card,
+            branch="feasibility",
+            kind="measurement",
+            excerpt="Local sample saved within 2 seconds",
+        ),
+    ]
+    markers = update("sources", cards=entries)["cards"]
+    for src in markers:
+        reports[src["branch"]].update(reference=src["id"], quote=src["excerpt"])
+    update("join", reports=reports)
+    final = update(
+        "scope",
+        scope=dict(scope, estimates="One to two days assuming an existing recorder"),
+    )
+    assert final["blockers"] == []
+    digest = share("Capped local test")
+    decide("fund", digest, rights=True, supported=True, low_risk=True, costed=True)
+    ref["revision"] += 1
+    assert json.loads(book("export", **ref)["manifest"])["review"]["decision"] == "fund"
+    call("stop", "admin", legacy=True)
+    assert book("read", **ref)["review"]["decision"] == "stale"
+    call("resume", "admin", legacy=True)
+    assert book("read", **ref)["review"]["decision"] == "stale"
+    update("sources", cards=[])
+    call("book", expected=409, op="export", **ref)
+    # Two independent requests preview the eighth slot. Only one may bind it.
+    plans = []
+    for role in ["research", "feasibility"]:
+        entry = dict(args, task=role, key=str(uuid4()), refs=[])
+        entry.update(ref)
+        entry["digest"] = book("preview", **entry)["digest"]
+        plans.append(entry)
+
+    def attempt(request):
+        try:
+            return book("send", **request, consent=True)["digest"]
+        except AssertionError as e:
+            if e.args[0][3] != 409:
+                raise
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        winners = list(filter(None, pool.map(attempt, plans)))
+    assert len(winners) == 1
+    call("approve", "reviewer", digest=winners[0])
+    wait(winners[0], "complete")
+    assert book("activity", **ref)["requests"] == 8
+    call(
+        "book",
+        op="preview",
+        expected=409,
+        **dict(args, **ref, task="product", key=str(uuid4()), refs=[]),
+    )
+    print("PASS simulated definition, withdrawal, racing final slot and ninth denial")
     book("delete", **ref)
     call("book", expected=404, op="read", **ref)
     print("PASS private revisions and one approval for three metered requests")
+    for mode in ["exact", "session"]:
+        start = time.monotonic()
+        extra = book("create", note=note)
+        ref = dict(id=extra["id"], revision=1)
+        grant = ""
+        for index in range(3):
+            digest, c = ask("anthropic", mode, grant)
+            if index == 2:
+                break
+            if mode == "session" and not index:
+                grant = digest
+            update(
+                "answer",
+                source=digest,
+                field=c["questions"][0]["field"],
+                value="Unsure",
+            )
+            if grant:
+                call(
+                    "book",
+                    expected=409,
+                    op="preview",
+                    **ref,
+                    provider="anthropic",
+                    task="intake",
+                    mode=mode,
+                    key=str(uuid4()),
+                    text="Other scope",
+                    grant=grant,
+                )
+        stats = book("activity", **ref)
+        assert (
+            stats["requests"] == 3
+            and stats["approvals"] == (1 if grant else 3)
+            and stats["held"] == 0
+        )
+        print(
+            "PASS",
+            mode,
+            "automated seconds",
+            round(time.monotonic() - start, 3),
+            "approvals",
+            stats["approvals"],
+            "micros",
+            stats["charged"],
+        )
+        book("delete", **ref)
+
+    extra = book("create", note=note)
+    ref = dict(id=extra["id"], revision=1)
+    root, c = ask("anthropic", "session")
+    update("answer", source=root, field="privacy", value="Unsure")
+    follow, c = ask("anthropic", "session", root)
+    call("withdraw", digest=root)
+    call(
+        "book",
+        expected=409,
+        op="answer",
+        source=follow,
+        field="audience",
+        value="Me",
+        **ref,
+    )
+    print("PASS revoked session cannot attach a saved reply")
 
 
 def main():
@@ -319,7 +485,13 @@ def main():
         with process([APP, "serve"], cfg, None) as app:
             await_port(app, port)
             call("list", expected=404)
-        policy["discovery"] = dict(cap_micros=70000, live=False, sessions=True)
+        if "--conversation" in sys.argv:
+            policy["cap_micros"] = 500000
+        policy["discovery"] = dict(
+            cap_micros=policy["cap_micros"],
+            live=False,
+            sessions="--conversation" in sys.argv,
+        )
         (folder / "policy.json").write_text(json.dumps(policy))
         for _ in range(2):
             subprocess.run([APP, "migrate"], env=cfg, check=True)
@@ -395,6 +567,38 @@ def main():
             call("list", claims=dict(auth_time=int(time.time()) - 310), expected=401)
             call("list", claims=dict(tenant="other"), expected=403)
             call("list", "fixture", 403)
+            if "--load" in sys.argv:
+
+                def timed(opts):
+                    start = time.perf_counter()
+                    out = call("book", **opts)
+                    return (1000 * (time.perf_counter() - start), out)
+
+                cold, _ = timed(dict(op="index"))
+                with ThreadPoolExecutor(10) as pool:
+                    drafts = list(
+                        pool.map(
+                            timed,
+                            [
+                                dict(op="create", note=f"Voice diary example {i}")
+                                for i in range(100)
+                            ],
+                        )
+                    )
+                    reads = list(
+                        pool.map(
+                            timed, [dict(op="read", id=d["id"]) for _, d in drafts] * 2
+                        )
+                    )
+                assert len(call("book", op="index")) == 100
+                call("book", op="create", expected=507, note="Over limit")
+                print(
+                    "PASS cold index, create p95, read p95 (ms)",
+                    round(cold, 2),
+                    round(sorted(t for t, _ in drafts)[94], 2),
+                    round(sorted(t for t, _ in reads)[189], 2),
+                )
+                return
             if "--conversation" in sys.argv:
                 conversation(call, wait)
                 return

@@ -1,5 +1,6 @@
 //! Authenticated, immutable owner revisions. All writes run under the project lock.
 use super::*;
+mod activity;
 mod evidence;
 mod review;
 mod scope;
@@ -31,7 +32,7 @@ async fn read(app: &App, c: &mut PgConnection, id: &str) -> Api<Value> {
 }
 async fn save(app: &App, c: &mut PgConnection, mut doc: Value) -> Api<Value> {
     let n = doc["revision"].as_i64().ok_or(BAD)? + 1;
-    check(n <= 100)?;
+    check(n <= 102)?;
     doc["revision"] = json!(n);
     let id = field(&doc, "id")?;
     let sealed = seal(app, &label(app, id, n), &doc)?;
@@ -314,6 +315,10 @@ pub(super) async fn handle(
         return Ok(json!(rows));
     }
     if op == "create" {
+        let total:i64=sqlx::query_scalar("SELECT count(DISTINCT id) FROM discovery_versions WHERE owner=$1 AND content IS NOT NULL AND saved>now()-interval '30 days'").bind(owner).fetch_one(&mut *c).await.map_err(offline)?;
+        if total >= 100 {
+            return Err(S::INSUFFICIENT_STORAGE);
+        }
         let note = field(a, "note")?;
         if !safe(note, 4096) {
             return Err(BAD);
@@ -334,6 +339,9 @@ pub(super) async fn handle(
         }
         return Err(S::CONFLICT);
     }
+    if d["review"].is_object() && (!on || !review::fresh(&d, app, generation)) {
+        d["review"]["decision"] = json!("stale");
+    }
     if op == "read" {
         return Ok(d);
     }
@@ -346,6 +354,14 @@ pub(super) async fn handle(
         ));
     }
     check(d["revision"] == a["revision"])?;
+    if op == "activity" {
+        return activity::view(c, &d, on).await;
+    }
+    if d["revision"].as_u64().unwrap_or(100) >= 100
+        && !matches!(op, "delete" | "export" | "verify" | "revoke")
+    {
+        return Err(S::INSUFFICIENT_STORAGE);
+    }
     if matches!(op, "share" | "revoke" | "verify" | "export") {
         return review::operator(app, c, a, d, generation, on).await;
     }
@@ -374,7 +390,10 @@ pub(super) async fn handle(
             let source = field(a, "source")?;
             let r = row(c, source).await?;
             check(
-                current(app, &r, on, generation)
+                on && r["owner"] == app.policy.operator
+                    && r["subject"]["generation"] == generation
+                    && r["subject"]["policy"] == app.pin
+                    && bound(app, c, &r).await?
                     && r["retained"] == true
                     && r["state"] == "complete"
                     && r["subject"]["agent"] == "intake"

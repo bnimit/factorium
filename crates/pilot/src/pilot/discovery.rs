@@ -398,7 +398,7 @@ pub async fn handle(
     Ok(Json(out))
 }
 
-// Each replica runs one worker. The control lock serializes claims with legacy spending.
+// Each dispatch claims one row. The control lock serializes claims with legacy spending.
 async fn dispatch(app: &App) -> Api<bool> {
     let (mut tx, on, generation) = scoped_lock(app).await?;
     let id: Option<String> = sqlx::query_scalar(
@@ -522,7 +522,7 @@ async fn dispatch(app: &App) -> Api<bool> {
     .execute(&mut *tx)
     .await
     .map_err(offline)?;
-    sqlx::query("UPDATE pilot_discovery SET phase=$2,candidate=$3 WHERE digest=$1")
+    sqlx::query("UPDATE pilot_discovery SET settled=clock_timestamp(),phase=$2,candidate=$3 WHERE digest=$1")
         .bind(&digest)
         .bind(phase)
         .bind(candidate)
@@ -551,10 +551,20 @@ async fn sweep(app: &App) -> Api<()> {
     tx.commit().await.map_err(offline)
 }
 pub async fn worker(app: Arc<App>) {
+    // The local pilot can evaluate three branches independently. A release
+    // deployment keeps one lane per replica and its existing resource limits.
+    if cfg!(debug_assertions) && app.policy.discovery.is_some() {
+        for _ in 0..2 {
+            tokio::spawn(lane(app.clone(), false));
+        }
+    }
+    lane(app, true).await
+}
+async fn lane(app: Arc<App>, clean: bool) {
     let mut cleanup = tokio::time::interval(Duration::from_secs(15));
     loop {
         tokio::select! {
-            _=cleanup.tick()=>{
+            _=cleanup.tick(), if clean=>{
                 if sweep(&app).await.is_err(){eprintln!("Discovery recovery unavailable")}
             }
             _=app.discovery_work.notified()=>{},

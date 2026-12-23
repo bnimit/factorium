@@ -48,6 +48,15 @@ Use a dedicated [GitHub App installation token](https://docs.github.com/en/apps/
 
 The cap is lifetime spend for this database, including outstanding holds. After a lost response, never retry automatically. Reconcile `sending` and `uncertain` against provider records before another request. There is no automatic release of a hold. Preserve the digest, time, provider ID if present, evidence of cost and incident decision. Audit rows omit issue and response text. Issue review jobs contain both, so approve retention and deletion handling before live use. Discovery keeps encrypted temporary content separately. Its ledger stores a digest of the provider receipt when available. Check the [discovery charge recovery guide](ai.md#recover-a-held-charge) before reconciling a hold.
 
+## Stop and restore discovery
+
+Open **Workflow** in a saved pilot idea to inspect its 27 nodes. Expand a role for the input revision, request times, simulated or provider activity, review count, held amount and charges in millionths of a US dollar. Read older receipts as history. An unused role has no measured result. Empty source fields and skipped questions need follow-up. Pilot administration remains the place to check total spending.
+
+1. If privacy, duplicate sends or spend are in doubt, select **Stop** in the administrator window. Block provider traffic independently if storage is unavailable. Stop prevents future dispatch. Already transmitted data cannot be recalled.
+2. Preserve opaque receipts, inspect pending holds and [reconcile uncertain charges](ai.md#recover-a-held-charge). Never resubmit a timed-out operation on the assumption it failed. Have the operator withdraw shared reviews. Remove affected sources and reopen dependent work.
+3. Drain workers before changing policy. Disable simulated session approval by omitting `sessions`, or remove the discovery policy to disable access entirely. Redeploy the matching policy and build. Keep migrations in place. Use only builds that isolate discovery jobs from the general pilot queue. Never restore a database snapshot without reconciling deleted content and outstanding charges.
+4. Check current authentication, readiness, audit writes and ledger totals. Confirm that old reviews cannot dispatch and obsolete decision receipts fail online verification. Require fresh consent and review after **Resume**. Start with fictional text and the local drill. Live use still needs separately approved retention, provider and operational controls.
+
 ## Review and incident response
 
 1. Sign in through the approved gateway as the operator. Confirm the repository, issue, title/body policy and budget. Choose an agent and provider and select **Request review**. No model request occurs yet.

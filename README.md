@@ -31,7 +31,13 @@ flowchart TD
       K[Save a private idea or enter selected text] --> L[Inspect model, request and maximum cost]
       L --> M{Consent and independent approval}
       M -->|Approved| N[Review suggestions and clarify your idea]
-      M -->|Declined| O[No provider call]
+      M -->|Declined| O[Continue manually]
+      N --> P1[Confirm understanding]
+      O --> P1
+      P1 --> Q[Compare evidence and propose release checks]
+      Q --> R{Independent product decision}
+      R --> S[Export a planning package]
+      S -->|Copy goal only| A
     end
 ```
 
@@ -83,6 +89,7 @@ Enter “I lend tools to neighbors and want to see what’s overdue.” Save the
 | Goal | Where to start |
 |---|---|
 | Try an app | [Product Studio](docs/planning.md#define-a-task-in-product-studio) supports local lending, booking and task tracking with saved fictional records. |
+| Clarify an original idea | [**Discovery** in the pilot](docs/ai.md#save-and-clarify-an-idea) saves a private conversation, compares evidence, and produces a reviewable planning package. The local pilot uses scripted examples. |
 | Explore an idea | **Plan only** uses synthetic research and a checklist prototype. The favorable bill tracker scenario supports the complete planning handoff. |
 | Plan a feature | [**Draft my plan** or **Detailed setup**](docs/planning.md#quick-plans) opens the planning workflow with editable acceptance criteria, 20 visible roles and human reviews. |
 | Choose models and manage spend | [**AI settings**](docs/ai.md) supports Anthropic and OpenAI, automatic model selection, per-role overrides and spending limits in the separate pilot. |

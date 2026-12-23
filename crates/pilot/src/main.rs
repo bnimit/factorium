@@ -77,7 +77,7 @@ struct Policy {
 struct DiscoveryPolicy {
     cap_micros: i64,
     live: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sessions: bool,
 }
 impl Policy {

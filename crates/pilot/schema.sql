@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS pilot_discovery(
  owner_until bigint NOT NULL, reviewer_until bigint, sent timestamptz,
  payload jsonb, candidate jsonb, purge_at timestamptz NOT NULL DEFAULT now()+interval '24 hours'
 );
+ALTER TABLE pilot_discovery ADD COLUMN IF NOT EXISTS settled timestamptz;
 ALTER TABLE pilot_discovery ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pilot_discovery FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS discovery_project ON pilot_discovery;
@@ -31,7 +32,7 @@ CREATE POLICY discovery_project ON pilot_discovery TO pilot_api USING (
 );
 CREATE INDEX IF NOT EXISTS pilot_discovery_queue ON pilot_discovery(phase) WHERE phase IN ('queued','sending');
 REVOKE ALL ON pilot_discovery FROM PUBLIC,pilot_api;
-GRANT SELECT,INSERT,UPDATE(phase,reviewer_until,sent,payload,candidate) ON pilot_discovery TO pilot_api;
+GRANT SELECT,INSERT,UPDATE(phase,reviewer_until,sent,payload,candidate,settled) ON pilot_discovery TO pilot_api;
 CREATE TABLE IF NOT EXISTS discovery_versions(
  tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
  id text NOT NULL, revision integer NOT NULL CHECK(revision>0),

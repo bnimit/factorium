@@ -6,6 +6,7 @@ Keys and model choices apply to the pilot. Saving a key leaves local Ideas, Quic
 
 | Pilot action | Input sent on approval | Result to review |
 |---|---|---|
+| [Guided discovery](#save-and-clarify-an-idea) | Selected words and answers, or the confirmed goal, exclusions and role-specific evidence or assessments shown in the preview | Questions, evidence assessments or release options for correction |
 | [Discovery](#review-one-discovery-request) | The text you explicitly enter, with instructions and output schema | One proposed interpretation and a clarification question |
 | [Studio layout advice](#optional-studio-layout-advice) | Task mode and priority | A suggested first screen |
 | [Issue review](operations.md#issue-review-api) | Approved issue evidence | An intake or feasibility assessment |
@@ -73,6 +74,10 @@ Check the saved brief, including assessment summaries and role labels, for sensi
 A reviewer can keep the existing solution, stop, investigate, propose a zero-cost fictional experiment or fund further definition. Funding requires low risk and independent confirmation of claims, ownership, rights and cost. Higher risk work stays blocked. No decision launches engineering or pays for an experiment.
 
 Download the JSON planning package from a saved brief. It includes the Markdown, proposed scope, cost totals, limitations and any review receipt. Check the contents before sharing. On [a new local idea](planning.md#private-discovery) choose **Open a discovery package**. The local checksum detects changed bytes. It cannot prove authorship. Check that checksum with **Check current status** on the original pilot draft. Copying a goal starts a fresh unreviewed idea. Save and confirm any Studio choices separately. Historical downloads cannot be revoked.
+
+## Track progress and limits
+
+Open **Workflow** to see which roles have acted, who owns the next step and how much has been charged or held. The pilot allows 100 active private ideas per operator and up to 100 normal revisions per idea. A final review and its withdrawal have reserved capacity. Export your work before reaching these limits. [Stop and recovery instructions](operations.md#stop-and-restore-discovery) explain what to do after a failure.
 
 ## Review one discovery request
 

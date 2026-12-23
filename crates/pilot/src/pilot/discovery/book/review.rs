@@ -1,5 +1,5 @@
 use super::*;
-fn fresh(d: &Value, app: &App, generation: i64) -> bool {
+pub(super) fn fresh(d: &Value, app: &App, generation: i64) -> bool {
     let r = &d["review"];
     r["policy"] == app.pin
         && r["generation"] == generation

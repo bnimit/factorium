@@ -75,6 +75,16 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Engineering and simulated delivery | `python3 -B tools/phase8.py --browser --demo-browser` with the Node image |
 | Idea discovery and verified downloads | `python3 -B tools/phase9.py` |
 | Guided tasks and working previews | `python3 -B tools/phase10.py --browser` |
+| Private drafts and local imports | `python3 -B tools/phase11.py --browser` |
+| Guided discovery and review | `python3 -B tools/discovery_pilot.py --conversation` |
+| Provider recovery and authentication | `python3 -B tools/discovery_pilot.py --release --browser` |
+| Local pilot read and save timings | `python3 -B tools/discovery_pilot.py --load` |
+
+### Comparing first actions
+
+For fictional inputs, set `FACTORIUM_CAPTURE` to a JSON array file of objects with unique `id` and `note` strings and `FACTORIUM_CAPTURE_OUT` to an unused local output path during the private draft browser test. Keep both files outside the checkout. The capture substitutes the note in a saved draft response and records the first rendered Studio panel. Check for missing panels before comparing.
+
+Use `python3 -B tools/score_discovery.py ratings.json` on adjudicated ratings. Supply one row per case in a JSON array. Include unique string `id`, string `domain`, `preferred` (model, local or tie), `status` (ok, refusal or timeout), integer counts `preserved` and `constraints`, and boolean labels `useful`, `reversal`, `fabrication`, `repeat`, `irrelevant`, `false_confirmation` and `missed_question`. The scorer counts timeouts and refusals as misses. It cannot establish the independence or quality of the ratings.
 
 ## Worker images
 
