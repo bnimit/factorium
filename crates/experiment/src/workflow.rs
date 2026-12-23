@@ -75,6 +75,9 @@ impl PilotWorkflow {
         input: (String, String),
     ) -> WorkflowResult<Run> {
         let (profile, scenario) = input;
+        if let Some(packet) = scenario.strip_prefix("ideas/v1/") {
+            return crate::ideas::execute(ctx, packet).await;
+        }
         if let Some(packet) = scenario.strip_prefix("factory/") {
             return crate::factory::execute(ctx, packet).await;
         }

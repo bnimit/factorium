@@ -215,6 +215,9 @@ async fn main() -> anyhow::Result<()> {
         webhook: secret("FACTORIUM_WEBHOOK_KEY")?,
         issuer: secret("FACTORIUM_ISSUER_KEY")?,
     };
+    if ideas::enabled() {
+        tokio::spawn(ideas::relay(app.db.clone()));
+    }
     tokio::spawn(runs::relay(app.db.clone()));
     let router = Router::new()
         .route("/engineering", get(engineering))

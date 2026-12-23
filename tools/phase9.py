@@ -1,13 +1,31 @@
 """Local idea workflow. No external services."""
+import time
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from uuid import uuid4
 import subprocess
 import tempfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from phase2 import cluster, request, login, sql, PROJECT
-from test_phase1 import await_port, process
+from test_phase1 import await_port, process, port as free_port
 
 BINARY = "target/debug/factorium"
 ROOT = "/v1/factory/ideas"
+
+
+class Mirror(BaseHTTPRequestHandler):
+    bad = False
+
+    def do_GET(self):
+        assert self.path.startswith("/library/v1?case=")
+        body = Path("config/idea-research.json").read_bytes()
+        if Mirror.bad:
+            body = b"x" + body[1:]
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def drill(env):
@@ -53,20 +71,99 @@ def drill(env):
     return user
 
 
+def change(env, who, item, action, data=None, status=200):
+    return request(
+        env,
+        ROOT,
+        dict(
+            id=item["id"],
+            version=item["version"],
+            key=str(uuid4()),
+            action=action,
+            data=data,
+        ),
+        who,
+        status,
+    )
+
+
+def read(env, who, item):
+    return next(
+        i for i in request(env, ROOT, cookie=who)["ideas"] if i["id"] == item["id"]
+    )
+
+
+def discover(env, user, item, case):
+    change(env, user, item, "research", {"case": case, "consent": True})
+    for _ in range(90):
+        current = read(env, user, item)
+        if current["state"]["stage"] != "collecting":
+            return current
+        time.sleep(0.3)
+    raise RuntimeError("worker stalled")
+
+
+def planning(env, user):
+    reviewer = login(env, "maintainer")
+    item = request(env, ROOT, cookie=user)["ideas"][0]
+    change(env, user, item, "research", {"case": "disputed"}, 422)
+    Mirror.bad = True
+    change(env, user, item, "research", {"case": "supported", "consent": True}, 409)
+    Mirror.bad = False
+    disputed = discover(env, user, item, "disputed")
+    assert "versions" not in read(env, reviewer, disputed)["state"]
+    assert disputed["state"]["reports"][2]["claims"][1]["status"] == "disputed"
+    change(env, user, disputed, "withdraw")
+    assert not request(env, ROOT, cookie=reviewer)["ideas"]
+    outage = discover(env, user, read(env, user, item), "outage")
+    assert not outage["state"]["reports"][1]["claims"]
+    print(
+        "PASS Temporal parallel evidence, conflict, missing sources and withdrawal",
+        flush=True,
+    )
+
+
 def main():
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="f9-") as tmp, cluster(
         Path(tmp)
     ) as env:
-        env.update(FACTORIUM_FACTORY_DEMO="ephemeral", FACTORIUM_IDEAS=PROJECT)
+        server = HTTPServer(("127.0.0.1", 0), Mirror)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        env["FACTORIUM_IDEA_MIRROR_PORT"] = str(server.server_port)
+        grpc = free_port()
+        env.update(
+            FACTORIUM_TEMPORAL_PORT=str(grpc),
+            FACTORIUM_FACTORY_DEMO="ephemeral",
+            FACTORIUM_IDEAS=PROJECT,
+        )
         for _ in range(2):
             subprocess.run([BINARY, "migrate"], env=env, check=True)
         port = int(env["FACTORIUM_PORT"])
         with process([BINARY, "serve"], env, None) as server:
             await_port(server, port)
             user = drill(env)
-        with process([BINARY, "serve"], env, None) as server:
+        with process(
+            [
+                ".factorium/bin/temporal",
+                "server",
+                "start-dev",
+                "--headless",
+                "--ip",
+                "127.0.0.1",
+                "--port",
+                str(grpc),
+            ],
+            env,
+            subprocess.DEVNULL,
+        ) as temporal, process(
+            ["target/debug/factorium-experiment", "worker", tmp + "/effects.db"],
+            env,
+            None,
+        ), process([BINARY, "serve"], env, None) as server:
+            await_port(temporal, grpc)
             await_port(server, port)
             assert request(env, ROOT, cookie=user)["ideas"][0]["version"] == 2
+            planning(env, user)
             subprocess.run(["node", "apps/console/phase9.mjs", str(port)], check=True)
         with process(
             [BINARY, "serve"], dict(env, FACTORIUM_IDEAS="off"), None

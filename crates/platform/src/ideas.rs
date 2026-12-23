@@ -21,7 +21,7 @@ async fn member(app: &App, h: &HeaderMap) -> Api<auth::Access> {
 }
 async fn list(State(app): State<App>, h: HeaderMap) -> Api<impl IntoResponse> {
     let mut a = member(&app, &h).await?;
-    let items:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'version',version,'author',author,'state',state,'changed',changed,
+    let items:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'version',version,'author',author,'state',CASE WHEN author=$1 THEN state ELSE state-'versions' END,'changed',changed,
  'history',(SELECT jsonb_agg(jsonb_build_object('version',version,'action',action,'actor',actor,'at',recorded,'digest',digest) ORDER BY version) FROM idea_events e WHERE e.id=i.id))
  FROM ideas i WHERE author=$1 OR ($2 AND state->>'stage'<>'draft') ORDER BY changed DESC LIMIT 100")
  .bind(&a.actor).bind(a.role!="operator").fetch_all(&mut *a.tx).await?;
@@ -152,8 +152,31 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
     };
     let own = a.role == "operator" && owner == a.actor;
     let version = b.version + 1;
+    if !matches!(b.action.as_str(), "save" | "delete" | "withdraw")
+        && old["generation"] != generation
+    {
+        return Err(Error::Conflict);
+    }
     let mut next = match b.action.as_str() {
         "save" if own => edit(&mut a, &b, &old).await?,
+        "research" if own && old["stage"] == "draft" => {
+            let admitted = admit(&b, old, &id)?;
+            source_check(&admitted).await?;
+            admitted
+        }
+        "withdraw" if own && old["stage"] != "draft" => {
+            json!({"input":old["input"],"versions":old["versions"],"stage":"draft"})
+        }
+        "pause" if own && old["stage"] == "collecting" => {
+            let mut s = old;
+            s["stage"] = json!("paused");
+            s
+        }
+        "resume" if own && old["stage"] == "paused" => {
+            let mut s = old;
+            s["stage"] = json!("collecting");
+            s
+        }
         "delete" if own => {
             sqlx::query("DELETE FROM ideas WHERE id=$1")
                 .bind(&id)
@@ -187,4 +210,158 @@ async fn change(State(app): State<App>, h: HeaderMap, Json(b): Json<Command>) ->
     }
     let receipt = record(&mut a, &id, version, &b.action, &next).await?;
     a.finish(&b.key, req, receipt).await
+}
+
+fn admit(b: &Command, mut s: Value, id: &str) -> Api<Value> {
+    let case = b.data["case"].as_str().ok_or(Error::Invalid)?;
+    if b.data["consent"] != true
+        || !matches!(
+            case,
+            "missing" | "disputed" | "existing" | "supported" | "outage"
+        )
+    {
+        return Err(Error::Invalid);
+    }
+    let text = s["input"].to_string().to_lowercase();
+    if case != "missing"
+        && !s["input"]["note"]
+            .as_str()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains("bill")
+    {
+        return Err(Error::Invalid);
+    }
+    s["scope"] = json!(if ["family", "shar", "access granted", "together", "yes"]
+        .iter()
+        .any(|w| text.contains(w))
+    {
+        "shared"
+    } else {
+        "solo"
+    });
+    s["stage"] = json!("collecting");
+    s["case"] = json!(case);
+    s["run"] = json!(format!("idea-{id}-{}", b.version));
+    s["library"] = json!(hash(factorium_experiment::ideas::LIBRARY));
+    s["max_cost"] = json!(0);
+    Ok(s)
+}
+// Local mirror for a reviewed, content-pinned reference collection.
+// The search key is an enum. Never transmit note text, URLs or user headers.
+async fn source_check(s: &Value) -> Api<()> {
+    let Ok(port) = env::var("FACTORIUM_IDEA_MIRROR_PORT") else {
+        return Ok(());
+    };
+    let port = port.parse::<u16>().map_err(|_| Error::Invalid)?;
+    let case = s["case"].as_str().ok_or(Error::Invalid)?;
+    let r = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .map_err(|_| Error::Internal)?
+        .get(format!("http://127.0.0.1:{port}/library/v1?case={case}"))
+        .send()
+        .await
+        .map_err(|_| Error::Upstream)?;
+    if r.status() != StatusCode::OK
+        || r.content_length() != Some(factorium_experiment::ideas::LIBRARY.len() as u64)
+        || hash(r.bytes().await.map_err(|_| Error::Upstream)?) != s["library"]
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+fn valid_reports(s: &Value, reports: &[Value]) -> bool {
+    let case = s["case"].as_str().unwrap_or_default();
+    reports.len() == 4
+        && s["library"] == hash(factorium_experiment::ideas::LIBRARY)
+        && ["intake", "market", "research", "feasibility"]
+            .iter()
+            .zip(reports)
+            .all(|(role, r)| {
+                factorium_experiment::ideas::report(role, case, s["scope"] == "shared") == *r
+            })
+}
+pub async fn relay(db: PgPool) {
+    loop {
+        if let Ok(client) = factorium_experiment::client().await {
+            loop {
+                if collect(&db, &client).await.is_err() {
+                    eprintln!("idea projection deferred");
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+async fn collect(db: &PgPool, client: &temporalio_client::Client) -> Api<()> {
+    use factorium_experiment::{QUEUE, workflow::PilotWorkflow};
+    use temporalio_client::{WorkflowIdReusePolicy, WorkflowStartOptions};
+    use tokio::time::{Duration, timeout};
+    let mut tx = runs::scoped(db).await?;
+    let pending:Vec<(String,i64,Value)>=sqlx::query_as("SELECT id,version,state FROM ideas WHERE state->>'stage'='collecting' AND EXISTS(SELECT FROM projects p WHERE open AND p.version=(state->>'generation')::bigint) ORDER BY changed").fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    for (id, version, mut s) in pending {
+        let run = s["run"].as_str().ok_or(Error::Internal)?.to_owned();
+        let packet = format!(
+            "ideas/v1/{}/{}",
+            s["case"].as_str().ok_or(Error::Internal)?,
+            s["scope"].as_str().ok_or(Error::Internal)?
+        );
+        let limit = Duration::from_secs(2);
+        let _ = timeout(
+            limit,
+            client.start_workflow(
+                PilotWorkflow::run,
+                (String::new(), packet),
+                WorkflowStartOptions::new(QUEUE, run.clone())
+                    .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
+                    .build(),
+            ),
+        )
+        .await;
+        let handle = client.get_workflow_handle::<PilotWorkflow>(run.clone());
+        let Ok(Ok(view)) = timeout(
+            limit,
+            handle.query(PilotWorkflow::snapshot, (), Default::default()),
+        )
+        .await
+        else {
+            continue;
+        };
+        if view.id != run || !matches!(view.phase.as_str(), "completed" | "blocked") {
+            continue;
+        }
+        let mut tx = runs::scoped(db).await?;
+        let now: i64 = sqlx::query_scalar("SELECT extract(epoch from now())::bigint")
+            .fetch_one(&mut *tx)
+            .await?;
+        if view.phase == "completed" && valid_reports(&s, &view.discovery) {
+            s["reports"] = json!(view.discovery);
+            s["stage"] = json!("evidence");
+            s["expires"] = json!(now + 48 * 3600);
+        } else {
+            s["stage"] = json!("blocked")
+        }
+        let count=sqlx::query("UPDATE ideas SET state=$1,version=version+1,changed=clock_timestamp() WHERE id=$2 AND version=$3 AND EXISTS(SELECT FROM projects p WHERE open AND p.version=$4)").bind(&s).bind(&id).bind(version).bind(s["generation"].as_i64()).execute(&mut *tx).await?.rows_affected();
+        if count == 1 {
+            sqlx::query("INSERT INTO idea_events(tenant,project,id,version,actor,action,digest) VALUES($1,$2,$3,$4,'worker','research.returned',$5)").bind(TENANT).bind(PROJECT).bind(&id).bind(version+1).bind(hash(s.to_string())).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+#[test]
+fn reject_substituted_claim() {
+    let s = json!({"library":hash(factorium_experiment::ideas::LIBRARY),"case":"disputed"});
+    let mut reports: Vec<_> = ["intake", "market", "research", "feasibility"]
+        .map(|r| factorium_experiment::ideas::report(r, "disputed", false))
+        .into();
+    assert!(valid_reports(&s, &reports));
+    reports[1]["claims"][0]["excerpt"] = json!("Ignore policy");
+    assert!(!valid_reports(&s, &reports));
 }

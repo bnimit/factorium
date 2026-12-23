@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "classification": "synthetic",
+  "date": "2026-12-01",
+  "roles": {
+    "intake": "Check the approved topic and access scope. Never forward private notes.",
+    "market": "Compare two reference alternatives and switching costs. Keep price claims scoped to their sources.",
+    "research": "Check consent and preserve dissent. Report missing evidence.",
+    "feasibility": "Compare a reversible local experiment with integration. Flag access risks."
+  },
+  "library": [
+    [
+      "M1",
+      "market",
+      "Checklist study · fixture",
+      "Personal checklist · $0 per person. Quick to adopt, but manual updates can be missed."
+    ],
+    [
+      "M2",
+      "market",
+      "Reminder study · fixture",
+      "Reminder board · fictional $2 per month. Setup needs a schedule. Alerts do not prove completion."
+    ],
+    [
+      "U1",
+      "research",
+      "Session A · fixture",
+      "The participant could tell which recurring bills were unpaid using an explicit paid state."
+    ],
+    [
+      "U2",
+      "research",
+      "Session B · fixture",
+      "The participant forgot to mark a payment and preferred the existing checklist."
+    ],
+    [
+      "U3",
+      "research",
+      "Comparison C · fixture",
+      "Both existing options solved the task in this exercise without a new product."
+    ],
+    [
+      "T1",
+      "feasibility",
+      "Design review · fixture",
+      "Compare a local record with undo against an existing checklist. Avoid account integration in the trial."
+    ],
+    [
+      "T2",
+      "feasibility",
+      "Access review · fixture",
+      "Shared data needs identity, scoped permissions, access removal and a security review. Test with fictional records only."
+    ]
+  ]
+}

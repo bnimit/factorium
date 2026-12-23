@@ -11,11 +11,29 @@ type Note = {
   answers: Record<string, string>;
   linked?: string;
 };
+type Report = {
+  role: string;
+  finding: string;
+  claims: {
+    id: string;
+    source: string;
+    date: string;
+    excerpt: string;
+    status: string;
+  }[];
+};
 type Idea = {
   id: string;
   version: number;
   author: string;
-  state: { stage: string; input: Note; versions: Note[] };
+  state: {
+    stage: string;
+    input: Note;
+    versions?: Note[];
+    reports?: Report[];
+    scope?: string;
+    run?: string;
+  };
   history: {
     version: number;
     actor: string;
@@ -144,7 +162,8 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
     [error, say] = useState(""),
     [busy, lock] = useState(false);
   const own = ws.role === "operator",
-    stale = base?.version !== item?.version;
+    stale =
+      JSON.stringify(base?.state.input) !== JSON.stringify(item?.state.input);
   const duplicates = ws.ideas.filter(
     (i) =>
       i.id !== item?.id &&
@@ -156,7 +175,7 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
     if (busy) return;
     lock(true);
     try {
-      if (action === "save") await saveIdea(input, base);
+      if (action === "save") await saveIdea(input, item);
       else {
         await api("/ideas", {
           action,
@@ -193,6 +212,11 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
           A newer version is available. Copy any unsaved text before you{" "}
           <a href={url(item!.id)}>open the latest revision</a>.
         </p>
+      )}
+      {item && (
+        <fieldset disabled={busy || dirty || stale}>
+          <Research item={item} own={own} act={act} />
+        </fieldset>
       )}
       {own && (
         <fieldset disabled={busy || stale}>
@@ -343,7 +367,7 @@ function Editor({ ws, item }: { ws: Workspace; item?: Idea }) {
         <>
           <details>
             <summary>Saved answers and revisions</summary>
-            {item.state.versions.map((v, i) => (
+            {(item.state.versions ?? [item.state.input]).map((v, i) => (
               <div key={i}>
                 <b>
                   Draft {i + 1} · {v.kind}
@@ -379,7 +403,7 @@ function Team({ item }: { item?: Idea }) {
   return (
     <aside>
       <small>Planning team</small>
-      <h2>{item ? "Clarify the note" : "Awaiting an idea"}</h2>
+      <h2>{item?.state.stage ?? "Awaiting an idea"}</h2>
       <p>
         Owner · {item?.author ?? "You"}
         <br />
@@ -403,7 +427,11 @@ function Team({ item }: { item?: Idea }) {
           "lead",
           "qa",
         ].includes(focus)
-          ? "Waiting for authorization"
+          ? (item?.state.reports?.find((r) => r.role === focus)?.finding ??
+            (item?.state.stage === "collecting" &&
+            ["intake", "market", "research", "feasibility"].includes(focus)
+              ? "Research requested"
+              : "Waiting for authorization"))
           : "Outside planning scope"}
       </p>
       {vivid.teams.map((t) => (
@@ -426,5 +454,102 @@ function Team({ item }: { item?: Idea }) {
         </div>
       ))}
     </aside>
+  );
+}
+
+type Action = (action: string, data?: object) => Promise<void>;
+function Research({
+  item,
+  own,
+  act,
+}: {
+  item: Idea;
+  own: boolean;
+  act: Action;
+}) {
+  const s = item.state;
+  const bills = /bill/i.test(s.input.note);
+  const [choice, choose] = useState("missing"),
+    [consent, agree] = useState(false);
+  if (s.stage === "draft")
+    return (
+      <section>
+        <h3>Explore the evidence</h3>
+        <p>
+          Local reference library · $0 maximum. No public search or model calls.
+          Only the selected example and sharing mode go to the local worker.
+        </p>
+        {bills && (
+          <label>
+            Bill tracker simulation
+            <select value={choice} onChange={(e) => choose(e.target.value)}>
+              <option value="missing">No user evidence</option>
+              <option value="supported">Favorable observation</option>
+              <option value="existing">Existing option wins</option>
+              <option value="disputed">Conflicting observations</option>
+              <option value="outage">Search unavailable</option>
+            </select>
+          </label>
+        )}
+        <label className="option">
+          <input
+            type="checkbox"
+            checked={consent}
+            onChange={(e) => agree(e.target.checked)}
+          />
+          I used fictional data and agree to share the current idea and answers
+          with workspace reviewers.
+        </label>
+        <button
+          className="primary"
+          disabled={!consent}
+          onClick={() => act("research", { case: choice, consent })}
+        >
+          Start discovery
+        </button>
+      </section>
+    );
+  return (
+    <section>
+      <small>Intake → Market, users &amp; feasibility → Product</small>
+      <h3 role="status">
+        {s.reports
+          ? "Discovery evidence"
+          : s.stage === "paused"
+            ? "Discovery paused"
+            : s.stage === "blocked"
+              ? "Evidence unavailable"
+              : "Collecting evidence…"}
+      </h3>
+      {s.reports?.map((r) => (
+        <details key={r.role}>
+          <summary>{catalog.agents.find((a) => a.id === r.role)?.name}</summary>
+          <p>{r.finding}</p>
+          {r.claims.map((c) => (
+            <p key={c.id}>
+              <b>
+                {c.id} · {c.status}
+              </b>{" "}
+              · {c.date} · {c.source}
+              <br />
+              {c.excerpt}
+            </p>
+          ))}
+        </details>
+      ))}
+      {own && (
+        <div className="line">
+          {s.stage === "collecting" && (
+            <button onClick={() => act("pause")}>Pause</button>
+          )}
+          {s.stage === "paused" && (
+            <button onClick={() => act("resume")}>Resume</button>
+          )}
+          <button onClick={() => act("withdraw")}>
+            Withdraw and return to draft
+          </button>
+        </div>
+      )}
+    </section>
   );
 }

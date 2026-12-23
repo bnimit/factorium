@@ -52,6 +52,14 @@ impl FakeProvider {
 #[activities]
 impl FakeProvider {
     #[activity]
+    pub async fn idea_research(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: (String, String, bool),
+    ) -> Result<serde_json::Value, ActivityError> {
+        Ok(crate::ideas::report(&input.0, &input.1, input.2))
+    }
+    #[activity]
     pub async fn factory_report(
         self: Arc<Self>,
         _ctx: ActivityContext,
