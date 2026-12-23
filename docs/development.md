@@ -20,6 +20,20 @@ The [catalog](../config/agents.json) defines 20 roles and their prompts. Validat
 
 The [Vivid tokens](../design/vivid.json) and [replay fixture](../design/replay.json) describe the light-mode console. After an intentional change to the offline reference, use `python3 tools/check_handoff.py --refresh-fixture` and review the resulting fixture diff before committing.
 
+## Publishing documentation
+
+Keep guides focused on how to use, operate and contribute to the released product. Keep development plans and implementation records in a separate private checkout. Review examples, screenshots, links and commit messages for information that should stay private.
+
+Enable the Git hooks once in each full clone. If you already use hooks, integrate the two checks into your existing setup instead of replacing it.
+
+```sh
+git config --local core.hooksPath .githooks
+python3 tools/check_public_docs.py --staged
+python3 tools/check_public_docs.py --history
+```
+
+The commit hook checks the Git index. The push hook checks every commit reachable from the outgoing branches and tags, including documents removed later. For a new product guide, review its path in [the publication check](../tools/check_public_docs.py) and link it from the existing guides. If a check flags private material, keep it out of every outgoing revision. The checks recognize paths and common headings. They cannot determine the audience for every paragraph. CI runs after upload.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.

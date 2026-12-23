@@ -1,19 +1,32 @@
 name: Factorium build
 on:
   push:
-    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  documentation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 tools/check_public_docs.py --history
+      - run: python3 tools/test_public_docs.py
+      - run: python3 tools/check_handoff.py
   pilot:
+    needs: documentation
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 tools/check_handoff.py && python3 tools/check_deployment.py
+      - run: python3 tools/check_deployment.py
       - run: npm --prefix apps/console ci && npm --prefix apps/console run build
       - run: docker build --tag factorium-pilot:ci .
       - run: |
