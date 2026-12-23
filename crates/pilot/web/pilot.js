@@ -115,6 +115,7 @@ function render(d) {
     const r = d.routing;
     const source = choose("Source", [
       ...(r.issues ? [["issue", "GitHub issue"]] : []),
+      ...(d.engineering ? [["code", "Repository change"]] : []),
       ...(r.agent_tests ? [["test", "Synthetic test"]] : []),
     ]);
     const agent = choose("Agent", []);
@@ -128,7 +129,7 @@ function render(d) {
           action: "request",
           agent: agent.value,
           provider: provider.value,
-          model: model.value,
+          model: model.value || null,
           test: source.value === "test",
         }),
       "primary",
@@ -142,23 +143,33 @@ function render(d) {
     }
     function models() {
       const selected = r.agents[agent.value]?.model;
-      return r.models.filter((t) => !selected || t.model === selected);
+      const vendor = r.agents[agent.value]?.provider;
+      return r.models.filter(
+        (t) =>
+          (!vendor || vendor === t.provider) &&
+          (!selected || t.model === selected),
+      );
     }
     function info() {
       const item = models().find((m) => m.model === model.value);
+      if (!model.value && model.options.length) {
+        request.disabled = false;
+        hint.textContent =
+          "Auto chooses an approved model for this task. Review its cost before sending.";
+        return;
+      }
       request.disabled = !item;
       hint.textContent = item
         ? "Maximum " + money(item.maximum) + " per request"
         : "No key or model available. Check Settings.";
     }
     function fillModels(prev) {
-      options(
-        model,
-        models()
-          .filter((t) => t.provider === provider.value)
-          .map((t) => [t.model, t.model]),
-        prev,
-      );
+      const items = models()
+        .filter((t) => t.provider === provider.value)
+        .map((t) => [t.model, t.model + " · " + t.class]);
+      if (items.length && !r.agents[agent.value]?.model)
+        items.unshift(["", "Auto · match task"]);
+      options(model, items, prev);
       info();
     }
     function fillProviders(prev, prevModel) {
@@ -181,7 +192,9 @@ function render(d) {
           .filter(
             (a) =>
               source.value === "test" ||
-              ["intake", "feasibility"].includes(a.id),
+              (source.value === "code"
+                ? a.id === "backend"
+                : ["intake", "feasibility"].includes(a.id)),
           )
           .map((a) => [a.id, a.name]),
         prev,
@@ -272,6 +285,18 @@ function render(d) {
       ? "Uses the agent prompt and sample text only. No GitHub access."
       : j.repository + " #" + j.issue + " · " + j.branch + " · " + j.revision,
   );
+  if (j.selection)
+    add(
+      detail,
+      "small",
+      title(j.selection.mode) +
+        " · " +
+        j.selection.reason +
+        " · Target " +
+        j.selection.target +
+        " · Selected " +
+        j.selection.class,
+    );
   if (j.result) {
     for (const [name, text] of Object.entries(j.result.answer)) {
       add(detail, "span", "Model output / " + name, "label");
@@ -294,6 +319,7 @@ function render(d) {
       "small",
       "Full amount held. Reconcile with the provider before another request.",
     );
+  if (j.inspection) engineering(detail, j, d);
   if (j.reviewer) add(detail, "small", "Reviewed by " + j.reviewer);
   const info = add(detail, "details");
   add(info, "summary", "Review record");
@@ -322,6 +348,143 @@ function render(d) {
         );
       else add(opts, "small", "Insufficient remaining budget");
     }
+  }
+}
+function engineering(panel, j, d) {
+  const v = j.verification;
+  const section = add(panel, "section", "", "engineering");
+  add(section, "h3", j.inspection.source);
+  const current = j.generation === d.generation && d.enabled;
+  const parent = add(section, "details");
+  add(parent, "summary", "Inspect original and verification inputs");
+  add(parent, "pre", j.inspection.content);
+  add(parent, "code", j.inspection.sha256);
+  add(parent, "pre", JSON.stringify(j.inspection.vectors, null, 2));
+  if (!j.result) return;
+  add(
+    section,
+    "b",
+    !v
+      ? "Waiting for the isolated test runner"
+      : v.status === "passed"
+        ? "Verification passed"
+        : "Verification blocked",
+  );
+  if (v?.results) {
+    add(
+      section,
+      "p",
+      v.results
+        .map(
+          (pass, i) =>
+            "Example " +
+            (i + 1) +
+            " · " +
+            (v.baseline[i] ? "Pass" : "Fail") +
+            " → " +
+            (pass ? "Pass" : "Fail"),
+        )
+        .join("  /  "),
+    );
+    add(section, "code", "Candidate " + v.candidate);
+  }
+  if (!current || !d.publishing || v?.status !== "passed") return;
+  for (const kind of ["branch", "draft"]) {
+    const name = kind === "branch" ? "branch" : "draft PR";
+    const record = j.delivery.find((x) => x.kind === kind);
+    if (record) {
+      const entry = add(section, "details");
+      entry.open = record.state !== "confirmed";
+      add(
+        entry,
+        "summary",
+        title(name) +
+          " · " +
+          (record.expired && record.state === "review"
+            ? "Expired"
+            : record.state),
+      );
+      add(entry, "pre", JSON.stringify(record.proposal, null, 2));
+      if (record.reason)
+        add(entry, "p", record.reviewer + " · " + record.reason);
+      if (record.state === "sending") {
+        add(
+          entry,
+          "p",
+          "GitHub may have received the request. Check the existing result before taking further action.",
+        );
+        if (d.role !== "admin")
+          button(entry, "Reconcile with GitHub", () =>
+            update({
+              action: "reconcile",
+              digest: j.digest,
+              subject: record.subject,
+            }),
+          );
+        return;
+      }
+      if (record.state === "confirmed") {
+        if (record.receipt.url) {
+          const link = add(
+            section,
+            "a",
+            "View draft PR #" + record.receipt.number,
+          );
+          link.href = record.receipt.url;
+          link.rel = "noreferrer";
+        } else
+          add(
+            section,
+            "code",
+            "Branch " + record.receipt.branch + " · " + record.receipt.head,
+          );
+        continue;
+      }
+      if (!record.expired && record.state === "review") {
+        if (d.role === "reviewer") {
+          add(
+            entry,
+            "p",
+            kind === "branch"
+              ? "Creates a new branch and may start CI. Review the complete replacement above."
+              : "Opens a draft only. Review both commits and the PR text above.",
+          );
+          const reason = add(entry, "textarea");
+          reason.placeholder = "Reason for your decision";
+          reason.maxLength = 512;
+          reason.setAttribute("aria-label", "Decision reason");
+          for (const approve of [false, true]) {
+            button(
+              entry,
+              approve ? "Approve and create " + name : "Reject " + name,
+              () => {
+                if (!reason.value.trim()) {
+                  reason.focus();
+                  return;
+                }
+                update({
+                  action: "decide",
+                  digest: j.digest,
+                  subject: record.subject,
+                  approve,
+                  reason: reason.value,
+                });
+              },
+              approve ? "primary" : "danger",
+            );
+          }
+        }
+        return;
+      }
+    }
+    if (d.role === "operator")
+      button(
+        section,
+        "Request " + name + " review",
+        () => update({ action: "propose", digest: j.digest, kind }),
+        "primary",
+      );
+    return;
   }
 }
 el("refresh").onclick = () => update();

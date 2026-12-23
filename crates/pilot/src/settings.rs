@@ -106,6 +106,7 @@ impl Vault {
 #[serde(deny_unknown_fields)]
 pub struct Choice {
     model: Option<String>,
+    provider: Option<String>,
     limit: Option<i64>,
 }
 
@@ -115,6 +116,56 @@ pub struct Settings {
     cap: Option<i64>,
     agents: BTreeMap<String, Choice>,
     keys: BTreeMap<String, Option<Sealed>>,
+}
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Class {
+    Quick,
+    #[default]
+    Standard,
+    Advanced,
+}
+impl Policy {
+    fn tier(&self, t: &Tariff) -> Class {
+        self.model_classes
+            .get(&t.model)
+            .copied()
+            .unwrap_or_default()
+    }
+}
+fn complexity(agent: &str, src: &Value) -> (Class, &'static str) {
+    let task = src["evidence"].as_str().unwrap_or_default().to_lowercase();
+    if [
+        "security",
+        "migration",
+        "payment",
+        "authenticat",
+        "permissions",
+        "encryption",
+    ]
+    .iter()
+    .any(|term| task.contains(term))
+    {
+        return (Class::Advanced, "Sensitive task");
+    }
+    if src["inspection"].is_object() && src["test"] != true {
+        return (Class::Advanced, "Repository code change");
+    }
+    if task.len() > 1200 {
+        return (Class::Advanced, "Long task description");
+    }
+    if matches!(agent, "intake" | "marketing" | "docs") && task.len() < 400 {
+        return (Class::Quick, "Short drafting task");
+    }
+    if role(agent).is_ok_and(|r| {
+        matches!(
+            r["model_profile"].as_str(),
+            Some("advanced" | "independent")
+        )
+    }) {
+        return (Class::Advanced, "Engineering or independent review");
+    }
+    (Class::Standard, "General planning")
 }
 pub type Spend = BTreeMap<String, i64>;
 pub async fn spend(conn: &mut PgConnection) -> Api<Spend> {
@@ -153,17 +204,42 @@ impl Settings {
         agent: &str,
         provider: &str,
         model: Option<&str>,
-    ) -> Api<(&'a Tariff, Provider)> {
-        let pinned = self.agents.get(agent).and_then(|c| c.model.as_deref());
-        if pinned.is_some() && model.is_some() && model != pinned {
+        src: &Value,
+    ) -> Api<(&'a Tariff, Provider, Value)> {
+        let choice = self.agents.get(agent);
+        let pinned = choice.and_then(|c| c.model.as_deref());
+        if choice
+            .and_then(|c| c.provider.as_deref())
+            .is_some_and(|v| v != provider)
+            || (pinned.is_some() && model.is_some() && model != pinned)
+        {
             return Err(S::CONFLICT);
         }
-        let tariff = app
-            .policy
-            .tariffs
-            .iter()
-            .find(|t| t.provider == provider && pinned.or(model).is_none_or(|m| t.model == m))
+        let (wanted, why) = complexity(agent, src);
+        let candidates =
+            app.policy.tariffs.iter().filter(|t| {
+                t.provider == provider && pinned.or(model).is_none_or(|m| t.model == m)
+            });
+        let tariff = candidates
+            .min_by_key(|t| {
+                let tier = app.policy.tier(t);
+                let maximum = t.maximum().unwrap_or(i64::MAX);
+                let cap = choice
+                    .and_then(|c| c.limit)
+                    .unwrap_or(self.cap(&app.policy))
+                    .min(self.cap(&app.policy));
+                (maximum > cap, (tier as u8).abs_diff(wanted as u8), maximum)
+            })
             .ok_or(S::CONFLICT)?;
+        let mode = if pinned.is_some() {
+            "pinned"
+        } else if model.is_some() {
+            "manual"
+        } else {
+            "auto"
+        };
+        let routing =
+            json!({"mode":mode,"target":wanted,"class":app.policy.tier(tariff),"reason":why});
         let key = match self.keys.get(provider) {
             Some(None) => return Err(S::CONFLICT),
             Some(Some(blob)) => app.vault.open(provider, blob)?,
@@ -178,7 +254,7 @@ impl Settings {
             .runtime
             .provider(&key, tariff.clone())
             .map_err(|_| UNAVAILABLE)?;
-        Ok((tariff, transport))
+        Ok((tariff, transport, routing))
     }
     pub fn public(&self, app: &App, spent: &Spend) -> Value {
         let mut keys = BTreeMap::new();
@@ -208,7 +284,7 @@ impl Settings {
             .policy
             .tariffs
             .iter()
-            .map(|t| json!({"provider":t.provider,"model":t.model,"maximum":t.maximum().unwrap()}))
+            .map(|t| json!({"provider":t.provider,"model":t.model,"maximum":t.maximum().unwrap(),"class":app.policy.tier(t)}))
             .collect();
         json!({"cap":self.cap(&app.policy),"ceiling":app.policy.cap_micros,"agents":self.agents,"keys":keys,"can_store_keys":app.vault.key.is_some(),"catalog":catalog,"models":models,"spent":spent,"agent_tests":app.policy.allow_agent_tests,"issues":app.github.is_some()})
     }
@@ -225,7 +301,9 @@ impl Settings {
             return Err(INVALID);
         }
         for (agent, c) in &agents {
-            if role(agent).is_err()
+            if c.provider.as_ref().is_some_and(|provider| {
+                c.model.is_some() || !p.tariffs.iter().any(|t| &t.provider == provider)
+            }) || role(agent).is_err()
                 || c.model
                     .as_ref()
                     .is_some_and(|m| !p.tariffs.iter().any(|t| &t.model == m))

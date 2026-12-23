@@ -304,3 +304,9 @@ nav {
 #actions button:disabled {
   cursor: default;
 }
+
+.engineering { margin:20px 0; overflow-wrap:anywhere; }
+.engineering textarea { display:block; width:100%; min-height:60px; margin:12px 0; font:inherit; }
+.engineering button { margin:10px 10px 0 0; }
+.engineering details { padding:12px 0; }
+.engineering a {color:var(--blue)}

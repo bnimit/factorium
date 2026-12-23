@@ -150,7 +150,6 @@ impl App {
         if !test && !edit && !matches!(agent, "intake" | "feasibility") {
             return Err(S::BAD_REQUEST);
         }
-        let (tariff, transport) = settings.route(self, agent, name, model)?;
         let src = if test {
             json!({"test":true,"evidence":SAMPLE})
         } else if edit {
@@ -170,13 +169,14 @@ impl App {
             .map_err(|_| S::GATEWAY_TIMEOUT)?
             .map_err(|_| S::CONFLICT)?
         };
+        let (tariff, transport, selection) = settings.route(self, agent, name, model, &src)?;
         let request = transport
             .digest(
                 if edit { "backend_edit" } else { agent },
                 field(&src, "evidence")?,
             )
             .map_err(|_| S::UNPROCESSABLE_ENTITY)?;
-        let mut value = json!({"agent":agent,"tariff":tariff,"policy":self.pin,"generation":generation,"request":request});
+        let mut value = json!({"agent":agent,"selection":selection,"tariff":tariff,"policy":self.pin,"generation":generation,"request":request});
         value
             .as_object_mut()
             .unwrap()
@@ -401,7 +401,11 @@ pub async fn handle(
                     &settings,
                     agent,
                     field(&item["tariff"], "provider")?,
-                    Some(field(&item["tariff"], "model")?),
+                    if item["selection"]["mode"] == "manual" {
+                        Some(field(&item["tariff"], "model")?)
+                    } else {
+                        None
+                    },
                     item["test"] == true,
                     generation,
                 )

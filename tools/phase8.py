@@ -344,6 +344,20 @@ def main():
             provider="anthropic",
             expected=400,
         )
+        light = call("request", agent="intake", provider="openai")
+        assert (
+            light["tariff"]["model"] == "gpt-small"
+            and light["selection"]["mode"] == "auto"
+        )
+        Forge.title = "Review permissions before login"
+        deep = call("request", agent="intake", provider="openai")
+        assert deep["tariff"]["model"] == "gpt-test"
+        manual = call("request", agent="intake", provider="openai", model="gpt-small")
+        assert (
+            manual["selection"]["mode"] == "manual"
+            and manual["tariff"]["model"] == "gpt-small"
+        )
+        Forge.title = "Calculate absolute values"
         a = generate("anthropic")
         assert a["result"]["answer"]["replacement"] == FIX
         Forge.answer = "module.exports = n => 3;\n"
@@ -408,6 +422,20 @@ def main():
         key = a["digest"]
         call("propose", expected=409, digest=key, kind="draft")
         call("propose", "reviewer", 403, digest=key, kind="branch")
+        if "--browser" in sys.argv:
+            subprocess.run(
+                ["node", "apps/console/phase8.mjs"],
+                input=json.dumps(
+                    dict(
+                        origin=f"http://127.0.0.1:{cfg['PILOT_PORT']}",
+                        operator=token(folder, "operator"),
+                        reviewer=token(folder, "reviewer"),
+                        key=key,
+                    )
+                ),
+                text=True,
+                check=True,
+            )
         proposal = call("propose", digest=key, kind="branch")["delivery"][0]
         decision = dict(
             digest=key,

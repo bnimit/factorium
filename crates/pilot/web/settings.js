@@ -145,6 +145,14 @@ function render(data) {
     money(Math.max(0, data.cap - spent)) +
     " left";
   el("ceiling").textContent = "Approved ceiling " + money(data.ceiling);
+  const defaults = el("automatic");
+  defaults.replaceChildren();
+  for (const key of Object.keys(data.keys)) {
+    action(defaults, "Auto for all · " + names[key], () => {
+      for (const select of document.querySelectorAll("[data-agent] select"))
+        select.value = "auto:" + key;
+    });
+  }
   const area = el("agents");
   area.replaceChildren();
   const filter = el("team");
@@ -167,12 +175,14 @@ function render(data) {
       if (used) add(title, "small", money(used) + " committed");
       const select = add(row, "select");
       select.setAttribute("aria-label", "Model for " + agent.name);
-      add(select, "option", "Operator selects").value = "";
+      add(select, "option", "Auto · operator chooses provider").value = "";
+      for (const key of Object.keys(data.keys))
+        add(select, "option", "Auto · " + names[key]).value = "auto:" + key;
       for (const model of data.models) {
         const opt = add(
           select,
           "option",
-          names[model.provider] + " / " + model.model,
+          names[model.provider] + " / " + model.model + " · " + model.class,
         );
         opt.value = model.model;
         opt.title = "Maximum " + money(model.maximum) + " per request";
@@ -182,7 +192,9 @@ function render(data) {
         option.disabled = true;
         option.value = choice.model;
       }
-      select.value = choice.model || "";
+      select.value = choice.provider
+        ? "auto:" + choice.provider
+        : choice.model || "";
       const input = add(row, "input");
       input.inputMode = "decimal";
       input.placeholder = "Shared";
@@ -231,9 +243,12 @@ function configuration() {
   }
   for (const row of document.querySelectorAll("[data-agent]")) {
     const id = row.dataset.agent;
-    const model = row.querySelector("select").value || null;
+    const selected = row.querySelector("select").value;
+    const provider = selected.startsWith("auto:") ? selected.slice(5) : null;
+    const model = provider ? null : selected || null;
     const value = limit(row.querySelector("input"), state.spent[id] || 0, true);
-    if (model || value !== null) agents[id] = { model, limit: value };
+    if (model || provider || value !== null)
+      agents[id] = { model, provider, limit: value };
   }
   return {
     action: "configure",

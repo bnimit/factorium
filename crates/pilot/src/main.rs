@@ -65,6 +65,8 @@ struct Policy {
     engineering: Option<engineering::Scope>,
     cap_micros: i64,
     tariffs: Vec<Tariff>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    model_classes: std::collections::BTreeMap<String, settings::Class>,
 }
 impl Policy {
     fn validate(&self) -> Result<()> {
@@ -103,6 +105,11 @@ impl Policy {
         ensure!(
             (1..=1_000_000_000).contains(&self.cap_micros)
                 && (1..=32).contains(&self.tariffs.len())
+        );
+        ensure!(
+            self.model_classes
+                .keys()
+                .all(|k| self.tariffs.iter().any(|t| t.model == *k))
         );
         for (i, t) in self.tariffs.iter().enumerate() {
             ensure!(

@@ -38,6 +38,11 @@ try {
   await ctrl.getByRole("link", { name: "Settings" }).click();
   await ctrl.locator('[data-agent="backend"] select').waitFor();
   assert.equal(await ctrl.locator("[data-agent]").count(), 20);
+  await click(ctrl, "Auto for all · OpenAI");
+  assert.equal(
+    await ctrl.locator('[data-agent="intake"] select').inputValue(),
+    "auto:openai",
+  );
   await ctrl.locator('[data-agent="backend"] select').selectOption("gpt-small");
   await ctrl.locator('[data-agent="backend"] input').fill("0.065");
   await ctrl.getByLabel("Project limit in USD").fill("0.069");

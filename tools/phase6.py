@@ -409,6 +409,11 @@ def fixture(demo=False, remote=Remote, engineering=None):
             share_body=False,
             allow_agent_tests=True,
             cap_micros=70000,
+            model_classes={
+                "gpt-small": "quick",
+                "gpt-test": "advanced",
+                "claude-test": "standard",
+            },
             tariffs=[
                 dict(
                     provider=k,
