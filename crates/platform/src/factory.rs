@@ -17,6 +17,8 @@ struct Source {
 #[serde(deny_unknown_fields)]
 struct Intake {
     key: String,
+    onboarding: std::collections::BTreeMap<String, String>,
+    synthetic: bool,
     repository: String,
     title: String,
     problem: String,
@@ -47,6 +49,47 @@ fn repository(input: &str) -> Api<String> {
     }
     Ok(name.to_string())
 }
+fn checklist() -> Value {
+    serde_json::from_str(include_str!("../../../config/onboarding.json"))
+        .expect("onboarding contract")
+}
+
+fn ready(brief: &Value) -> Api<()> {
+    let contract = checklist();
+    let fields: Vec<_> = contract
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["fields"].as_array().unwrap())
+        .collect();
+    let items = &brief["onboarding"];
+    if brief["synthetic"] != true
+        || items.as_object().is_none_or(|m| m.len() != fields.len())
+        || fields.iter().any(|f| {
+            items[f["id"].as_str().unwrap()]
+                .as_str()
+                .is_none_or(|v| v.trim().is_empty() || v.contains('\0') || v.len() > 1200)
+        })
+    {
+        return Err(Error::Invalid);
+    }
+    let text = brief.to_string();
+    if [
+        "-----BEGIN",
+        "github_pat_",
+        "ghp_",
+        "sk-ant-",
+        "sk-proj-",
+        "AKIA",
+    ]
+    .iter()
+    .any(|v| text.contains(v))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
 const MEMBERS: &[&str] = &["operator", "approver", "editor", "admin"];
 async fn index(State(app): State<App>, h: HeaderMap) -> Api<impl IntoResponse> {
     let mut a = access(&app, &h, PROJECT, MEMBERS).await?;
@@ -120,6 +163,7 @@ async fn create(
         json!({"cap":body.cap}),
     )
     .map_err(|_| Error::Invalid)?;
+    ready(&brief)?;
     let digest = hash(brief.to_string());
     let id:String=sqlx::query_scalar("INSERT INTO revisions VALUES($1,$2,'brief-'||gen_random_uuid()::text,1,$3,$4) RETURNING issue")
  .bind(TENANT).bind(PROJECT).bind(&digest).bind(brief).fetch_one(&mut *a.tx).await?;

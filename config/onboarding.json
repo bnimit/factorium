@@ -1,0 +1,102 @@
+[
+  {
+    "title": "Ownership and value",
+    "fields": [
+      {
+        "id": "owner",
+        "label": "Accountable owner",
+        "example": "Local operator"
+      },
+      {
+        "id": "users",
+        "label": "Target users and validation plan",
+        "example": "Test users in an isolated demo. Validate the outcome with the product owner."
+      },
+      {
+        "id": "success",
+        "label": "Outcome and non-goals",
+        "example": "Demonstrate each acceptance criterion. Exclude production changes."
+      },
+      {
+        "id": "contacts",
+        "label": "Engineering, security and on-call contacts",
+        "example": "Local maintainer reviews evidence and handles incidents."
+      }
+    ]
+  },
+  {
+    "title": "Repository and build",
+    "fields": [
+      {
+        "id": "branch",
+        "label": "Base ref and change policy",
+        "example": "main · review before merge, no direct pushes"
+      },
+      {
+        "id": "stack",
+        "label": "Architecture, stack and dependencies",
+        "example": "Record service boundaries, runtime versions and external dependencies before implementation."
+      },
+      {
+        "id": "build",
+        "label": "Setup, build and test instructions",
+        "example": "Review the repository README and CI definition. Commands are reference text only."
+      },
+      {
+        "id": "supply",
+        "label": "License, dependency and provenance checks",
+        "example": "Require approved licenses, lockfiles, SBOM, vulnerability review and verified build provenance before release."
+      }
+    ]
+  },
+  {
+    "title": "Security and data",
+    "fields": [
+      {
+        "id": "threats",
+        "label": "Threats and security requirements",
+        "example": "Treat all inputs as untrusted. Review authorization, tenant isolation, abuse cases and secrets."
+      },
+      {
+        "id": "privacy",
+        "label": "Privacy, residency and retention",
+        "example": "Synthetic data only. Delete the disposable workspace on exit. No external model sharing."
+      },
+      {
+        "id": "controls",
+        "label": "Required reviews and compliance evidence",
+        "example": "Independent review at each gate. Resolve applicable legal and compliance obligations before real use."
+      }
+    ]
+  },
+  {
+    "title": "Quality and operations",
+    "fields": [
+      {
+        "id": "quality",
+        "label": "CI, accessibility and user acceptance",
+        "example": "Require unit, integration, regression, accessibility, security and user acceptance evidence for release."
+      },
+      {
+        "id": "service",
+        "label": "Performance and reliability targets",
+        "example": "Define measurable latency, availability and recovery targets before live use."
+      },
+      {
+        "id": "telemetry",
+        "label": "Monitoring and incident response",
+        "example": "Inspect event history and spend. Stop on unexpected activity and escalate to the maintainer."
+      },
+      {
+        "id": "rollback",
+        "label": "Rollout, rollback and recovery",
+        "example": "Local handoff only. Require staged rollout, a tested restore and rollback owner before deployment."
+      },
+      {
+        "id": "documentation",
+        "label": "Product, technical and release documentation",
+        "example": "Update user help, operating instructions, architecture notes and release notes."
+      }
+    ]
+  }
+]

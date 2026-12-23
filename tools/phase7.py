@@ -1,4 +1,5 @@
 """Phase 7 local intake and workflow checks."""
+import json
 import tempfile
 import subprocess
 from pathlib import Path
@@ -12,6 +13,12 @@ BINARY = "target/debug/factorium"
 def brief(key="first"):
     return dict(
         key=key,
+        onboarding={
+            f["id"]: f["example"]
+            for g in json.loads(Path("config/onboarding.json").read_text())
+            for f in g["fields"]
+        },
+        synthetic=True,
         repository="https://github.com/example/widgets.git",
         title="Search latency",
         problem="Search times out on long lists.",
@@ -34,6 +41,10 @@ def intake(env):
         dict(repository="org/../repo"),
         dict(repository="https://example.test/org/repo"),
         dict(problem=" "),
+        dict(synthetic=False),
+        dict(onboarding={}),
+        dict(notes="-----BEGIN PRIVATE KEY-----"),
+        dict(onboarding=dict(brief()["onboarding"], rollback="  ")),
         dict(profile="live"),
         dict(cap=500000),
         dict(notes="a" * 17000),
