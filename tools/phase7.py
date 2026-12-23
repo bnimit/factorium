@@ -1,4 +1,5 @@
 """Phase 7 local intake and workflow checks."""
+from verify_package import verify
 import argparse
 import time
 import json
@@ -144,6 +145,21 @@ def execution(env, operator, saved, worker):
         act(third, "approve")
         done = wait(run, "completed")
         assert done["receipt"]["subject"] == third["subject"]
+        download = dict(
+            run=run,
+            package=done["packet"],
+            receipt=done["receipt"],
+            plan=done["plan"],
+            reviews=done["reviews"],
+        )
+        assert verify(download) == done["subject"]
+        download["package"]["brief"]["problem"] = "changed"
+        try:
+            verify(download)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("tampered package accepted")
         assert restarted.poll() is None
         for action in ["approve", "reject", "cancel"]:
             item = request(

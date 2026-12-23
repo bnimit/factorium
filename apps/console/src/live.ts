@@ -3,6 +3,17 @@ export const run = new URLSearchParams(location.search).get("run");
 export const url =
   "/v1/projects/visualizer-import-pilot/runs/" + encodeURIComponent(run ?? "");
 export type View = {
+  brief?: import("./factory").Brief;
+  gate?: string;
+  packet?: unknown;
+  reviews?: {
+    actor: string;
+    action: string;
+    gate: string;
+    reason: string;
+    created: string;
+    subject: string;
+  }[];
   id: string;
   role: string;
   plan?: {
@@ -50,7 +61,7 @@ export type View = {
   phase: string;
   subject?: string;
   documents?: string;
-  receipt?: { id: string };
+  receipt?: { id: string; subject: string };
   budget_usd_micros?: number;
   documentation_impact?: string;
   events: {

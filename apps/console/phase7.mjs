@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -19,13 +21,11 @@ try {
   await label("Project name").fill("Fast inventory");
   await label("Problem statement").fill("Find items with the keyboard.");
   await label("Acceptance criteria").fill("Enter opens the first item");
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "scope.md",
-      mimeType: "text/markdown",
-      buffer: Buffer.from("<b>Plain text</b>"),
-    });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "scope.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("<b>Plain text</b>"),
+  });
   await page.waitForFunction(
     () =>
       document.querySelector("textarea:last-of-type") &&
@@ -59,8 +59,77 @@ try {
   await page.getByRole("button", { name: "Start factory" }).first().click();
   await page.waitForURL(/run=factory-/);
   await page.locator("#backend").waitFor();
+  page.setDefaultTimeout(25000);
+  await page.locator('#G1[data-state="needs_review"]').waitFor();
+  assert.equal(await page.locator(".node").count(), 26);
+  await page.getByRole("heading", { name: "Fast inventory" }).waitFor();
+  assert(!(await page.locator("body").innerText()).includes("GeoJSON"));
+  await page.locator("#intake").click();
+  assert((await page.locator("#inspector").innerText()).includes("Find items"));
+  await page.goto(base + "/?page=approvals");
+  await page.getByText("Review package").click();
+  await click("Switch to demo reviewer");
+  await label("Review reason").fill("Scope and evidence checked");
+  await click("Approve G1");
+  await page.getByRole("heading", { name: "Handoff ready" }).waitFor();
+  await page.reload();
+  const download = page.waitForEvent("download");
+  await click("Download handoff");
+  execFileSync("python3", [
+    "-B",
+    "tools/verify_package.py",
+    await (await download).path(),
+  ]);
+  const packet = JSON.parse(
+    readFileSync(await (await download).path(), "utf8"),
+  );
+  assert.equal(packet.package.brief.title, "Fast inventory");
+  assert.equal(packet.reviews[0].subject, packet.receipt.subject);
+  assert.equal(packet.package.reports.length, 5);
+  await page.goto(base + "/?page=audit");
+  await page
+    .getByText(/factory.review/)
+    .first()
+    .waitFor();
+  await click("Switch to demo operator");
+  await page.getByRole("button", { name: "Switch to demo reviewer" }).waitFor();
+  await page.goto(base);
+  await label("GitHub repository").fill(
+    "https://github.com/example/search.git",
+  );
+  await label("Project name").fill("Accessible search");
+  await label("Problem statement").fill(
+    "Keyboard search needs focus recovery.",
+  );
+  await label("Acceptance criteria").fill(
+    "Escape dismisses search\nFocus returns to the trigger",
+  );
+  await click("Continue");
+  await click("Fill empty fields");
+  await click("Continue");
+  await label("I confirm").check();
+  await click("Start factory");
+  await page.waitForURL(/run=factory-/);
+  await click("Switch to demo reviewer");
+  for (const gate of ["G1", "G2", "G3"]) {
+    await page.locator("#" + gate + '[data-state="needs_review"]').waitFor();
+    await page.getByRole("button", { name: "Approve " + gate }).waitFor();
+    await label("Review reason").fill("Checked local planning package " + gate);
+    await click("Approve " + gate);
+  }
+  await page.getByRole("heading", { name: "Handoff ready" }).waitFor();
+  const full = page.waitForEvent("download");
+  await click("Download handoff");
+  const result = await (await full).path();
+  execFileSync("python3", ["-B", "tools/verify_package.py", result]);
+  assert.equal(
+    JSON.parse(readFileSync(result, "utf8")).package.reports.length,
+    19,
+  );
   assert.deepEqual(errors, []);
-  console.log("PASS intake, mobile, attachment, persistence and launch");
+  console.log(
+    "PASS intake, mobile, attachment, persistence, live review, audit and downloaded handoff",
+  );
 } finally {
   await browser.close();
 }

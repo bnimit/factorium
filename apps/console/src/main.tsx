@@ -1,3 +1,4 @@
+import { FactoryReview } from "./factory-review";
 import { Factory } from "./factory";
 import { Cases } from "./cases";
 import { Comparison, Improvement, Documents } from "./review";
@@ -34,8 +35,7 @@ import { Accounts, accountPage } from "./accounts";
 const teams = vivid.teams;
 const agent = (id: string) => catalog.agents.find((a) => a.id === id);
 const gate = (id: string) => gates[ids.indexOf(id) - 20];
-const name = (id: string) =>
-  agent(id)?.name ?? gate(id)?.[0] ?? "Authorized issue";
+
 const team = (id: string) => teams.find((t) => t.roles.includes(id));
 const after = (id: string) =>
   workflow.steps.find((s) => (s.gate ?? s.agent ?? s.checkpoint) === id)
@@ -71,6 +71,22 @@ function status(state: string) {
   }
 }
 function observed(id: string, v: View) {
+  if (v.brief) {
+    if (id === "draft_pr_receipt" && v.receipt) return "recorded";
+    if (id === v.gate && v.phase === "waiting") return "needs_review";
+    if (id === v.gate && v.phase === "cancelled") return "cancelled";
+    if (v.events.some((e) => e.kind === "checked" && e.actor === id))
+      return agent(id) ? "complete" : "approved";
+    if (v.reports?.some((r) => r.role === id)) return "complete";
+    if (v.plan?.omitted[id]) return "outside";
+    if (v.events.at(-1)?.kind === "assignment" && v.events.at(-1)?.actor === id)
+      return "working";
+    return v.phase === "blocked"
+      ? "blocked"
+      : v.phase === "cancelled"
+        ? "inactive"
+        : "dependency";
+  }
   if (v.plan?.omitted[id]) return "outside";
   if (id === "G0" && v.seq > 0) return "approved";
   if (v.reports?.some((r) => r.role === id)) return "complete";
@@ -173,6 +189,19 @@ function Console() {
         </p>
       </div>
     );
+  const planningLabels: Record<string, string> = view?.brief
+    ? {
+        G0: "Project brief",
+        G2: "G2 · Plan",
+        G3: "G3 · Handoff",
+        draft_pr_receipt: "Local receipt",
+      }
+    : {};
+  const name = (id: string) =>
+    planningLabels[id] ??
+    agent(id)?.name ??
+    gate(id)?.[0] ??
+    "Authorized issue";
   const frame = replay.checkpoints[step];
   const states: Record<string, string> = view
     ? Object.fromEntries(ids.map((id) => [id, observed(id, view)]))
@@ -266,11 +295,15 @@ function Console() {
     index = ids.indexOf(selected);
   const info = view
     ? ((selected === "automation" ? view.manifest?.log : undefined) ??
+      (view.brief && selected === view.gate ? view.subject : undefined) ??
+      (view.brief && selected === "draft_pr_receipt"
+        ? view.receipt?.id
+        : undefined) ??
       view.plan?.omitted[selected] ??
       view.reports?.find((r) => r.role === selected)?.summary ??
       view.discovery?.find((report) => report.role === selected)?.summary ??
       view.patches?.find((p) => p.role === selected)?.check ??
-      (selected === "G3"
+      (!view.brief && selected === "G3"
         ? view.subject
         : selected === "draft_pr_receipt"
           ? view.receipt?.id
@@ -360,7 +393,7 @@ function Console() {
           {view ? view.id.slice(-4) : "042"}
           <small>Run / 20 agents</small>
         </div>
-        <h2>GeoJSON import recovery</h2>
+        <h2>{view?.brief?.title ?? "GeoJSON import recovery"}</h2>
         <div className="metrics group">
           <span>
             <b>
@@ -391,6 +424,13 @@ function Console() {
           </span>
         </div>
       </div>
+      {view?.brief && (
+        <FactoryReview
+          key={view.subject ?? view.id}
+          view={view}
+          frozen={frozen}
+        />
+      )}
       {view ? (
         <div className="stream row" data-connection={connection} role="status">
           <b>
@@ -622,7 +662,9 @@ function Console() {
                   </svg>
                 </span>
                 <span>
-                  <span className="node-title">{labels[i] ?? gate(id)[0]}</span>
+                  <span className="node-title">
+                    {planningLabels[id] ?? labels[i] ?? gate(id)[0]}
+                  </span>
                   <span className="node-state">
                     <i aria-hidden>{mark}</i>
                     {text}
@@ -654,6 +696,7 @@ function Console() {
               {name(selected)} · {current[2]}
             </strong>
             <p>{info}</p>
+
             <button aria-label="Dismiss summary" onClick={dismiss}>
               ×
             </button>
@@ -662,7 +705,11 @@ function Console() {
       </div>
       <div className="notice row">
         <div>
-          <strong>{view ? "AC3 · " + view.phase : routes[step]}</strong>
+          <strong>
+            {view
+              ? (view.brief ? "Planning · " : "AC3 · ") + view.phase
+              : routes[step]}
+          </strong>
           <p>
             {view
               ? (view.events.at(-1)?.detail ?? "Waiting for worker")
@@ -683,7 +730,7 @@ function Console() {
           </button>
         )}
       </div>
-      {view?.plan && (
+      {view?.plan && !view.brief && (
         <details className="evidence">
           <summary>
             Run plan · {view.plan.profile} · {view.plan.roles.length} of 20
@@ -772,8 +819,8 @@ function Console() {
           </a>
         </details>
       )}
-      {view && <Controls view={view} frozen={frozen} />}
-      {view?.plan?.profile === "feature" && (
+      {view && !view.brief && <Controls view={view} frozen={frozen} />}
+      {!view?.brief && view?.plan?.profile === "feature" && (
         <>
           <Comparison key={view.id} view={view} frozen={frozen} />
           <Improvement view={view} frozen={frozen} />
@@ -782,7 +829,7 @@ function Console() {
           )}
         </>
       )}
-      {view && (
+      {view && !view.brief && (
         <Cases
           inspect={(id) => {
             if (agent(id)) {
@@ -834,6 +881,15 @@ function Console() {
         ) : (
           <>
             <p>{info}</p>
+            {view?.brief && view.reports?.some((r) => r.role === selected) && (
+              <pre className="artifact">
+                {JSON.stringify(
+                  view.reports.find((r) => r.role === selected)?.payload,
+                  null,
+                  2,
+                )}
+              </pre>
+            )}
             <p>
               <b>From </b>
               {incoming(selected)} <b> To </b>
@@ -841,7 +897,8 @@ function Console() {
             </p>
             {role && (
               <p className="sub">
-                Output · {role.output} · {role.max_calls} calls max
+                Output · {view?.brief ? "factory.plan.v1" : role.output} ·{" "}
+                {role.max_calls} calls max
               </p>
             )}
           </>
@@ -907,7 +964,9 @@ function Console() {
       <div className="foot row">
         <span>
           {view
-            ? "Local worker · Synthetic AC3 only"
+            ? view.brief
+              ? "Local planning · Synthetic inputs only"
+              : "Local worker · Synthetic AC3 only"
             : "Elapsed " + frame.elapsed_hh_mm + " h · Simulated data"}
         </span>
         <button onClick={() => pause(!still)}>

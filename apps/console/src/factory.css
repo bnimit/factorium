@@ -315,3 +315,47 @@
     }
   }
 }
+
+#factorium-network .planning {
+  padding: 12px 18px;
+  border-top: 1px solid #e3e6ed;
+  overflow-wrap: anywhere;
+}
+#factorium-network .planning :is(.row, .group) {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+#factorium-network .planning .row {
+  margin-bottom: 10px;
+}
+#factorium-network .planning details {
+  padding: 8px 0;
+}
+#factorium-network .review-content {
+  padding: 14px 18px;
+  border-left: 4px solid #2458e5;
+  background: #f5f8ff;
+}
+#factorium-network .planning textarea {
+  margin: 4px 0;
+  background: white;
+  border: 1px solid #bac4d4;
+  padding: 8px;
+}
+#factorium-network .planning button {
+  border: 1px solid #bac4d4;
+}
+#factorium-network .planning .confirm {
+  background: #2458e5;
+  color: white;
+}
+#factorium-network .planning button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#factorium-network .artifact {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  font-size: 12px;
+}
