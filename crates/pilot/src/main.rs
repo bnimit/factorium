@@ -1,3 +1,4 @@
+mod engineering;
 mod github;
 mod pilot;
 mod runtime;
@@ -60,11 +61,17 @@ struct Policy {
     share_body: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     allow_agent_tests: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engineering: Option<engineering::Scope>,
     cap_micros: i64,
     tariffs: Vec<Tariff>,
 }
 impl Policy {
     fn validate(&self) -> Result<()> {
+        if let Some(scope) = &self.engineering {
+            ensure!(self.app_id > 0);
+            scope.validate()?;
+        }
         let (owner, repo) = self.name.split_once('/').context("repository")?;
         ensure!(segment(owner) && segment(repo) && self.issuer.starts_with("https://"));
         ensure!(

@@ -36,6 +36,7 @@ struct Claims {
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Command {
     List,
+    Inspect {},
     Settings,
     Configure {
         generation: i64,
@@ -218,6 +219,21 @@ pub async fn handle(
         Json(data)
     };
     match cmd {
+        Command::Inspect {} if role == "operator" && enabled => {
+            drop(tx);
+            let report = app.inspect().await?;
+            let (mut tx, on, current) = app.lock().await?;
+            if !on
+                || generation != current
+                || actor.exp <= now()
+                || now().saturating_sub(actor.auth_time) > 300
+            {
+                return Err(S::CONFLICT);
+            }
+            audit(&mut tx, who, "inspected", &hash(report.to_string())).await?;
+            tx.commit().await.map_err(offline)?;
+            Ok(Json(report))
+        }
         Command::Settings if role == "admin" => {
             let spent = settings::spend(&mut tx).await?;
             Ok(public(&settings, &spent, generation))

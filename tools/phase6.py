@@ -365,10 +365,10 @@ def exercise(folder, env, pg):
 
 
 @contextmanager
-def fixture(demo=False):
+def fixture(demo=False, remote=Remote, engineering=None):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="pilot-") as tmp, cluster(
         Path(tmp)
-    ) as env, ThreadingHTTPServer(("127.0.0.1", 0), Remote) as server:
+    ) as env, ThreadingHTTPServer(("127.0.0.1", 0), remote) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         folder = Path(tmp)
         for name in ["identity", "github"]:
@@ -423,6 +423,8 @@ def fixture(demo=False):
                 ]
             ],
         )
+        if engineering:
+            profile["engineering"] = engineering
         if demo:
             profile["cap_micros"] = 5000000
             Remote.demo = True

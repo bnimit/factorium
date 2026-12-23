@@ -17,3 +17,4 @@ sqlx = { version="=0.9.1",default-features=false,features=["runtime-tokio","post
 jsonwebtoken = {version="9.3",features=["use_pem"]}
 ring = "0.17.14"
 zeroize = "1"
+base64 = "0.22"
