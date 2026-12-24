@@ -11,7 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use factorium_domain::catalog::hash;
-use factorium_pilot::provider::{Provider, Tariff};
+use factorium_pilot::provider::{Provider, Tariff, catalog::Catalog};
 use github::Github;
 use jsonwebtoken::{DecodingKey, EncodingKey};
 use serde::{Deserialize, Serialize};
@@ -238,11 +238,9 @@ impl Policy {
                 .keys()
                 .all(|k| self.tariffs.iter().any(|t| t.model == *k))
         );
-        for (i, t) in self.tariffs.iter().enumerate() {
-            ensure!(
-                t.maximum()? <= self.cap_micros
-                    && !self.tariffs[..i].iter().any(|other| other.model == t.model)
-            );
+        Catalog::direct(&self.tenant, &self.project, &self.tariffs)?;
+        for t in &self.tariffs {
+            ensure!(t.maximum()? <= self.cap_micros);
         }
         Ok(())
     }
@@ -250,6 +248,7 @@ impl Policy {
 struct App {
     db: PgPool,
     policy: Policy,
+    catalog: Catalog,
     pin: String,
     identity: DecodingKey,
     github: Option<Github>,
@@ -258,11 +257,35 @@ struct App {
     reads: tokio::sync::Semaphore,
     discovery_work: tokio::sync::Notify,
 }
-async fn migrate(db: PgPool, p: &Policy, pin: &str) -> Result<()> {
+async fn migrate(
+    db: PgPool,
+    p: &Policy,
+    pin: &str,
+    dir: &std::path::Path,
+    restore: bool,
+) -> Result<()> {
     let mut tx = db.begin().await?;
     sqlx::raw_sql(include_str!("../schema.sql"))
         .execute(&mut *tx)
         .await?;
+    if restore {
+        ensure!(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT policy=$1 AND direct_catalog IS NOT NULL FROM pilot_control FOR UPDATE"
+            )
+            .bind(pin)
+            .fetch_one(&mut *tx)
+            .await?
+        );
+        ensure!(
+            !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM pilot_jobs WHERE state IN ('sending','uncertain'))"
+            )
+            .fetch_one(&mut *tx)
+            .await?,
+            "unresolved charges"
+        );
+    }
     let changed = sqlx::query(
         "INSERT INTO pilot_control(tenant,project,policy) VALUES($1,$2,$3)
  ON CONFLICT(singleton) DO UPDATE SET policy=$3,generation=pilot_control.generation+1
@@ -288,6 +311,7 @@ async fn migrate(db: PgPool, p: &Policy, pin: &str) -> Result<()> {
                 == pin
         )
     }
+    settings::migrate_direct(&mut tx, p, dir, restore).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -307,7 +331,7 @@ async fn start() -> Result<()> {
     let dir = PathBuf::from(env::var("PILOT_DIR")?);
     let is_migration = match env::args().nth(1).as_deref() {
         Some("serve") => false,
-        Some("migrate") => true,
+        Some("migrate" | "restore-direct") => true,
         _ => anyhow::bail!("invalid mode"),
     };
     let raw = fs::read(dir.join("policy.json"))?;
@@ -324,7 +348,14 @@ async fn start() -> Result<()> {
         .connect_with(opts)
         .await?;
     if is_migration {
-        return migrate(db, &policy, &pin).await;
+        return migrate(
+            db,
+            &policy,
+            &pin,
+            &dir,
+            env::args().nth(1).as_deref() == Some("restore-direct"),
+        )
+        .await;
     }
     let github = if policy.app_id == 0 {
         None
@@ -338,6 +369,7 @@ async fn start() -> Result<()> {
     let bind = runtime.bind()?;
     let app = Arc::new(App {
         db,
+        catalog: Catalog::direct(&policy.tenant, &policy.project, &policy.tariffs)?,
         policy,
         pin,
         identity,

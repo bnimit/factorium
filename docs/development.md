@@ -75,6 +75,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Offline module tools, browser isolation and leases | `python3 -B tools/agent_flow.py --case isolated_tools --browser --faults` with the pinned product images |
 | Advisory routing, overrides, model eligibility and held charges | `python3 -B tools/agent_flow.py --case route_limits --browser --faults` |
 | Metered advisory turns, recovery and prompt controls | `python3 -B tools/agent_flow.py --case metered_turn --browser --faults` with local Temporal |
+| Provider migration, restart and rollback | `python3 -B tools/provider_flow.py --case gateway --browser --faults` |
 | Provider settings and receipts | `python3 -B tools/phase6.py --browser` |
 | Project launch and reviews | `python3 -B tools/phase7.py --browser` |
 | Engineering and simulated delivery | `python3 -B tools/phase8.py --browser --demo-browser` with the Node image |

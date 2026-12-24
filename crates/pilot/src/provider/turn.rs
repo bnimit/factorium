@@ -224,7 +224,7 @@ impl Tariff {
         };
         let input = input.to_string();
         let model = &self.model;
-        let body = if self.provider == "openai" {
+        let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
             json!({"model":model,"stream":true,"store":false,"max_output_tokens":MAX_OUTPUT,"instructions":system,"input":input})
         } else {
             json!({"model":model,"stream":true,"max_tokens":MAX_OUTPUT,"system":system,"messages":[{"role":"user","content":input}]})
@@ -239,16 +239,8 @@ impl Tariff {
 }
 impl Provider {
     pub async fn turn(&self, body: Value, progress: mpsc::Sender<usize>) -> Result<Receipt> {
-        let req = self.client.post(&self.endpoint).json(&body);
-        let openai = self.tariff.provider == "openai";
-        let mut res = if openai {
-            req.header("authorization", self.key.clone())
-        } else {
-            req.header("x-api-key", self.key.clone())
-                .header("anthropic-version", "2023-06-01")
-        }
-        .send()
-        .await?;
+        let openai = self.adapter == Adapter::Openai;
+        let mut res = self.prepare(&body)?.send().await?;
         ensure!(
             res.status().is_success()
                 && res

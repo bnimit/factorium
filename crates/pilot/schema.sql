@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS pilot_control(
  enabled boolean NOT NULL DEFAULT true, generation bigint NOT NULL DEFAULT 1
 );
 ALTER TABLE pilot_control ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE pilot_control ADD COLUMN IF NOT EXISTS direct_catalog jsonb;
 CREATE TABLE IF NOT EXISTS pilot_jobs(
  digest text PRIMARY KEY, subject jsonb NOT NULL, requested_by text NOT NULL,
  created timestamptz NOT NULL DEFAULT now(), expires timestamptz NOT NULL DEFAULT now()+interval '10 minutes',

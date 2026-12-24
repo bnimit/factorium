@@ -3,6 +3,7 @@ use crate::{App, Policy, Provider, Tariff};
 use anyhow::{Result, ensure};
 use axum::http::StatusCode as S;
 use factorium_domain::catalog::{CATALOG, role};
+use factorium_pilot::provider::catalog::{Catalog, direct_id};
 use ring::{
     aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
     rand::{SecureRandom, SystemRandom},
@@ -121,6 +122,10 @@ pub enum Routing {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direct_version: Option<u8>,
+    #[serde(skip)]
+    catalog: Option<Catalog>,
     cap: Option<i64>,
     pub(crate) routing: Routing,
     pub(crate) agents: BTreeMap<String, Choice>,
@@ -202,10 +207,17 @@ pub async fn spend(conn: &mut PgConnection) -> Api<Spend> {
 }
 impl Settings {
     pub async fn load(conn: &mut PgConnection) -> Api<Self> {
-        let sqlx::types::Json(settings) = sqlx::query_scalar("SELECT settings FROM pilot_control")
+        let (sqlx::types::Json(mut settings), sqlx::types::Json(catalog)): (
+            sqlx::types::Json<Self>,
+            sqlx::types::Json<Catalog>,
+        ) = sqlx::query_as("SELECT settings,direct_catalog FROM pilot_control")
             .fetch_one(conn)
             .await
             .map_err(|_| UNAVAILABLE)?;
+        if settings.direct_version != Some(2) {
+            return Err(UNAVAILABLE);
+        }
+        settings.catalog = Some(catalog);
         Ok(settings)
     }
     pub fn cap(&self, p: &Policy) -> i64 {
@@ -274,10 +286,21 @@ impl Settings {
         Ok((tariff, self.transport(app, tariff)?, routing))
     }
     pub(crate) fn transport(&self, app: &App, tariff: &Tariff) -> Api<Provider> {
+        if self.catalog.as_ref() != Some(&app.catalog) {
+            return Err(UNAVAILABLE);
+        }
         let provider = tariff.provider.as_str();
+        let id = direct_id(&app.policy.tenant, &app.policy.project, provider);
+        let route = app
+            .catalog
+            .resolve(Some(&id), &tariff.model)
+            .map_err(|_| UNAVAILABLE)?;
+        if route.revision != factorium_domain::catalog::hash(json!(tariff).to_string()) {
+            return Err(UNAVAILABLE);
+        }
         let key = match self.keys.get(provider) {
             Some(None) => return Err(S::CONFLICT),
-            Some(Some(blob)) => app.vault.open(provider, blob)?,
+            Some(Some(blob)) => app.vault.open(&direct_label(&app.policy, provider), blob)?,
             None => app
                 .vault
                 .mounted
@@ -296,7 +319,11 @@ impl Settings {
             let status = match self.keys.get(name.as_str()) {
                 Some(None) => "removed",
                 Some(Some(blob)) => {
-                    if app.vault.open(name, blob).is_ok() {
+                    if app
+                        .vault
+                        .open(&direct_label(&app.policy, name), blob)
+                        .is_ok()
+                    {
                         "saved"
                     } else {
                         "unavailable"
@@ -317,7 +344,7 @@ impl Settings {
             .policy
             .tariffs
             .iter()
-            .map(|t| json!({"provider":t.provider,"model":t.model,"maximum":t.maximum().unwrap(),"class":app.policy.tier(t)}))
+            .map(|t| json!({"route_id":app.catalog.resolve(None,&t.model).expect("validated catalog").id(),"provider":t.provider,"model":t.model,"maximum":t.maximum().unwrap(),"class":app.policy.tier(t)}))
             .collect();
         json!({"routing":self.routing,"cap":self.cap(&app.policy),"ceiling":app.policy.cap_micros,"agents":self.agents,"keys":keys,"can_store_keys":app.vault.key.is_some(),"catalog":catalog,"models":models,"spent":spent,"research_sources":app.policy.products.as_ref().map(|p|p.sources.len()).unwrap_or(0),"turns":app.policy.products.as_ref().is_some_and(|p|p.agents.is_some()),"agent_tests":app.policy.allow_agent_tests,"issues":app.github.is_some()})
     }
@@ -367,7 +394,7 @@ impl Settings {
                 {
                     return Err(INVALID);
                 }
-                Some(app.vault.seal(&name, &key)?)
+                Some(app.vault.seal(&direct_label(p, &name), &key)?)
             };
             self.keys.insert(name, sealed);
         }
@@ -375,4 +402,67 @@ impl Settings {
         self.cap = Some(cap);
         Ok(())
     }
+}
+
+fn direct_label(p: &Policy, name: &str) -> String {
+    format!("direct-v2/{}", direct_id(&p.tenant, &p.project, name))
+}
+
+/// Run under the migration transaction. Never alter policy generation, trial
+/// state or the ledger just to change the key envelope.
+pub async fn migrate_direct(
+    conn: &mut PgConnection,
+    p: &Policy,
+    dir: &Path,
+    restore: bool,
+) -> Result<()> {
+    let sqlx::types::Json(mut settings): sqlx::types::Json<Settings> =
+        sqlx::query_scalar("SELECT settings FROM pilot_control FOR UPDATE")
+            .fetch_one(&mut *conn)
+            .await?;
+    ensure!(matches!(settings.direct_version, None | Some(2)));
+    let catalog = Catalog::direct(&p.tenant, &p.project, &p.tariffs)?;
+    for choice in settings.agents.values() {
+        if let Some(model) = &choice.model {
+            ensure!(choice.provider.is_none());
+            catalog.resolve(None, model)?;
+        }
+        if let Some(provider) = &choice.provider {
+            ensure!(p.tariffs.iter().any(|t| &t.provider == provider));
+        }
+    }
+    let version = if restore { None } else { Some(2) };
+    if settings.direct_version != version {
+        if settings.keys.values().any(Option::is_some) {
+            let vault = Vault::load(dir, p)?;
+            for (name, blob) in &mut settings.keys {
+                let Some(blob) = blob else { continue };
+                factorium_pilot::provider::catalog::Adapter::direct(name)?;
+                let new = direct_label(p, name);
+                let (from, to) = if restore { (&new, name) } else { (name, &new) };
+                let key = vault
+                    .open(from, blob)
+                    .map_err(|_| anyhow::anyhow!("cannot authenticate direct key"))?;
+                *blob = vault
+                    .seal(to, &key)
+                    .map_err(|_| anyhow::anyhow!("cannot wrap direct key"))?;
+            }
+        }
+        settings.direct_version = version;
+        sqlx::query("INSERT INTO pilot_audit(actor,event,subject) VALUES(current_user,$1,$2)")
+            .bind(if restore {
+                "direct.restore"
+            } else {
+                "direct.migrate"
+            })
+            .bind(factorium_domain::catalog::hash(json!(&catalog).to_string()))
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("UPDATE pilot_control SET settings=$1,direct_catalog=$2")
+        .bind(sqlx::types::Json(settings))
+        .bind((!restore).then_some(sqlx::types::Json(catalog)))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }

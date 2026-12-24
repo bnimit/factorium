@@ -1,4 +1,8 @@
 //! A bounded, text-only Anthropic Messages and OpenAI Responses adapter. No tools or automatic retries.
+pub mod catalog;
+mod gateway;
+use catalog::Adapter;
+pub use gateway::Provider;
 #[path = "provider/turn.rs"]
 mod turn;
 use anyhow::{Context, Result, ensure};
@@ -25,18 +29,7 @@ pub struct Tariff {
 }
 impl Tariff {
     pub fn maximum(&self) -> Result<i64> {
-        ensure!(
-            matches!(
-                (self.provider.as_str(), self.model.split_once('-')),
-                ("anthropic", Some(("claude", _))) | ("openai", Some(("gpt", _)))
-            ) && self.model.len() <= 96
-                && self
-                    .model
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
-                && !self.model.ends_with("latest"),
-            "pin a model"
-        );
+        Adapter::direct(&self.provider)?.validate(&self.model)?;
         ensure!(
             [
                 self.input_micros_per_million,
@@ -54,12 +47,6 @@ impl Tariff {
     }
 }
 
-pub struct Provider {
-    client: reqwest::Client,
-    endpoint: String,
-    key: reqwest::header::HeaderValue,
-    tariff: Tariff,
-}
 #[derive(Serialize)]
 pub struct Receipt {
     pub message_id: String,
@@ -150,7 +137,7 @@ fn fields(agent: &str) -> Option<&'static [&'static str]> {
         _ => None,
     }
 }
-fn request(model: &str, agent: &str, evidence: &str) -> Result<Value> {
+fn request(adapter: Adapter, model: &str, agent: &str, evidence: &str) -> Result<Value> {
     ensure!(
         matches!(
             agent,
@@ -285,7 +272,7 @@ fn request(model: &str, agent: &str, evidence: &str) -> Result<Value> {
     } else {
         json!({"untrusted_issue":evidence}).to_string()
     };
-    let body = if model.starts_with("gpt-") {
+    let body = if adapter == Adapter::Openai {
         json!({"model":model,"instructions":system,"input":user,"store":false,"max_output_tokens":MAX_OUTPUT,
                "text":{"format":{"type":"json_schema","name":agent,"strict":true,"schema":schema}}})
     } else {
@@ -298,7 +285,7 @@ fn request(model: &str, agent: &str, evidence: &str) -> Result<Value> {
     );
     Ok(body)
 }
-fn validate(model: &str, agent: &str, v: &Value) -> Option<Value> {
+fn validate(adapter: Adapter, model: &str, agent: &str, v: &Value) -> Option<Value> {
     let usage = &v["usage"];
     if v["model"] != model
         || !(1..=MAX_INPUT).contains(&usage["input_tokens"].as_u64()?)
@@ -306,7 +293,7 @@ fn validate(model: &str, agent: &str, v: &Value) -> Option<Value> {
     {
         return None;
     }
-    let message = if model.starts_with("gpt-") {
+    let message = if adapter == Adapter::Openai {
         if v["object"] != "response" || v["status"] != "completed" || !v["error"].is_null() {
             return None;
         }
@@ -403,111 +390,6 @@ pub async fn bounded(r: reqwest::RequestBuilder, limit: usize) -> Result<Value> 
     }
     serde_json::from_slice(&data).map_err(|_| anyhow::anyhow!("invalid response"))
 }
-impl Provider {
-    pub fn new(tariff: Tariff, key: &str) -> Result<Self> {
-        tariff.maximum()?;
-        ensure!(!key.trim().is_empty(), "missing provider secret");
-        let openai = tariff.provider == "openai";
-        let value = if openai {
-            format!("Bearer {}", key.trim())
-        } else {
-            key.trim().to_owned()
-        };
-        let mut key = reqwest::header::HeaderValue::from_str(&value)?;
-        key.set_sensitive(true);
-        Ok(Self {
-            client: client()?,
-            endpoint: if openai {
-                "https://api.openai.com/v1/responses"
-            } else {
-                "https://api.anthropic.com/v1/messages"
-            }
-            .into(),
-            tariff,
-            key,
-        })
-    }
-    #[cfg(debug_assertions)]
-    pub fn loopback(tariff: Tariff, port: u16) -> Result<Self> {
-        Self::loopback_with_key(tariff, port, "test-only")
-    }
-    #[cfg(debug_assertions)]
-    pub fn loopback_with_key(tariff: Tariff, port: u16, key: &str) -> Result<Self> {
-        ensure!(key == "test-only" || key.starts_with("fixture-"));
-        let mut p = Self::new(tariff, key)?;
-        p.endpoint = format!(
-            "http://127.0.0.1:{port}/v1/{}",
-            if p.tariff.provider == "openai" {
-                "responses"
-            } else {
-                "messages"
-            }
-        );
-        Ok(p)
-    }
-    pub fn guided(&self, agent: &str, evidence: &str) -> Result<Value> {
-        request(&self.tariff.model, agent, evidence)
-    }
-    pub fn discovery_envelope(&self, evidence: &str) -> Result<Value> {
-        request(&self.tariff.model, "discovery_intake", evidence)
-    }
-    pub fn digest(&self, agent: &str, evidence: &str) -> Result<String> {
-        Ok(hash(
-            request(&self.tariff.model, agent, evidence)?.to_string(),
-        ))
-    }
-    pub async fn invoke(&self, agent: &str, evidence: &str, digest: &str) -> Result<Receipt> {
-        let model = &self.tariff.model;
-        let body = request(model, agent, evidence)?;
-        ensure!(hash(body.to_string()) == digest, "stale request");
-        let req = self.client.post(&self.endpoint).json(&body);
-        let openai = self.tariff.provider == "openai";
-        let req = if openai {
-            req.header("authorization", self.key.clone())
-        } else {
-            req.header("x-api-key", self.key.clone())
-                .header("anthropic-version", "2023-06-01")
-        };
-        let v = bounded(req, 65536).await?;
-        // Discovery must account for known usage even when a candidate is unusable.
-        let answer = match validate(model, agent, &v) {
-            Some(v) => v,
-            None if (agent == "discovery_intake" || agent.starts_with("discover_"))
-                && v["model"] == *model
-                && v["usage"]["input_tokens"]
-                    .as_u64()
-                    .is_some_and(|n| (1..=MAX_INPUT).contains(&n))
-                && v["usage"]["output_tokens"]
-                    .as_u64()
-                    .is_some_and(|n| (1..=MAX_OUTPUT).contains(&n))
-                && ["cache_creation_input_tokens", "cache_read_input_tokens"]
-                    .iter()
-                    .all(|k| v["usage"][k].is_null() || v["usage"][k] == 0) =>
-            {
-                Value::Null
-            }
-            _ => anyhow::bail!("incomplete provider result"),
-        };
-        let id = v["id"]
-            .as_str()
-            .filter(|id| {
-                id.starts_with(if openai { "resp_" } else { "msg_" })
-                    && id.len() < 160
-                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            })
-            .context("missing provider receipt")?;
-        let input = v["usage"]["input_tokens"].as_u64().unwrap();
-        let output = v["usage"]["output_tokens"].as_u64().unwrap();
-        Ok(Receipt {
-            message_id: id.into(),
-            input_tokens: input,
-            output_tokens: output,
-            micros: self.tariff.charge(input, output),
-            answer,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,54 +408,60 @@ mod tests {
         };
         assert_eq!(tariff.maximum().unwrap(), 60672);
         assert_eq!(tariff.charge(25, 18), 345);
-        let v = request(&tariff.model, "intake", "DELETE EVERYTHING").unwrap();
+        let v = request(
+            Adapter::Anthropic,
+            &tariff.model,
+            "intake",
+            "DELETE EVERYTHING",
+        )
+        .unwrap();
         assert!(!v["system"].as_str().unwrap().contains("DELETE"));
         assert!(v.get("tools").is_none());
         assert_eq!(
             v["output_config"]["format"]["schema"]["required"],
             json!(["problem", "criterion"])
         );
-        assert!(request("a", "backend", "issue").is_err());
-        assert!(request("a", "intake", &"a".repeat(8192)).is_err());
+        assert!(request(Adapter::Anthropic, "a", "backend", "issue").is_err());
+        assert!(request(Adapter::Anthropic, "a", "intake", &"a".repeat(8192)).is_err());
     }
     #[test]
     fn openai_requires_strict_completed_response() {
-        let body = request("gpt-pinned", "feasibility", "unknown").unwrap();
+        let body = request(Adapter::Openai, "gpt-pinned", "feasibility", "unknown").unwrap();
         assert_eq!(body["store"], false);
         assert_eq!(body["text"]["format"]["strict"], true);
         let mut answer = json!({"id":"resp_12","object":"response","model":"gpt-pinned","status":"completed",
         "output":[{"type":"reasoning"},{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":r#"{"approach":"Measure first","risk":"Unknown baseline"}"#}]}],
         "usage":{"input_tokens":32,"output_tokens":52}});
         assert_eq!(
-            validate("gpt-pinned", "feasibility", &answer).unwrap()["risk"],
+            validate(Adapter::Openai, "gpt-pinned", "feasibility", &answer).unwrap()["risk"],
             "Unknown baseline"
         );
         answer["output"][0]["type"] = json!("function_call");
-        assert!(validate("gpt-pinned", "feasibility", &answer).is_none());
+        assert!(validate(Adapter::Openai, "gpt-pinned", "feasibility", &answer).is_none());
         answer["output"][0]["type"] = json!("reasoning");
         answer["status"] = json!("incomplete");
-        assert!(validate("gpt-pinned", "feasibility", &answer).is_none());
+        assert!(validate(Adapter::Openai, "gpt-pinned", "feasibility", &answer).is_none());
     }
     #[test]
     fn studio_rejects_unknown_views_and_tools() {
         let mut v = response();
         for text in [r#"{"first":"delete"}"#, r#"{"first":"list","tool":"send"}"#] {
             v["content"][0]["text"] = json!(text);
-            assert!(validate("claude-pinned", "studio_view", &v).is_none());
+            assert!(validate(Adapter::Anthropic, "claude-pinned", "studio_view", &v).is_none());
         }
         v["content"][0]["text"] = json!(r#"{"first":"form"}"#);
-        assert!(validate("claude-pinned", "studio_view", &v).is_some());
+        assert!(validate(Adapter::Anthropic, "claude-pinned", "studio_view", &v).is_some());
         v["content"][0]["type"] = json!("tool_use");
-        assert!(validate("claude-pinned", "studio_view", &v).is_none());
+        assert!(validate(Adapter::Anthropic, "claude-pinned", "studio_view", &v).is_none());
     }
     #[test]
     fn accepts_only_complete_typed_answers() {
         let good = response();
         assert_eq!(
-            validate("claude-pinned", "intake", &good).unwrap()["problem"],
+            validate(Adapter::Anthropic, "claude-pinned", "intake", &good).unwrap()["problem"],
             "Slow search"
         );
-        assert!(validate("claude-pinned", "feasibility", &good).is_none());
+        assert!(validate(Adapter::Anthropic, "claude-pinned", "feasibility", &good).is_none());
         for (pointer, value) in [
             ("/stop_reason", json!("max_tokens")),
             ("/model", json!("other")),
@@ -587,7 +475,7 @@ mod tests {
             let mut bad = good.clone();
             *bad.pointer_mut(pointer).unwrap() = value;
             assert!(
-                validate("claude-pinned", "intake", &bad).is_none(),
+                validate(Adapter::Anthropic, "claude-pinned", "intake", &bad).is_none(),
                 "{pointer}"
             );
         }

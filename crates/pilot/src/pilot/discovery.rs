@@ -615,6 +615,7 @@ async fn release_gateway() {
     let vault = settings::Vault::load(&dir, &policy).unwrap();
     let app = Arc::new(App {
         db,
+        catalog: crate::Catalog::direct(&policy.tenant, &policy.project, &policy.tariffs).unwrap(),
         policy,
         pin,
         identity,

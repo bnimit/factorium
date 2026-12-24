@@ -4,7 +4,8 @@ use axum::{extract::State, http::StatusCode};
 use std::{env, path::Path, sync::Arc};
 
 pub async fn ready(State(app): State<Arc<App>>) -> StatusCode {
-    const CHECK: &str = "SELECT EXISTS(SELECT 1 FROM pilot_control WHERE policy=$1)
+    const CHECK: &str =
+        "SELECT EXISTS(SELECT 1 FROM pilot_control WHERE policy=$1 AND direct_catalog=$2)
       AND to_regclass('pilot_jobs') IS NOT NULL AND to_regclass('pilot_audit') IS NOT NULL
       AND to_regclass('pilot_discovery') IS NOT NULL
       AND has_column_privilege('pilot_jobs','kind','INSERT')
@@ -13,6 +14,7 @@ pub async fn ready(State(app): State<Arc<App>>) -> StatusCode {
       AND has_column_privilege('pilot_audit','subject','INSERT')";
     match sqlx::query_scalar::<_, bool>(CHECK)
         .bind(&app.pin)
+        .bind(sqlx::types::Json(&app.catalog))
         .fetch_one(&app.db)
         .await
     {
