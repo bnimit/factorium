@@ -114,7 +114,24 @@ impl Stream {
                 }
                 "message_delta" if self.index == 1 && self.stop.is_none() => {
                     self.stop = Some(v["delta"]["stop_reason"].as_str().context("reason")?.into());
-                    self.meta["usage"]["output_tokens"] = v["usage"]["output_tokens"].clone();
+                    // Usage updates are cumulative. Reject a conflicting input count
+                    // or an unpriced dimension in either frame before settlement.
+                    let initial = &self.meta["usage"];
+                    let update = &v["usage"];
+                    Self::verify_dimensions(initial)?;
+                    Self::verify_dimensions(update)?;
+                    ensure!(
+                        update
+                            .get("input_tokens")
+                            .is_none_or(|n| *n == initial["input_tokens"])
+                    );
+                    let total = update["output_tokens"].as_u64().context("final output")?;
+                    ensure!(
+                        initial
+                            .get("output_tokens")
+                            .is_none_or(|n| n.as_u64().is_some_and(|start| start <= total))
+                    );
+                    self.meta["usage"]["output_tokens"] = json!(total);
                 }
                 "message_stop" if self.stop.is_some() => {
                     ensure!(matches!(
@@ -129,17 +146,8 @@ impl Stream {
         ensure!(self.content.len() <= 8192);
         Ok(())
     }
-    fn finish(self, t: &Tariff) -> Result<Receipt> {
-        let r = self.meta;
-        let u = &r["usage"];
-        let input = u["input_tokens"].as_u64().context("input")?;
-        let output = u["output_tokens"].as_u64().context("output")?;
-        ensure!(
-            self.done
-                && r["model"] == t.model
-                && (1..=MAX_INPUT).contains(&input)
-                && output <= MAX_OUTPUT
-        );
+    fn verify_dimensions(u: &Value) -> Result<()> {
+        ensure!(u.is_object());
         for k in [
             "cache_creation_input_tokens",
             "cache_read_input_tokens",
@@ -151,6 +159,20 @@ impl Stream {
             u["input_tokens_details"]["cached_tokens"].is_null()
                 || u["input_tokens_details"]["cached_tokens"] == 0
         );
+        Ok(())
+    }
+    fn finish(self, t: &Tariff) -> Result<Receipt> {
+        let r = self.meta;
+        let u = &r["usage"];
+        let input = u["input_tokens"].as_u64().context("input")?;
+        let output = u["output_tokens"].as_u64().context("output")?;
+        ensure!(
+            self.done
+                && r["model"] == t.model
+                && (1..=MAX_INPUT).contains(&input)
+                && output <= MAX_OUTPUT
+        );
+        Self::verify_dimensions(u)?;
         let message_id = r["id"]
             .as_str()
             .filter(|s| text(s, 192))

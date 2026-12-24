@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler
 from uuid import uuid4
 from phase6 import APP, fixture, sql, token
@@ -88,11 +89,12 @@ class Stream(BaseHTTPRequestHandler):
                 delta=dict(type="text_delta", text=result),
             )
             emit("content_block_stop", index=0)
-            emit(
-                "message_delta",
-                delta=dict(stop_reason="end_turn"),
-                usage=dict(output_tokens=5),
-            )
+            usage = dict(output_tokens=5)
+            if mode == "cache":
+                usage["cache_creation_input_tokens"] = 100
+            if mode == "conflict":
+                usage["input_tokens"] = 30
+            emit("message_delta", delta=dict(stop_reason="end_turn"), usage=usage)
             emit("message_stop")
 
 
@@ -203,7 +205,7 @@ class Trial:
 
     def command(self, r, action, role="operator", status=200, **fields):
         body = dict(
-            command_id=uid(),
+            command_id=fields.pop("command_id", uid()),
             expected_revision=self.revision,
             sequence=r["sequence"],
             subject=r["subject"],
@@ -379,7 +381,9 @@ def metered_turn(t):
     t.prepare()
     p = t.propose()
     t.command(p, "approve", status=403)
-    t.command(p, "approve", "reviewer")
+    approval = uid().upper()
+    t.command(p, "approve", "reviewer", command_id=approval)
+    assert t.worker()["run"] == approval.lower()
     t.restart()
     assert t.send()["state"] == "complete"
     assert t.api(t.path(p))["proposal"]["summary"] == "Proposed scope"
@@ -484,6 +488,17 @@ def metered_turn(t):
         stopped = t.api(t.path(running))
         assert stopped["spent"] == 150 and "proposal" not in stopped
     assert len(Stream.calls) == 6
+    if t.args.faults:
+        concurrency_limit(t)
+    # A billable dimension can first appear in the final usage update.
+    for mode in ("cache", "conflict"):
+        Stream.mode = mode
+        unpriced = t.propose("anthropic")
+        t.command(unpriced, "approve", "reviewer")
+        assert t.send()["state"] == "held"
+        held = t.api(t.path(unpriced))
+        assert held["held"] == 60672 and "proposal" not in held
+        t.command(held, "reconcile", "admin", charged=150, proof="c" * 64)
     Stream.mode = "ok"
     if t.args.faults:
         interrupted(t)
@@ -518,6 +533,50 @@ def metered_turn(t):
     print(
         "PASS streaming vendors, consent, prompt approval, rollback, duplicate sends, held spend, concurrent budget and cancellation"
     )
+
+
+def concurrency_limit(t):
+    # Leave enough room in every spend cap for a fifth call.
+    a = t.policy["products"]["agents"]
+    a.update(day=400000, evaluation=400000)
+    t.policy["cap_micros"] = 400000
+    t.restart()
+    Stream.mode = "wait"
+    Stream.release.clear()
+    calls = len(Stream.calls)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        in_flight = []
+        try:
+            for _ in range(4):
+                p = t.propose()
+                ready = t.command(p, "approve", "reviewer")
+                dispatch = t.api(t.path(ready))["dispatch"]
+                in_flight.append((p, pool.submit(t.worker, "dispatch", run=dispatch)))
+            deadline = time.monotonic() + 5
+            while len(Stream.calls) < calls + 4 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert len(Stream.calls) == calls + 4
+            item = in_flight[0][0]
+            current = t.api(t.path(item))
+            while current["sequence"] < 4 and time.monotonic() < deadline:
+                time.sleep(0.02)
+                current = t.api(t.path(item))
+            t.command(current, "cancel")
+            fifth = t.propose()
+            t.command(fifth, "approve", "reviewer")
+            Stream.mode = "ok"
+            assert t.send()["state"] == "blocked"
+            assert len(Stream.calls) == calls + 4
+        finally:
+            Stream.release.set()
+        assert [f.result()["state"] for _, f in in_flight] == ["cancelled"] + [
+            "complete"
+        ] * 3
+    assert t.api(t.path(item))["spent"] == 150
+    a.update(day=70000, evaluation=70000)
+    t.policy["cap_micros"] = 70000
+    t.restart()
+    print("PASS cancelled send counts toward concurrency until settled")
 
 
 def interrupted(t):
@@ -570,7 +629,7 @@ def temporal_turn(t):
 
     p = port()
     item = t.propose()
-    t.command(item, "approve", "reviewer")
+    t.command(item, "approve", "reviewer", command_id=uid().upper())
     with process(
         [
             shutil.which("temporal") or ".factorium/bin/temporal",

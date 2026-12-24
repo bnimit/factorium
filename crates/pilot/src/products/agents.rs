@@ -438,7 +438,7 @@ async fn command(
     let state = r.state.as_str();
     let new = match a.action.as_str() {
         "approve" if state == "review" && r.grant.until > now() => {
-            r.dispatch = Some(a.command_id.clone());
+            r.dispatch = Some(a.command_id.to_ascii_lowercase());
             r.approved_until = s.until.min(r.grant.until);
             "ready"
         }
@@ -549,8 +549,15 @@ async fn worker(
         .bind(&dispatch).fetch_optional(&mut *s.tx).await.map_err(offline)?.ok_or(S::CONFLICT)?;
     let settings = Settings::load(&mut s.tx).await?;
     let left = remaining(&mut s, &settings, &r.grant.agent).await?;
+    // Marking a send uncertain on cancellation does not recall it. Keep the
+    // slot through the same receipt window as manual reconciliation.
     let active: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pilot_jobs WHERE kind='agent' AND state='sending'",
+        "SELECT count(*) FROM pilot_jobs j WHERE j.kind='agent' AND (
+            j.state='sending' OR (j.state='uncertain' AND EXISTS (
+                SELECT 1 FROM agent_runs r WHERE r.run=(j.subject->>'run')::uuid
+                AND r.snapshot->>'state' IN ('cancelled','superseded')
+                AND r.sent >= clock_timestamp() - interval '95 seconds'
+            )))",
     )
     .fetch_one(&mut *s.tx)
     .await
