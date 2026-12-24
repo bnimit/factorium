@@ -6,7 +6,23 @@ use std::collections::HashSet;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct ReleasePlan {
+    pub risk: String,
+    pub measure: String,
+    pub sequence: String,
+    pub conflicts: String,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Basis {
+    pub kind: String,
+    pub value: String,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Requirement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<Basis>,
     pub id: String,
     pub priority: String,
     pub confirmed: bool,
@@ -20,6 +36,8 @@ pub struct Requirement {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<ReleasePlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<crate::changeset::Record>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,7 +77,10 @@ impl Definition {
             && self.items.len() <= 12
             && self.items.iter().all(|r| {
                 let mut deps = HashSet::new();
-                text(&r.id, 32)
+                r.basis
+                    .as_ref()
+                    .is_none_or(|b| matches!(b.kind.as_str(), "assumption" | "evidence"))
+                    && text(&r.id, 32)
                     && r.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                     && matches!(r.priority.as_str(), "first" | "later" | "excluded")
                     && r.depends
@@ -103,6 +124,24 @@ impl Definition {
         {
             blockers.push("Complete product details and a positive performance target")
         }
+        if let Some(plan) = &self.plan {
+            if !plan.conflicts.trim().is_empty() {
+                blockers.push("Resolve conflicting goals")
+            }
+            if [&plan.risk, &plan.measure, &plan.sequence]
+                .iter()
+                .any(|v| absent(v))
+            {
+                blockers.push("Describe risks, success and release order")
+            }
+            if self
+                .needs
+                .as_ref()
+                .is_none_or(|n| n.native || n.transcription || n.external || n.shared && n.offline)
+            {
+                blockers.push("Resolve unavailable or conflicting runtime needs")
+            }
+        }
         let mut included = HashSet::new();
         let mut actions = HashSet::new();
         for r in &self.items {
@@ -114,6 +153,27 @@ impl Definition {
                 || r.priority != "excluded" && excluded.lines().any(|s| normal(s) == action)
             {
                 blockers.push("Resolve duplicate or excluded behavior")
+            }
+            if self.plan.is_some() {
+                if r.basis.as_ref().is_none_or(|b| absent(&b.value)) {
+                    blockers.push("Link each story to evidence or an explicit assumption")
+                }
+                if r.priority != "first"
+                    && [&r.success, &r.failure, &r.recovery]
+                        .iter()
+                        .any(|v| !v.is_empty())
+                {
+                    blockers.push("Move proposed checks to a first release story")
+                }
+                if r.priority == "first"
+                    && [normal(&r.success), normal(&r.failure), normal(&r.recovery)]
+                        .into_iter()
+                        .collect::<HashSet<_>>()
+                        .len()
+                        != 3
+                {
+                    blockers.push("Distinguish success, failure and recovery")
+                }
             }
             if r.priority != "first" {
                 continue;

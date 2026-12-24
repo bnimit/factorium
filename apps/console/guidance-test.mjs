@@ -80,6 +80,19 @@ try {
         .getByRole("checkbox", { name: /I authorize/ })
         .evaluate((e) => !e.validity.valid),
     );
+  } else if (stage === "brief") {
+    await p.getByRole("heading", { name: "Simulated first release" }).waitFor();
+    await button("Edit proposed definition").press("Enter");
+    assert.equal(
+      await p.getByLabel("Main risk").inputValue(),
+      "Local data loss",
+    );
+    await p.getByLabel("Main risk").fill("Test offline recovery");
+    await button("Save definition").press("Enter");
+    await p.getByRole("heading", { name: "Saved definition" }).waitFor();
+    const download = p.waitForEvent("download");
+    await button("Download planning copy").press("Enter");
+    assert.match((await download).suggestedFilename(), /^plan-v\d+\.json$/);
   } else if (stage === "manual") {
     await idea.fill("Make a voice journal without sharing.");
     await p.getByText("Saved · v1").waitFor();

@@ -525,6 +525,20 @@ async function editor(data) {
   }
   if (d.confirmed)
     add(panel, "strong", "Understanding confirmed · review evidence next");
+  if (d.confirmed && (d.definition || d.definition_input))
+    button(panel, "Download planning copy", async () => {
+      const packet = await book("planning_export");
+      if (!session) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob([JSON.stringify(packet, null, 2)], {
+          type: "application/json",
+        }),
+      );
+      a.download = "plan-v" + packet.revision + ".json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
   if (d.confirmed) research(panel, d, data, results);
   if (d.reports) releaseEditor(panel, d, data, results);
   if (d.brief) handoff(panel, d, data);

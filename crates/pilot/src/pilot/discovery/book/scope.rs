@@ -34,7 +34,14 @@ pub(super) fn reopen(d: &mut Value) {
 }
 pub fn invalidate(d: &mut Value) {
     reopen(d);
-    for k in ["scope", "blockers", "brief", "review", "definition"] {
+    for k in [
+        "scope",
+        "blockers",
+        "brief",
+        "review",
+        "definition",
+        "funding_plan",
+    ] {
         d[k] = Value::Null;
     }
 }

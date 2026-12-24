@@ -29,13 +29,19 @@ Manual entry works without a connection to a source. If your administrator has e
 
 ## Define a product
 
-After confirming a goal, open **Draft definition**. Describe who will use the product, the journey, business rules, stored data, access and offline behavior. Set accessibility needs separately from access permissions. Give performance a positive numeric target and a unit. Use **Save definition** even if you still have questions. Save each section before switching to another one.
+After confirming a goal, open **Draft requirements with AI** to preview a Product manager request. Read the first release, deferred story, assumptions and examples. Choose **Confirm stories and save draft** or **Edit proposed definition**. A simulated response uses fictional data. Check every suggestion against your goal.
+
+To work manually, open **Draft definition**. Describe who will use the product, the journey, business rules, stored data, access and offline behavior. Set accessibility needs separately from access permissions. Give performance a positive numeric target and a unit. Use **Save definition** even if you still have questions. Save each section before switching to another one.
 
 Give each first-release action an observable success, failure and recovery example. You can add up to 12 requirements, choose later or excluded scope, and require earlier steps. **Backlog and proposed checks** connects each saved example to its requirement and the original goal revision. These checks describe expected behavior. They have not run.
 
-Use **Open discovery** to assess the evidence and share the proposed release for independent review. Personal plans need measured feasibility. Commercial plans also need evidence of alternatives and observed demand. Resolve contrary findings explicitly. Returning from review, check the draft details, use current Discovery steps and targets if needed, confirm each requirement and save again.
+For a release plan, give each story a permitted evidence source or an explicit assumption. Describe risk, success and release order. Clear open conflicts and critical questions only after resolving them. Review changes against the last saved definition.
+
+Choose **Prepare scope for review**. Check which sources were selected, the sharing audience and every example before choosing **Share with independent reviewer**. Return after funding, reconfirm the reviewed requirements and save any changes for fresh review. For an existing assessment you can also use **Open discovery**. Personal plans need measured feasibility. Commercial plans also need evidence of alternatives and observed demand. Resolve contrary findings explicitly. Returning from review, check the draft details, use current Discovery steps and targets if needed, confirm each requirement and save again.
 
 **Approve this saved definition** accepts that exact version for planning only. It requires current funding, matching reviewed scope, no blocking conflicts or critical questions, and Web or Browser as the platform. You can keep a readable Android draft. A stop, experiment or expired review cannot approve a definition. Editing creates another version needing approval. An accepted definition never starts a build or spends money.
+
+**Download planning copy** saves the latest plan as JSON, including your answers, assumptions and source IDs. It omits raw evidence and the original note. Check for sensitive details before sharing. If work stops, you can still download from Discovery while access and evidence permissions remain current. A copy grants no permissions.
 
 The commands endpoint accepts `define` with a [structured specification](../crates/domain/src/product.rs) and `approve_definition` with the current digest and explicit consent. The server derives the check IDs, discovery source and digest. The digest covers compact UTF-8 JSON with sorted keys, excluding the digest, approval and current staleness flag. Read current approval from the authenticated product endpoint. Historical copies are for comparison only.
 

@@ -112,6 +112,38 @@ fn fields(agent: &str) -> Option<&'static [&'static str]> {
             "limitation",
             "method",
         ]),
+        "discover_brief" => Some(&[
+            "persona",
+            "journey",
+            "value",
+            "rules",
+            "entities",
+            "data",
+            "access",
+            "offline",
+            "accessibility",
+            "metric",
+            "target",
+            "unit",
+            "estimates",
+            "owner",
+            "platform",
+            "critical",
+            "risk",
+            "measure",
+            "sequence",
+            "conflicts",
+            "action",
+            "benefit",
+            "assumption",
+            "success",
+            "failure",
+            "recovery",
+            "later",
+            "later_benefit",
+            "later_assumption",
+            "needs",
+        ]),
         "discover_product" => Some(&[
             "recommendation",
             "alternative",
@@ -169,6 +201,7 @@ fn request(adapter: Adapter, model: &str, agent: &str, evidence: &str) -> Result
         ) || matches!(
             agent,
             "discover_product"
+                | "discover_brief"
                 | "discover_intake"
                 | "discover_design"
                 | "discover_lead"
@@ -184,7 +217,9 @@ fn request(adapter: Adapter, model: &str, agent: &str, evidence: &str) -> Result
     let studio = agent == "studio_view";
     let guided = agent.starts_with("discover_");
     let discovery = agent == "discovery_intake" || guided;
-    let directive = role(if guided {
+    let directive = role(if agent == "discover_brief" {
+        "product"
+    } else if guided {
         &agent[9..]
     } else if discovery {
         "intake"
@@ -216,6 +251,9 @@ fn request(adapter: Adapter, model: &str, agent: &str, evidence: &str) -> Result
             }
             "discover_feasibility" => {
                 "Propose one public search query using generic terms only. Give assumptions, risks, integration requirements, ongoing cost assumptions, privacy limits and a measurable reversible feasibility spike. Never invent interviews. Use low, medium or high confidence."
+            }
+            "discover_brief" => {
+                "Propose an editable first release and one later story. Preserve the goal and exclusions. Give each a benefit and explicit assumption. Give observable success, failure and recovery for the first action. Include risks, success measure, release order and positive numeric performance target. Use Web for browser. State critical questions and conflicting goals, using none only if clear. For needs list only applicable comma-separated flags shared, offline, microphone, transcription, native, external or none. Use short phrases under 12 words per field. Keep the whole response under 550 tokens. Never claim approval."
             }
             "discover_product" => {
                 "Rank reversible options by value, uncertainty and effort. Compare no change. State exclusions, counterargument, estimate assumptions, cheapest disproof and stop condition. Give ordered independent steps with success, failure and recovery examples. Do not invent demand."

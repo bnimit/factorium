@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Guidance, discover } from "./Conversation";
 import type { Product } from "./Workspace";
 import type { Command } from "./Evidence";
 
@@ -21,12 +22,20 @@ const labels = {
   critical: "What important decisions are still open?",
   resolution: "How did you resolve conflicting evidence?",
 };
+const releaseFields = {
+  risk: "Main risk",
+  measure: "How will you know it works?",
+  sequence: "Release order",
+  conflicts: "Conflicting goals still open",
+};
+type Plan = Record<keyof typeof releaseFields, string>;
 const examples = {
   success: "Success",
   failure: "Failure",
   recovery: "Recovery",
 };
 type Item = {
+  basis?: { kind: string; value: string };
   id: string;
   action: string;
   benefit: string;
@@ -55,11 +64,13 @@ const local: Needs = {
   external: false,
 };
 type Spec = Record<keyof typeof labels, string> & {
+  plan?: Plan;
   items: Item[];
   needs?: Needs;
   record?: { category?: boolean; kind: string; unit: string; limit: number };
 };
 type RecordView = {
+  changes?: Array<{ field: string; before: unknown; after: unknown }>;
   schema: string;
   digest: string;
   stale?: boolean;
@@ -75,6 +86,9 @@ type RecordView = {
   approval?: { digest: string; until: number };
 };
 export type DefinitionData = {
+  brief?: string;
+  feedback?: string;
+  funding_plan?: string;
   definition?: RecordView;
   definition_input?: Spec;
   scope?: Partial<Spec> & { personal: boolean; access: string };
@@ -112,6 +126,9 @@ function initial(doc: Product): Spec {
   ) as Record<keyof typeof labels, string>;
   return {
     ...values,
+    ...(doc.intent
+      ? { plan: { risk: "", measure: "", sequence: "", conflicts: "" } }
+      : {}),
     persona:
       doc.intent?.audience ??
       (["Unsure", "Skipped"].includes(doc.answers.audience)
@@ -125,6 +142,50 @@ function initial(doc: Product): Spec {
       blank(doc.goal.slice(0, 350)),
     ],
   };
+}
+function Overview({ spec }: { spec: Spec }) {
+  return (
+    <div>
+      {Object.entries({ ...labels, ...releaseFields }).map(([key, label]) => {
+        const value =
+          spec[key as keyof typeof labels] ?? spec.plan?.[key as keyof Plan];
+        return value ? (
+          <p key={key}>
+            <strong>{label}</strong> · {value}
+          </p>
+        ) : null;
+      })}
+      <p>
+        Required capabilities ·{" "}
+        {Object.entries(needsLabels)
+          .filter(([k]) => spec.needs?.[k as keyof Needs])
+          .map(([, v]) => v)
+          .join(", ") || "None selected"}
+      </p>
+      {spec.items.map((i) => (
+        <div key={i.id}>
+          <h4>
+            {i.priority} · {i.action}
+          </h4>
+          <p>{i.benefit}</p>
+          {i.basis && (
+            <p>
+              {i.basis.kind} · {i.basis.value}
+            </p>
+          )}
+          {i.priority === "first" && (
+            <p>
+              Success · {i.success}
+              <br />
+              Failure · {i.failure}
+              <br />
+              Recovery · {i.recovery}
+            </p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
 }
 function Brief({ record: r }: { record: RecordView }) {
   return (
@@ -148,6 +209,25 @@ function Brief({ record: r }: { record: RecordView }) {
         </p>
       )}
       <p>Excluded · {r.source.excluded || "None listed"}</p>
+      {r.spec.plan && (
+        <>
+          <p>Risk · {r.spec.plan.risk}</p>
+          <p>Success · {r.spec.plan.measure}</p>
+          <p>Release order · {r.spec.plan.sequence}</p>
+        </>
+      )}
+      {!!r.changes?.length && (
+        <details>
+          <summary>Changes since the previous definition</summary>
+          {r.changes.map((change) => (
+            <div key={change.field}>
+              <h4>{change.field}</h4>
+              <del>{JSON.stringify(change.before)}</del>
+              <p>{JSON.stringify(change.after)}</p>
+            </div>
+          ))}
+        </details>
+      )}
       {r.stale && (
         <p role="alert">Refresh the independent review before approval.</p>
       )}
@@ -169,6 +249,11 @@ function Brief({ record: r }: { record: RecordView }) {
             <p>
               {item.action} · {item.benefit}
             </p>
+            {item.basis && (
+              <p>
+                {item.basis.kind} · {item.basis.value}
+              </p>
+            )}
             {!!item.depends.length && <p>After {item.depends.join(", ")}</p>}
             <ul>
               {r.checks
@@ -207,6 +292,13 @@ export function Definition({
     [busy, lock] = useState(false),
     [error, fail] = useState(""),
     [dirty, mark] = useState(false);
+  const [suggestion, propose] = useState<{
+      simulation?: boolean;
+      candidate?: Spec;
+    }>({}),
+    [personal, personalize] = useState(false),
+    [reply, respond] = useState(""),
+    [expanded, expand] = useState(false);
   const record = stale ? undefined : doc.definition;
   function edit(p: Partial<Spec>) {
     set({ ...spec, ...p });
@@ -243,6 +335,47 @@ export function Definition({
       lock(false);
     }
   }
+  async function perform(action: string, fields: object) {
+    lock(true);
+    fail("");
+    try {
+      await save(action, fields);
+    } catch {
+      fail(
+        "Check evidence rights, open questions and the saved version before continuing.",
+      );
+    } finally {
+      lock(false);
+    }
+  }
+  async function download() {
+    try {
+      const data = await discover<object>({
+        op: "planning_export",
+        id: doc.id,
+        revision: doc.revision,
+      });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+      );
+      a.download = "plan-v" + doc.revision + ".json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch {
+      fail("Check current permissions before exporting.");
+    }
+  }
+  const candidate = suggestion.candidate;
+  const canPrepare =
+    record?.spec.plan &&
+    record.blockers.includes("Review these changes in Discovery") &&
+    record.blockers.every((b) =>
+      [
+        "Current independent funding decision required",
+        "Review these changes in Discovery",
+      ].includes(b),
+    );
   return (
     <section>
       <h2>03 / Define your product</h2>
@@ -262,7 +395,121 @@ export function Definition({
           a new definition.
         </p>
       )}
+      {!stale && doc.review?.decision !== "pending" && (
+        <>
+          <Guidance<Spec>
+            task="product"
+            doc={doc}
+            title="Draft requirements with AI"
+            disclosure="Includes the confirmed goal, exclusions and brief. No source excerpts."
+            disabled={dirty || busy}
+            update={propose}
+          />
+          {candidate && (
+            <div className="brief">
+              <h3>
+                {suggestion.simulation ? "Simulated" : "Suggested"} first
+                release
+              </h3>
+              <Overview spec={candidate} />
+              <button
+                disabled={dirty || busy}
+                onClick={() =>
+                  void perform("define", {
+                    spec: {
+                      ...candidate,
+                      items: candidate.items.map((i) => ({
+                        ...i,
+                        confirmed: true,
+                      })),
+                    },
+                  })
+                }
+              >
+                Confirm stories and save draft
+              </button>
+              <button
+                disabled={dirty || busy}
+                onClick={() => {
+                  edit(candidate);
+                  expand(true);
+                }}
+              >
+                Edit proposed definition
+              </button>
+            </div>
+          )}
+        </>
+      )}
       {record && <Brief record={record} />}
+      {!stale && (record || doc.definition_input) && (
+        <button disabled={dirty || busy} onClick={() => void download()}>
+          Download planning copy
+        </button>
+      )}
+      {canPrepare && record && (
+        <fieldset disabled={dirty || busy}>
+          <p>
+            Prepare a private review of this saved plan and the first eligible
+            source for each assessment. Check the summary before sharing.
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={personal}
+              onChange={(e) => personalize(e.target.checked)}
+            />{" "}
+            Personal use only
+          </label>
+          <button
+            onClick={() =>
+              void perform("prepare_scope", { digest: record.digest, personal })
+            }
+          >
+            Prepare scope for review
+          </button>
+        </fieldset>
+      )}
+      {!stale && doc.funding_plan && !doc.review && (
+        <fieldset disabled={dirty || busy}>
+          <h3>Check the scope before sharing</h3>
+          <pre>{doc.brief}</pre>
+          {doc.feedback && (
+            <label>
+              Response to {doc.feedback}
+              <input value={reply} onChange={(e) => respond(e.target.value)} />
+            </label>
+          )}
+          <button
+            onClick={() =>
+              void perform("share_scope", { consent: true, response: reply })
+            }
+          >
+            Share with independent reviewer
+          </button>
+        </fieldset>
+      )}
+      {doc.review && <p>Funding decision · {doc.review.decision}</p>}
+      {doc.definition_input?.plan &&
+        doc.review?.decision === "fund" &&
+        !dirty && (
+          <div className="brief">
+            <Overview spec={spec} />
+            <button
+              disabled={busy}
+              onClick={() =>
+                void perform("define", {
+                  spec: {
+                    ...spec,
+                    items: spec.items.map((i) => ({ ...i, confirmed: true })),
+                  },
+                })
+              }
+            >
+              Reconfirm reviewed requirements
+            </button>
+          </div>
+        )}
       {record &&
         !record.stale &&
         !record.approval &&
@@ -279,7 +526,7 @@ export function Definition({
       {doc.review?.decision === "pending" ? (
         <p>Waiting for the reviewer.</p>
       ) : (
-        <details>
+        <details open={expanded || undefined}>
           <summary>{record ? "Edit definition" : "Draft definition"}</summary>
           <p>
             Enter Web or Browser for a web product. You can still plan an
@@ -319,6 +566,37 @@ export function Definition({
                 />
               </label>
             ))}
+            {spec.plan ? (
+              <>
+                {(Object.keys(releaseFields) as (keyof Plan)[]).map((k) => (
+                  <label key={k}>
+                    {releaseFields[k]}
+                    <input
+                      maxLength={350}
+                      value={spec.plan![k]}
+                      onChange={(e) =>
+                        edit({ plan: { ...spec.plan!, [k]: e.target.value } })
+                      }
+                    />
+                  </label>
+                ))}
+              </>
+            ) : (
+              <button
+                onClick={() =>
+                  edit({
+                    plan: {
+                      risk: "",
+                      measure: "",
+                      sequence: "",
+                      conflicts: "",
+                    },
+                  })
+                }
+              >
+                Add release plan and traceability
+              </button>
+            )}
             <h3>Private records</h3>
             <p>
               Optional for one first requirement. Save, edit and delete records
@@ -454,6 +732,68 @@ export function Definition({
                     onChange={(e) => update(r.id, { benefit: e.target.value })}
                   />
                 </label>
+                {spec.plan && (
+                  <>
+                    <label>
+                      Why include this story?
+                      <select
+                        value={r.basis?.kind || "assumption"}
+                        onChange={(e) =>
+                          update(r.id, {
+                            basis: { kind: e.target.value, value: "" },
+                          })
+                        }
+                      >
+                        <option value="assumption">Assumption</option>
+                        <option value="evidence">Permitted evidence</option>
+                      </select>
+                    </label>
+                    {r.basis?.kind === "evidence" ? (
+                      <label>
+                        Evidence source
+                        <select
+                          value={r.basis.value}
+                          onChange={(e) =>
+                            update(r.id, {
+                              basis: {
+                                kind: "evidence",
+                                value: e.target.value,
+                              },
+                            })
+                          }
+                        >
+                          <option value="">Choose evidence</option>
+                          {doc.cards
+                            ?.filter(
+                              (c) =>
+                                c.provenance?.classification !== "synthetic",
+                            )
+                            .map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.source} · {c.id}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <label>
+                        Assumption to check
+                        <input
+                          maxLength={350}
+                          value={r.basis?.value || ""}
+                          onChange={(e) =>
+                            update(r.id, {
+                              basis: {
+                                kind: "assumption",
+                                value: e.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                  </>
+                )}
                 {r.priority === "first" && (
                   <>
                     {spec.items

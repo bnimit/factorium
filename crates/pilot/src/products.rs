@@ -11,7 +11,7 @@ pub(in crate::pilot) mod build;
 #[path = "products/candidate.rs"]
 mod candidate;
 #[path = "products/definition.rs"]
-mod definition;
+pub(in crate::pilot) mod definition;
 #[path = "products/delivery.rs"]
 pub(crate) mod delivery;
 #[path = "products/export.rs"]
@@ -371,6 +371,8 @@ async fn apply(
                         | "clarify"
                         | "answer"
                         | "review_intent"
+                        | "prepare_scope"
+                        | "share_scope"
                         | "record"
                         | "collect"
                         | "withdraw_sources"
@@ -441,10 +443,10 @@ async fn apply(
             research::update(&mut d, &a, page, &app.policy.operator)?;
             book::replace_research(app, &mut s.tx, d, op).await?
         }
-        "clarify" | "answer" | "review_intent" => {
+        "clarify" | "answer" | "review_intent" | "prepare_scope" | "share_scope" => {
             let mut input = a.clone();
             input["id"] = json!(target);
-            input["op"] = json!(op);
+            input["op"] = json!(if op == "share_scope" { "share" } else { op });
             input["revision"] = json!(version);
             s.book(input).await?
         }

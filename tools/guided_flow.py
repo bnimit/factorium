@@ -422,3 +422,166 @@ def research_rights(t):
         print(
             "PASS reviewed specialist proposals, source rights, limited disclosure, conflicts, withdrawal and read limits"
         )
+
+
+def decision(t, d, choice):
+    cmd = dict(
+        op="decide",
+        id=d["id"],
+        revision=d["revision"],
+        digest=d["review"]["digest"],
+        decision=choice,
+        reason="Review decision",
+        challenge="Verify the trial",
+        owner="Product",
+        rights=True,
+        supported=True,
+        costed=True,
+        low_risk=True,
+    )
+    t.api(API, dict(action="book", command=cmd), "reviewer")
+    return t.api(ROOT + "/" + d["id"])
+
+
+def proposed(t):
+    d = create(t, "Original private note")
+    d = change(
+        t,
+        d,
+        "review_intent",
+        brief=dict(
+            outcome="Save a personal entry",
+            audience="Device owner",
+            constraints="One device",
+            exclusions="Sharing",
+            unknowns="",
+        ),
+        confirmed=True,
+        accept=True,
+    )
+    d = change(
+        t,
+        d,
+        "record",
+        claim="One save succeeded",
+        opposition="Need a longer test",
+        uncertainty="Duration",
+        classification="measured",
+        branch="feasibility",
+        position="support",
+        confidence="low",
+        consent=True,
+        expires=int(time.time()) + 1800,
+        source="Local trial",
+        excerpt="Saved in one second",
+    )
+    candidate = ask(t, d, "product")["candidate"]
+    assert "Original private note" not in str(
+        Models.calls[-1]
+    ) and "Saved in one second" not in str(Models.calls[-1])
+    assert not any(i["confirmed"] for i in candidate["items"])
+    for item in candidate["items"]:
+        item["confirmed"] = True
+    return d, candidate
+
+
+def review_scope(t, d, spec, choice):
+    d = change(t, d, "define", spec=spec)
+    d = change(t, d, "prepare_scope", personal=True, digest=d["definition"]["digest"])
+    assert not d["blockers"] and "main-story" in d["brief"]
+    d = change(t, d, "share_scope", consent=True, response="Follow-up reviewed")
+    d = decision(t, d, choice)
+    assert d["review"]["decision"] == choice
+    return change(t, d, "define", spec=spec)
+
+
+def brief_trace(t):
+    setup(t)
+    d, spec = proposed(t)
+    browser(t, "brief", d)
+    d = t.api(ROOT + "/" + d["id"])
+    if t.args.faults:
+        change(
+            t, d, "define", 422, spec=dict(spec, checks=[dict(requirement="missing")])
+        )
+        for patch, expected in [
+            (
+                dict(items=[dict(spec["items"][0], benefit="")]),
+                "Confirm each action and benefit",
+            ),
+            (
+                dict(items=[dict(spec["items"][0], action="Sharing")]),
+                "Resolve duplicate or excluded behavior",
+            ),
+            (dict(critical="Decide privacy"), "Resolve critical questions"),
+            (
+                dict(plan=dict(spec["plan"], conflicts="Both public and private")),
+                "Resolve conflicting goals",
+            ),
+            (
+                dict(needs=dict(spec["needs"], shared=True)),
+                "Resolve unavailable or conflicting runtime needs",
+            ),
+            (
+                dict(
+                    items=[
+                        dict(
+                            spec["items"][0],
+                            basis=dict(kind="evidence", value="absent"),
+                        )
+                    ]
+                ),
+                "Replace missing or synthetic evidence",
+            ),
+        ]:
+            d = change(t, d, "define", spec=spec | patch)
+            assert expected in d["definition"]["blockers"], d["definition"]["blockers"]
+            change(
+                t,
+                d,
+                "prepare_scope",
+                409,
+                personal=True,
+                digest=d["definition"]["digest"],
+            )
+    spec["items"][0]["basis"] = dict(kind="evidence", value=d["cards"][0]["id"])
+    d = review_scope(t, d, spec, "stop")
+    change(
+        t, d, "approve_definition", 409, digest=d["definition"]["digest"], consent=True
+    )
+    packet = book(t, d, "planning_export")
+    assert packet["decision"] == "stop" and len(packet["spec"]["items"]) == 2
+    assert "Original private note" not in str(packet)
+    d = review_scope(t, d, spec, "fund")
+    assert not d["definition"]["blockers"], d["definition"]["blockers"]
+    digest = d["definition"]["digest"]
+    d = change(t, d, "approve_definition", digest=digest, consent=True)
+    assert [c["id"] for c in d["definition"]["checks"]] == [
+        "main-story/" + k for k in ["success", "failure", "recovery"]
+    ]
+    d = change(t, d, "define", spec=dict(spec, value="Revised benefit"))
+    assert book(t, d, "planning_export")["decision"] == "unreviewed"
+    assert d["definition"]["changes"] == [
+        dict(field="value", before=spec["value"], after="Revised benefit")
+    ]
+    change(
+        t, d, "approve_definition", 409, digest=d["definition"]["digest"], consent=True
+    )
+    d = change(
+        t,
+        d,
+        "edit",
+        note=d["note"],
+        goal=d["goal"],
+        excluded="Save a personal entry",
+        confirmed=True,
+    )
+    assert not d.get("definition") and not d.get("review")
+    change(t, d, "approve_definition", 409, digest=digest, consent=True)
+    d = change(t, d, "define", spec=spec)
+    assert "Resolve duplicate or excluded behavior" in d["definition"]["blockers"]
+    t.api("/pilot", dict(action="stop"), "admin")
+    assert book(t, d, "planning_export")["spec"]["items"][0]["id"] == "main-story"
+    print(
+        "PASS traced requirements, examples, funding refusal, corrected exclusion and stopped export"
+    )

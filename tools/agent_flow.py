@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 from uuid import uuid4
 from discovery_pilot import Models
-from guided_flow import note_to_intent, research_rights
+from guided_flow import note_to_intent, research_rights, brief_trace
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
 
@@ -1007,7 +1007,9 @@ def main():
     parser = argparse.ArgumentParser()
     g = parser.add_mutually_exclusive_group(required=True)
     g.add_argument("--case", choices=CASES)
-    g.add_argument("--through", choices=["F68", "F69", "F70", "F72", "F76", "F79"])
+    g.add_argument(
+        "--through", choices=["F68", "F69", "F70", "F71", "F72", "F76", "F79"]
+    )
     g.add_argument("--all", action="store_true")
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--faults", action="store_true")
@@ -1016,6 +1018,7 @@ def main():
     guidance = {
         "note_to_intent": note_to_intent,
         "research_rights": research_rights,
+        "brief_trace": brief_trace,
     }
     for case in (
         [args.case]

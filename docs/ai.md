@@ -284,7 +284,9 @@ A manual assessment works without a provider. State a claim, opposition, limitat
 
 ## Define a release
 
-Confirm all three assessments. You can compare release options manually or preview a separate Product request containing the goal, exclusions and assessment text. Check for sensitive information in the summaries. The original source cards and quotes are omitted.
+In the product workspace, **Draft requirements with AI** sends the confirmed goal, exclusions and saved brief fields for a proposed release. Check the preview for sensitive information copied from the original note. No source excerpts or reviewer decisions are added. The response starts with unconfirmed assumptions. Saving a proposal creates no funding, design or build permission.
+
+For the separate Discovery workflow, confirm all three assessments. You can compare release options manually or preview a separate Product request containing the goal, exclusions and assessment text. Check for sensitive information in the summaries. The original source cards and quotes are omitted.
 
 Complete the comparison and enter steps in dependency order. Give each a short unique ID using letters, digits or hyphens. A first-release step needs proposed success, failure and recovery checks. Moving it to later or excluded removes the checks on save. Update dependent steps first. **Save proposed release** creates a brief and lists evidence gaps. A commercial proposal needs observed use, alternatives and measured feasibility. A personal tool still needs feasibility evidence. A complete brief does not establish demand or authorize implementation.
 

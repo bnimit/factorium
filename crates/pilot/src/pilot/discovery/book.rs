@@ -146,7 +146,11 @@ pub(super) fn rebuild(
 ) -> Api<Plan> {
     let key = field(s, "key")?;
     let agent = field(s, "agent")?;
-    let adapter = format!("discover_{agent}");
+    let adapter = if agent == "product" && payload["workspace"] == true {
+        "discover_brief".to_owned()
+    } else {
+        format!("discover_{agent}")
+    };
     let provider = field(&s["tariff"], "provider")?;
     let input = &payload["input"];
     let evidence = input.to_string();
@@ -197,6 +201,9 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
         return input["profiles"]
             .as_array()
             .is_some_and(|profiles| profiles.iter().any(|p| p["id"] == v["profile"]));
+    }
+    if p.subject["adapter"] == "discover_brief" {
+        return products::definition::proposal(v).is_some();
     }
     if p.subject["agent"] == "product" {
         return v["counter"].is_string();
@@ -304,7 +311,11 @@ async fn request(
         json!({"input":{"untrusted_note":text,"answers":doc["answers"],"round":doc["round"]}});
     if a["workspace"] == true {
         check(app.policy.products.as_ref().is_some_and(|p| p.workspace))?;
-        check(task == "intake" || (evidence::ROLES.contains(&task) && a["refs"] == json!([])))?;
+        check(
+            task == "intake"
+                || task == "product"
+                || (evidence::ROLES.contains(&task) && a["refs"] == json!([])),
+        )?;
         payload["workspace"] = json!(true);
     }
     if task != "intake" {
@@ -320,7 +331,19 @@ async fn request(
             )?;
             products::architecture::comparison(doc)?
         } else if task == "product" {
-            scope::projection(doc, a)?
+            if a["workspace"] == true {
+                check(
+                    doc["confirmed"] == true
+                        && doc["goal"] == text
+                        && doc["intent"].as_object().is_none_or(|m| {
+                            m.values()
+                                .all(|s| s.as_str().is_some_and(|s| s.is_empty() || permitted(s)))
+                        }),
+                )?;
+                json!({"untrusted_note":text,"excluded":doc["excluded"],"intent":doc["intent"],"draft_release":true})
+            } else {
+                scope::projection(doc, a)?
+            }
         } else {
             evidence::projection(doc, a, task)?
         };
@@ -482,11 +505,39 @@ pub(in crate::pilot) async fn handle(
     if matches!(op, "clarify" | "review_intent" | "suggestion") {
         check(app.policy.products.as_ref().is_some_and(|p| p.workspace))?;
     }
+    if op == "planning_export" {
+        check(
+            app.policy.products.as_ref().is_some_and(|p| p.workspace)
+                && d["confirmed"] == true
+                && evidence::current(&d),
+        )?;
+        let spec = d["definition"]
+            .get("spec")
+            .unwrap_or(&d["definition_input"]);
+        check(spec.is_object())?;
+        let decision = if spec["plan"].is_object()
+            && d["funding_plan"] != products::definition::subject(spec)
+        {
+            json!("unreviewed")
+        } else {
+            d["review"]["decision"].clone()
+        };
+        let packet = json!({"schema":"planning-only.v1","revision":d["revision"],"goal":d["goal"],"excluded":d["excluded"],"spec":spec,"decision":decision,"limitations":"Unverified planning copy. No build or release permission. Recheck all evidence rights."});
+        audit(
+            c,
+            owner,
+            "product.planning_export",
+            &hash(packet.to_string()),
+        )
+        .await?;
+        return Ok(packet);
+    }
     if op == "suggestion" {
         let task = field(a, "task")?;
         check(
             (task == "intake" && !paused(&d))
-                || (evidence::ROLES.contains(&task) && d["confirmed"] == true),
+                || ((task == "product" || evidence::ROLES.contains(&task))
+                    && d["confirmed"] == true),
         )?;
         let key:Option<String>=sqlx::query_scalar("SELECT digest FROM pilot_jobs JOIN pilot_discovery USING(digest) WHERE kind='discovery' AND subject->>'book'=$1 AND subject->'revision'=$2 AND subject->>'agent'=$3 AND phase IN ('review','queued','sending','complete') ORDER BY created DESC LIMIT 1")
         .bind(id).bind(&d["revision"]).bind(task).fetch_optional(&mut *c).await.map_err(offline)?;
@@ -506,7 +557,11 @@ pub(in crate::pilot) async fn handle(
             if r["subject"]["workspace"] != true || (task == "intake" && v["grounded"] != true) {
                 result["state"] = json!("check source");
             } else {
-                result["candidate"] = v;
+                result["candidate"] = if task == "product" {
+                    products::definition::proposal(&v).ok_or(BAD)?
+                } else {
+                    v
+                };
             }
         }
         return Ok(result);
@@ -521,6 +576,28 @@ pub(in crate::pilot) async fn handle(
     }
     if matches!(op, "share" | "revoke" | "verify" | "export") {
         return review::operator(app, c, a, d, generation, on).await;
+    }
+    if op == "prepare_scope" {
+        check(
+            on && app.policy.products.as_ref().is_some_and(|p| p.workspace)
+                && d["review"]["decision"] != "pending"
+                && d["confirmed"] == true
+                && d["definition"]["digest"].is_string()
+                && d["definition"]["digest"] == a["digest"],
+        )?;
+        let spec = d["definition"]["spec"].clone();
+        let (proposal, reports) = products::definition::scope(&d, &spec, a)?;
+        scope::invalidate(&mut d);
+        evidence::join(&mut d, &json!({"reports":reports}))?;
+        scope::apply(&mut d, &proposal)?;
+        d["funding_plan"] = json!(products::definition::subject(&spec));
+        let brief = field(&d, "brief")?;
+        d["brief"] = json!(format!(
+            "{brief}\nProduct definition for review\n{}",
+            products::definition::summary(&spec)
+        ));
+        cancel(c, id).await?;
+        return save(app, c, d).await;
     }
     if !matches!(op, "preview" | "send") {
         scope::invalidate(&mut d);

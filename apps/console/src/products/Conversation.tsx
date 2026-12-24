@@ -39,7 +39,7 @@ type Quote = {
   envelope: object;
   selection: object;
 };
-async function discover<T>(command: object): Promise<T> {
+export async function discover<T>(command: object): Promise<T> {
   const res = await fetch("/v1/discoveries", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Factorium": "pilot" },
@@ -59,12 +59,18 @@ export function Guidance<T>({
   doc,
   task,
   sessions = false,
+  title,
+  disclosure,
+  instruction,
   disabled,
   update,
 }: {
   doc: Product;
   task: string;
   sessions?: boolean;
+  title?: string;
+  disclosure?: string;
+  instruction?: string;
   disabled: boolean;
   update: (s: Status<T>) => void;
 }) {
@@ -115,6 +121,7 @@ export function Guidance<T>({
         const args = {
           ...ref,
           workspace: true,
+          instruction,
           provider,
           mode: session ? "session" : "exact",
           grant: session ? doc.grant || "" : "",
@@ -143,16 +150,18 @@ export function Guidance<T>({
         <>
           <details open={!!preview || undefined}>
             <summary>
-              {intake
-                ? "Ask AI about this note"
-                : "Ask for a research question"}
+              {title ||
+                (intake
+                  ? "Ask AI about this note"
+                  : "Ask for a research question")}
             </summary>
             <p>
               Optional. Nothing is sent to a model until you request review and
               a reviewer authorizes it.{" "}
-              {intake
-                ? "Includes your saved note and answers."
-                : "Includes the goal and exclusions only."}
+              {disclosure ||
+                (intake
+                  ? "Includes your saved note and answers."
+                  : "Includes the goal and exclusions only.")}
             </p>
             <label>
               Provider
