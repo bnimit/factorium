@@ -51,7 +51,9 @@ In **Runtime needs**, confirm the local defaults or check every required capabil
 
 After approval, compare a single screen with separate views for a private device. Both use local storage. A shared online product requires independent member accounts and concurrency checks. The technical plan lists toolchain pins, data handling, migrations, checks and limitations. Record a reason to choose one eligible plan. Selecting a plan installs nothing.
 
-**Ask the technical lead** optionally compares the filtered choices using a reviewed discovery call. Inspect the model request and cost before consenting. Use **Refresh advice** after independent approval. Only your selection changes the architecture. Existing discovery limits still apply. Changing the definition resets the choice.
+**Ask the technical lead** optionally compares the filtered choices using a reviewed discovery call. Inspect the model request and cost before consenting. Use **Refresh advice** after independent approval. Check the suggested stack, storage schema, migration and API against **Technical plan and checks**. Choose **Use suggested reason** to copy the comparison, then choose the recommended profile to include the advice with your decision. The catalog controls the actual stack and permissions. Choosing another profile uses the reason you enter without attaching advice. Existing discovery limits still apply. Changing the definition resets the choice.
+
+Microphone capture and shared services are planning only. You can compare layouts and test simulated denial and recovery. You cannot request an engineering trial for either. To proceed with manual entry or private on-device storage, update the requirements and seek fresh review.
 
 ## Try the design
 
@@ -59,11 +61,13 @@ Choose an architecture to open **Try the design**. Use **Guided steps** to focus
 
 Try the controls with the keyboard. Switch **Preview state** to see loading, empty, error, permission and recovery examples. **Save example** only updates the on-screen example count. It cannot record audio, take payment, send a message or start a build. Reloading clears the examples.
 
-Use **Save design** to keep your layout. Compare up to five previous designs for the selected architecture. Restoring one makes a new revision. For optional help, describe a change, open **Ask the designer** and preview the request. It uses the saved design, current goal and first-release actions. Check the model and cost before requesting independent approval. After approval, refresh the advice, try the suggestion and save only if it fits.
+Use **Save design** to keep your layout. Compare up to five previous designs for the selected architecture. Restoring one makes a new revision. For optional help, describe a change, open **Ask the designer** and preview the request. It uses the saved design, current goal and first-release actions. Check the model and cost before requesting independent approval. After approval, choose **Refresh advice** to inspect the latest proposal for the saved revision, including keyboard navigation and error recovery. **Try suggestion** previews the proposed controls. Saving includes the advice with your choice. Manual layout changes keep only your edits. To ask for another revision, save the current design and describe the change you want.
 
 ## Request a build review
 
-Review the saved design before agreeing to share the specification, architecture, design and checks with the engineering lead. **Request build review** freezes the proposed examples, profile checks, performance target, screen states and a private set of test scenarios. Expand **Protected checks and approval scope** to inspect the exact version, permissions, expiry and limits. The checks have not run.
+Expand **What will be tested?** to check the acceptance examples, performance target, screen widths and profile checks. Review the saved design before agreeing to share the specification, architecture, design and checks with the engineering lead. **Request build review** freezes the proposed examples, profile checks, performance target, screen states and a private set of test scenarios. Expand **Protected checks and approval scope** to inspect the exact version, permissions, expiry and limits. The checks have not run.
+
+For API clients, pass the current suggestion digest as optional `proposal` in `select_profile` or `design`. The selected profile or proposed layout, title, control and palette must match the reviewed reply. On an eligible saved design, read `qa.plan` and send `qa.digest` as `qa` with `accept_design` alongside the design digest, zero cap and consent. This is required for release plans. Reload after any edit. Superseded review requests cannot be granted.
 
 The engineering lead opens `/products?engineering-review` under a separate identity, tries the screens, reviews the scope, records a reason and grants or declines. Reload the product when prompted to see the decision. The approval covers a fictional $0 trial only. Only an enabled browser starter offers a separate project creation step.
 

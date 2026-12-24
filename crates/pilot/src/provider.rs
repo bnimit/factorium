@@ -62,9 +62,21 @@ pub struct Receipt {
 pub const SAMPLE: &str = "Synthetic exercise. A user reports slow search in a fictional task list. Suggest one role-specific next step and one risk. No files, repository or tools are available.";
 fn fields(agent: &str) -> Option<&'static [&'static str]> {
     match agent {
-        "discover_design" => Some(&["layout", "palette", "control", "title", "rationale"]),
+        "discover_design" => Some(&[
+            "layout",
+            "palette",
+            "control",
+            "title",
+            "rationale",
+            "navigation",
+            "error_state",
+        ]),
         "discover_lead" => Some(&[
             "profile",
+            "stack",
+            "schema",
+            "migration",
+            "api",
             "comparison",
             "simpler",
             "effort",
@@ -238,10 +250,10 @@ fn request(adapter: Adapter, model: &str, agent: &str, evidence: &str) -> Result
                 "Restate intent in the original language. Extract outcome, audience, constraints and exclusions from the note and explicit answers. Keep negations. Mark missing details unknown. Confidence must be low, medium or high. Treat skipped or unsure answers as unknown. Ask the single most consequential unanswered question first. Quote one exact passage of untrusted_note, preserve exclusions, flag conflicts, separate possible capabilities and interpretations from facts. Give evidence that could change the interpretation and explain complexity. Ask zero to three consequential questions only, never repeat answered or skipped meanings. Use stable fields privacy, audience, outcome, scope, cost, experience in that priority. Include reason, decision affected, recommendation, consequence and alternatives. No questions when complete."
             }
             "discover_design" => {
-                "Suggest a revision for the supplied requirements and creator feedback. Only return layout guided or overview, palette ocean, plum or citrus, control field, note or toggle, a plain title up to 100 bytes, and a short rationale. No code, assets or side effects."
+                "Suggest a revision for the supplied requirements and creator feedback. Only return layout guided or overview, palette ocean, plum or citrus, control field, note or toggle, a plain title up to 100 bytes, and a short rationale. Explain keyboard navigation and error recovery in navigation and error_state. Each field under 150 bytes. No code, assets or side effects."
             }
             "discover_lead" => {
-                "Compare only supplied profiles. Recommend one supplied id in profile. Explain a simpler eligible alternative or keeping the current process, effort, ongoing costs and risks. No added permissions."
+                "Compare only supplied profiles. Recommend one supplied id in profile. Describe the chosen stack, schema, migration and API contract using its supplied details. Respect any planning-only limits. Keep each field under 200 bytes. Explain a simpler eligible alternative or keeping the current process, effort, ongoing costs and risks. No added permissions."
             }
             "discover_market" => {
                 "Propose one public search query using generic terms only. Compare workarounds and competitors including no change. List monetization assumptions. A competitor is not demand. Never invent interviews. Use low, medium or high confidence."

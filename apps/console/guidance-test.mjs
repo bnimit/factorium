@@ -80,6 +80,60 @@ try {
         .getByRole("checkbox", { name: /I authorize/ })
         .evaluate((e) => !e.validity.valid),
     );
+  } else if (stage === "scope") {
+    await button("Confirm stories and save draft").press("Enter");
+    await p
+      .getByRole("checkbox", { name: "Personal use only", exact: true })
+      .press("Space");
+    await button("Prepare scope for review").press("Enter");
+    await p.getByText(/Product definition for review/).waitFor();
+    await button("Share with independent reviewer").press("Enter");
+    await p.getByText("Waiting for the reviewer.").waitFor();
+  } else if (stage === "funded") {
+    await button("Reconfirm reviewed requirements").press("Enter");
+    await button("Approve this saved definition").press("Enter");
+    await p.getByText(/Ask the technical lead/).waitFor();
+  } else if (stage === "consent") {
+    await p.getByText("What will be tested?").press("Enter");
+    await p
+      .getByText(/main-story\/recovery · Retry/)
+      .last()
+      .waitFor();
+    assert(await button("Request build review").isDisabled());
+    await p.getByLabel(/I accept this saved design/).press("Space");
+    await button("Request build review").press("Enter");
+    await p.getByText("Build review · pending").waitFor();
+  } else if (stage === "lead") {
+    await p.getByText(/Ask the technical lead/).press("Enter");
+    await button("Refresh advice").press("Enter");
+    await p.getByText(/Abort a failed version change/).waitFor();
+    await button("Use suggested reason").press("Enter");
+    await button("Choose Single screen").press("Enter");
+    await p.getByText("Advice saved with this choice").waitFor();
+  } else if (stage === "layout") {
+    await p.getByText(/Ask the designer/).press("Enter");
+    await button("Refresh advice").press("Enter");
+    await button("Try suggestion").press("Enter");
+    const screen = p
+      .getByRole("region", { name: "Interactive design" })
+      .first();
+    const input = screen.getByLabel("Example value");
+    await input.focus();
+    await p.keyboard.type("Fictional entry");
+    await p.keyboard.press("Tab");
+    await p.keyboard.press("Enter");
+    await screen.getByText(/Examples saved · 1/).waitFor();
+    await screen.getByLabel("Preview state").focus();
+    await p.keyboard.press("e");
+    await screen.getByLabel("Preview state").selectOption("permission");
+    await screen.getByRole("button", { name: "Try again" }).press("Enter");
+    assert.equal(await input.inputValue(), "Fictional entry");
+    await button("Save design").press("Enter");
+    await p.getByText(/Compare · My workspace · guided/).waitFor();
+    await p
+      .getByText(/Retain the example/)
+      .first()
+      .waitFor();
   } else if (stage === "brief") {
     await p.getByRole("heading", { name: "Simulated first release" }).waitFor();
     await button("Edit proposed definition").press("Enter");

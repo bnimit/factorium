@@ -271,6 +271,12 @@ async fn read(
         if d["definition"].is_object() {
             d["fit"] = factorium_domain::profiles::fit(&d["definition"]);
         }
+        if d["design"].is_object()
+            && admission::supported(&d)
+            && d["architecture"]["profile"]["planning_only"].is_null()
+        {
+            d["qa"] = admission::preview(&d);
+        }
         d["activity"] = s
             .book(json!({"op":"activity","id":id,"revision":d["revision"]}))
             .await?;

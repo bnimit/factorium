@@ -2,7 +2,7 @@
 use super::*;
 use factorium_domain::product::Definition;
 
-pub(super) fn safe_strings(v: &Value) -> bool {
+pub(in crate::pilot) fn safe_strings(v: &Value) -> bool {
     match v {
         Value::String(s) => s.is_empty() || (text(s, 350) && discovery::permitted(s)),
         Value::Array(a) => a.iter().all(safe_strings),

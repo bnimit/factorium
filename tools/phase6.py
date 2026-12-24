@@ -28,6 +28,8 @@ def guided_reply(data):
             control="field",
             title="Daily entries",
             rationale="Scripted compact list",
+            navigation="Tab to the entry and press Enter to save",
+            error_state="Retain the example and let the user retry",
         )
     if src.get("draft_release"):
         return dict(
@@ -66,6 +68,10 @@ def guided_reply(data):
         return dict(
             profile=src["profiles"][0]["id"],
             comparison="Scripted comparison",
+            stack=src["profiles"][0]["setup"],
+            schema="Local records keyed by ID",
+            migration="Abort a failed version change",
+            api="Records v1 add and read",
             simpler="Keep current process",
             effort="Small local trial",
             operating_cost="Verify capacity",

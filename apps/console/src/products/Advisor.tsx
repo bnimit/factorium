@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Product } from "./Workspace";
 
-type Advice = Record<string, string>;
+import { discover } from "./Conversation";
+export type Advice = Record<string, string>;
 type Preview = {
   digest: string;
   envelope: unknown;
@@ -10,31 +11,26 @@ type Preview = {
   tariff: { model: string; provider: string };
   maximum: number;
 };
-type Job = {
-  tariff: Preview["tariff"];
-  book: string;
-  revision: number;
-  agent: string;
+export type Job = {
+  digest: string;
+  simulation: boolean;
   state: string;
   candidate?: Advice;
 };
-async function discovery<T>(command?: object): Promise<T> {
-  const r = await fetch("/v1/discoveries", {
-    method: "POST",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json", "X-Factorium": "pilot" },
-    body: JSON.stringify(
-      command ? { action: "book", command } : { action: "list" },
-    ),
-  });
-  if (!r.ok) {
-    if ([401, 403].includes(r.status))
-      window.dispatchEvent(new Event("locked"));
-    throw Error(
-      "Request unavailable. Check the saved version, model key, permissions and remaining budget. You can continue manually.",
-    );
-  }
-  return r.json();
+export function Rationale({ reply }: { reply: Job }) {
+  return (
+    <>
+      <p>
+        {reply.simulation ? "Simulated" : "AI"} advice · Check against the saved
+        requirements and available capabilities.
+      </p>
+      {Object.entries(reply.candidate || {}).map(([k, v]) => (
+        <p key={k}>
+          <strong>{k.replaceAll("_", " ")}</strong> · {v}
+        </p>
+      ))}
+    </>
+  );
 }
 export function Advisor({
   doc,
@@ -45,7 +41,7 @@ export function Advisor({
   doc: Product;
   task: string;
   instruction?: string;
-  onSuggestion?: (a: Advice) => void;
+  onSuggestion: (a: Advice, digest: string) => void;
 }) {
   const [provider, setProvider] = useState("openai"),
     [busy, lock] = useState(false),
@@ -55,10 +51,12 @@ export function Advisor({
   async function act(op: string) {
     lock(true);
     fail("");
+    show(undefined);
     try {
       if (op === "preview") {
         preview(undefined);
         const input = {
+          workspace: true,
           key: crypto.randomUUID(),
           id: doc.id,
           revision: doc.revision,
@@ -69,10 +67,10 @@ export function Advisor({
           text: doc.goal,
           instruction,
         };
-        preview({ input, plan: await discovery<Preview>({ ...input, op }) });
+        preview({ input, plan: await discover<Preview>({ ...input, op }) });
       } else {
         if (op === "send" && proposal) {
-          await discovery({
+          await discover({
             ...proposal.input,
             op,
             consent: true,
@@ -80,18 +78,19 @@ export function Advisor({
           });
           preview(undefined);
         }
-        const list = await discovery<{ items: Job[] }>();
-        const result = list.items.find(
-          (x) =>
-            x.agent === task &&
-            x.book === doc.id &&
-            x.revision === doc.revision,
-        );
-        show(result);
-        if (!result) fail("No request for this version.");
+        const result = await discover<Job>({
+          op: "suggestion",
+          id: doc.id,
+          revision: doc.revision,
+          task,
+        });
+        if (result.digest) show(result);
+        else fail("No request for this version.");
       }
-    } catch (e) {
-      fail((e as Error).message);
+    } catch {
+      fail(
+        "Check the saved version, model key, permissions and budget. You can continue manually.",
+      );
     } finally {
       lock(false);
     }
@@ -102,6 +101,9 @@ export function Advisor({
         Ask the {task === "lead" ? "technical lead" : "designer"} · optional AI
       </summary>
       <p>
+        {task === "lead"
+          ? "Includes the goal, exclusions, capabilities and eligible technical plans."
+          : "Includes the goal, first release actions, chosen profile, saved layout and your request."}{" "}
         Uses your discovery allowance. Review the exact request before sending
         it for independent approval. Withdraw pending requests in Discovery.
       </p>
@@ -144,24 +146,17 @@ export function Advisor({
         <button onClick={() => void act("refresh")}>Refresh advice</button>
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      {job && (
-        <p role="status">
-          Request · {job.state} · {job.tariff.provider} / {job.tariff.model}
-        </p>
-      )}
+      {job && <p role="status">Request · {job.state}</p>}
       {job?.candidate && (
         <>
           <h3>Unconfirmed suggestion</h3>
-          {Object.entries(job.candidate).map(([k, v]) => (
-            <p key={k}>
-              <b>{k}</b> · {v}
-            </p>
-          ))}
-          {onSuggestion && (
-            <button onClick={() => onSuggestion(job.candidate!)}>
-              Try suggestion
-            </button>
-          )}
+          <Rationale reply={job} />
+          <button
+            disabled={busy}
+            onClick={() => onSuggestion(job.candidate!, job.digest)}
+          >
+            {task === "lead" ? "Use suggested reason" : "Try suggestion"}
+          </button>
         </>
       )}
     </details>

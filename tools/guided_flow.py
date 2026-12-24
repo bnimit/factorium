@@ -51,7 +51,7 @@ def book(t, d, op, status=200, **fields):
     return t.api(API, dict(action="book", command=cmd), status=status)
 
 
-def ask(t, d, task="intake", session=False, missing=False):
+def ask(t, d, task="intake", session=False, missing=False, **extra):
     fields = dict(
         workspace=True,
         key=str(uuid4()),
@@ -60,6 +60,7 @@ def ask(t, d, task="intake", session=False, missing=False):
         mode="session" if session else "exact",
         grant=d.get("grant", "") if session else "",
         refs=[],
+        **extra,
         text=d["note" if task == "intake" else "goal"],
     )
     count = len(Models.calls)
@@ -584,4 +585,155 @@ def brief_trace(t):
     assert book(t, d, "planning_export")["spec"]["items"][0]["id"] == "main-story"
     print(
         "PASS traced requirements, examples, funding refusal, corrected exclusion and stopped export"
+    )
+
+
+def design_fit(t):
+    t.policy["products"].update(engineering_lead="engineer", trial_build_cap_micros=0)
+    setup(t)
+    d, spec = proposed(t)
+
+    def fund(d, spec):
+        d = review_scope(t, d, spec, "fund")
+        return change(
+            t, d, "approve_definition", digest=d["definition"]["digest"], consent=True
+        )
+
+    if t.args.browser:
+        browser(t, "scope", d)
+        d = decision(t, t.api(ROOT + "/" + d["id"]), "fund")
+        browser(t, "funded", d)
+        d = t.api(ROOT + "/" + d["id"])
+        assert d["definition"]["approval"] and d["definition"]["spec"] == spec
+    else:
+        d = fund(d, spec)
+    lead = ask(t, d, "lead")
+    advice = lead["candidate"]
+    assert all(
+        advice[k] for k in ["stack", "schema", "migration", "api", "simpler", "risks"]
+    )
+    assert "Original private note" not in str(Models.calls[-1])
+
+    def choose(d, profile, code=200, **extra):
+        return change(
+            t,
+            d,
+            "select_profile",
+            code,
+            definition=d["definition"]["digest"],
+            profile=profile,
+            reason="Reviewed the tradeoffs",
+            consent=True,
+            **extra,
+        )
+
+    if t.args.faults:
+        choose(d, "workspace", 409, proposal=lead["digest"])
+        choose(d, "compact", 409, proposal="stale")
+    browser(t, "lead", d)
+    d = (
+        t.api(ROOT + "/" + d["id"])
+        if t.args.browser
+        else choose(d, advice["profile"], proposal=lead["digest"])
+    )
+    assert d["architecture"]["advice"]["candidate"] == advice
+
+    def layout(d, code=200, **kw):
+        return change(
+            t, d, "design", code, architecture=d["architecture"]["digest"], **kw
+        )
+
+    d = layout(d, layout="guided")
+    version = d["design"]["digest"]
+    suggestion = ask(t, d, "design", instruction="Use an overview with less navigation")
+    v = suggestion["candidate"]
+    assert v["navigation"] and v["error_state"] and v["layout"] == "overview"
+    if t.args.faults:
+        layout(d, 409, proposal=suggestion["digest"], layout="guided")
+        layout(d, 422, control="microphone")
+    browser(t, "layout", d)
+    d = (
+        t.api(ROOT + "/" + d["id"])
+        if t.args.browser
+        else layout(
+            d,
+            proposal=suggestion["digest"],
+            **{k: v[k] for k in ("title", "control", "layout", "palette")},
+        )
+    )
+    assert (
+        d["design"]["advice"]["candidate"] == v
+        and d["alternatives"][0]["digest"] == version
+    )
+
+    def accept(d, status=200, consent=True, qa=None):
+        return change(
+            t,
+            d,
+            "accept_design",
+            status,
+            digest=d["design"]["digest"],
+            consent=consent,
+            qa=qa or d.get("qa", {}).get("digest"),
+            cap_micros=0,
+        )
+
+    assert (
+        d["qa"]["plan"]["examples"] == d["definition"]["checks"]
+        and "held_out" not in d["qa"]["plan"]
+    )
+    accept(d, 409, False)
+    accept(d, 409, qa="stale")
+    browser(t, "consent", d)
+    d = t.api(ROOT + "/" + d["id"]) if t.args.browser else accept(d)
+    path = ROOT + "/engineering-review"
+    pending = t.api(path, role="engineer")["items"][0]
+    assert (
+        pending["subject"]["design"] == d["design"]["digest"]
+        and pending["checks"]["examples"] == d["definition"]["checks"]
+    )
+
+    def grant(d, code):
+        t.api(
+            path,
+            dict(
+                command_id=str(uuid4()),
+                action="grant",
+                expected_revision=d["revision"],
+                id=d["id"],
+                digest=d["admission"]["digest"],
+                consent=True,
+                reason="Reviewed the acceptance checks",
+            ),
+            "engineer",
+            code,
+        )
+
+    old = d
+    d = layout(d, restore=version)
+    grant(old, 409)
+    accept(d, 409, qa=old["qa"]["digest"])
+    d = accept(d)
+    grant(d, 200)
+    d = t.api(ROOT + "/" + d["id"])
+    assert d["admission"]["state"] == "granted"
+    d = change(t, d, "define", spec=dict(spec, data="Sensitive private entries"))
+    assert not d.get("architecture") and not d.get("admission") and not d.get("design")
+    change(
+        t, d, "approve_definition", 409, digest=d["definition"]["digest"], consent=True
+    )
+    if t.args.faults:
+        for profile, needs, reason in [
+            ("compact", dict(microphone=True), "Microphone"),
+            ("service", dict(shared=True, offline=False), "Shared service"),
+        ]:
+            scoped = dict(spec, needs=dict(spec["needs"], **needs))
+            d = fund(d, scoped)
+            d = choose(d, profile)
+            assert reason in d["architecture"]["profile"]["planning_only"]
+            d = layout(d, layout="guided")
+            accept(d, 409)
+            assert not t.api(path, role="engineer")["items"]
+    print(
+        "PASS eligible stack, reviewed layouts, planning limits, creator consent and stale engineering decisions"
     )

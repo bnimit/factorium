@@ -10,6 +10,7 @@ static CATALOG: LazyLock<Value> =
 pub(super) fn pin(app: &App, d: &Value) -> Value {
     let profile = &d["architecture"]["profile"];
     if app.policy.products.as_ref().is_some_and(|p| p.generation)
+        && profile["planning_only"].is_null()
         && matches!(profile["id"].as_str(), Some("compact" | "workspace"))
         && profile["toolchain"] == json!([CATALOG["image"]])
     {

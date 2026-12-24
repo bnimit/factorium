@@ -37,13 +37,15 @@ flowchart TD
       P1 -->|Optional offline lab| LAB[Review a simulated single-module change]
       LAB --> CHECK[Compare starter and candidate in isolated browsers]
       CHECK -->|Verified| MODULE[Try the module and verify a portable download]
-      P1 --> Q[Compare evidence and propose release checks]
+      P1 --> Q[Compare evidence and draft a release with acceptance examples]
       Q --> R{Independent product decision}
       R --> S[Export a planning package]
       R -->|Funded in product workspace| T[Approve a definition and check runtime needs]
       T -->|Unsupported| U[Review scope or stop]
-      T -->|Supported| V[Select architecture and try a design]
-      V -->|Creator accepts| W{Independent engineering review}
+      T -->|Eligible plan| V[Compare architectures and try competing layouts]
+      V -->|Microphone or shared service| S
+      V -->|Eligible starter scope| TEST[Inspect the proposed QA plan]
+      TEST -->|Creator accepts| W{Independent engineering review}
       W -->|Declined| V
       W -->|Granted| X[Record trial approval]
       X -->|Enabled browser starter and owner request| Y[Create a private Git tree and rebuild twice]
@@ -88,7 +90,7 @@ python3 -B tools/phase2.py --demo --factory --temporal temporal
 
 Open the printed **Factory** URL and select **Start local session**. Use fictional data only. Anyone with access to the demo can switch roles. Keep it on localhost and download your results before stopping it with Ctrl+C.
 
-To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Open **Product workspace** from the factory to save an idea, compare evidence, define requirements and try a browser design. A separate engineering role can review the saved design for a $0 trial. With [local project creation](docs/products.md#create-a-local-project) enabled, you can then create a private React starter and inspect its build manifest. The starter contains your approved screen labels and requirements. For one private record task you can [review generated changes](docs/products.md#review-record-changes) and build a separate candidate. An optional [local evaluator](docs/products.md#independent-record-checks) rebuilds that candidate, runs Chromium offline and reports the results. [Private previews](docs/products.md#try-a-verified-version) let you try the app with fictional data, back up entries and request a change. Accept a verified version to [download the source, tests and operating guide](docs/products.md#export-a-verified-product). Demo data disappears when the local services stop.
+To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Open **Product workspace** from the factory to save an idea, compare evidence, [draft a release plan](docs/products.md#define-a-product) and [try different layouts](docs/products.md#try-the-design). Inspect the proposed checks before requesting an independent $0 engineering review. Microphone capture and shared services are planning only. With [local project creation](docs/products.md#create-a-local-project) enabled, you can then create a private React starter and inspect its build manifest. The starter contains your approved screen labels and requirements. For one private record task you can [review generated changes](docs/products.md#review-record-changes) and build a separate candidate. An optional [local evaluator](docs/products.md#independent-record-checks) rebuilds that candidate, runs Chromium offline and reports the results. [Private previews](docs/products.md#try-a-verified-version) let you try the app with fictional data, back up entries and request a change. Accept a verified version to [download the source, tests and operating guide](docs/products.md#export-a-verified-product). Demo data disappears when the local services stop.
 
 ### Try the bill tracker example
 

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import type { Product } from "./Workspace";
 import type { Command } from "./Evidence";
-import { Advisor } from "./Advisor";
+import { Advisor, Rationale, type Job } from "./Advisor";
 
 type Profile = {
+  planning_only?: string;
   id: string;
   name: string;
   features: string;
@@ -20,10 +21,16 @@ export type ArchitectureData = {
     eligible: Profile[];
     rejected: { id: string; reasons: string[] }[];
   };
-  architecture?: { profile: Profile; digest: string; reason: string };
+  architecture?: {
+    advice?: Job;
+    profile: Profile;
+    digest: string;
+    reason: string;
+  };
 };
 export function Architecture({ doc, save }: { doc: Product; save: Command }) {
   const [reason, edit] = useState(""),
+    [proposal, suggest] = useState<{ profile: string; digest: string }>(),
     [error, fail] = useState(false);
   const { definition, fit, architecture } = doc;
   if (!definition || !fit) return null;
@@ -46,7 +53,27 @@ export function Architecture({ doc, save }: { doc: Product; save: Command }) {
               Selected · {architecture.profile.name} · {architecture.reason}
             </p>
           )}
-          <Advisor doc={doc} task="lead" />
+          {architecture?.advice && (
+            <details>
+              <summary>Advice saved with this choice</summary>
+              <Rationale reply={architecture.advice} />
+            </details>
+          )}
+          <Advisor
+            doc={doc}
+            task="lead"
+            onSuggestion={(a, digest) => {
+              edit(a.comparison);
+              suggest({ profile: a.profile, digest });
+            }}
+          />
+          {proposal && (
+            <p role="status">
+              Review the reason and choose{" "}
+              {fit.eligible.find((p) => p.id === proposal.profile)?.name} to
+              save this advice. Other choices use only your reason.
+            </p>
+          )}
           <p>
             Compare operating needs. No infrastructure or dependencies will be
             installed.
@@ -62,6 +89,11 @@ export function Architecture({ doc, save }: { doc: Product; save: Command }) {
           {fit.eligible.map((p) => (
             <div key={p.id} className="requirement">
               <h3>{p.name}</h3>
+              {p.planning_only && (
+                <p>
+                  <strong>{p.planning_only}</strong>
+                </p>
+              )}
               <p>
                 {p.features} {p.limits}
               </p>
@@ -80,6 +112,8 @@ export function Architecture({ doc, save }: { doc: Product; save: Command }) {
                   void save("select_profile", {
                     definition: definition.digest,
                     profile: p.id,
+                    proposal:
+                      proposal?.profile === p.id ? proposal.digest : undefined,
                     consent: true,
                     reason,
                   }).catch(() => fail(true));

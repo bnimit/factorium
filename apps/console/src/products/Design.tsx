@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Advisor } from "./Advisor";
+import { Advisor, Rationale, type Job } from "./Advisor";
 import type { Command } from "./Evidence";
 import type { Product, request } from "./Workspace";
 import { Build } from "./Build";
@@ -15,6 +15,7 @@ type Options = {
 };
 type Screen = { requirement: string; caption: string };
 type DesignRecord = {
+  advice?: Job;
   options: Options;
   digest: string;
   screens: Screen[];
@@ -26,6 +27,21 @@ type Review = {
   checks: unknown;
 };
 export type DesignData = {
+  qa?: {
+    digest: string;
+    plan: {
+      examples: { id: string; example: string }[];
+      suite: string[];
+      baseline: {
+        metric: string;
+        target: string;
+        unit: string;
+        states: string[];
+        widths: number[];
+      };
+      verification?: unknown;
+    };
+  };
   design?: DesignRecord;
   alternatives?: DesignRecord[];
   admission?: Review & { state: string; reason?: string };
@@ -218,16 +234,19 @@ export function Design({
         breakpoint: 640,
       },
   );
-  const [input, ask] = useState(""),
+  const [proposal, suggest] = useState<string>(),
+    [input, ask] = useState(""),
     [error, fail] = useState(""),
     [consent, agree] = useState(false);
   const steps = options.order.map((id) => ({
     requirement: id,
     caption: options.captions[id] ?? rows.find((r) => r.id === id)!.action,
   }));
-  const changed = JSON.stringify(options) !== JSON.stringify(saved?.options);
+  const changed =
+    !!proposal || JSON.stringify(options) !== JSON.stringify(saved?.options);
   const admission = doc.admission;
   function edit(p: Partial<Options>) {
+    suggest(undefined);
     begin();
     set({ ...options, ...p });
     agree(false);
@@ -252,13 +271,14 @@ export function Design({
       if (accept)
         await save("accept_design", {
           digest: saved!.digest,
+          qa: doc.qa?.digest,
           cap_micros: 0,
           consent,
         });
       else
         await save("design", {
           architecture: doc.architecture!.digest,
-          ...(restore ? { restore } : options),
+          ...(restore ? { restore } : { ...options, proposal }),
         });
     } catch {
       fail(
@@ -289,6 +309,13 @@ export function Design({
         ))}
       </div>
       <Prototype options={options} steps={steps} />
+      {saved?.advice && !changed && <Rationale reply={saved.advice} />}
+      {proposal && (
+        <p role="status">
+          Save this design to include the designer’s advice. Manual changes keep
+          just your layout.
+        </p>
+      )}
       <details>
         <summary>Edit screens and style</summary>
         <label>
@@ -354,22 +381,24 @@ export function Design({
           placeholder="Make the list more compact and use blue."
         />
       </label>
-      {input.trim() && (
-        <Advisor
-          key={input}
-          doc={doc}
-          task="design"
-          instruction={input}
-          onSuggestion={(a) =>
-            edit({
-              title: a.title,
-              layout: a.layout,
-              palette: a.palette,
-              control: a.control,
-            })
-          }
-        />
-      )}
+      <Advisor
+        key={input}
+        doc={doc}
+        task="design"
+        instruction={
+          input.trim() ||
+          "Propose an accessible layout with keyboard navigation and error recovery."
+        }
+        onSuggestion={(a, digest) => {
+          edit({
+            title: a.title,
+            layout: a.layout,
+            palette: a.palette,
+            control: a.control,
+          });
+          suggest(digest);
+        }}
+      />
       <button
         className="primary"
         disabled={!changed}
@@ -384,64 +413,99 @@ export function Design({
             Compare · {v.options.title} · {v.options.layout} ·{" "}
             {v.digest.slice(0, 6)}
           </summary>
+          {v.advice && <Rationale reply={v.advice} />}
           <Prototype options={v.options} steps={v.screens} />
           <button disabled={changed} onClick={() => void act(v.digest)}>
             Restore this version
           </button>
         </details>
       ))}
-      {saved && !changed && !stale && (
-        <>
-          <h3>06 / Build review</h3>
-          <p>
-            Changing this design retires earlier decisions. Only a separate
-            engineering lead can approve this exact version.
-          </p>
-          {admission && (
-            <>
-              <p role="status">Build review · {admission.state}</p>
-              <p>{admission.reason}</p>
-              <Receipt item={admission} />
-            </>
-          )}
-          {!enabled ? (
-            <p>
-              Your administrator must configure a separate engineering lead and
-              a zero-cost trial limit.
-            </p>
-          ) : (
-            (!admission ||
-              ["declined", "parked"].includes(admission.state)) && (
-              <>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={consent}
-                    onChange={(e) => agree(e.target.checked)}
-                  />{" "}
-                  I accept this saved design and agree to share the
-                  specification, architecture, design and checks with the
-                  engineering lead for a $0 fictional trial.
-                </label>
-                <button
-                  disabled={!consent}
-                  onClick={() => void act(undefined, true)}
-                >
-                  Request build review
-                </button>
-              </>
-            )
-          )}
-          {admission?.state === "granted" && admission.subject.starter ? (
-            <Build doc={doc} call={call} />
-          ) : (
-            <p>
-              Project creation requires an enabled browser starter and current
-              engineering approval.
-            </p>
-          )}
-        </>
+      {doc.architecture?.profile.planning_only && (
+        <p role="status">{doc.architecture.profile.planning_only}</p>
       )}
+      {saved &&
+        !changed &&
+        !stale &&
+        !doc.architecture?.profile.planning_only && (
+          <>
+            <h3>06 / Build review</h3>
+            <p>
+              Changing this design retires earlier decisions. Only a separate
+              engineering lead can approve this exact version.
+            </p>
+            {doc.qa && (
+              <details>
+                <summary>What will be tested?</summary>
+                <p>
+                  Proposed checks for this design. Private test cases will be
+                  created when you consent.
+                </p>
+                <ul>
+                  {doc.qa.plan.examples.map((c) => (
+                    <li key={c.id}>
+                      {c.id} · {c.example}
+                    </li>
+                  ))}
+                </ul>
+                <p>
+                  {doc.qa.plan.baseline.metric} · {doc.qa.plan.baseline.target}{" "}
+                  {doc.qa.plan.baseline.unit}
+                </p>
+                <p>
+                  Preview states · {doc.qa.plan.baseline.states.join(", ")} at{" "}
+                  {doc.qa.plan.baseline.widths.join(" and ")} pixels
+                </p>
+                <p>Additional checks · {doc.qa.plan.suite.join(", ")}</p>
+                {doc.qa.plan.verification != null && (
+                  <pre>{JSON.stringify(doc.qa.plan.verification, null, 2)}</pre>
+                )}
+              </details>
+            )}
+            {admission && (
+              <>
+                <p role="status">Build review · {admission.state}</p>
+                <p>{admission.reason}</p>
+                <Receipt item={admission} />
+              </>
+            )}
+            {!enabled ? (
+              <p>
+                Your administrator must configure a separate engineering lead
+                and a zero-cost trial limit.
+              </p>
+            ) : (
+              (!admission ||
+                ["declined", "parked"].includes(admission.state)) && (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={consent}
+                      onChange={(e) => agree(e.target.checked)}
+                    />{" "}
+                    I accept this saved design and agree to share the
+                    specification, architecture, design and checks with the
+                    engineering lead for a $0 fictional trial.
+                  </label>
+                  <button
+                    disabled={!consent || !doc.qa}
+                    onClick={() => void act(undefined, true)}
+                  >
+                    Request build review
+                  </button>
+                </>
+              )
+            )}
+            {admission?.state === "granted" && admission.subject.starter ? (
+              <Build doc={doc} call={call} />
+            ) : (
+              <p>
+                Project creation requires an enabled browser starter and current
+                engineering approval.
+              </p>
+            )}
+          </>
+        )}
     </section>
   );
 }

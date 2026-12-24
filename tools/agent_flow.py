@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 from uuid import uuid4
 from discovery_pilot import Models
-from guided_flow import note_to_intent, research_rights, brief_trace
+from guided_flow import note_to_intent, research_rights, brief_trace, design_fit
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
 
@@ -1019,6 +1019,7 @@ def main():
         "note_to_intent": note_to_intent,
         "research_rights": research_rights,
         "brief_trace": brief_trace,
+        "design_fit": design_fit,
     }
     for case in (
         [args.case]

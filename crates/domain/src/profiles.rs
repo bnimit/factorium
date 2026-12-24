@@ -83,6 +83,15 @@ pub fn fit(def: &Value) -> Value {
             reasons.push("Confirm runtime needs in the definition".into())
         }
         if reasons.is_empty() {
+            if profile["id"] == "service" {
+                profile["planning_only"] = json!(
+                    "Shared service planning only. Account isolation, migrations and concurrent writes need independent verification."
+                );
+            } else if requirements.as_ref().is_some_and(|n| n.microphone) {
+                profile["planning_only"] = json!(
+                    "Microphone capture is unavailable in this prototype and starter. Only manual entry and simulated permission denial can be tested."
+                );
+            }
             eligible.push(profile)
         } else {
             rejected.push(json!({"id":profile["id"],"reasons":reasons}))

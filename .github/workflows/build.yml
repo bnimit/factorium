@@ -50,6 +50,7 @@ jobs:
           python3 -B tools/agent_flow.py --case note_to_intent --browser --faults
           python3 -B tools/agent_flow.py --case research_rights --browser --faults
           python3 -B tools/agent_flow.py --case brief_trace --browser --faults
+          python3 -B tools/agent_flow.py --case design_fit --browser --faults
           python3 -B tools/product_flow.py --all --browser
   pilot:
     needs: documentation

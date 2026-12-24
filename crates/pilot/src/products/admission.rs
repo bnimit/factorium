@@ -38,7 +38,7 @@ pub(in crate::pilot) fn suggestion(d: &Value, a: &Value) -> Api<Value> {
     )
 }
 
-fn revise(d: &mut Value, a: &Value) -> Api<()> {
+async fn revise(s: &mut Session<'_>, d: &mut Value, a: &Value) -> Api<()> {
     check(a["architecture"] == d["architecture"]["digest"])?;
     let mut versions = d["alternatives"].as_array().cloned().unwrap_or_default();
     let design = if let Some(digest) = a.get("restore") {
@@ -49,7 +49,21 @@ fn revise(d: &mut Value, a: &Value) -> Api<()> {
             .cloned()
             .ok_or(S::CONFLICT)?
     } else {
-        product_design::compose(d, a).ok_or(BAD)?
+        let mut fields = a.clone();
+        let proposal = fields.as_object_mut().ok_or(BAD)?.remove("proposal");
+        let mut saved = product_design::compose(d, &fields).ok_or(BAD)?;
+        if let Some(key) = proposal {
+            let reply = architecture::advice(s, d, "design", &key).await?;
+            check(
+                ["layout", "palette", "title", "control"]
+                    .iter()
+                    .all(|k| saved["options"][*k] == reply["candidate"][*k]),
+            )?;
+            saved.as_object_mut().unwrap().remove("digest");
+            saved["advice"] = reply;
+            saved["digest"] = json!(hash(saved.to_string()));
+        }
+        saved
     };
     if !definition::safe_strings(&design["options"]) {
         return Err(BAD);
@@ -79,6 +93,31 @@ fn authentic(app: &App, digest: &str, actor: &str, action: &str, proof: &Value) 
         })
 }
 
+fn visible_checks(d: &Value) -> Value {
+    let mut frozen = json!({"examples":d["definition"]["checks"],"suite":d["architecture"]["profile"]["checks"],"baseline":{"metric":d["definition"]["spec"]["metric"],"unit":d["definition"]["spec"]["unit"],"target":d["definition"]["spec"]["target"],"states":product_design::STATES,"widths":[320,1280]}});
+    if d["definition"]["spec"]["record"].is_object() {
+        frozen["verification"] = verdicts::plan();
+    }
+    frozen
+}
+
+pub(super) fn preview(d: &Value) -> Value {
+    let plan = visible_checks(d);
+    let digest = hash(
+        json!([
+            d["id"],
+            d["revision"],
+            d["review"]["receipt"],
+            d["definition"]["digest"],
+            d["architecture"]["digest"],
+            d["design"]["digest"],
+            plan
+        ])
+        .to_string(),
+    );
+    json!({"plan":plan,"digest":digest})
+}
+
 // The application only sees a commitment to the randomized evaluation set.
 fn checks(app: &App, d: &Value) -> Api<(Value, Value)> {
     let mut nonce = [0u8; 16];
@@ -99,10 +138,8 @@ fn checks(app: &App, d: &Value) -> Api<(Value, Value)> {
     }
     probes.sort_by_key(|p| hash(json!([nonce, p]).to_string()));
     let cases = json!({"definition":d["definition"]["digest"],"probes":probes});
-    let mut frozen = json!({"examples":d["definition"]["checks"],"suite":d["architecture"]["profile"]["checks"],"baseline":{"metric":d["definition"]["spec"]["metric"],"unit":d["definition"]["spec"]["unit"],"target":d["definition"]["spec"]["target"],"states":product_design::STATES,"widths":[320,1280]},"held_out":hash(cases.to_string())});
-    if d["definition"]["spec"]["record"].is_object() {
-        frozen["verification"] = verdicts::plan();
-    }
+    let mut frozen = visible_checks(d);
+    frozen["held_out"] = json!(hash(cases.to_string()));
     Ok((
         frozen,
         json!(app.vault.seal("evaluation/v1", &cases.to_string())?),
@@ -136,6 +173,7 @@ async fn accept(s: &mut Session<'_>, d: &mut Value, a: &Value) -> Api<()> {
     let policy = s.app.policy.products.as_ref().ok_or(BAD)?;
     check(
         policy.engineering_lead.is_some()
+            && d["architecture"]["profile"]["planning_only"].is_null()
             && definition::safe_strings(&d["design"]["options"])
             && policy.trial_build_cap_micros == Some(0)
             && a["cap_micros"] == 0
@@ -144,6 +182,9 @@ async fn accept(s: &mut Session<'_>, d: &mut Value, a: &Value) -> Api<()> {
             && d["admission"]["state"] != "pending"
             && d["admission"]["state"] != "granted",
     )?;
+    if d["definition"]["spec"]["plan"].is_object() || a.get("qa").is_some() {
+        check(a["qa"] == preview(d)["digest"])?;
+    }
     let (plan, held) = checks(s.app, d)?;
     let until = (now() + 3600).min(d["review"]["until"].as_u64().ok_or(BAD)?);
     let input = subject(
@@ -247,13 +288,17 @@ pub(super) async fn change(
     check(supported(&d) && d["revision"].as_u64().is_some_and(|v| v < 100))?;
     if op != "design" {
         check(a["consent"] == true)?;
-        let count = if op == "accept_design" { 6 } else { 7 };
+        let count = if op == "accept_design" {
+            6 + usize::from(a.get("qa").is_some())
+        } else {
+            7
+        };
         if a.as_object().is_none_or(|m| m.len() != count) {
             return Err(BAD);
         }
     }
     match op {
-        "design" => revise(&mut d, a)?,
+        "design" => revise(s, &mut d, a).await?,
         "accept_design" => {
             check(d["revision"].as_u64().is_some_and(|r| r < 99))?;
             accept(s, &mut d, a).await?;

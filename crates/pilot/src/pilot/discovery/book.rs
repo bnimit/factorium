@@ -195,12 +195,13 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
     }
     if p.subject["agent"] == "design" {
         return factorium_domain::product_design::suggestion(v)
-            && v["title"].as_str().is_some_and(permitted);
+            && products::definition::safe_strings(v);
     }
     if p.subject["agent"] == "lead" {
-        return input["profiles"]
-            .as_array()
-            .is_some_and(|profiles| profiles.iter().any(|p| p["id"] == v["profile"]));
+        return products::definition::safe_strings(v)
+            && input["profiles"]
+                .as_array()
+                .is_some_and(|profiles| profiles.iter().any(|p| p["id"] == v["profile"]));
     }
     if p.subject["adapter"] == "discover_brief" {
         return products::definition::proposal(v).is_some();
@@ -313,7 +314,7 @@ async fn request(
         check(app.policy.products.as_ref().is_some_and(|p| p.workspace))?;
         check(
             task == "intake"
-                || task == "product"
+                || matches!(task, "product" | "lead" | "design")
                 || (evidence::ROLES.contains(&task) && a["refs"] == json!([])),
         )?;
         payload["workspace"] = json!(true);
@@ -536,7 +537,8 @@ pub(in crate::pilot) async fn handle(
         let task = field(a, "task")?;
         check(
             (task == "intake" && !paused(&d))
-                || ((task == "product" || evidence::ROLES.contains(&task))
+                || ((matches!(task, "product" | "lead" | "design")
+                    || evidence::ROLES.contains(&task))
                     && d["confirmed"] == true),
         )?;
         let key:Option<String>=sqlx::query_scalar("SELECT digest FROM pilot_jobs JOIN pilot_discovery USING(digest) WHERE kind='discovery' AND subject->>'book'=$1 AND subject->'revision'=$2 AND subject->>'agent'=$3 AND phase IN ('review','queued','sending','complete') ORDER BY created DESC LIMIT 1")
@@ -554,7 +556,9 @@ pub(in crate::pilot) async fn handle(
             json!({"digest":key,"state":r["state"],"simulation":cfg!(debug_assertions)});
         if r["state"] == "complete" {
             let v = open(app, &format!("candidate/{key}"), &r["candidate"])?;
-            if r["subject"]["workspace"] != true || (task == "intake" && v["grounded"] != true) {
+            if (r["subject"]["workspace"] != true && !matches!(task, "lead" | "design"))
+                || (task == "intake" && v["grounded"] != true)
+            {
                 result["state"] = json!("check source");
             } else {
                 result["candidate"] = if task == "product" {
