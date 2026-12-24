@@ -682,6 +682,7 @@ def design_fit(t):
         d["qa"]["plan"]["examples"] == d["definition"]["checks"]
         and "held_out" not in d["qa"]["plan"]
     )
+    assert len(d["qa"]["plan"]["graph"]["critical_path"]) == 3
     accept(d, 409, False)
     accept(d, 409, qa="stale")
     browser(t, "consent", d)

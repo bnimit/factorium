@@ -425,7 +425,11 @@ def perform(call, run, observed=None):
 
 def once(call, port, binary, observed=None, stop=None, *, agent=False):
     workflow = "agent" if agent else "product"
-    run = call("next")["run"]
+    next_job = call("next")
+    if "workflow" in next_job:
+        require(not agent and next_job["workflow"] == "graph-v1")
+        workflow = "graph"
+    run = next_job["run"]
     if not run:
         return "idle"
     require(str(UUID(run)) == run)

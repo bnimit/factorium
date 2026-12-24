@@ -5,6 +5,7 @@ pub mod discovery;
 pub mod product;
 pub mod product_design;
 pub mod profiles;
+pub mod task_graph;
 // Only the synthetic AC3 pilot is supported. No connectors or credentials.
 use serde::Deserialize;
 

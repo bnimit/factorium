@@ -73,6 +73,14 @@ The engineering lead opens `/products?engineering-review` under a separate ident
 
 A review lasts up to one hour and ends sooner if source rights or discovery approval expire. A changed policy, price or stop can park a decision. Editing the design retires that decision. Changing upstream requirements or the architecture clears dependent work. Recheck the current version and request fresh approval before proceeding.
 
+### Review the engineering plan
+
+For a release plan, inspect **Engineering plan** before consenting. First-release stories expand into backend and frontend tasks and a final integration step. The technical lead may recommend doing the backend first. The server preserves story dependencies and both reviews. The longest sequence counts tasks, not elapsed time. The displayed $0 estimate and ceiling cover the local trial. No paid generation is authorized.
+
+**Task responsibilities** shows the roles, stories and file boundaries. Up to twelve stories can be batched into at most twelve tasks. The plan is included in the QA digest. After a starter build, `GET /v1/products/{id}/changes` returns the graph bound to its measured source tree and approval deadline. Each node references success, failure and recovery checks.
+
+To add ordering constraints, post `replan` to the same endpoint with the current `base`, `version`, `expected_revision`, new UUID `command_id`, `consent: true` and the full ordered node array as `operation`. Only append predecessor IDs to `after` on unfinished tasks. Cycles and broader permissions are rejected. For a scope change revise the definition and obtain fresh approvals. Keep the builder and server on the same version for the separate graph workflow queue.
+
 ## Create a local project
 
 After engineering approval, reload the saved product and select **Create local project**. This is available for **Single screen** and **Separate views** when local generation is enabled. Shared services and native apps remain unavailable. Manual planning and design work without a builder.

@@ -199,6 +199,10 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
     }
     if p.subject["agent"] == "lead" {
         return products::definition::safe_strings(v)
+            && matches!(
+                v["sequence"].as_str(),
+                Some("backend-first" | "independent")
+            )
             && input["profiles"]
                 .as_array()
                 .is_some_and(|profiles| profiles.iter().any(|p| p["id"] == v["profile"]));

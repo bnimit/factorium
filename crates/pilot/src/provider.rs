@@ -77,6 +77,7 @@ fn fields(agent: &str) -> Option<&'static [&'static str]> {
             "schema",
             "migration",
             "api",
+            "sequence",
             "comparison",
             "simpler",
             "effort",
@@ -253,7 +254,7 @@ fn request(adapter: Adapter, model: &str, agent: &str, evidence: &str) -> Result
                 "Suggest a revision for the supplied requirements and creator feedback. Only return layout guided or overview, palette ocean, plum or citrus, control field, note or toggle, a plain title up to 100 bytes, and a short rationale. Explain keyboard navigation and error recovery in navigation and error_state. Each field under 150 bytes. No code, assets or side effects."
             }
             "discover_lead" => {
-                "Compare only supplied profiles. Recommend one supplied id in profile. Describe the chosen stack, schema, migration and API contract using its supplied details. Respect any planning-only limits. Keep each field under 200 bytes. Explain a simpler eligible alternative or keeping the current process, effort, ongoing costs and risks. No added permissions."
+                "Compare only supplied profiles. Recommend one supplied id in profile. Describe the chosen stack, schema, migration and API contract using its supplied details. Respect any planning-only limits. Choose sequence backend-first when the data contract should precede UI, or independent for separate tasks. Keep each field under 200 bytes. Explain a simpler eligible alternative or keeping the current process, effort, ongoing costs and risks. No added permissions."
             }
             "discover_market" => {
                 "Propose one public search query using generic terms only. Compare workarounds and competitors including no change. List monetization assumptions. A competitor is not demand. Never invent interviews. Use low, medium or high confidence."

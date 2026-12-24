@@ -3,10 +3,13 @@ use super::*;
 use axum::extract::State;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use factorium_domain::changeset::{self, ORDER};
+use factorium_domain::task_graph;
 use factorium_pilot::provider::product_operation;
 
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct Journal {
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    graph: Value,
     operations: Vec<Value>,
     selection: Vec<String>,
     pub run: Option<String>,
@@ -42,7 +45,8 @@ pub(super) fn verify_bundle(app: &App, row: &Value) -> Api<()> {
 impl Review {
     pub async fn load(s: &mut Session<'_>, d: &Value) -> Api<Self> {
         let input = build::input(s.app, d)?;
-        check(input["project"]["record"].is_object())?;
+        let approved = &d["admission"]["checks"]["graph"];
+        check(input["project"]["record"].is_object() || approved.is_object())?;
         let row:Value=sqlx::query_scalar("SELECT jsonb_build_object('run',run,'manifest',manifest,'artifact',artifact,'edits',edits)
             FROM product_builds WHERE subject=$1 AND product=$2 AND revision=$3 AND generation=$4
             AND input_hash=$5 AND parent IS NULL AND state='created' AND artifact IS NOT NULL FOR UPDATE")
@@ -52,13 +56,21 @@ impl Review {
         let parent = field(&row, "run")?.to_owned();
         let base = field(&row["manifest"]["result"], "tree")?.to_owned();
         let tasks = changeset::tasks(&base, field(&input["project"]["requirements"][0], "id")?);
-        let log = if row["edits"].is_null() {
+        let mut log = if row["edits"].is_null() {
             Journal::default()
         } else {
             let blob = serde_json::from_value(row["edits"].clone()).map_err(offline)?;
             serde_json::from_str(&s.app.vault.open(&format!("changes/{parent}"), &blob)?)
                 .map_err(offline)?
         };
+        if approved.is_object() && log.graph.is_null() {
+            log.graph = task_graph::bind(
+                approved,
+                &base,
+                d["admission"]["subject"]["until"].as_u64().ok_or(BAD)?,
+            )
+            .ok_or(BAD)?;
+        }
         verdicts::verify(s.app, &log)?;
         Ok(Self {
             parent,
@@ -177,7 +189,7 @@ pub(super) async fn view(
     .map_err(offline)?;
     let old = include_str!("../../../../fixtures/product-starters/web/src/main.tsx");
     check(build::main_digest() == hash(old))?;
-    s.finish(json!({"version":r.version(),"base":r.base,"tasks":r.tasks,"proposals":proposals,"conflicts":conflicts,
+    s.finish(json!({"version":r.version(),"base":r.base,"graph":r.log.graph,"tasks":if r.input["project"]["record"].is_object(){r.tasks.clone()}else{json!([])},"proposals":proposals,"conflicts":conflicts,
         "preview":app.policy.products.as_ref().is_some_and(|p|p.preview),
         "enabled":app.policy.products.as_ref().is_some_and(|p|p.evaluator.is_some()),
         "verdict":r.log.verdict,"round":r.log.history.len(),"repair":r.repair()?,
@@ -229,7 +241,24 @@ pub(super) async fn apply(
         check(prior == fingerprint)?;
     } else {
         check(a.base == r.base && a.version == r.version())?;
+        if a.action != "replan" {
+            check(r.input["project"]["record"].is_object())?;
+        }
         match a.action.as_str() {
+            "replan" => {
+                check(
+                    r.log.run.is_none()
+                        && r.log.operations.is_empty()
+                        && a.selection.is_none()
+                        && a.consent == Some(true),
+                )?;
+                r.log.graph = task_graph::replan(
+                    &r.log.graph,
+                    a.operation.as_ref().ok_or(BAD)?,
+                    &Default::default(),
+                )
+                .ok_or(BAD)?;
+            }
             "prepare" | "propose" => {
                 check(r.log.run.is_none() && a.selection.is_none() && a.consent.is_none())?;
                 if a.action == "prepare" && a.operation.is_none() {

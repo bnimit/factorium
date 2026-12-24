@@ -30,6 +30,19 @@ export type DesignData = {
   qa?: {
     digest: string;
     plan: {
+      graph?: {
+        version: number;
+        skills: string[];
+        critical_path: string[];
+        projected_micros: number;
+        maximum_micros: number;
+        nodes: {
+          id: string;
+          role: string;
+          requirements: string[];
+          write: string[];
+        }[];
+      };
       examples: { id: string; example: string }[];
       suite: string[];
       baseline: {
@@ -203,6 +216,36 @@ function Receipt({ item }: { item: Review }) {
       <pre>{JSON.stringify(item.subject, null, 2)}</pre>
       <p>Reference · {item.digest}</p>
     </details>
+  );
+}
+function WorkPlan({
+  graph,
+}: {
+  graph: NonNullable<NonNullable<DesignData["qa"]>["plan"]["graph"]>;
+}) {
+  return (
+    <div className="brief">
+      <h4>Engineering plan · {graph.nodes.length} tasks</h4>
+      <p>Skills · {graph.skills.join(", ")}</p>
+      <p>
+        Longest sequence ·{" "}
+        {graph.critical_path
+          .map((id) => graph.nodes.find((n) => n.id === id)?.role)
+          .join(" → ")}
+      </p>
+      <p>
+        Local estimate ${graph.projected_micros / 1e6} · maximum $
+        {graph.maximum_micros / 1e6}. No paid calls.
+      </p>
+      <details>
+        <summary>Task responsibilities</summary>
+        {graph.nodes.map((n) => (
+          <p key={n.id}>
+            <b>{n.role}</b> · {n.requirements.join(", ")} · {n.write.join(", ")}
+          </p>
+        ))}
+      </details>
+    </div>
   );
 }
 export function Design({
@@ -433,6 +476,7 @@ export function Design({
               Changing this design retires earlier decisions. Only a separate
               engineering lead can approve this exact version.
             </p>
+            {doc.qa?.plan.graph && <WorkPlan graph={doc.qa.plan.graph} />}
             {doc.qa && (
               <details>
                 <summary>What will be tested?</summary>

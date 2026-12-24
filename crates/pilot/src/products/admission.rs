@@ -98,6 +98,14 @@ fn visible_checks(d: &Value) -> Value {
     if d["definition"]["spec"]["record"].is_object() {
         frozen["verification"] = verdicts::plan();
     }
+    if d["definition"]["spec"]["plan"].is_object() {
+        frozen["graph"] = factorium_domain::task_graph::compile(
+            d,
+            &hash(include_bytes!("../../../../config/product-starters.json")),
+            d["review"]["until"].as_u64().unwrap_or_default(),
+        )
+        .unwrap_or_default();
+    }
     frozen
 }
 
@@ -186,6 +194,7 @@ async fn accept(s: &mut Session<'_>, d: &mut Value, a: &Value) -> Api<()> {
         check(a["qa"] == preview(d)["digest"])?;
     }
     let (plan, held) = checks(s.app, d)?;
+    check(!d["definition"]["spec"]["plan"].is_object() || plan["graph"].is_object())?;
     let until = (now() + 3600).min(d["review"]["until"].as_u64().ok_or(BAD)?);
     let input = subject(
         s.app,
@@ -262,7 +271,10 @@ fn current(app: &App, d: &Value, generation: i64) -> bool {
     let Ok(cases) = app.vault.open("evaluation/v1", &blob) else {
         return false;
     };
-    record["checks"]["held_out"] == hash(cases.as_bytes())
+    (!d["definition"]["spec"]["plan"].is_object()
+        || record["checks"]["graph"].is_object()
+            && record["checks"]["graph"] == visible_checks(d)["graph"])
+        && record["checks"]["held_out"] == hash(cases.as_bytes())
         && *input == subject(app, d, generation, rev, until, &record["checks"], limit)
         && hash(input.to_string()) == digest
 }

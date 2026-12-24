@@ -99,11 +99,35 @@ impl AgentTurnV1 {
     }
 }
 
+#[workflow]
+#[derive(Default)]
+pub struct GraphBuildV1 {}
+#[workflow_methods]
+impl GraphBuildV1 {
+    #[run]
+    pub async fn run(ctx: &mut WorkflowContext<Self>, run: String) -> WorkflowResult<String> {
+        let options =
+            ActivityOptions::with_close_timeouts(ActivityCloseTimeouts::ScheduleAndStartToClose {
+                schedule_to_close: Duration::from_secs(600),
+                start_to_close: Duration::from_secs(150),
+            })
+            .activity_id("graph-build-v1")
+            .build();
+        Ok(ctx
+            .execute_activity(BuildActivity::assemble, run, options)
+            .await
+            .map_err(|_| ApplicationFailure::new("project unavailable"))?)
+    }
+}
+
 pub async fn run(command: &str, id: &str, socket: Option<&String>) -> Result<()> {
     ensure!(factorium_domain::discovery::uuid(id));
     let client = client().await?;
     let agent = command.starts_with("agent-");
-    let queue = if agent {
+    let graph = command.starts_with("graph-");
+    let queue = if graph {
+        format!("factorium-graph-v1-{id}")
+    } else if agent {
         format!("factorium-agent-v1-{id}")
     } else {
         format!("factorium-product-v1-{id}")
@@ -111,7 +135,9 @@ pub async fn run(command: &str, id: &str, socket: Option<&String>) -> Result<()>
     if command.ends_with("-worker") {
         let runtime = Runtime::from_current_tokio(Default::default())?;
         let builder = WorkerOptions::new(queue);
-        let builder = if agent {
+        let builder = if graph {
+            builder.register_workflow::<GraphBuildV1>()?
+        } else if agent {
             builder.register_workflow::<AgentTurnV1>()?
         } else {
             builder.register_workflow::<ProductBuildV1>()?
@@ -129,6 +155,19 @@ pub async fn run(command: &str, id: &str, socket: Option<&String>) -> Result<()>
         let options = WorkflowStartOptions::new(queue.clone(), queue.clone())
             .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
             .build();
+        if graph {
+            let result = client
+                .start_workflow(GraphBuildV1::run, id.to_string(), options)
+                .await;
+            let handle = client.get_workflow_handle::<GraphBuildV1>(queue);
+            if let Err(e) = result
+                && handle.describe(Default::default()).await.is_err()
+            {
+                return Err(e.into());
+            }
+            println!("{}", handle.get_result(Default::default()).await?);
+            return Ok(());
+        }
         if agent {
             let result = client
                 .start_workflow(AgentTurnV1::run, id.to_string(), options)

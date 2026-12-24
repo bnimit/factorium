@@ -93,6 +93,11 @@ try {
     await button("Reconfirm reviewed requirements").press("Enter");
     await button("Approve this saved definition").press("Enter");
     await p.getByText(/Ask the technical lead/).waitFor();
+  } else if (stage === "graph") {
+    await p.getByText("Engineering plan · 5 tasks").waitFor();
+    await p.getByText("Task responsibilities").press("Enter");
+    await p.getByText(/src\/features\/1\/View.tsx/).waitFor();
+    await p.getByText(/Longest sequence/).waitFor();
   } else if (stage === "consent") {
     await p.getByText("What will be tested?").press("Enter");
     await p

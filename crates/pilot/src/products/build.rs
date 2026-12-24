@@ -244,10 +244,17 @@ pub(super) async fn broker(
     let run = match &op {
         Operation::Next => {
             sweep(&mut s.tx, &app).await?;
-            let next:Option<String>=sqlx::query_scalar("SELECT run::text FROM product_builds
+            let next:Option<(String,String)>=sqlx::query_as("SELECT run::text,product::text FROM product_builds
                 WHERE state='queued' OR (state='building' AND heartbeat<=clock_timestamp() AND attempt<3)
                 ORDER BY received LIMIT 1").fetch_optional(&mut *s.tx).await.map_err(offline)?;
-            return s.finish(json!({"run":next})).await;
+            if let Some((run, id)) = next {
+                let d = s.snapshot(&id).await?;
+                if d["admission"]["checks"]["graph"].is_object() {
+                    return s.finish(json!({"run":run,"workflow":"graph-v1"})).await;
+                }
+                return s.finish(json!({"run":run})).await;
+            }
+            return s.finish(json!({"run":null})).await;
         }
         Operation::Claim { run }
         | Operation::Heartbeat { run, .. }

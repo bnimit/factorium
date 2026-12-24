@@ -68,6 +68,7 @@ def guided_reply(data):
         return dict(
             profile=src["profiles"][0]["id"],
             comparison="Scripted comparison",
+            sequence="backend-first",
             stack=src["profiles"][0]["setup"],
             schema="Local records keyed by ID",
             migration="Abort a failed version change",

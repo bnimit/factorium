@@ -98,6 +98,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Research consent, provenance and withdrawal | `python3 -B tools/product_flow.py --case research_rights` |
 | Definition and approval | `python3 -B tools/product_flow.py --case definition_trace` |
 | [Design proposals](products.md#try-the-design), eligibility, keyboard preview and consent | `python3 -B tools/agent_flow.py --case design_fit --browser --faults` |
+| [Engineering plan](products.md#review-the-engineering-plan), restart, invalid proposals and fencing | `python3 -B tools/agent_flow.py --case task_graph --browser --faults` with Docker and Temporal |
 | Architecture options and constraints | `python3 -B tools/product_flow.py --case profile_fit --browser` |
 | Design preview and independent build review | `python3 -B tools/product_flow.py --case design_consent --browser` |
 | GitHub App permission checks for product delivery | `python3 -B tools/test_product_delivery.py` uses simulated installation responses. |
