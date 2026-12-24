@@ -18,9 +18,26 @@ type Work = {
   parallel?: {
     jobs: Array<{ run: string; task: string; state: string; attempt: number }>;
     remaining: number;
+    protection?: {
+      approved: boolean;
+      contract: {
+        digest: string;
+        qa: string;
+        suite: string;
+        required: string[];
+        max_ms: number;
+        widths: number[];
+        profile: string;
+      };
+    };
     history: Array<{ path: string; run: string; tree?: string; cause: string }>;
     result?: {
       outcome: string;
+      verified?: boolean;
+      checks?: Record<string, string>;
+      receipt?: string;
+      action_ms?: number;
+      tree?: string;
       class: string;
       can_repair: boolean;
       task?: string;
@@ -63,6 +80,7 @@ export function SourceWork({
   const [path, pick] = useState("");
   const [hypothesis, explain] = useState("");
   const result = work?.parallel?.result;
+  const protection = work?.parallel?.protection;
   const options =
     work?.graph.nodes
       .filter((n) => !result?.task || n.id === result.task)
@@ -151,11 +169,13 @@ export function SourceWork({
           version: work.version,
           consent: true,
           operation:
-            action === "repair_source"
-              ? { ...target, hypothesis, reproducer: result?.reproducer }
-              : action === "adopt_source" && key
-                ? { task: key, run: turn?.run, preimages: work.ready[key] }
-                : undefined,
+            action === "approve_checks"
+              ? protection?.contract.digest
+              : action === "repair_source"
+                ? { ...target, hypothesis, reproducer: result?.reproducer }
+                : action === "adopt_source" && key
+                  ? { task: key, run: turn?.run, preimages: work.ready[key] }
+                  : undefined,
         });
         pick("");
         explain("");
@@ -178,8 +198,9 @@ export function SourceWork({
     <section>
       <h3>08 / Offline source trial</h3>
       <p>
-        Simulated provider · no live spending. Only fictional projects. A build
-        includes unverified source and cannot be published.
+        Simulated provider · no live spending. Only fictional projects.
+        Independent checks apply only to the exact build. Publishing is
+        disabled.
       </p>
       {error && <p role="alert">{error}</p>}
       {work && (
@@ -190,6 +211,45 @@ export function SourceWork({
           </p>
           {work.parallel && (
             <div>
+              {protection && (
+                <div className="brief">
+                  <h4>
+                    {result?.verified
+                      ? "Independent checks passed"
+                      : protection.approved
+                        ? "Acceptance conditions locked"
+                        : "Review acceptance conditions"}
+                  </h4>
+                  <p>
+                    One numeric action · {protection.contract.profile} ·
+                    keyboard interaction within {protection.contract.max_ms} ms
+                    at {protection.contract.widths.join(" and ")} px. Invalid
+                    saved values must reset to zero. Local only · $0.
+                  </p>
+                  <details>
+                    <summary>Check requirements and evidence</summary>
+                    <p>Approved QA plan · {protection.contract.qa}</p>
+                    <p>Private suite · {protection.contract.suite}</p>
+                    {protection.contract.required.map((k) => (
+                      <p key={k}>
+                        {k} · {result?.checks?.[k] ?? "required"}
+                      </p>
+                    ))}
+                    {result?.receipt && (
+                      <>
+                        <p>Tree · {result.tree}</p>
+                        <p>Receipt · {result.receipt}</p>
+                        <p>Slowest action · {result.action_ms} ms</p>
+                      </>
+                    )}
+                  </details>
+                  {!protection.approved && (
+                    <button onClick={() => void act("approve_checks")}>
+                      Approve conditions before generation
+                    </button>
+                  )}
+                </div>
+              )}
               <h4>Isolated task checks</h4>
               {work.parallel.jobs.map((job) => (
                 <p key={job.run}>

@@ -238,6 +238,17 @@ On a disposable debug pilot, assign distinct identities to `products.evaluator`,
 4. If an interface or merge conflict occurs, the engineering lead reviews the task with the owner and posts the current `version`, conflicting turn `run` and integration task ID as `integration` to `/v1/products/{id}/source-integration`. This returns the task for a fresh reviewed proposal. It grants no write access to the lead. An exhausted lease needs lead review. Inconclusive checks pause the trial. Restore the starter to abandon all pending work.
 5. Build the complete set. With the evaluator's own assertion and private `LAB_SUITE_FILE`, run `python3 -B tools/agent_runner.py checks PRODUCT_UUID BUILD_UUID`. This repeats smoke checks and rebuilds the integrated source before running every trace in an isolated browser. A pass records evidence for that exact candidate. It grants no verification badge or delivery approval.
 
+### Independent source verification
+
+For a single numeric action in the debug browser trial, the evaluator can replace the diagnostic `pin` step with `protect`. Use this before the first source request on a new product. The action starts at zero, uses one numeric local storage item and recovers from invalid storage by returning to zero. The tested scope covers the generated feature, its view and the entry point.
+
+1. Prepare two to four private traces of different lengths with one to eight button presses. Include the initial number and the number after reload. All traces must agree on shared steps and include a nonzero transition. Keep them on the evaluator machine. To identify the installed grader, run `PYTHONPATH=tools python3 -B -c 'import protected_checks as c; print(c.harness())'` from the checkout.
+2. As evaluator, POST `protect` to the source checks endpoint with the current changes `version`, private suite digest as `suite` and grader digest as `harness`. As owner, refresh **Offline source trial** and review the contract, budget and acceptance requirements. Choose **Approve conditions before generation**. API clients send `approve_checks` with `parallel.protection.contract.digest` as the operation.
+3. Follow the task, build and evaluator commands under [Concurrent source checks](#concurrent-source-checks). The evaluator reconstructs the Git tree, matches the distribution, tests the domain function, and checks keyboard interaction, persistence, recovery and blocked requests in isolated browsers at 320 and 1280 pixels. It repeats the observations and checks that replacing the transition with a no-op breaks the expected behavior.
+4. Open **Check requirements and evidence**. All ten checks must pass. The slowest action must finish within two seconds. A missing, expired, inconsistent or altered result cannot verify the candidate. An evaluator claim expires after 120 seconds. Recheck the current run before retrying. A separate receipt binds the reviewed plan, environment, tree and distribution. The original build inventory remains unchanged.
+
+This is a bounded local test with a trusted independent evaluator. It does not certify accessibility, security or suitability for production. No delivery authority is granted.
+
 ### Repair a failed source check
 
 Open **Offline source trial** and refresh after a task or evaluator run. A syntax error must recur in a fresh compiler container. A failed numeric trace must repeat in a fresh browser. The owner sees a failure category and a reference to the failing run. Expected answers, private observations and compiler output stay out of model requests.

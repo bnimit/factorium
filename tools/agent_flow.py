@@ -17,6 +17,7 @@ from engineering_flow import (
     source_generation,
     parallel_merge,
     repair_bounds,
+    protected_verdict,
 )
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
@@ -1043,6 +1044,7 @@ def main():
         "source_generation": source_generation,
         "parallel_merge": parallel_merge,
         "repair_bounds": repair_bounds,
+        "protected_verdict": protected_verdict,
     }
     for case in (
         [args.case]
@@ -1073,7 +1075,13 @@ def main():
         EngineeringModels.coding = False
         with fixture(
             remote=EngineeringModels
-            if case in ("source_generation", "parallel_merge", "repair_bounds")
+            if case
+            in (
+                "source_generation",
+                "parallel_merge",
+                "repair_bounds",
+                "protected_verdict",
+            )
             else Models
             if guided
             else Stream

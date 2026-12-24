@@ -100,6 +100,11 @@ try {
   } else if (stage === "source-build") {
     await button("Build staged source offline").press("Enter");
     await p.getByText(/3 of 3 tasks staged · queued/).waitFor();
+  } else if (stage === "protected") {
+    await p.getByText("Independent checks passed").waitFor();
+    await p.getByText("Check requirements and evidence").press("Enter");
+    await p.getByText("mutation · pass", { exact: true }).waitFor();
+    await p.getByText(/Slowest action/).waitFor();
   } else if (stage === "diagnosis") {
     await p.getByText("Reproduced failure").waitFor();
     const start = button("Start scoped repair");

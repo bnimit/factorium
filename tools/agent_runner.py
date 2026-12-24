@@ -228,6 +228,12 @@ def task_once(call, run, claim=None):
 def source_once(call, run, suite):
     pin = sha(runner.canonical(suite))
     claim = call("inspect", run=run, suite=pin)
+    if "protected" in claim:
+        import protected_checks
+
+        return call(
+            "attest", run=run, suite=pin, **protected_checks.evaluate(claim, suite)
+        )
     try:
         smoke(runner.materialize(claim))
         outcome, signal = qa.source_suite(claim, suite)

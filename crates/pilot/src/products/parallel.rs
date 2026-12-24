@@ -1,5 +1,7 @@
 //! Task workers get immutable inputs. Only the locked review may integrate a result.
 use super::*;
+#[path = "protected.rs"]
+mod protected;
 
 #[derive(Serialize, Deserialize)]
 struct Job {
@@ -15,6 +17,8 @@ struct Job {
 #[derive(Default, Serialize, Deserialize)]
 pub(in crate::pilot::products) struct Batch {
     suite: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    protection: Option<protected::Protection>,
     jobs: BTreeMap<String, Job>,
     result: Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -30,8 +34,13 @@ impl Batch {
             .map(|j| j.until as i64)
             .collect()
     }
+    pub(super) fn approve(&mut self, digest: &str) -> Api<()> {
+        self.protection.as_mut().ok_or(S::CONFLICT)?.approve(digest)
+    }
     pub(in crate::pilot::products) fn available(&self, key: &str) -> bool {
-        self.result.is_null() && !self.busy(key)
+        self.protection.as_ref().is_none_or(|p| p.approved())
+            && self.result.is_null()
+            && !self.busy(key)
     }
     fn busy(&self, key: &str) -> bool {
         self.jobs
@@ -56,7 +65,7 @@ impl Batch {
             m.remove("signal");
         }
         let history:Vec<_>=self.repairs.iter().map(|v|json!({"path":v["path"],"run":v["issue"]["run"],"tree":v["issue"]["tree"],"cause":v["issue"]["outcome"]})).collect();
-        json!({"jobs":jobs,"result":result,"history":history,"remaining":2usize.saturating_sub(history.len())})
+        json!({"protection":self.protection.as_ref().map(|p|p.view()),"jobs":jobs,"result":result,"history":history,"remaining":2usize.saturating_sub(history.len())})
     }
 }
 
@@ -303,6 +312,17 @@ pub(in crate::pilot::products) async fn resolve(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::pilot::products) enum Check {
+    Protect {
+        version: String,
+        suite: String,
+        harness: String,
+    },
+    Attest {
+        run: String,
+        suite: String,
+        report: protected::Report,
+        tag: String,
+    },
     Pin {
         version: String,
         suite: String,
@@ -329,27 +349,40 @@ pub(in crate::pilot::products) async fn evaluate(
     check(cfg!(debug_assertions))?;
     let d = s.snapshot(&id).await?;
     let mut r = Review::load(&mut s, &d).await?;
-    let out = match a {
-        Check::Pin { version, suite } => {
+    let out = match &a {
+        Check::Pin { version, suite } | Check::Protect { version, suite, .. } => {
             check(
-                candidate::digest(&suite)
-                    && version == r.version()
+                candidate::digest(suite)
+                    && version == &r.version()
                     && r.log.batch.is_none()
                     && r.log.operations.is_empty()
                     && r.log.generated.is_empty()
                     && r.log.run.is_none()
                     && r.log.graph.is_object(),
             )?;
+            let protection = if let Check::Protect { harness, .. } = &a {
+                let started:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE product=$1 AND snapshot->'grant'->'selection'->>'source_task' IS NOT NULL)")
+                    .bind(&id).fetch_one(&mut *s.tx).await.map_err(offline)?;
+                check(
+                    !started
+                        && r.log.graph["nodes"]
+                            .as_array()
+                            .is_some_and(|n| n.len() == 3),
+                )?;
+                Some(protected::Protection::new(&r, &d, suite, harness)?)
+            } else {
+                None
+            };
             r.log.batch = Some(Batch {
-                suite,
+                protection,
+                suite: suite.clone(),
                 ..Default::default()
             });
             json!({"state":"pinned"})
         }
-        Check::Inspect { ref run, ref suite }
-        | Check::Report {
-            ref run, ref suite, ..
-        } => {
+        Check::Inspect { run, suite }
+        | Check::Report { run, suite, .. }
+        | Check::Attest { run, suite, .. } => {
             check(r.log.run.as_ref() == Some(run))?;
             r.verify_sources(&mut s, &d).await?;
             let input = r.work()?;
@@ -357,26 +390,48 @@ pub(in crate::pilot::products) async fn evaluate(
             let source:Value=sqlx::query_scalar("SELECT manifest->'source' FROM product_builds WHERE run=$1::uuid AND parent=$2::uuid AND state='created' AND input_hash=$3")
                 .bind(run).bind(&r.parent).bind(&digest).fetch_optional(&mut *s.tx).await.map_err(offline)?.ok_or(S::CONFLICT)?;
             let b = r.log.batch.as_mut().ok_or(S::CONFLICT)?;
-            check(suite == &b.suite && b.done() && b.result.is_null())?;
-            if let Check::Report {
-                digest: ref reported,
-                ref outcome,
-                ref signal,
-                ..
-            } = a
+            check(suite == &b.suite && b.done())?;
+            if let Check::Attest { report, tag, .. } = &a
+                && b.result["receipt"] == hash(json!([report, tag]).to_string())
             {
-                check(
-                    &digest == reported
-                        && matches!(
-                            outcome.as_str(),
-                            "pass" | "logic" | "inconclusive" | "flaky"
-                        ),
-                )?;
-                b.result = verdicts::diagnosis(outcome, run, &digest, signal, &b.repairs)?;
-                b.result["tree"] = source["tree"].clone();
-                b.result.clone()
-            } else {
-                return s.finish(json!({"input":input,"digest":digest,"distribution":source["distribution"]})).await;
+                return s.finish(b.result.clone()).await;
+            }
+            check(b.result.is_null())?;
+            match (&a, &mut b.protection) {
+                (Check::Inspect { .. }, protection) => {
+                    let mut claim = json!({"input":input,"digest":digest,"distribution":source["distribution"]});
+                    if let Some(p) = protection {
+                        let target = p.target(run, &digest, &source)?;
+                        claim["protected"] = p.issue(target)?;
+                    }
+                    claim
+                }
+                (Check::Attest { report, tag, .. }, Some(p)) => {
+                    let target = p.target(run, &digest, &source)?;
+                    b.result = p.grade(&target, report, tag, &b.repairs)?;
+                    b.result.clone()
+                }
+                (
+                    Check::Report {
+                        digest: reported,
+                        outcome,
+                        signal,
+                        ..
+                    },
+                    None,
+                ) => {
+                    check(
+                        &digest == reported
+                            && matches!(
+                                outcome.as_str(),
+                                "pass" | "logic" | "inconclusive" | "flaky"
+                            ),
+                    )?;
+                    b.result = verdicts::diagnosis(outcome, run, &digest, signal, &b.repairs)?;
+                    b.result["tree"] = source["tree"].clone();
+                    b.result.clone()
+                }
+                _ => return Err(S::CONFLICT),
             }
         }
     };

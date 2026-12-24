@@ -375,6 +375,7 @@ pub(super) async fn apply(
         if !matches!(
             a.action.as_str(),
             "replan"
+                | "approve_checks"
                 | "repair_source"
                 | "queue_source"
                 | "adopt_source"
@@ -389,8 +390,8 @@ pub(super) async fn apply(
             )?;
         }
         match a.action.as_str() {
-            "repair_source" | "queue_source" | "adopt_source" | "build_source"
-            | "rollback_source" => {
+            "approve_checks" | "repair_source" | "queue_source" | "adopt_source"
+            | "build_source" | "rollback_source" => {
                 check(
                     cfg!(debug_assertions)
                         && r.log.graph.is_object()
@@ -399,6 +400,13 @@ pub(super) async fn apply(
                         && a.consent == Some(true),
                 )?;
                 match a.action.as_str() {
+                    "approve_checks" => {
+                        r.log
+                            .batch
+                            .as_mut()
+                            .ok_or(S::CONFLICT)?
+                            .approve(a.operation.as_ref().and_then(Value::as_str).ok_or(BAD)?)?;
+                    }
                     "repair_source" => {
                         r.verify_sources(&mut s, &d).await?;
                         r.begin_fix(a.operation.as_ref().ok_or(BAD)?)?;

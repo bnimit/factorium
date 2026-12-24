@@ -347,7 +347,7 @@ export default function View(){const [v,set]=React.useState(load);return <button
 
 
 class Batch:
-    def __init__(self, t):
+    def __init__(self, t, *, protected=False):
         t.prepare()
         t.policy["products"]["evaluator"] = "evaluator"
         self.t = t
@@ -360,7 +360,20 @@ class Batch:
         self.source, self.turn = proposals(t, self.state, stream)
         self.suite = [[0, 7, 7], [0, 7, 9, 15, 15]]
         self.pin = product_runner.sha(product_runner.canonical(self.suite))
-        self.qa("pin", version=self.state()["version"], suite=self.pin)
+        if protected:
+            import protected_checks
+
+            self.qa(
+                "protect",
+                version=self.state()["version"],
+                suite=self.pin,
+                harness=protected_checks.harness(),
+            )
+            self.source[
+                "storage.mjs"
+            ] = "export function load(){const n=Number(localStorage.getItem('kiln'));return Number.isSafeInteger(n)?n:0} export function save(v){localStorage.setItem('kiln',String(v))}"
+        else:
+            self.qa("pin", version=self.state()["version"], suite=self.pin)
 
     def state(self):
         return self.t.api(self.path + "/changes")
@@ -591,4 +604,103 @@ def repair_bounds(t):
     assert not issue()["can_repair"] and not state["candidate"]["source"]["verified"]
     print(
         "PASS compiler, policy, flaky checks, reproducible hidden defect, scoped repair, limits, provenance and independent rerun"
+    )
+
+
+def verified_source(t, faults=False):
+    from copy import deepcopy
+    import agent_runner as lab
+    import protected_checks as qa
+
+    b = Batch(t, protected=True)
+    initial = b.state()
+    plan = initial["parallel"]["protection"]["contract"]
+    assert not initial["ready"] and plan["max_micros"] == 0
+    t.propose(agent="backend", source_task=b.nodes[0]["id"], status=409)
+    b.submit("approve_checks", "0" * 64, 409)
+    b.submit("approve_checks", plan["digest"])
+    for i in range(3):
+        assert lab.task_once(b.worker, b.enqueue(i))["state"] == "merged"
+    run = b.build()
+    args = dict(run=run, suite=b.pin)
+    b.qa("report", **args, outcome="pass", signal="", digest="0" * 64, status=409)
+    for role in ("operator", "builder", "engineer"):
+        t.api(b.path + "/source-checks", dict(action="inspect", **args), role, 403)
+    claim = b.qa("inspect", **args)
+    b.qa("inspect", **args, status=409)
+    assert "key" not in b.state()["parallel"]["protection"]
+    submission = qa.evaluate(claim, b.suite)
+    report = submission["report"]
+    assert all(c["state"] == "pass" for c in report["checks"].values()), report[
+        "checks"
+    ]
+    key = claim["protected"]["key"]
+    for fault in ("missing", "swapped", "tampered", "skipped"):
+        bad = deepcopy(report)
+        if fault == "missing":
+            del bad["checks"]["negative"]
+        if fault == "swapped":
+            bad["target"]["tree"] = "0" * 64
+        if fault == "tampered":
+            bad["action_ms"] += 1
+        if fault == "skipped":
+            bad["checks"]["accessibility"]["state"] = "skipped"
+        b.qa(
+            "attest",
+            **args,
+            report=bad,
+            tag=submission["tag"] if fault == "tampered" else qa.sign(key, bad),
+            status=409,
+        )
+    if faults:
+        source = product_runner.materialize(claim)
+        for fault, view in [
+            (
+                "negative",
+                {
+                    "storage.mjs": "export function load(){return Number(localStorage.getItem('kiln'))} export function save(v){localStorage.setItem('kiln',String(v))}"
+                },
+            ),
+            (
+                "accessible",
+                {
+                    "View.tsx": b.source["View.tsx"].replace(
+                        "<button ", "<button tabIndex={-1} "
+                    )
+                },
+            ),
+            (
+                "false_success",
+                {"domain.mjs": "export function step(v){console.log('PASS');return v}"},
+            ),
+        ]:
+            changed = source | {
+                "src/features/0/" + k: v.encode() for k, v in view.items()
+            }
+            _, assets, _ = qa.qa.build(changed)
+            row = qa.observe(assets, [1], [320])[0]
+            if fault == "negative":
+                assert row["invalid"] is None
+            elif fault == "accessible":
+                assert not row["accessible"]
+            else:
+                assert row["values"] == [0, 0, 0]
+    result = b.qa("attest", **args, **submission)
+    assert result["verified"] and result["outcome"] == "pass"
+    assert result == b.qa("attest", **args, **submission)
+    b.qa("attest", **args, report=report, tag="changed", status=409)
+    t.restart()
+    final = b.state()["parallel"]["result"]
+    assert (
+        final["receipt"] == result["receipt"]
+        and final["tree"] == b.state()["candidate"]["tree"]
+    )
+    return b, claim
+
+
+def protected_verdict(t):
+    b, _ = verified_source(t, t.args.faults)
+    browser(t, "protected", b.d)
+    print(
+        "PASS owner-pinned conditions, private behavioral probes, known-bad control, report integrity and exact tree"
     )
