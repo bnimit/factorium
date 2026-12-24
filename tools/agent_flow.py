@@ -1060,6 +1060,11 @@ def main():
         if args.case
         else CASES[: int(args.through[1:]) - 64 if args.through else None]
     ):
+        if case == "evaluation_integrity":
+            from test_evaluate_agents import exercise as check_evaluation
+
+            check_evaluation()
+            continue
         exercise = guidance.get(case, globals().get(case))
         if not callable(exercise):
             print("PENDING", case)

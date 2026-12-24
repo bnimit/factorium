@@ -52,6 +52,47 @@ The check first stops an approved request and confirms that nothing was sent. In
 
 Look for `offline_only`, `negative`, `rebuild` and `removed`. The trace identifies this run. The call count and `simulated_micros` describe the simulator. This check cannot certify a live model, spend provider credit, open a pull request or authorize a release. Leave `PILOT_EVALUATION` unset. The pilot rejects it at startup. If verification fails, check the local images and Docker access before rerunning in a fresh environment.
 
+## Score agent outcomes offline
+
+Use the [Python scorer](../tools/evaluate_agents.py) to summarize an independently reviewed evaluation. It reads two private JSON files and prints aggregate JSON. It has no provider, database or GitHub connection. It checks consistency and integrity against the digests you supply. The reviewer must check the underlying receipts, provenance and approvals independently.
+
+### Try fictional data
+
+Run `python3 -B tools/test_evaluate_agents.py --demo` for a simulated scorecard. Use `--example` instead to print its two input objects, `registration` and `results`. Both commands run in memory.
+
+The example reports `offline_only`, zero autonomous outcomes and `stop`. Run `python3 -B tools/test_evaluate_agents.py` to exercise invalid inputs and failure controls.
+
+### Score reviewed results
+
+Keep both files outside the repository. Have an independent reviewer freeze the registration before generation and verify the results afterward. Get both file SHA-256 values through a trusted channel. Use Python 3.10 or newer.
+
+```sh
+python3 -I -B tools/evaluate_agents.py \
+  --registration "$REGISTRATION" --registration-sha256 "$REGISTRATION_SHA256" \
+  --results "$RESULTS" --results-sha256 "$RESULTS_SHA256"
+```
+
+Use the example as the field reference. Each input is limited to 8,000,000 bytes. Use opaque, nonzero lowercase SHA-256 references for identities and evidence. Keep notes, expected answers, file contents, access tokens, participant details and free text out of these files. Keep the file-by-file provenance record with the independent reviewer.
+
+| Field | What to supply |
+|---|---|
+| Registration | Set `schema` to `agent-cohort.v1`. Use `freeze` for the digest of the generator, prompts, tooling, grader, eligible scope and failure policy. Register protected artifact hashes in `protected`. Use a new cohort after a change. |
+| Assignments | Use one unique approved note receipt as `id` per idea. Keep the reference out of generator inputs. Register the case before generation. Reserve `unseen` for independently chosen tasks after freeze. Pair `paraphrase`, `negation`, `correction` and `no_chart` with a parent assignment. The Android voice journal is an unsupported control. |
+| Routes and limits | Record provider, exact model version digest, browser or service runtime and origin (`live`, `simulated` or `fixture`). A null model means unverified. Use matching tasks for compared routes. Call and cost ceilings cover all routes together. Time limits apply to each route’s p95. |
+| Results | Repeat `freeze` and the routes in order. Set `registration` to the SHA-256 of the registration object encoded with Python `json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()`. This binds results to assignments and limits. The command also checks both complete file digests. |
+| Attempts | Supply one row per assignment per route. For `route_pin`, hash the array `[freeze, route]` from the execution record with the same JSON encoding. Include failed and withdrawn attempts. Consolidate retries in the same row, including all calls, tokens, costs and repair counts. Use integer microdollars and milliseconds. Use null for `preview_ms` when no preview was reached. |
+| Evidence | Use `inputs` for observed context artifact digests and `responses` for unique provider response references. Include the initial and changed provider references there. Bind `receipts.note` to the assignment ID. Supply distinct author, evaluator and rebuild operator references in `actors`. Record passed checks only. The verified initial tree must match the change base. The changed, retested, exported and rebuilt trees must agree. |
+| Interventions | Set `intervention` to `none`, `code`, `tests` or `spec`. Count supplied, generated, repaired and manually changed files. Report breaches and unresolved holds in `incidents`. Use the [allowed fields and values](../tools/evaluate_agents.py) for each record. |
+| Recovery and creators | Return one status in registration order for every interruption and participant. Use `resumed` for correct same-run recovery and `unsafe` for an unknown effect that continued. Use `independent` only when a consenting creator verified both preview and change without code edits or coaching and could distinguish preview from release. Include only independently confirmed sign-offs. |
+
+### Interpret the scorecard
+
+A successful command returns exit code 0 even for a stop decision. Invalid files, unknown fields and digest mismatches return 2. Check `decision`, `blocked` and `issues` before interpreting rates. A route can be unverified, offline only or based on reported live evidence. A reported result still requires independent confirmation.
+
+The denominator includes all registered eligible ideas. Missing or duplicate results cannot improve it. Paired checks and unsupported controls are separate. Human code, test and specification interventions disqualify autonomous success. The report includes raw counts, a 95% Wilson interval, file totals, creator and recovery outcomes, latency medians and p95s. Costs include failed work. Duplicate rows make reported sums uncertain. Cost per success stays null when accounting is uncertain or there are no successes.
+
+`stop` means one or more gates remain closed. Reconcile unresolved charges or external effects before any retry. `review_required` means the submitted summaries cleared the numeric and evidence checks. Both decisions leave `release_authorized` false. A separate authorized decision is always required.
+
 ## Automatic model selection
 
 In pilot Settings choose **Auto for all** for an approved provider. Save once. Each role can instead use a pinned model or let the operator choose the vendor. Auto is the default for unpinned roles. Add an optional `model_classes` map to policy, keyed by exact approved model ID with values `quick`, `standard` or `advanced`. Classify capabilities by project evaluation. Unclassified models default to standard. Model price does not determine capability. Changes require policy review and migration.

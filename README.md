@@ -76,6 +76,8 @@ flowchart TD
 
 **Check work from multiple agents.** The debug pilot can [check independent changes in parallel](docs/products.md#concurrent-source-checks) and [repair a reproduced failure](docs/products.md#repair-a-failed-source-check). Authors use simulated responses. The isolated builds and browser checks run locally. Follow the [project activity and preview](docs/products.md#follow-a-source-trial) to inspect handoffs and try a verified numeric action. You can [take the accepted source with you](docs/products.md#take-an-accepted-source-trial-with-you) and run it privately without an account or AI key. Delivery for these trials is limited to a local test forge.
 
+**Evaluate agent outcomes.** The [offline scorecard](docs/ai.md#score-agent-outcomes-offline) compares reviewed results against a frozen set of tasks. It separates simulated work from reported provider runs, preserves failures and flags missing evidence. It cannot call a provider or authorize a release.
+
 **Try an example.** **Start discovery** in the local workspace compares fictional evidence. It performs no web search or customer interviews. You can [test a Studio preview](docs/planning.md#try-a-working-preview) or [walk through a checklist prototype](docs/planning.md#walkthrough). A passing preview check covers the tested behavior. Customer demand still needs independent evidence.
 
 In the [product workspace](docs/products.md), an approved browser definition can become an interactive design. A trial approval or a download never starts a build. A [repository change](docs/engineering.md) needs a separately configured engineering pilot and its own approvals.
