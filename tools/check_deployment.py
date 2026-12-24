@@ -1,5 +1,6 @@
 """Structural checks for the rendered release. No cluster credentials needed."""
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -28,11 +29,19 @@ db = "db.example.org"
 render("registry.example.org/factorium:latest", db, success=False)
 render(image, "*.example.org", success=False)
 render(image, "localhost", success=False)
+render(image, db, stage="evaluate", success=False)
+try:
+    runpy.run_path("deploy/render.py")["render"]("evaluate", image, db)
+except ValueError as error:
+    assert str(error) == "unsupported pilot workload"
+else:
+    raise AssertionError("Unexpected evaluation workload")
 render(image, "openrouter.ai", success=False)
 for mode, kind in [("serve", "Deployment"), ("migrate", "Job")]:
     docs = render(image, db, mode)
     assert "Secret" not in docs and "Ingress" not in docs
     pod = docs[kind]["spec"]["template"]["spec"]
+    assert "PILOT_EVALUATION" not in str(pod)
     assert not pod["automountServiceAccountToken"]
     assert pod["securityContext"]["runAsNonRoot"]
     app = pod["containers"][0]

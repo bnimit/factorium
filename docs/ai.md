@@ -40,6 +40,18 @@ Follow the [local build instructions](../README.md#create-a-project-locally) and
 2. In the operator window choose **Synthetic test**, the agent and, when allowed, a model. **Request review** stages one request. A separate reviewer checks the exact sample, role, model and maximum reservation before **Approve and send**. Check the response, token counts and charge. A repeated identical request returns the same assignment. Change the settings or perform a reviewed stop and resume for another attempt.
 3. Each test uses the catalog prompt and a fixed fictional search problem. Intake returns a problem and criterion. Other roles propose an approach and a risk. No tools, source checkout, real issue text, customer contact or repository writes occur in a synthetic test. This tests model responses for each role. It does not turn the simulated orchestration into a live 20-agent workflow.
 
+## Check a module offline
+
+Use a disposable development machine with the [debug build and local services](development.md#local-checks), the [Node worker image](development.md#worker-images) and the [browser image](products.md#independent-record-checks). Run the container tests one suite at a time. From the repository root, run
+
+```sh
+python3 -B tools/provider_flow.py --case evaluation --faults
+```
+
+The check first stops an approved request and confirms that nothing was sent. In a fresh database it then sends one fictional task to a loopback simulator. A separate checker confirms that the starter fails, the proposed change passes after a reload and a clean build reproduces the same files. The check withdraws the download and removes the temporary environment.
+
+Look for `offline_only`, `negative`, `rebuild` and `removed`. The trace identifies this run. The call count and `simulated_micros` describe the simulator. This check cannot certify a live model, spend provider credit, open a pull request or authorize a release. Leave `PILOT_EVALUATION` unset. The pilot rejects it at startup. If verification fails, check the local images and Docker access before rerunning in a fresh environment.
+
 ## Automatic model selection
 
 In pilot Settings choose **Auto for all** for an approved provider. Save once. Each role can instead use a pinned model or let the operator choose the vendor. Auto is the default for unpinned roles. Add an optional `model_classes` map to policy, keyed by exact approved model ID with values `quick`, `standard` or `advanced`. Classify capabilities by project evaluation. Unclassified models default to standard. Model price does not determine capability. Changes require policy review and migration.

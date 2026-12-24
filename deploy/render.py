@@ -5,6 +5,8 @@ import re
 
 
 def render(stage, image, host):
+    if stage not in ("serve", "migrate"):
+        raise ValueError("unsupported pilot workload")
     if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[0-9a-f]{64}", image):
         raise ValueError("a registry image pinned by SHA-256 is required")
     if (

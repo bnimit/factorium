@@ -66,6 +66,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 
 | Area | Command |
 |---|---|
+| All provider checks including the [offline module check](ai.md#check-a-module-offline) | `python3 -B tools/provider_flow.py --all --browser --faults` with the pinned Node and browser images |
 | Workflow recovery | `python3 -B tools/test_phase1.py --temporal .factorium/bin/temporal` |
 | Platform and browser reconnect | `python3 -B tools/phase2.py --browser` |
 | Account lifecycle | `python3 -B tools/accounts.py` |

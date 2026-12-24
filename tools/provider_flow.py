@@ -552,6 +552,7 @@ def main():
         if args.case
         else CASES[: int(args.through[1:]) if args.through else len(CASES)]
     )
+    import provider_evaluation
     import provider_handoff
     import provider_routing
     import provider_router
@@ -559,6 +560,7 @@ def main():
 
     cases = {
         "gateway": gateway,
+        "evaluation": lambda f: provider_evaluation.exercise(migrate, f),
         "handoff": lambda f: provider_handoff.exercise(service, PATH, f),
         "routing": lambda f: provider_routing.exercise(
             service, migrate, f, args.browser, Exchange, oauth, PATH

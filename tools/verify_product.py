@@ -117,7 +117,7 @@ find dist -type f -exec sha256sum {} \; | LC_ALL=C sort | sha256sum | cut -d' ' 
     )
 
 
-def verify_module(raw, receipt, rebuild=False):
+def verify_module(raw, receipt, rebuild=False, *, report=None):
     # Check the external receipt first. Never trust file paths or commands
     # supplied by an archive, even when its own hashes agree.
     import agent_runner as lab
@@ -158,10 +158,138 @@ def verify_module(raw, receipt, rebuild=False):
     )
     require(m["verification"]["negative"] is True and m["proposal"]["receipt"])
     if rebuild:
-        require(lab.build(files) == m["distribution"])
+        measured = lab.build(files)
+        require(measured == m["distribution"])
         frames = lab.observe(files, [0, "reload"])["frames"]
         require(len(frames) == 3 and frames[-1] == frames[-2])
+        if report is not None:
+            report.update(distribution=measured, origin=m["origin"])
     return blobs
+
+
+def verify_evaluation(record, bundle, approved_digest, *, offline=False):
+    """Validate local evidence only. No trusted live receipt issuer is configured."""
+    from product_runner import canonical
+
+    def digest(data):
+        return sha(canonical(data))
+
+    require(offline is True and record["schema"] == "module-evaluation.v1")
+    require(
+        set(record)
+        == set(
+            "schema origin approved reviewer request sent_at response provider_result receipt job checks suite artifact rebuild".split()
+        )
+    )
+    approved = record["approved"]
+    require(digest(approved) == approved_digest)
+    grant = approved["grant"]
+    job = record["job"]
+    require(record["origin"] == approved["origin"] == "simulated_model")
+    require(
+        approved["schema"] == "agent.run.v1"
+        and approved["state"] == "ready"
+        and approved["current"] is True
+    )
+    require(
+        approved["started"]
+        <= record["sent_at"]
+        < approved["approved_until"]
+        <= grant["until"]
+    )
+    require(
+        grant["provider"] == "openai"
+        and grant["model"] == record["request"]["model"] == "gpt-small"
+        and grant["agent"] == "frontend"
+        and grant["tools"] == []
+        and grant["scope"] == "offline-module.v1"
+    )
+    require(
+        approved["request"] == record["request"]
+        and digest(record["request"]) == grant["request"]
+    )
+    require(
+        job["digest"]
+        == approved["subject"]
+        == digest(
+            [
+                approved["product"],
+                approved["revision"],
+                approved["run"],
+                approved["parent"],
+                grant,
+            ]
+        )
+    )
+    require(
+        job["subject"]
+        == dict(
+            agent="frontend",
+            grant=grant,
+            attempt=approved["dispatch"],
+            run=approved["run"],
+        )
+    )
+    require(
+        job["requested_by"] == "operator"
+        and job["reviewer"] == record["reviewer"] == "reviewer"
+    )
+    require(
+        job["state"] == "complete"
+        and job["kind"] == "agent"
+        and job["reserved_at"]
+        and job["charged"] == 150 <= job["maximum"] == grant["maximum"]
+    )
+    result = record["provider_result"]
+    require(
+        result["model"] == grant["model"]
+        and result["usage"] == dict(input_tokens=25, output_tokens=5)
+        and re.fullmatch(r"[0-9a-f]{64}", result["id"])
+    )
+    require(
+        job["result"]
+        == dict(
+            id=result["id"],
+            answer=digest(record["response"]),
+            input=result["usage"]["input_tokens"],
+            output=result["usage"]["output_tokens"],
+        )
+    )
+    require(record["receipt"] == digest(job["result"]))
+    files = verify_module(canonical(bundle), record["artifact"])
+    manifest = bundle["manifest"]
+    require(
+        record["response"]["kind"] == "proposal"
+        and files["app.mjs"] == record["response"]["next"].encode()
+    )
+    require(
+        manifest["proposal"]
+        == dict(
+            run=approved["run"],
+            attempt=approved["dispatch"],
+            role=grant["agent"],
+            model=grant["model"],
+            prompt=grant["prompt"],
+            context=grant["selection"]["module"],
+            receipt=record["receipt"],
+            request=grant["request"],
+            spent=job["charged"],
+        )
+    )
+    checks = record["checks"]
+    require(
+        set(checks) == {"build", "test", "browser", "verify"}
+        and all(r["ok"] is True for r in checks.values())
+    )
+    require(
+        manifest["checks"] == digest(checks)
+        and manifest["verification"] == checks["verify"]["proof"]
+    )
+    require(
+        manifest["verification"]["suite"] == record["suite"]
+        and manifest["distribution"] == record["rebuild"]
+    )
+    return "offline_only"
 
 
 if __name__ == "__main__":
@@ -177,13 +305,23 @@ if __name__ == "__main__":
         help="Rebuild with the local Docker supervisor and locked cache",
     )
     parser.add_argument("--extract", type=Path, help="Create a new private directory")
+    parser.add_argument(
+        "--module-report",
+        action="store_true",
+        help="Print the measured module distribution as JSON",
+    )
     args = parser.parse_args()
+    if args.module_report and not (args.module and args.build):
+        parser.error("--module-report requires --module and --build")
+    report = {}
     require(args.archive.stat().st_size <= 400000)
     files = (
-        verify_module(args.archive.read_bytes(), args.sha256, args.build)
+        verify_module(args.archive.read_bytes(), args.sha256, args.build, report=report)
         if args.module
         else verify(args.archive.read_bytes(), args.sha256)
     )
+    if args.module_report:
+        print(json.dumps(report))
     if args.build and not args.module:
         print(json.dumps(clean_build(files)))
     if args.extract:

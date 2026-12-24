@@ -325,6 +325,11 @@ async fn migrate(
     Ok(())
 }
 async fn start() -> Result<()> {
+    // The deployed pilot has no evaluation mode or credential binding.
+    ensure!(
+        env::var_os("PILOT_EVALUATION").is_none(),
+        "unsupported evaluation mode"
+    );
     #[cfg(debug_assertions)]
     if env::args().nth(1).as_deref() == Some("starter-probe") {
         let worker = env::current_exe()?.with_file_name("factorium-experiment");

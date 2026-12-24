@@ -49,6 +49,8 @@ class Stream(BaseHTTPRequestHandler):
             model=body["model"],
             usage=dict(input_tokens=25, output_tokens=5),
         )
+        if getattr(self, "record_response", None):
+            self.record_response(meta, result)
         if mode == "bad":
             result = '{"summary":"truncated"'
         if self.path == "/v1/responses":
