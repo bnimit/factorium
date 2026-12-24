@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler
 from uuid import uuid4
 from discovery_pilot import Models
 from guided_flow import note_to_intent, research_rights, brief_trace, design_fit
-from engineering_flow import task_graph
+from engineering_flow import task_graph, source_generation
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
 
@@ -1004,6 +1004,15 @@ def module_ui(t, lab):
     assert lab.sync()["screen"]["body"] == "2"
 
 
+class EngineeringModels(Models):
+    coding = False
+
+    def do_POST(self):
+        if self.coding:
+            return Stream.do_POST(self)
+        return super().do_POST()
+
+
 def main():
     parser = argparse.ArgumentParser()
     g = parser.add_mutually_exclusive_group(required=True)
@@ -1013,6 +1022,9 @@ def main():
         choices=["F68", "F69", "F70", "F71", "F72", "F73", "F74", "F76", "F79"],
     )
     g.add_argument("--all", action="store_true")
+    parser.add_argument(
+        "--runtime", choices=["browser", "service", "both"], default="both"
+    )
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--faults", action="store_true")
     args = parser.parse_args()
@@ -1023,6 +1035,7 @@ def main():
         "brief_trace": brief_trace,
         "design_fit": design_fit,
         "task_graph": task_graph,
+        "source_generation": source_generation,
     }
     for case in (
         [args.case]
@@ -1035,9 +1048,23 @@ def main():
             pending = True
             continue
         guided = case in guidance
-        with fixture(remote=Models if guided else Stream) as f:
+        if case == "source_generation" and args.runtime in ("service", "both"):
+            import service_trial
+
+            service_trial.verify(args.faults)
+            if args.runtime == "service":
+                continue
+        EngineeringModels.coding = False
+        with fixture(
+            remote=EngineeringModels
+            if case == "source_generation"
+            else Models
+            if guided
+            else Stream
+        ) as f:
             trial = Trial(*f)
             trial.args = args
+            trial.source_models = EngineeringModels, Stream
             try:
                 if guided:
                     Models.calls.clear()

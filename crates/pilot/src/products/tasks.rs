@@ -10,6 +10,10 @@ use factorium_pilot::provider::product_operation;
 pub(super) struct Journal {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     graph: Value,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    generated: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    discarded: Vec<Value>,
     operations: Vec<Value>,
     selection: Vec<String>,
     pub run: Option<String>,
@@ -136,8 +140,93 @@ impl Review {
             .map(|op| self.proposal(op))
             .collect()
     }
+    fn node(&self, id: &str) -> Api<&Value> {
+        self.log.graph["nodes"]
+            .as_array()
+            .and_then(|nodes| nodes.iter().find(|v| v["id"] == id))
+            .ok_or(S::CONFLICT)
+    }
+    fn preimages(node: &Value) -> Api<Value> {
+        let mut result = json!({});
+        for path in node["write"].as_array().ok_or(BAD)? {
+            let path = path.as_str().ok_or(BAD)?;
+            result[path] = if path == "src/main.tsx" {
+                build::main_digest()
+            } else {
+                json!(hash(""))
+            };
+        }
+        Ok(result)
+    }
+    pub(super) fn source_context(&self, id: &str, role: &str) -> Api<Value> {
+        let node = self.node(id)?;
+        check(
+            self.log.run.is_none()
+                && self.log.operations.is_empty()
+                && self.log.discarded.len() < 3
+                && node["role"] == role
+                && !self.log.generated.contains_key(id)
+                && node["after"].as_array().is_some_and(|deps| {
+                    deps.iter().all(|key| {
+                        key.as_str()
+                            .is_some_and(|k| self.log.generated.contains_key(k))
+                    })
+                }),
+        )?;
+        let req: Vec<_> = self.input["project"]["requirements"]
+            .as_array()
+            .ok_or(BAD)?
+            .iter()
+            .filter(|r| {
+                node["requirements"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(&r["id"]))
+            })
+            .collect();
+        Ok(
+            json!({"schema":"source-request.v1","task":id,"graph":self.log.graph["digest"],"epoch":self.log.discarded.len(),
+            "base":self.base,"rules":self.input["project"]["rules"],"requirements":req,"write":node["write"],"read":node["read"],"preimages":Self::preimages(node)?,
+            "contract":"Each feature uses a default View.tsx export and named step(value) in domain.mjs, load and save in storage.mjs. Test step in domain.test.mjs. Entry imports the feature views."}),
+        )
+    }
+    pub(super) fn matches_turn(&self, r: &factorium_domain::agent::RunV1, id: &str) -> bool {
+        if let Some(staged) = self.log.generated.get(id) {
+            return staged["run"] == r.run
+                && staged["context"] == r.grant.selection["source_context"];
+        }
+        self.source_context(id, &r.grant.agent)
+            .is_ok_and(|v| hash(v.to_string()) == r.grant.selection["source_context"])
+    }
+    async fn verify_sources(&self, s: &mut Session<'_>, d: &Value) -> Api<()> {
+        for item in self.log.generated.values() {
+            let turn = agents::load(s, field(d, "id")?, field(item, "run")?).await?;
+            check(
+                turn.state == "accepted"
+                    && turn.dispatch.as_deref() == item["attempt"].as_str()
+                    && agents::current(s, &turn).await?,
+            )?;
+        }
+        Ok(())
+    }
     pub fn work(&self) -> Api<Value> {
         let mut work = self.input.clone();
+        if !self.log.generated.is_empty() {
+            let order = self.log.graph["order"].as_array().ok_or(BAD)?;
+            check(order.len() == self.log.generated.len())?;
+            let mut files = json!({});
+            let mut trace = json!({});
+            for key in order {
+                let id = key.as_str().ok_or(BAD)?;
+                let part = self.log.generated.get(id).ok_or(S::CONFLICT)?;
+                for (path, source) in part["files"].as_object().ok_or(BAD)? {
+                    check(files.get(path).is_none())?;
+                    files[path] = source.clone();
+                    trace[path] = json!({"task":id,"attempt":part["attempt"],"role":part["role"],"run":part["run"],"preimage":part["preimages"][path],"origin":part["origin"],"request":part["request"]});
+                }
+            }
+            work["patch"] = json!({"schema":"factorium.source.v1","graph":self.log.graph,"base":self.base,"files":files,"trace":trace});
+            return Ok(work);
+        }
         let mut patch =
             changeset::integrate(&self.proposals()?, &self.log.selection).ok_or(S::CONFLICT)?;
         patch["base"] = json!(self.base);
@@ -161,6 +250,7 @@ impl Review {
 pub(super) async fn candidate(s: &mut Session<'_>, d: &Value, run: &str) -> Api<Value> {
     let r = Review::load(s, d).await?;
     check(r.log.run.as_deref() == Some(run))?;
+    r.verify_sources(s, d).await?;
     r.work()
 }
 
@@ -179,7 +269,7 @@ pub(super) async fn view(
         .filter(|role| proposals.iter().filter(|p| p["role"] == *role).count() > 1)
         .collect::<Vec<_>>();
     let candidate: Option<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('state',state,'run',run,'tree',manifest->'result'->'tree')
+        "SELECT jsonb_build_object('state',state,'run',run,'tree',manifest->'result'->'tree','source',manifest->'source')
        FROM product_builds WHERE parent=$1::uuid AND run=$2::uuid",
     )
     .bind(&r.parent)
@@ -187,9 +277,16 @@ pub(super) async fn view(
     .fetch_optional(&mut *s.tx)
     .await
     .map_err(offline)?;
+    let mut ready = json!({});
+    for n in r.log.graph["nodes"].as_array().into_iter().flatten() {
+        let key = field(n, "id")?;
+        if let Ok(ctx) = r.source_context(key, field(n, "role")?) {
+            ready[key] = ctx["preimages"].clone();
+        }
+    }
     let old = include_str!("../../../../fixtures/product-starters/web/src/main.tsx");
     check(build::main_digest() == hash(old))?;
-    s.finish(json!({"version":r.version(),"base":r.base,"graph":r.log.graph,"tasks":if r.input["project"]["record"].is_object(){r.tasks.clone()}else{json!([])},"proposals":proposals,"conflicts":conflicts,
+    s.finish(json!({"version":r.version(),"base":r.base,"graph":r.log.graph,"ready":ready,"generated":r.log.generated,"rollbacks":r.log.discarded.len(),"tasks":if r.input["project"]["record"].is_object(){r.tasks.clone()}else{json!([])},"proposals":proposals,"conflicts":conflicts,
         "preview":app.policy.products.as_ref().is_some_and(|p|p.preview),
         "enabled":app.policy.products.as_ref().is_some_and(|p|p.evaluator.is_some()),
         "verdict":r.log.verdict,"round":r.log.history.len(),"repair":r.repair()?,
@@ -241,10 +338,52 @@ pub(super) async fn apply(
         check(prior == fingerprint)?;
     } else {
         check(a.base == r.base && a.version == r.version())?;
-        if a.action != "replan" {
-            check(r.input["project"]["record"].is_object())?;
+        if !matches!(
+            a.action.as_str(),
+            "replan" | "adopt_source" | "build_source" | "rollback_source" | "cancel"
+        ) {
+            check(r.input["project"]["record"].is_object() && r.log.generated.is_empty())?;
         }
         match a.action.as_str() {
+            "adopt_source" | "build_source" | "rollback_source" => {
+                check(
+                    cfg!(debug_assertions)
+                        && r.log.graph.is_object()
+                        && r.log.operations.is_empty()
+                        && a.selection.is_none()
+                        && a.consent == Some(true),
+                )?;
+                match a.action.as_str() {
+                    "adopt_source" => {
+                        let op = a.operation.as_ref().ok_or(BAD)?;
+                        let part = candidate::source(&mut s, &d, op, &r).await?;
+                        r.log.generated.insert(field(op, "task")?.to_owned(), part);
+                    }
+                    "build_source" => {
+                        check(
+                            r.log.run.is_none()
+                                && !r.log.generated.is_empty()
+                                && a.operation.is_none(),
+                        )?;
+                        r.verify_sources(&mut s, &d).await?;
+                        r.queue(&mut s, &d, &a).await?;
+                    }
+                    _ => {
+                        check(
+                            !r.log.generated.is_empty()
+                                && a.operation.is_none()
+                                && r.log.discarded.len() < 3,
+                        )?;
+                        if let Some(run) = &r.log.run {
+                            let busy:bool=sqlx::query_scalar("SELECT state IN ('queued','building') FROM product_builds WHERE run=$1::uuid AND parent=$2::uuid")
+                                .bind(run).bind(&r.parent).fetch_one(&mut *s.tx).await.map_err(offline)?;
+                            check(!busy)?;
+                        }
+                        r.log.discarded.push(json!({"run":r.log.run.take(),"reverted":hash(json!(r.log.generated).to_string())}));
+                        r.log.generated.clear();
+                    }
+                }
+            }
             "replan" => {
                 check(
                     r.log.run.is_none()
@@ -255,7 +394,7 @@ pub(super) async fn apply(
                 r.log.graph = task_graph::replan(
                     &r.log.graph,
                     a.operation.as_ref().ok_or(BAD)?,
-                    &Default::default(),
+                    &r.log.generated.keys().cloned().collect(),
                 )
                 .ok_or(BAD)?;
             }
@@ -330,7 +469,7 @@ pub(super) async fn apply(
         .await?;
     }
     Ok((
-        if matches!(a.action.as_str(), "integrate" | "repair") {
+        if matches!(a.action.as_str(), "integrate" | "repair" | "build_source") {
             S::ACCEPTED
         } else {
             S::OK

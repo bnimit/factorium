@@ -1,0 +1,269 @@
+import { useState, useEffect } from "react";
+import type { Product, request } from "./Workspace";
+
+type Node = {
+  id: string;
+  role: string;
+  requirements: string[];
+  write: string[];
+};
+type Work = {
+  base: string;
+  version: string;
+  graph: { version: number; nodes: Node[] };
+  ready: Record<string, Record<string, string>>;
+  generated: Record<string, { attempt: string; files: Record<string, string> }>;
+  candidate?: { state: string; source?: unknown };
+  rollbacks: number;
+};
+type Turn = {
+  run: string;
+  state: string;
+  sequence: number;
+  subject: string;
+  current: boolean;
+  proposal?: { next: string };
+  grant: { selection: { source_task: string } };
+};
+type Quote = {
+  quote: string;
+  provider: string;
+  model: string;
+  maximum: number;
+  blocked?: string;
+};
+
+export function SourceWork({
+  doc,
+  call,
+}: {
+  doc: Product;
+  call: typeof request;
+}) {
+  const [work, set] = useState<Work>(),
+    [busy, lock] = useState(false),
+    [error, fail] = useState(""),
+    [ref, identify] = useState(""),
+    [turn, show] = useState<Turn>(),
+    [quote, offer] = useState<{ plan: Quote; node: Node }>(),
+    [provider, choose] = useState("openai");
+  const base = "/" + doc.id;
+  const changes = base + "/changes";
+  const runs = base + "/agent-runs";
+  useEffect(() => {
+    let active = true;
+    void call<Work>(changes)
+      .then((w) => {
+        if (active) set(w);
+      })
+      .catch(() => {
+        if (active) fail("Reload to check the current project.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [changes, call]);
+  const route = (n: Node) => ({
+    agent: n.role,
+    source_task: n.id,
+    provider,
+    expected_revision: doc.revision,
+  });
+  async function act(action: string, node?: Node) {
+    if (!work) return;
+    lock(true);
+    fail("");
+    try {
+      if (action === "preview" && node) {
+        offer(undefined);
+        const plan = await call<Quote>(base + "/agent-route", route(node));
+        if (!plan.quote)
+          throw Error(
+            "No eligible route. Check the agent settings and budget.",
+          );
+        offer({ plan, node });
+        return;
+      }
+      if (action === "request" && quote) {
+        const id = crypto.randomUUID();
+        identify(id);
+        show(undefined);
+        offer(undefined);
+        await call(runs, {
+          ...route(quote.node),
+          quote: quote.plan.quote,
+          command_id: id,
+          consent: true,
+        });
+        show(await call<Turn>(runs + "/" + id));
+        return;
+      }
+      if (action === "refresh") {
+        if (ref) {
+          if (!/^[0-9a-f-]{36}$/.test(ref))
+            throw Error("Use the full turn reference.");
+          show(await call<Turn>(runs + "/" + ref));
+        }
+      } else {
+        const key = turn?.grant.selection.source_task;
+        if (action === "adopt_source" && turn?.state === "complete") {
+          await call(runs + "/" + turn.run + "/commands", {
+            action: "accept",
+            sequence: turn.sequence,
+            subject: turn.subject,
+            expected_revision: doc.revision,
+            command_id: crypto.randomUUID(),
+          });
+        }
+        await call(changes, {
+          action,
+          command_id: crypto.randomUUID(),
+          expected_revision: doc.revision,
+          base: work.base,
+          version: work.version,
+          consent: true,
+          operation:
+            action === "adopt_source" && key
+              ? { task: key, run: turn?.run, preimages: work.ready[key] }
+              : undefined,
+        });
+        identify("");
+        show(undefined);
+        offer(undefined);
+      }
+      set(await call<Work>(changes));
+    } catch (e) {
+      fail((e as Error).message + " Refresh before trying again.");
+    } finally {
+      lock(false);
+    }
+  }
+  const active =
+    work?.candidate && ["queued", "building"].includes(work.candidate.state);
+  const count = Object.keys(work?.generated || {}).length;
+  const task = turn?.grant.selection.source_task;
+  return (
+    <section>
+      <h3>08 / Offline source trial</h3>
+      <p>
+        Simulated provider · no live spending. Only fictional projects. A build
+        includes unverified source and cannot be published.
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {work && (
+        <fieldset disabled={busy}>
+          <p role="status">
+            {count} of {work.graph.nodes.length} tasks staged ·{" "}
+            {work.candidate?.state || "Preparing changes"}
+          </p>
+          <label>
+            Simulated provider
+            <select
+              value={provider}
+              onChange={(e) => {
+                choose(e.target.value);
+                offer(undefined);
+              }}
+            >
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+            </select>
+          </label>
+          {work.graph.nodes.map((n) => (
+            <div key={n.id} className="requirement">
+              <h4>
+                {n.role} · {n.requirements.join(", ")}
+              </h4>
+              {work.generated[n.id] ? (
+                <details>
+                  <summary>Review {n.role} files</summary>
+                  <p>Attempt · {work.generated[n.id].attempt}</p>
+                  {Object.entries(work.generated[n.id].files).map(([k, v]) => (
+                    <div key={k}>
+                      <strong>{k}</strong>
+                      <pre>{v}</pre>
+                    </div>
+                  ))}
+                </details>
+              ) : work.ready[n.id] ? (
+                <button onClick={() => void act("preview", n)}>
+                  Preview {n.role} request
+                </button>
+              ) : (
+                <p>Waiting for dependencies or a fresh plan.</p>
+              )}
+            </div>
+          ))}
+          {quote && (
+            <div className="brief">
+              <p>
+                {quote.node.role} · {quote.plan.model} · simulated maximum $
+                {quote.plan.maximum / 1e6}
+              </p>
+              <p>
+                Includes the goal, exclusions, business rules, assigned stories
+                and file boundaries. The reviewer can inspect the exact request.
+              </p>
+              <button onClick={() => void act("request")}>
+                Submit for independent review
+              </button>
+            </div>
+          )}
+          <label>
+            Turn reference
+            <input
+              value={ref}
+              onChange={(e) => {
+                identify(e.target.value);
+                show(undefined);
+              }}
+            />
+          </label>
+          <button onClick={() => void act("refresh")}>Refresh work</button>
+          {turn && (
+            <div>
+              <p>Turn · {turn.current ? turn.state : "superseded"}</p>
+              {turn.state === "review" && (
+                <p>
+                  Waiting for the independent reviewer and local turn worker.
+                  Keep the reference to resume.
+                </p>
+              )}
+              {turn.current && turn.proposal && task && work.ready[task] && (
+                <>
+                  <pre>{turn.proposal.next}</pre>
+                  <button onClick={() => void act("adopt_source")}>
+                    Accept and stage files
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {count === work.graph.nodes.length && !work.candidate && (
+            <button onClick={() => void act("build_source")}>
+              Build staged source offline
+            </button>
+          )}
+          {work.candidate?.source != null && (
+            <details>
+              <summary>Candidate inventory</summary>
+              <pre>{JSON.stringify(work.candidate.source, null, 2)}</pre>
+            </details>
+          )}
+          {count > 0 && !active && (
+            <details>
+              <summary>Discard staged source</summary>
+              <p>
+                Returns to the original starter. {3 - work.rollbacks} resets
+                remaining.
+              </p>
+              <button onClick={() => void act("rollback_source")}>
+                Restore starter
+              </button>
+            </details>
+          )}
+        </fieldset>
+      )}
+    </section>
+  );
+}

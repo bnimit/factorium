@@ -8,7 +8,7 @@ from test_phase1 import process, await_port, port
 import product_runner
 
 
-def admitted(t, multi=False):
+def admitted(t, multi=False, generation=False):
     t.policy["products"].update(
         engineering_lead="engineer",
         trial_build_cap_micros=0,
@@ -16,7 +16,22 @@ def admitted(t, multi=False):
         build_broker="builder",
     )
     setup(t)
-    d, spec = proposed(t)
+    d, spec = proposed(
+        t,
+        "Advance a kiln and remember its position"
+        if generation
+        else "Save a personal entry",
+    )
+    if generation:
+        spec[
+            "rules"
+        ] = "Begin at zero. Each kiln rotation multiplies the previous position by three, adds seven and wraps modulo nineteen. Save the position."
+        spec["items"][0].update(
+            action="Advance the kiln",
+            success="Show seven, nine, fifteen",
+            failure="Storage unavailable",
+            recovery="Keep previous position",
+        )
     if multi:
         spec["items"][1].update(
             priority="first",
@@ -183,4 +198,143 @@ def task_graph(t):
         assert broker(t)("next")["run"] is None
     print(
         "PASS approved engineering graph, ordering, constraints, restart, replan and fencing"
+    )
+
+
+def source_generation(t):
+    import json
+    import agent_runner
+    from copy import deepcopy
+
+    t.prepare()
+    path, d = admitted(t, generation=True)
+    hybrid, stream = t.source_models
+    hybrid.coding = True
+    t.root, t.revision = path, d["revision"]
+    assemble(t)
+
+    def state():
+        return t.api(path + "/changes")
+
+    before = state()
+    assert not before["generated"]
+    browser(t, "source-start", d)
+    nodes = before["graph"]["nodes"]
+    assert nodes[-1]["id"] not in before["ready"]
+    t.propose(agent="integration", source_task=nodes[-1]["id"], status=409)
+    t.propose(agent="review", source_task=nodes[0]["id"], status=409)
+    source = {
+        "domain.mjs": "export function step(value){return (value*3+7)%19}",
+        "domain.test.mjs": "import {step} from './domain.mjs';if(step(9)!==15)throw Error()",
+        "storage.mjs": "export function load(){return Number(localStorage.getItem('kiln')||0)} export function save(v){localStorage.setItem('kiln',String(v))}",
+        "View.tsx": """import React from 'react';import {step} from './domain.mjs';import {load,save} from './storage.mjs';
+export default function View(){const [v,set]=React.useState(load);return <button onClick={()=>{const n=step(v);save(n);set(n)}}>Position {v}</button>}""",
+        "main.tsx": "import React from 'react';import {createRoot} from 'react-dom/client';import View from './features/0/View';createRoot(document.getElementById('app')).render(<View/>)",
+    }
+
+    def turn(n, files):
+        stream.proposal = json.dumps(files)
+        start = len(stream.calls)
+        r = t.propose(agent=n["role"], source_task=n["id"])
+        assert len(stream.calls) == start
+        t.command(r, "approve", "reviewer")
+        assert t.send()["state"] == "complete"
+        assert len(stream.calls) == start + 1 and "kiln rotation" in str(
+            stream.calls[-1]
+        )
+        assert "Original private note" not in str(stream.calls[-1])
+        t.command(t.api(t.path(r)), "accept")
+        return dict(run=r["run"], task=n["id"], preimages=state()["ready"][n["id"]])
+
+    for n in nodes:
+        s = state()
+        files = [dict(path=k, source=source[k.split("/")[-1]]) for k in n["write"]]
+        if n == nodes[0] and t.args.faults:
+            for invalid in [
+                dict(path="package-lock.json"),
+                dict(source="fetch('hidden')"),
+            ]:
+                bad = turn(n, [files[0] | invalid, *files[1:]])
+                submit(t, path, d, s, "adopt_source", bad, 422)
+        op = turn(n, files)
+        submit(t, path, d, s, "adopt_source", op | dict(preimages={}), 409)
+        submit(t, path, d, s, "adopt_source", op)
+        if n == nodes[0]:
+            submit(t, path, d, state(), "build_source", None, 409)
+    ready = state()
+    if t.args.browser:
+        browser(t, "source-build", d)
+    else:
+        submit(t, path, d, ready, "build_source", None, 202)
+    b = broker(t)
+    run = b("next")["run"]
+    claim = b("claim", run=run)
+    # The approved scaffold must itself be intact before changes can apply.
+    assert not any(
+        k.startswith("src/features/") for k in product_runner.files("compact")
+    )
+    for key in ("preimage", "lock", "base"):
+        invalid = deepcopy(claim)
+        patch = invalid["input"]["patch"]
+        if key == "preimage":
+            patch["trace"]["src/main.tsx"]["preimage"] = "0" * 64
+        if key == "lock":
+            patch["files"]["package-lock.json"] = "{}"
+        if key == "base":
+            patch["base"] = product_runner.sha(b"")
+        invalid["digest"] = product_runner.sha(
+            product_runner.canonical(invalid["input"])
+        )
+        try:
+            product_runner.materialize(invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(key)
+
+    def heartbeat():
+        b("heartbeat", run=run, lease=claim["lease"])
+
+    result = product_runner.supervise(claim, heartbeat, None)
+    assert b("complete", run=run, lease=claim["lease"], **result)["state"] == "created"
+    t.restart()
+    built = state()
+    browser(t, "source", d)
+    manifest = built["candidate"]["source"]
+    assert (
+        manifest["schema"] == "CandidateV2"
+        and not manifest["verified"]
+        and manifest["parent"] == before["base"]
+    )
+    assert manifest["files"]["package-lock.json"]["origin"] == "scaffold"
+    for n in nodes:
+        for k in n["write"]:
+            item = manifest["files"][k]
+            assert (
+                item["origin"] == "generated"
+                and item["provenance"]["task"] == n["id"]
+                and item["provenance"]["attempt"]
+                == ready["generated"][n["id"]]["attempt"]
+            )
+    observed = agent_runner.observe_source(claim, manifest["distribution"])
+    assert observed == [0, 7, 9, 15, 15], observed
+    submit(t, path, d, built, "rollback_source", None)
+    restored = state()
+    assert (
+        restored["base"] == before["base"]
+        and not restored["generated"]
+        and not restored["candidate"]
+    )
+    submit(t, path, d, restored, "adopt_source", op, 409)
+    if t.args.faults:
+        # Two refused patches and one accepted patch already used three turns.
+        prior = len(stream.calls)
+        for _ in range(5):
+            turn = t.propose(agent="backend", source_task=nodes[0]["id"])
+            t.command(turn, "decline", "reviewer")
+        t.restart()
+        t.propose(agent="backend", source_task=nodes[0]["id"], status=409)
+        assert len(stream.calls) == prior
+    print(
+        "PASS original multi-file rotation, provider receipts, preimages, clean rebuild, persisted behavior and rollback"
     )

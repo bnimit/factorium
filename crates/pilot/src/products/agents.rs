@@ -191,6 +191,21 @@ pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
         Err(S::NOT_FOUND | S::CONFLICT) => return Ok(false),
         Err(e) => return Err(e),
     };
+    if r.grant.scope == "offline-source.v1" {
+        if d["revision"] != r.revision || !d["admission"]["checks"]["graph"].is_object() {
+            return Ok(false);
+        }
+        let task = field(&r.grant.selection, "source_task")?;
+        match tasks::Review::load(s, &d).await {
+            Ok(review) => {
+                if !review.matches_turn(r, task) {
+                    return Ok(false);
+                }
+            }
+            Err(S::CONFLICT | S::NOT_FOUND) => return Ok(false),
+            Err(e) => return Err(e),
+        }
+    }
     if r.grant.scope == "offline-module.v1" {
         let w = tools::load(s, &r.product, &d).await?;
         if w["context"].is_null()
@@ -264,7 +279,22 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     } else {
         (1, None)
     };
-    let module = if let Some(context) = &a.module {
+    let module = if let Some(task) = &a.source_task {
+        check(
+            cfg!(debug_assertions)
+                && !policy(s.app)?.live
+                && a.parent.is_none()
+                && a.module.is_none(),
+        )?;
+        let review = tasks::Review::load(s, d).await?;
+        let context = review.source_context(task, &a.agent)?;
+        // The project lock serializes creation. Replans and starter rollback
+        // retain the same task identity, so neither replenishes the allowance.
+        let used:i64=sqlx::query_scalar("SELECT count(*) FROM agent_runs WHERE product=$1 AND snapshot->'grant'->'selection'->>'source_task'=$2")
+            .bind(id).bind(task).fetch_one(&mut *s.tx).await.map_err(offline)?;
+        check(used < 8)?;
+        Some(context)
+    } else if let Some(context) = &a.module {
         check(a.agent == "frontend" && a.parent.is_none())?;
         Some(memory::context(s, id, d, context).await?)
     } else {
@@ -288,6 +318,10 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     if let Ok(o) = &mut offer {
         if let Some(ctx) = &a.module {
             o.selection["module"] = json!(ctx);
+        }
+        if let Some(task) = &a.source_task {
+            o.selection["source_task"] = json!(task);
+            o.selection["source_context"] = json!(hash(json!(request.module).to_string()));
         }
         o.selection["quote"] = json!(hash(
             json!([id, a, prompt, s.generation, s.app.pin, o.body, o.selection]).to_string()
@@ -367,7 +401,9 @@ async fn create(
         policy: app.pin.clone(),
         until: s.until,
         tools: vec![],
-        scope: if a.route.module.is_some() {
+        scope: if a.route.source_task.is_some() {
+            "offline-source.v1"
+        } else if a.route.module.is_some() {
             "offline-module.v1"
         } else {
             "product-advice.v1"

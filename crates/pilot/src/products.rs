@@ -281,6 +281,18 @@ async fn read(
             .book(json!({"op":"activity","id":id,"revision":d["revision"]}))
             .await?;
     }
+    if cfg!(debug_assertions)
+        && d["admission"]["state"] == "granted"
+        && d["admission"]["checks"]["graph"].is_object()
+        && app
+            .policy
+            .products
+            .as_ref()
+            .and_then(|p| p.agents.as_ref())
+            .is_some_and(|a| !a.live)
+    {
+        d["source_trial"] = json!(true);
+    }
     admission::redact(&mut d);
     if tools::enabled(&app).is_ok() {
         d["module_lab"] = json!(true);

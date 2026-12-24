@@ -84,6 +84,14 @@ def observe(files, steps=(), state=None):
     return json.loads(isolated(entries, qa.BROWSER, qa.CHROME))
 
 
+def observe_source(claim, distribution):
+    """Rebuild and run the offline rotation probe outside the builder."""
+    files = runner.materialize(claim)
+    dist, assets, _ = qa.build(files)
+    require(dist == distribution)
+    return qa.browser_script("source-test.mjs", dict(assets=assets))
+
+
 def execute(kind, source):
     try:
         files = assets(source)

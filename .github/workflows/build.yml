@@ -36,6 +36,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/temporal.tar.gz" -C .factorium/bin temporal
           docker pull node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
           docker pull mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+          docker pull rust@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08
+          docker pull postgres@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
           python3 -B tools/product_runner.py prepare
           npm --prefix apps/console ci
           npm --prefix apps/console run build
@@ -52,6 +54,8 @@ jobs:
           python3 -B tools/agent_flow.py --case brief_trace --browser --faults
           python3 -B tools/agent_flow.py --case design_fit --browser --faults
           python3 -B tools/agent_flow.py --case task_graph --browser --faults
+          python3 -B tools/agent_flow.py --case source_generation --runtime browser --browser --faults
+          python3 -B tools/agent_flow.py --case source_generation --runtime service --faults
           python3 -B tools/product_flow.py --all --browser
   pilot:
     needs: documentation

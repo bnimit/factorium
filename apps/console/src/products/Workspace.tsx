@@ -19,6 +19,7 @@ export type Product = Draft &
   DefinitionData &
   Research &
   Row & {
+    source_trial?: boolean;
     module_lab?: boolean;
     confirmed: boolean;
     answers: Record<string, string>;

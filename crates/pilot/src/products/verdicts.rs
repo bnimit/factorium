@@ -195,6 +195,7 @@ pub(super) async fn evaluate(
     let mut r = tasks::Review::load(&mut s, &d).await?;
     let run = r.log.run.clone().ok_or(S::CONFLICT)?;
     let work = r.work()?;
+    check(work["patch"]["schema"] != "factorium.source.v1")?;
     let digest = hash(work.to_string());
     let row:Value=sqlx::query_scalar("SELECT jsonb_build_object('run',run,'manifest',manifest,'artifact',artifact)
       FROM product_builds WHERE run=$1::uuid AND parent=$2::uuid AND state='created' AND input_hash=$3 AND generation=$4 AND artifact IS NOT NULL")

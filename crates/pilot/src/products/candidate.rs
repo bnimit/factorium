@@ -100,3 +100,33 @@ pub(super) fn download(w: &Value) -> Api<Value> {
     check(w["digest"] == hash(bundle.to_string()))?;
     Ok(bundle)
 }
+
+/// Reconstruct provenance from the accepted turn, never from client claims.
+pub(super) async fn source(
+    s: &mut Session<'_>,
+    d: &Value,
+    op: &Value,
+    review: &tasks::Review,
+) -> Api<Value> {
+    let task = field(op, "task")?;
+    let r = agents::load(s, field(d, "id")?, field(op, "run")?).await?;
+    check(
+        r.state == "accepted"
+            && r.origin == "simulated_model"
+            && r.grant.scope == "offline-source.v1"
+            && r.grant.selection["source_task"] == task
+            && r.dispatch.is_some()
+            && r.receipt.is_some()
+            && agents::current(s, &r).await?,
+    )?;
+    let context = review.source_context(task, &r.grant.agent)?;
+    check(op["preimages"] == context["preimages"] && op.as_object().is_some_and(|m| m.len() == 3))?;
+    let answer = agents::artifact(s, &r).await?;
+    let files =
+        factorium_domain::changeset::source_files(field(&answer, "next")?, &context["write"])
+            .ok_or(BAD)?;
+    Ok(
+        json!({"schema":"factorium.source.v1","task":task,"run":r.run,"attempt":r.dispatch,"role":r.grant.agent,"prompt":r.grant.prompt,"receipt":r.receipt,
+        "origin":r.origin,"request":r.grant.request,"preimages":context["preimages"],"files":files,"context":r.grant.selection["source_context"]}),
+    )
+}

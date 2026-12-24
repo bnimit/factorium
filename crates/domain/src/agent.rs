@@ -52,6 +52,8 @@ pub struct RequestV1 {
 #[serde(deny_unknown_fields)]
 pub struct RouteV1 {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
     pub expected_revision: i64,
     pub agent: String,

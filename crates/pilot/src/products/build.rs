@@ -185,7 +185,7 @@ pub(super) enum Operation {
     Complete {
         run: String,
         lease: String,
-        output: Output,
+        output: Box<Output>,
         bundle: String,
     },
 }
@@ -194,6 +194,8 @@ pub(super) enum Operation {
 pub(super) struct Output {
     input: String,
     files: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sizes: Option<BTreeMap<String, u64>>,
     commit: String,
     tree: String,
     dist: String,
@@ -227,9 +229,30 @@ fn receipt(work: &Value, out: &Output, bundle: &str) -> Api<Value> {
                 .iter()
                 .all(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())),
     )?;
-    Ok(
-        json!({"schema":"factorium.build.v1","profile":profile,"image":work["image"],"starter":work["starter"],"result":out,"bytes":bytes.len()}),
-    )
+    let source = if work["patch"]["schema"] == "factorium.source.v1" {
+        let sizes = out.sizes.as_ref().ok_or(BAD)?;
+        check(sizes.keys().eq(out.files.keys()))?;
+        let mut files = json!({});
+        for (path, digest) in &out.files {
+            let trace = &work["patch"]["trace"][path];
+            if trace.is_object() {
+                check(
+                    sizes[path] == work["patch"]["files"][path].as_str().ok_or(BAD)?.len() as u64,
+                )?;
+            }
+            files[path] = json!({"sha256":digest,"bytes":sizes[path],"mode":"100644","origin":if trace.is_object(){"generated"}else{"scaffold"},"provenance":trace});
+        }
+        json!({"schema":"CandidateV2","profile":profile,"parent":work["patch"]["base"],"tree":out.tree,"files":files,"graph":work["patch"]["graph"]["digest"],"lockfile":out.files["package-lock.json"],"recipe":work["command"],"image":work["image"],"migration":out.files["migrations/001.mjs"],"distribution":out.dist,"verified":false})
+    } else {
+        Value::Null
+    };
+    let mut manifest = json!({"schema":"factorium.build.v1","profile":profile,"image":work["image"],"starter":work["starter"],"result":out,"bytes":bytes.len()});
+    if source.is_object() {
+        manifest["source"] = source;
+    } else {
+        check(out.sizes.is_none())?
+    }
+    Ok(manifest)
 }
 
 pub(super) async fn broker(
@@ -323,7 +346,11 @@ pub(super) async fn broker(
         audit(&mut s.tx, actor, &format!("project.{state}"), &run).await?;
     }
     let mut result = json!({"state":state});
-    if state == "created" && row["parent"].is_string() && policy.evaluator.is_some() {
+    if state == "created"
+        && row["parent"].is_string()
+        && policy.evaluator.is_some()
+        && work["patch"]["schema"] != "factorium.source.v1"
+    {
         result["evaluate"] = row["id"].clone();
     }
     s.finish(result).await

@@ -193,6 +193,8 @@ A missing receipt, an overrun or a stalled send keeps the hold. An uncertain cha
 
 An operator can request a bounded advisory turn for a saved [product](products.md). It shares only the selected role instructions, saved goal, exclusions and optionally the previous accepted proposal. The original note, repository, private evidence and keys are excluded from the model input. The result offers a summary and next step. It cannot execute a tool, change product scope, approve work or create source files.
 
+For the separate [offline source trial](products.md#offline-source-trial), an approved graph task selects a scoped coding request. Only a debug pilot with simulated providers accepts these requests. Each turn still needs its own review. The operator can apply only the accepted response for the matching task and source revision.
+
 ### Configure role instructions
 
 With product advice enabled, sign in as the project administrator and open **AI settings → Manage system prompts**. Select one of the 20 roles. Compare the active instructions with an earlier version or save a new draft. Use 80 to 2,000 bytes of plain text without secrets, private details or placeholders. **Test draft** runs local catalog and output contract checks. These checks cannot establish the quality of model advice.

@@ -377,3 +377,53 @@ mod tests {
         }
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceFile {
+    path: String,
+    source: String,
+}
+
+/// A provider can author bytes, never file modes, ownership or dependencies.
+pub fn source_files(reply: &str, allowed: &Value) -> Option<BTreeMap<String, String>> {
+    let files: Vec<SourceFile> = serde_json::from_str(reply).ok()?;
+    let writes = allowed.as_array()?;
+    if files.len() != writes.len() || files.is_empty() || reply.len() > 1024 {
+        return None;
+    }
+    let mut output = BTreeMap::new();
+    for f in files {
+        let lower = f.source.to_ascii_lowercase();
+        if !writes.contains(&json!(f.path))
+            || f.source.trim().is_empty()
+            || f.source.contains('\0')
+            || [
+                "#!",
+                "http:",
+                "https:",
+                "fetch",
+                "xmlhttprequest",
+                "websocket",
+                "sendbeacon",
+                "eventsource",
+                "import(",
+                "require(",
+                "process.",
+                "node:",
+                "eval(",
+                "new function",
+                "import.meta",
+                "../",
+                "navigator.",
+                "worker(",
+            ]
+            .iter()
+            .any(|s| lower.contains(s))
+            || output.insert(f.path, f.source).is_some()
+        {
+            return None;
+        }
+    }
+    Some(output)
+}

@@ -93,6 +93,19 @@ try {
     await button("Reconfirm reviewed requirements").press("Enter");
     await button("Approve this saved definition").press("Enter");
     await p.getByText(/Ask the technical lead/).waitFor();
+  } else if (stage === "source-start") {
+    await button("Preview backend request").press("Enter");
+    await button("Submit for independent review").waitFor();
+    assert.equal(await button("Preview integration request").count(), 0);
+  } else if (stage === "source-build") {
+    await button("Build staged source offline").press("Enter");
+    await p.getByText(/3 of 3 tasks staged · queued/).waitFor();
+  } else if (stage === "source") {
+    await p.getByText(/3 of 3 tasks staged/).waitFor();
+    await p.getByText("Review backend files").press("Enter");
+    await p.getByText("src/features/0/domain.mjs", { exact: true }).waitFor();
+    await p.getByText("Candidate inventory").press("Enter");
+    await p.locator("pre").filter({ hasText: "CandidateV2" }).waitFor();
   } else if (stage === "graph") {
     await p.getByText("Engineering plan · 5 tasks").waitFor();
     await p.getByText("Task responsibilities").press("Enter");

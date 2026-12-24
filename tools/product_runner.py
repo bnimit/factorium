@@ -146,7 +146,10 @@ def materialize(claim, root=ROOT):
     require(len(payload) < 24576)
     source["src/project.json"] = payload
     if "patch" in work:
-        integrate(source, work["patch"])
+        if work["patch"].get("schema") == "factorium.source.v1":
+            apply_source(source, work["patch"])
+        else:
+            integrate(source, work["patch"])
     return source
 
 
@@ -155,6 +158,57 @@ OWNED = {
     "frontend": {"src/Entry.tsx"},
     "integration": {"src/main.tsx"},
 }
+
+
+def apply_source(source, patch):
+    require(set(patch) == {"schema", "base", "graph", "files", "trace"})
+    require(git_tree(source)[1] == patch["base"])
+    graph = patch["graph"]
+    require(
+        graph["digest"]
+        == sha(canonical({k: v for k, v in graph.items() if k != "digest"}))
+    )
+    nodes = graph["nodes"]
+    require(3 <= len(nodes) <= 12 and len(set(graph["order"])) == len(nodes))
+    require(set(graph["order"]) == {n["id"] for n in nodes})
+    require({n["role"] for n in nodes} == set(OWNED))
+    update = {}
+    done = set()
+    for key in graph["order"]:
+        n = next(node for node in nodes if node["id"] == key)
+        require(
+            n["base"] == patch["base"]
+            and n["gates"] == ["G1", "G2"]
+            and set(n["after"]) <= done
+        )
+        require(n["write"] and n["checks"] and n["budget_micros"] == 0)
+        done.add(key)
+        for path in n["write"]:
+            require(
+                path not in update and path in patch["files"] and path in patch["trace"]
+            )
+            if n["role"] == "integration":
+                require(path == "src/main.tsx" and len(done) == len(nodes))
+            else:
+                suffix = (
+                    r"(domain|domain\.test|storage)\.mjs"
+                    if n["role"] == "backend"
+                    else r"View\.tsx"
+                )
+                require(re.fullmatch(r"src/features/[0-4]/" + suffix, path))
+            trace = patch["trace"][path]
+            require(
+                trace["task"] == key
+                and trace["role"] == n["role"]
+                and trace["origin"] == "simulated_model"
+            )
+            require(all(str(UUID(trace[k])) == trace[k] for k in ("attempt", "run")))
+            require(trace["preimage"] == sha(source.get(path, b"")))
+            data = patch["files"][path].encode()
+            require(0 < len(data) <= 1024 and b"\0" not in data)
+            update[path] = data
+    require(update.keys() == patch["files"].keys() == patch["trace"].keys())
+    source.update(update)
 
 
 def integrate(source, patch):
@@ -299,7 +353,7 @@ def container(name, entries):
     return dict(dist=dist, readback=readback)
 
 
-def git_tree(source):
+def git_tree(source, *, checkout=False):
     # Only write the broker's verified bytes. Nothing from a container enters Git.
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(
@@ -334,6 +388,19 @@ def git_tree(source):
         git("commit", "-qm", "Create private starter")
         git("bundle", "create", "--version=3", "source.bundle", "refs/heads/main")
         git("bundle", "verify", "source.bundle")
+        if checkout:
+            git(
+                "clone",
+                "--quiet",
+                "--template=",
+                "-b",
+                "main",
+                "source.bundle",
+                "clean",
+            )
+            fresh = {path: (Path(tmp) / "clean" / path).read_bytes() for path in source}
+            require(fresh == source)
+            return fresh
         commit, tree = git("rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
         return (
             commit,
@@ -344,12 +411,33 @@ def git_tree(source):
 
 def execute(claim, name):
     source = materialize(claim)
+    generated = claim["input"].get("patch", {}).get("schema") == "factorium.source.v1"
+    if generated:
+        source = git_tree(source, checkout=True)
+        # Candidate-authored tests are smoke checks only. Run them without
+        # evaluator data, npm cache, authority or access to either build.
+        tests = {
+            "app/" + k: v
+            for k, v in source.items()
+            if k.startswith("src/features/") and k.endswith(".mjs")
+        }
+        smoke = isolated(
+            name + "-a",
+            tests,
+            POLICY["image"],
+            "cd /tmp; tar --no-same-owner -xf -; cd app; timeout 12 node --test src/features/*/domain.test.mjs >/dev/null 2>&1",
+        )
+        require(smoke.returncode == 0)
     entries = {"app/" + k: v for k, v in source.items()}
     entries.update(cache(source))
     entries["storage.cjs"] = STORAGE
     first = container(name + "-a", entries)
     snapshot = base64.b64decode(first.pop("readback"), validate=True)
     require(snapshot.startswith(b"SQLite format 3") and len(snapshot) <= 16384)
+    if generated:
+        fresh = git_tree(materialize(claim), checkout=True)
+        require(fresh == source)
+        entries.update({"app/" + k: v for k, v in fresh.items()})
     entries["probe.sqlite"] = snapshot
     second = container(name + "-b", entries)
     require(second.pop("readback") == "restored" and first == second)
@@ -361,6 +449,7 @@ def execute(claim, name):
         output=dict(
             **first,
             files={k: sha(v) for k, v in source.items()},
+            **({"sizes": {k: len(v) for k, v in source.items()}} if generated else {}),
             input=claim["digest"],
             bundle=sha(base64.b64decode(bundle, validate=True)),
             repeat=second["dist"],

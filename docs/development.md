@@ -99,6 +99,8 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Definition and approval | `python3 -B tools/product_flow.py --case definition_trace` |
 | [Design proposals](products.md#try-the-design), eligibility, keyboard preview and consent | `python3 -B tools/agent_flow.py --case design_fit --browser --faults` |
 | [Engineering plan](products.md#review-the-engineering-plan), restart, invalid proposals and fencing | `python3 -B tools/agent_flow.py --case task_graph --browser --faults` with Docker and Temporal |
+| [Offline source trial](products.md#offline-source-trial), clean rebuild and rollback | `python3 -B tools/agent_flow.py --case source_generation --runtime browser --browser --faults` |
+| Private service trial and damaged backup | `python3 -B tools/agent_flow.py --case source_generation --runtime service --faults` |
 | Architecture options and constraints | `python3 -B tools/product_flow.py --case profile_fit --browser` |
 | Design preview and independent build review | `python3 -B tools/product_flow.py --case design_consent --browser` |
 | GitHub App permission checks for product delivery | `python3 -B tools/test_product_delivery.py` uses simulated installation responses. |
@@ -123,5 +125,14 @@ The engineering example requires the pinned Node image. The managed GeoJSON work
 docker pull node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 docker pull rust@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08
 ```
+
+Both source generation checks use the [locked starter cache](products.md#try-it-on-localhost), console dependencies and a pinned browser. The browser project check also uses Temporal and local PostgreSQL. The service trial adds the Rust image above and its own database image.
+
+```sh
+docker pull mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+docker pull postgres@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+```
+
+The service check runs a fixed React booking example with a Rust API and a disposable PostgreSQL cluster. It uses internal Docker networks, fresh fictional identities, temporary storage and no published port. It checks simultaneous writes, per-tenant reads, upgrades, rollback, restore and cleanup. Run `python3 -B tools/service_trial.py` for both recovery cases alone. A failed isolation or recovery check fails the trial. This example grants no shared-service build or deployment permission.
 
 See [pilot operations](operations.md#release-and-infrastructure) for the build artifacts, deployment requirements and incident procedures.

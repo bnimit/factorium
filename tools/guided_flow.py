@@ -444,14 +444,14 @@ def decision(t, d, choice):
     return t.api(ROOT + "/" + d["id"])
 
 
-def proposed(t):
+def proposed(t, outcome="Save a personal entry"):
     d = create(t, "Original private note")
     d = change(
         t,
         d,
         "review_intent",
         brief=dict(
-            outcome="Save a personal entry",
+            outcome=outcome,
             audience="Device owner",
             constraints="One device",
             exclusions="Sharing",
