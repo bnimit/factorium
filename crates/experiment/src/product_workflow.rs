@@ -24,7 +24,18 @@ impl BuildActivity {
         let mut state = String::new();
         stream.take(16).read_to_string(&mut state)?;
         ensure!(
-            matches!(state.as_str(), "created" | "blocked" | "cancelled"),
+            matches!(
+                state.as_str(),
+                "created"
+                    | "blocked"
+                    | "cancelled"
+                    | "complete"
+                    | "held"
+                    | "stale"
+                    | "refused"
+                    | "tool_denied"
+                    | "superseded"
+            ),
             "broker interrupted"
         );
         Ok(state)
@@ -67,14 +78,45 @@ impl ProductBuildV1 {
     }
 }
 
+#[workflow]
+#[derive(Default)]
+pub struct AgentTurnV1 {}
+#[workflow_methods]
+impl AgentTurnV1 {
+    #[run]
+    pub async fn run(ctx: &mut WorkflowContext<Self>, dispatch: String) -> WorkflowResult<String> {
+        let options =
+            ActivityOptions::with_close_timeouts(ActivityCloseTimeouts::ScheduleAndStartToClose {
+                schedule_to_close: Duration::from_secs(300),
+                start_to_close: Duration::from_secs(150),
+            })
+            .activity_id("turn-v1")
+            .build();
+        Ok(ctx
+            .execute_activity(BuildActivity::assemble, dispatch, options)
+            .await
+            .map_err(|_| ApplicationFailure::new("turn unavailable"))?)
+    }
+}
+
 pub async fn run(command: &str, id: &str, socket: Option<&String>) -> Result<()> {
     ensure!(factorium_domain::discovery::uuid(id));
     let client = client().await?;
-    let queue = format!("factorium-product-v1-{id}");
-    if command == "product-worker" {
+    let agent = command.starts_with("agent-");
+    let queue = if agent {
+        format!("factorium-agent-v1-{id}")
+    } else {
+        format!("factorium-product-v1-{id}")
+    };
+    if command.ends_with("-worker") {
         let runtime = Runtime::from_current_tokio(Default::default())?;
-        let options = WorkerOptions::new(queue)
-            .register_workflow::<ProductBuildV1>()?
+        let builder = WorkerOptions::new(queue);
+        let builder = if agent {
+            builder.register_workflow::<AgentTurnV1>()?
+        } else {
+            builder.register_workflow::<ProductBuildV1>()?
+        };
+        let options = builder
             .register_activities(BuildActivity {
                 run: id.into(),
                 socket: socket
@@ -87,6 +129,19 @@ pub async fn run(command: &str, id: &str, socket: Option<&String>) -> Result<()>
         let options = WorkflowStartOptions::new(queue.clone(), queue.clone())
             .id_reuse_policy(WorkflowIdReusePolicy::RejectDuplicate)
             .build();
+        if agent {
+            let result = client
+                .start_workflow(AgentTurnV1::run, id.to_string(), options)
+                .await;
+            let handle = client.get_workflow_handle::<AgentTurnV1>(queue);
+            if let Err(e) = result
+                && handle.describe(Default::default()).await.is_err()
+            {
+                return Err(e.into());
+            }
+            println!("{}", handle.get_result(Default::default()).await?);
+            return Ok(());
+        }
         let result = client
             .start_workflow(ProductBuildV1::run, id.to_string(), options)
             .await;

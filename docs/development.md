@@ -71,6 +71,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Account lifecycle | `python3 -B tools/accounts.py` |
 | GitHub sign-in, issues and drafts | `python3 -B tools/github_phase.py` |
 | Managed runs and controls | `python3 -B tools/phase3.py` and `python3 -B tools/phase5.py` with both worker images |
+| Metered advisory turns, recovery and prompt controls | `python3 -B tools/agent_flow.py --case metered_turn --browser --faults` with local Temporal |
 | Provider settings and receipts | `python3 -B tools/phase6.py --browser` |
 | Project launch and reviews | `python3 -B tools/phase7.py --browser` |
 | Engineering and simulated delivery | `python3 -B tools/phase8.py --browser --demo-browser` with the Node image |

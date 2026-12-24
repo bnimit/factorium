@@ -1,0 +1,43 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+const { origin, token, stage } = JSON.parse(readFileSync(0, "utf8"));
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+const browser = await chromium.launch({ channel: "chrome" });
+try {
+  const page = await browser.newPage({
+    viewport: { width: 375, height: 820 },
+    extraHTTPHeaders: { authorization: "Bearer " + token },
+  });
+  page.setDefaultTimeout(5000);
+  await page.route("**/*", (r) =>
+    new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
+  );
+  await page.goto(origin + "/settings");
+  if (stage === "prompt") {
+    await page.getByRole("link", { name: "Manage system prompts" }).click();
+    await page.getByLabel("Agent role").selectOption("docs");
+    const field = page.getByLabel("New instructions");
+    await field.fill(
+      "Explain the proposed user journey in the product guide. Give one example and keep the summary easy to read.",
+    );
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await page.getByRole("button", { name: "Test draft" }).click();
+    await page.getByText("Passed 9 local checks").waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Approve" }).count(),
+      0,
+    );
+  }
+  assert(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <= innerWidth &&
+        !localStorage.length &&
+        !sessionStorage.length,
+    ),
+  );
+  console.log("PASS agent settings", stage);
+} finally {
+  await browser.close();
+}

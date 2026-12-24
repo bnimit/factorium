@@ -221,3 +221,44 @@ h3 {
     font-size: 16px;
   }
 }
+#prompt-title {
+  width: min(1170px, 92%);
+  margin: 30px auto 12px;
+}
+#prompts {
+  display: block;
+  padding-bottom: 60px;
+  overflow-wrap: anywhere;
+}
+#prompts section {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 24px;
+  margin: 32px 0;
+}
+#prompts article {
+  border-top: 3px solid var(--blue);
+  padding-top: 14px;
+}
+#prompts article + article {
+  border-color: #f05436;
+}
+#prompts textarea,
+#prompts select {
+  display: block;
+  width: 100%;
+  font: inherit;
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--muted);
+}
+#prompts textarea,
+#prompts article p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  font-size: 16px;
+}
+#prompts button {
+  background: var(--blue);
+  color: white;
+}

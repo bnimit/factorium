@@ -42,6 +42,7 @@ jobs:
       - name: Check the local product journey
         run: |
           export PATH="$(pg_config --bindir):$PATH"
+          python3 -B tools/agent_flow.py --case metered_turn --browser --faults
           python3 -B tools/product_flow.py --all --browser
   pilot:
     needs: documentation

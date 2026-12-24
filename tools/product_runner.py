@@ -397,7 +397,8 @@ def perform(call, run, observed=None):
     return call("complete", **attempt, **result)["state"]
 
 
-def once(call, port, binary, observed=None, stop=None):
+def once(call, port, binary, observed=None, stop=None, *, agent=False):
+    workflow = "agent" if agent else "product"
     run = call("next")["run"]
     if not run:
         return "idle"
@@ -412,10 +413,10 @@ def once(call, port, binary, observed=None, stop=None):
         server.listen(1)
         server.settimeout(0.5)
         deadline = time.monotonic() + 170
-        worker = subprocess.Popen([binary, "product-worker", run, address], env=env)
+        worker = subprocess.Popen([binary, workflow + "-worker", run, address], env=env)
         try:
             start = subprocess.Popen(
-                [binary, "product-start", run], env=env, stdout=subprocess.PIPE
+                [binary, workflow + "-start", run], env=env, stdout=subprocess.PIPE
             )
             try:
                 while True:
@@ -442,7 +443,11 @@ def once(call, port, binary, observed=None, stop=None):
                             if observed:
                                 observed(child, name)
 
-                        state = perform(call, run, monitor)
+                        state = (
+                            call("dispatch", run=run)["state"]
+                            if agent
+                            else perform(call, run, monitor)
+                        )
                     except Fenced:
                         state = "cancelled"
                     conn.sendall(state.encode())
@@ -466,9 +471,9 @@ class Fenced(Exception):
     pass
 
 
-def connect(port, read_token, endpoint="/v1/products/build-broker"):
+def connect(port, read_token, endpoint="/v1/products/build-broker", *, timeout=3):
     def call(action, **fields):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
         try:
             conn.request(
                 "POST",
@@ -499,6 +504,22 @@ if __name__ == "__main__":
         name = sys.argv[2]
         require(re.fullmatch(r"factorium-build-[0-9a-f]{32}", name))
         print(json.dumps(execute(json.load(sys.stdin), name)))
+    elif sys.argv[1:] == ["agent-once"]:
+        path = Path(os.environ["AGENT_ASSERTION_FILE"])
+        call = connect(
+            int(os.environ["PILOT_PORT"]),
+            lambda: path.read_text().strip(),
+            "/v1/products/agent-worker",
+            timeout=110,
+        )
+        print(
+            once(
+                call,
+                int(os.environ["FACTORIUM_TEMPORAL_PORT"]),
+                os.environ["PRODUCT_WORKER"],
+                agent=True,
+            )
+        )
     elif sys.argv[1:] == ["once"]:
         path = Path(os.environ["BROKER_ASSERTION_FILE"])
         call = connect(int(os.environ["PILOT_PORT"]), lambda: path.read_text().strip())
@@ -510,4 +531,4 @@ if __name__ == "__main__":
             )
         )
     else:
-        sys.exit("Use prepare or once")
+        sys.exit("Use prepare, once or agent-once")

@@ -87,6 +87,28 @@ impl Policy {
         if let Some(p) = &self.products {
             ensure!(self.discovery.is_some());
             p.validate()?;
+            if let Some(a) = &p.agents {
+                ensure!(p.workspace && segment(&a.worker) && a.live != cfg!(debug_assertions));
+                ensure!(
+                    [a.run, a.day, a.evaluation]
+                        .into_iter()
+                        .all(|v| (1..=self.cap_micros).contains(&v))
+                );
+                ensure!(
+                    ![
+                        Some(&self.operator),
+                        Some(&self.admin),
+                        Some(&self.reviewer),
+                        self.studio_operator.as_ref(),
+                        p.engineering_lead.as_ref(),
+                        p.build_broker.as_ref(),
+                        p.evaluator.as_ref(),
+                        p.delivery.as_ref().map(|d| &d.maintainer),
+                        p.delivery.as_ref().map(|d| &d.broker)
+                    ]
+                    .contains(&Some(&a.worker))
+                );
+            }
             ensure!(!p.preview || p.evaluator.is_some());
             if let Some(d) = &p.delivery {
                 ensure!(

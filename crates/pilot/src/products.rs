@@ -2,6 +2,8 @@
 use super::*;
 #[path = "products/admission.rs"]
 pub(super) mod admission;
+#[path = "products/agents.rs"]
+pub(crate) mod agents;
 #[path = "products/architecture.rs"]
 pub(super) mod architecture;
 #[path = "products/build.rs"]
@@ -14,6 +16,8 @@ pub(crate) mod delivery;
 mod export;
 #[path = "products/previews.rs"]
 mod previews;
+#[path = "products/prompts.rs"]
+mod prompts;
 #[path = "products/research.rs"]
 mod research;
 #[path = "products/tasks.rs"]
@@ -34,6 +38,8 @@ use serde::Serialize;
 #[derive(Default)]
 pub struct Policy {
     pub workspace: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<agents::Policy>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub generation: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -63,6 +69,7 @@ impl Policy {
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .merge(agents::routes())
         .route("/v1/products", get(index).post(create))
         .route(
             "/v1/products/engineering-review",

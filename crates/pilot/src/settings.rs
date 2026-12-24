@@ -202,6 +202,15 @@ impl Settings {
     pub fn cap(&self, p: &Policy) -> i64 {
         self.cap.unwrap_or(p.cap_micros).min(p.cap_micros)
     }
+    pub fn remaining(&self, p: &Policy, spent: &Spend, agent: &str) -> i64 {
+        let limit = self
+            .agents
+            .get(agent)
+            .and_then(|c| c.limit)
+            .unwrap_or(p.cap_micros);
+        (self.cap(p) - spent.values().sum::<i64>())
+            .min(limit - spent.get(agent).copied().unwrap_or(0))
+    }
     pub fn allows(&self, p: &Policy, spent: &Spend, agent: &str, maximum: i64) -> bool {
         let limit = self
             .agents
@@ -299,7 +308,7 @@ impl Settings {
             .iter()
             .map(|t| json!({"provider":t.provider,"model":t.model,"maximum":t.maximum().unwrap(),"class":app.policy.tier(t)}))
             .collect();
-        json!({"cap":self.cap(&app.policy),"ceiling":app.policy.cap_micros,"agents":self.agents,"keys":keys,"can_store_keys":app.vault.key.is_some(),"catalog":catalog,"models":models,"spent":spent,"research_sources":app.policy.products.as_ref().map(|p|p.sources.len()).unwrap_or(0),"agent_tests":app.policy.allow_agent_tests,"issues":app.github.is_some()})
+        json!({"cap":self.cap(&app.policy),"ceiling":app.policy.cap_micros,"agents":self.agents,"keys":keys,"can_store_keys":app.vault.key.is_some(),"catalog":catalog,"models":models,"spent":spent,"research_sources":app.policy.products.as_ref().map(|p|p.sources.len()).unwrap_or(0),"turns":app.policy.products.as_ref().is_some_and(|p|p.agents.is_some()),"agent_tests":app.policy.allow_agent_tests,"issues":app.github.is_some()})
     }
     pub fn apply(
         &mut self,

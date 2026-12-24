@@ -26,6 +26,7 @@ PUBLIC_ASSETS = {
     "crates/pilot/web/index.html",
     "crates/pilot/web/discovery.html",
     "crates/pilot/web/settings.html",
+    "crates/pilot/web/prompts.html",
     "design/factorium-replay.png",
     "design/orchestration.html",
     "design/replay.json",

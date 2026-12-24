@@ -121,6 +121,7 @@ function renderKeys(data) {
   }
 }
 function render(data) {
+  el("prompts-link").hidden = !data.turns;
   state = data;
   dirty = false;
   el("save").disabled = true;
@@ -210,6 +211,7 @@ function render(data) {
   el("form").hidden = false;
 }
 function clear(reason) {
+  el("prompts-link").hidden = true;
   clearTimeout(timeout);
   state = null;
   dirty = false;

@@ -68,7 +68,10 @@ async fn main() -> Result<()> {
         return product_smoke::run(command, id).await;
     }
     #[cfg(unix)]
-    if matches!(command, "product-worker" | "product-start") {
+    if matches!(
+        command,
+        "product-worker" | "product-start" | "agent-worker" | "agent-start"
+    ) {
         return product_workflow::run(command, id, args.get(2)).await;
     }
     let client = client().await?;

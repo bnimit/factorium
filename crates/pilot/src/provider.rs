@@ -1,4 +1,6 @@
 //! A bounded, text-only Anthropic Messages and OpenAI Responses adapter. No tools or automatic retries.
+#[path = "provider/turn.rs"]
+mod turn;
 use anyhow::{Context, Result, ensure};
 use factorium_domain::catalog::{CATALOG, hash, role};
 use serde::{Deserialize, Serialize};

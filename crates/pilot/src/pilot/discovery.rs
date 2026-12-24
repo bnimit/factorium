@@ -537,6 +537,9 @@ async fn dispatch(app: &App) -> Api<bool> {
     Ok(true)
 }
 async fn sweep(app: &App) -> Api<()> {
+    if products::agents::sweep(app).await.is_err() {
+        eprintln!("Agent recovery unavailable");
+    }
     let (mut tx, _, _) = scoped_lock(app).await?;
     sqlx::query("UPDATE discovery_versions v SET content=NULL WHERE content IS NOT NULL AND NOT EXISTS (SELECT 1 FROM discovery_versions n WHERE n.id=v.id AND n.saved>now()-interval '30 days')").execute(&mut *tx).await.map_err(offline)?;
     products::build::sweep(&mut tx, app).await?;

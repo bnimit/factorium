@@ -11,6 +11,7 @@ Keys and model choices apply to the pilot. Saving a key leaves local Ideas, Quic
 | [Studio layout advice](#optional-studio-layout-advice) | Task mode and priority | A suggested first screen |
 | [Issue review](operations.md#issue-review-api) | Approved issue evidence | An intake or feasibility assessment |
 | [Engineering plan or change](engineering.md#idea-to-reviewed-implementation-request) | Approved issue and module context, plus the applicable note, plan or answers | A plan or a proposed replacement for one function |
+| [Product advice](#reviewed-product-advice) | Saved goal, exclusions and optional accepted answer | A role-specific suggestion |
 | Synthetic test | A fixed fictional exercise | A sample response for the selected role |
 
 Each live provider request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
@@ -38,6 +39,33 @@ Auto uses local rules for task length, sensitive terms, role profile and enginee
 - Project and per-agent limits are cumulative USD amounts with six decimal places. A blank agent limit shares the project budget. A zero limit blocks new spend where nothing has been committed. Both limits include completed charges and full reservations for pending or uncertain sends. The server rechecks both under the control lock before dispatch. Limits cannot drop below committed cost or exceed the policy ceiling. Vendor charges depend on actual pricing. Keep independent provider limits and reconcile uncertain outcomes.
 
 The `settings` and `configure` actions use the same authenticated JSON endpoint as [issue review](operations.md#issue-review-api). A save includes the read generation, project cap in integer USD micros, complete map of agent choices with nullable model and limit, and only key changes. An omitted key stays unchanged. An empty string removes it. An audit transaction records the settings digest and changed provider names without key material. The [drill](../tools/phase6.py) covers role denial, encryption, stale settings, removal, saved routing, spend enforcement, all 20 synthetic prompts and startup without a GitHub credential.
+
+## Reviewed product advice
+
+An operator can request a bounded advisory turn for a saved [product](products.md). It shares only the selected role instructions, saved goal, exclusions and optionally the previous accepted proposal. The original note, repository, private evidence and keys are excluded from the model input. The result offers a summary and next step. It cannot execute a tool, change product scope, approve work or create source files.
+
+### Configure role instructions
+
+With product advice enabled, sign in as the project administrator and open **AI settings → Manage system prompts**. Select one of the 20 roles. Compare the active instructions with an earlier version or save a new draft. Use 80 to 2,000 bytes of plain text without secrets, private details or placeholders. **Test draft** runs local catalog and output contract checks. These checks cannot establish the quality of model advice.
+
+An independent reviewer opens `/prompts`, selects the role and version and approves the tested wording. The administrator then chooses **Activate**. To restore the catalog or a previously used version, choose **Roll back**. Activation and rollback invalidate pending turns for that role. The shared instructions and permissions are fixed. These changes affect advisory turns only. The editor keeps up to 64 versions per role, including the original.
+
+### Run a private trial
+
+The feature is off by default. Use a pilot database dedicated to one tenant and project. With a workspace, discovery policy and encrypted settings available, add an `agents` object inside `products` before policy approval. A fictional debug configuration follows.
+
+```json
+{"worker":"turn-worker","live":false,"run":70000,"day":70000,"evaluation":70000}
+```
+
+Use a dedicated worker identity. The three positive limits are per turn, per UTC day of dispatch and across the trial in USD micros. All remain subject to project and per-agent limits, including outstanding charges. Debug binaries accept loopback providers only. A release requires a separately authorized policy with `live` true, approved tariffs and a provider key. Keep the [gateway protections](operations.md) and restrict `POST /v1/products/agent-worker` to the service. Never expose worker credentials to the browser.
+
+1. The owner sends `POST /v1/products/{id}/agent-runs` with `command_id` (new UUID), `expected_revision`, `consent: true`, `agent` (catalog ID), `provider` and optional `model`. Save the returned run ID. Supply `parent` only to share an accepted proposal from this revision in a new reviewed request. Limit chains to eight turns.
+2. Read `GET /v1/products/{id}/agent-runs/{run}`. The reviewer checks the exact request, provider, model, maximum, role and expiry. Send `POST` to that path with `/commands` appended using a new `command_id`, `expected_revision`, current `sequence`, `subject` digest and action `approve` or `decline`. Each approval expires with the earlier session assertion. A repeated command must be identical.
+3. On the trusted host, supply `PILOT_PORT`, `FACTORIUM_TEMPORAL_PORT`, `PRODUCT_WORKER` (experiment executable) and `AGENT_ASSERTION_FILE` (protected file with a fresh project-scoped worker assertion). Run `python3 -B tools/product_runner.py agent-once` per queued turn. Temporal receives an opaque dispatch ID and coarse status. The pilot checks the budget and current authority again before calling the provider.
+4. Read the snapshot or append `/events?after=0` and resume at the returned cursor. Progress events omit partial text. The owner can `pause` before dispatch, `resume` for fresh review, `cancel`, `revise` to supersede the turn, or `accept` a completed proposal. Acceptance records an advisory decision only. Changing the source requires a new request.
+
+A lost or invalid response can hold the full maximum. An interrupted send becomes eligible for recovery after 95 seconds. Cancelling cannot recall a request already sent. A verified late charge can settle without attaching an answer. Never repeat an uncertain send. After verifying the provider record, an administrator may use `reconcile` with `charged` in micros and `proof` containing the 64 hexadecimal characters of a SHA-256 evidence digest. Preserve evidence privately. The pilot uses the [OpenAI Responses](https://developers.openai.com/api/docs/guides/streaming-responses) and [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/streaming) event formats. Truncated streams, incompatible models or unsupported usage details need investigation.
 
 ## Optional Studio layout advice
 

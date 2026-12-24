@@ -18,6 +18,8 @@ fn asset(file: &str) -> Result<String, axum::http::StatusCode> {
 }
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/prompts",get(||async{Html(include_str!("../web/prompts.html"))}))
+        .route("/prompts.js",get(||async{([("content-type","text/javascript")],include_str!("../web/prompts.js"))}))
         .route("/products",get(||async{Html(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Factorium · Product workspace</title><link rel="stylesheet" href="/products.css"><script defer src="/products.js"></script></head><body><div id="root">Opening workspace…</div></body></html>"#)}))
         .route("/products.js",get(||async{([("content-type","text/javascript")],asset("products.js"))}))
         .route("/products.css",get(||async{([("content-type","text/css")],asset("products.css"))}))

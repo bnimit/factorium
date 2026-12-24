@@ -142,3 +142,44 @@ CREATE POLICY build_scope ON product_builds TO pilot_api USING(
 REVOKE ALL ON product_builds FROM PUBLIC,pilot_api;
 GRANT SELECT,INSERT,UPDATE(state,attempt,lease,heartbeat,finished,manifest,artifact,cancellation,edits,preview,preview_until,preview_job,next_render)
  ON product_builds TO pilot_api;
+
+-- Per-project agent state. The outbox is the ready row and its dispatch UUID.
+ALTER TABLE pilot_jobs DROP CONSTRAINT IF EXISTS pilot_jobs_kind_check;
+ALTER TABLE pilot_jobs ADD CONSTRAINT pilot_jobs_kind_check CHECK(kind IN ('legacy','discovery','agent'));
+CREATE TABLE IF NOT EXISTS agent_runs(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
+ run uuid PRIMARY KEY, product text NOT NULL, revision integer NOT NULL, snapshot jsonb NOT NULL,
+ payload jsonb, result jsonb, expires timestamptz NOT NULL, sent timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS agent_dispatch ON agent_runs((snapshot->>'dispatch'));
+CREATE INDEX IF NOT EXISTS agent_ready ON agent_runs((snapshot->>'state'),expires);
+CREATE TABLE IF NOT EXISTS agent_events(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
+ run uuid REFERENCES agent_runs NOT NULL, seq bigint NOT NULL, event jsonb NOT NULL,
+ PRIMARY KEY(run,seq)
+);
+CREATE TABLE IF NOT EXISTS agent_commands(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
+ command uuid PRIMARY KEY, fingerprint text NOT NULL, receipt jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_prompts(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
+ agent text NOT NULL, sealed jsonb NOT NULL, PRIMARY KEY(tenant,project,owner,agent)
+);
+DO $$
+DECLARE tab text;
+BEGIN
+ FOREACH tab IN ARRAY ARRAY['agent_runs','agent_events','agent_commands','agent_prompts'] LOOP
+  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
+  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
+  EXECUTE format('DROP POLICY IF EXISTS agent_scope ON %I',tab);
+  EXECUTE format('CREATE POLICY agent_scope ON %I TO pilot_api USING(
+    tenant=current_setting(''factorium.discovery_tenant'',true)
+    AND project=current_setting(''factorium.discovery_project'',true)
+    AND owner=current_setting(''factorium.product_owner'',true))',tab);
+  EXECUTE format('REVOKE ALL ON %I FROM PUBLIC,pilot_api',tab);
+  EXECUTE format('GRANT SELECT,INSERT ON %I TO pilot_api',tab);
+ END LOOP;
+END $$;
+GRANT UPDATE(snapshot,payload,result,sent) ON agent_runs TO pilot_api;
+GRANT UPDATE(sealed) ON agent_prompts TO pilot_api;
