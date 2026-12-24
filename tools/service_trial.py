@@ -1,4 +1,5 @@
 """Ephemeral service verification only. No shared databases or published ports."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import secrets
@@ -66,20 +67,34 @@ def restricted(net, name, image, uid):
     ]
 
 
-def packages(prefix):
+def packages(prefix, repair):
     client = runner.files("compact")
     client["src/main.tsx"] = UI
     client["src/project.json"] = runner.canonical(
         dict(store="trial", screens=[dict(requirement="slot")])
     )
-    _, assets, _ = checks.build(client)
-    binary = runner.isolated(
-        prefix + "-compile",
-        {"main.rs": Path("tools/booking_trial.rs").read_bytes()},
-        RUST,
-        checks.SHELL
-        + "rustc --edition=2024 -C strip=symbols main.rs -o api && cat api",
-    )
+    server = Path("tools/booking_trial.rs").read_bytes()
+    if repair:
+        # Two synthetic source proposals in disposable checkouts. The UI
+        # remains fixed across the service-only repair.
+        client["src/main.tsx"] = UI.replace(b"My slots", b"Show bookings")
+        malformed = server.replace(b"fn main()", b"fn main(,)")
+        require(malformed != server)
+        with ThreadPoolExecutor(2) as pool:
+            browser = pool.submit(checks.build, runner.git_tree(client, checkout=True))
+            results = [compile_api(prefix, malformed) for _ in range(2)]
+            require(all(r.returncode == 1 and b"error" in r.stderr for r in results))
+            require(runner.sha(results[0].stderr) == runner.sha(results[1].stderr))
+            before = browser.result()[0]
+        # Hypothesis: invalid entry signature. Only the failed file changes.
+        server = malformed.replace(b"fn main(,)", b"fn main()\n")
+        require(server != malformed)
+    with ThreadPoolExecutor(2) as pool:
+        browser = pool.submit(checks.build, runner.git_tree(client, checkout=True))
+        binary = compile_api(prefix, server)
+        dist, assets, _ = browser.result()
+    if repair:
+        require(before == dist)
     require(
         binary.returncode == 0
         and binary.stdout.startswith(b"\x7fELF")
@@ -88,11 +103,21 @@ def packages(prefix):
     return assets, binary.stdout
 
 
+def compile_api(prefix, source):
+    return runner.isolated(
+        prefix + "-compile",
+        runner.git_tree({"main.rs": source}, checkout=True),
+        RUST,
+        checks.SHELL
+        + "rustc --edition=2024 -C strip=symbols main.rs -o api && cat api",
+    )
+
+
 class RecoveryDenied(Exception):
     pass
 
 
-def trial(fault=False):
+def trial(fault=False, *, repair=False):
     prefix = "factorium-service-" + uuid4().hex
     backend, web = prefix + "-private", prefix + "-client"
     db, api, chrome = prefix + "-db", prefix + "-api", prefix + "-chrome"
@@ -107,7 +132,7 @@ def trial(fault=False):
         ).strip()
 
     try:
-        assets, binary = packages(prefix)
+        assets, binary = packages(prefix, repair)
         for net in (backend, web):
             docker("network", "create", "--internal", net)
             status = json.loads(docker("network", "inspect", net))[0]
@@ -178,6 +203,7 @@ COMMIT;"""
             "service-test.mjs",
             dict(
                 tokens=tokens,
+                repair=repair,
                 assets=assets,
                 host=meta["NetworkSettings"]["Networks"][web]["IPAddress"],
             ),

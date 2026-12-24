@@ -52,6 +52,11 @@ flowchart TD
       Y -->|Optional record behavior| Z[Review changes and build a candidate]
       Z -->|Separate evaluator| QA[Inspect checks and review any proposed repair]
       QA -->|Verified candidate| UAT[Try a private preview and decide]
+      Y -->|Optional offline source trial| SC[Check independent tasks in parallel]
+      SC --> SI[Build the integrated source and run private checks]
+      SI -->|Reproduced failure and owner approval| SR[Review a single-file repair]
+      SR -->|New approved turn| SC
+      SI -->|Pass or pause| SE[Inspect evidence only]
       Y --> MAN[Inspect the build manifest]
       UAT -->|Accepted version| PKG[Download and verify the private app]
       PKG -->|Optional| DEST{Review one private GitHub action}
@@ -63,6 +68,8 @@ flowchart TD
 **Start with your own idea.** For an Android voice journal, you can [save a private feature list](docs/planning.md#private-discovery) or [draft acceptance checks](docs/planning.md#quick-plans). Studio cannot run an Android app. To ask for a model interpretation, [open Discovery in the pilot](docs/ai.md#save-and-clarify-an-idea) and enter only the text you choose. No draft or approval transfers automatically.
 
 **Test a small browser application.** The [offline module lab](docs/products.md#offline-module-lab) uses a simulated coding response, a separate source review and real browser checks. The debug pilot can preserve saved state across a reviewed change. Setup and approval use the API. The verified preview and download appear in the product workspace.
+
+**Check work from multiple agents.** The debug pilot can [check independent changes in parallel](docs/products.md#concurrent-source-checks) and [repair a reproduced failure](docs/products.md#repair-a-failed-source-check). Authors use simulated responses. The isolated builds and browser checks run locally. This trial produces evidence only and cannot publish a product.
 
 **Try an example.** **Start discovery** in the local workspace compares fictional evidence. It performs no web search or customer interviews. You can [test a Studio preview](docs/planning.md#try-a-working-preview) or [walk through a checklist prototype](docs/planning.md#walkthrough). A passing preview check covers the tested behavior. Customer demand still needs independent evidence.
 

@@ -13,7 +13,7 @@ pub(super) struct Journal {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     graph: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    batch: Option<parallel::Batch>,
+    pub(super) batch: Option<parallel::Batch>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     generated: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -194,13 +194,26 @@ impl Review {
                     .is_some_and(|ids| ids.contains(&r["id"]))
             })
             .collect();
-        Ok(
-            json!({"schema":"source-request.v1","task":id,"graph":self.log.graph["digest"],"epoch":self.log.discarded.len(),
+        let mut ctx = json!({"schema":"source-request.v1","task":id,"graph":self.log.graph["digest"],"epoch":self.log.discarded.len(),
             "base":self.base,"rules":self.input["project"]["rules"],"requirements":req,"write":node["write"],"read":node["read"],"preimages":Self::preimages(node)?,
-            "contract":"Each feature uses a default View.tsx export and named step(value) in domain.mjs, load and save in storage.mjs. Test step in domain.test.mjs. Entry imports the feature views."}),
-        )
+            "contract":"Each feature uses a default View.tsx export and named step(value) in domain.mjs, load and save in storage.mjs. Test step in domain.test.mjs. Entry imports the feature views."});
+        if let Some(fix) = self.focus().filter(|v| v["task"] == id) {
+            let path = field(fix, "path")?;
+            let old = field(&fix["previous"]["files"], path)?;
+            ctx["write"] = json!([path]);
+            ctx["preimages"] = json!({(path):hash(old)});
+            ctx["repair"] = json!({"prior":old,"hypothesis":fix["hypothesis"],"failure":fix["issue"]["outcome"],"reproducer":fix["issue"]["reproducer"],"limit":1});
+        }
+        Ok(ctx)
     }
     pub(super) fn matches_turn(&self, r: &factorium_domain::agent::RunV1, id: &str) -> bool {
+        if self.previous().any(|prior| {
+            prior["task"] == id
+                && prior["run"] == r.run
+                && prior["context"] == r.grant.selection["source_context"]
+        }) {
+            return true;
+        }
         if let Some(staged) = self.log.generated.get(id) {
             return staged["run"] == r.run
                 && staged["context"] == r.grant.selection["source_context"];
@@ -208,13 +221,20 @@ impl Review {
         self.source_context(id, &r.grant.agent)
             .is_ok_and(|v| hash(v.to_string()) == r.grant.selection["source_context"])
     }
+    fn previous(&self) -> impl Iterator<Item = &Value> {
+        self.log
+            .batch
+            .iter()
+            .flat_map(|b| b.repairs.iter())
+            .map(|v| &v["previous"])
+    }
     async fn verify_sources(&self, s: &mut Session<'_>, d: &Value) -> Api<()> {
-        for item in self.log.generated.values() {
+        for item in self.log.generated.values().chain(self.previous()) {
             let turn = agents::load(s, field(d, "id")?, field(item, "run")?).await?;
             check(
                 turn.state == "accepted"
                     && turn.dispatch.as_deref() == item["attempt"].as_str()
-                    && agents::current(s, &turn).await?,
+                    && agents::source_current(s, &turn, d, self).await?,
             )?;
         }
         Ok(())
@@ -232,7 +252,7 @@ impl Review {
                 for (path, source) in part["files"].as_object().ok_or(BAD)? {
                     check(files.get(path).is_none())?;
                     files[path] = source.clone();
-                    trace[path] = json!({"task":id,"attempt":part["attempt"],"role":part["role"],"run":part["run"],"preimage":part["preimages"][path],"origin":part["origin"],"request":part["request"]});
+                    trace[path] = self.trace(id, path, part)?;
                 }
             }
             work["patch"] = json!({"schema":"factorium.source.v1","graph":self.log.graph,"base":self.base,"files":files,"trace":trace});
@@ -291,7 +311,7 @@ pub(super) async fn view(
     let mut ready = json!({});
     for n in r.log.graph["nodes"].as_array().into_iter().flatten() {
         let key = field(n, "id")?;
-        if r.log.batch.as_ref().is_some_and(|b| b.busy(key)) {
+        if r.log.batch.as_ref().is_some_and(|b| !b.available(key)) {
             continue;
         }
         if let Ok(ctx) = r.source_context(key, field(n, "role")?) {
@@ -355,6 +375,7 @@ pub(super) async fn apply(
         if !matches!(
             a.action.as_str(),
             "replan"
+                | "repair_source"
                 | "queue_source"
                 | "adopt_source"
                 | "build_source"
@@ -368,7 +389,8 @@ pub(super) async fn apply(
             )?;
         }
         match a.action.as_str() {
-            "queue_source" | "adopt_source" | "build_source" | "rollback_source" => {
+            "repair_source" | "queue_source" | "adopt_source" | "build_source"
+            | "rollback_source" => {
                 check(
                     cfg!(debug_assertions)
                         && r.log.graph.is_object()
@@ -377,6 +399,10 @@ pub(super) async fn apply(
                         && a.consent == Some(true),
                 )?;
                 match a.action.as_str() {
+                    "repair_source" => {
+                        r.verify_sources(&mut s, &d).await?;
+                        r.begin_fix(a.operation.as_ref().ok_or(BAD)?)?;
+                    }
                     "queue_source" => {
                         r.enqueue(&mut s, &d, a.operation.as_ref().ok_or(BAD)?)
                             .await?;

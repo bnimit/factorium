@@ -1,7 +1,9 @@
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-const { tokens, assets, host } = JSON.parse(readFileSync("input.json", "utf8"));
+const { tokens, assets, host, repair } = JSON.parse(
+  readFileSync("input.json", "utf8"),
+);
 const root = "http://" + host + ":8080";
 const browser = await chromium.launch({
   executablePath: process.env.CHROME,
@@ -40,7 +42,9 @@ try {
   );
   assert.deepEqual(statuses.sort(), [200, 409]);
   await page.getByLabel("Trial identity").fill(tokens[0]);
-  await page.getByRole("button").press("Enter");
+  await page
+    .getByRole("button", { name: repair ? "Show bookings" : "My slots" })
+    .press("Enter");
   await page.getByText("1 booking").waitFor();
   const result = await page.evaluate(async (token) => {
     const check = async (method, identity) => {

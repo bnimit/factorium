@@ -5,10 +5,16 @@ import { parseAst } from "rollup/parseAst";
 const paths = JSON.parse(readFileSync("paths.json", "utf8"));
 for (const path of paths) {
   const raw = readFileSync(path, "utf8");
-  const code = path.endsWith(".tsx")
-    ? (await transform(raw, { loader: "tsx" })).code
-    : raw;
-  const body = parseAst(code).body;
+  let body;
+  try {
+    const code = path.endsWith(".tsx")
+      ? (await transform(raw, { loader: "tsx" })).code
+      : raw;
+    body = parseAst(code).body;
+  } catch (error) {
+    if (error.code === "PARSE_ERROR" || error.errors?.length) process.exit(22);
+    throw error;
+  }
   const imports = body.filter((n) => n.type === "ImportDeclaration");
   const has = (file, name) =>
     imports.some(

@@ -100,6 +100,17 @@ try {
   } else if (stage === "source-build") {
     await button("Build staged source offline").press("Enter");
     await p.getByText(/3 of 3 tasks staged · queued/).waitFor();
+  } else if (stage === "diagnosis") {
+    await p.getByText("Reproduced failure").waitFor();
+    const start = button("Start scoped repair");
+    assert(await start.isDisabled());
+    const options = p.getByLabel("File to repair");
+    assert(!(await options.innerText()).includes(".test."));
+    await options.selectOption("src/features/0/domain.mjs");
+    await p
+      .getByLabel("Repair hypothesis")
+      .fill("The step function wraps too early");
+    assert(await start.isEnabled());
   } else if (stage === "source") {
     await p.getByText(/3 of 3 tasks staged/).waitFor();
     await p.getByText("Review backend files").press("Enter");

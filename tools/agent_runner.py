@@ -168,18 +168,24 @@ def task_check(claim):
     entries.update(runner.cache(fresh))
     entries["app/paths.json"] = runner.canonical(sorted(changes))
     entries["app/contract.mjs"] = Path("tools/source_contract.mjs").read_bytes()
-    result = runner.isolated(
-        "factorium-module-" + uuid4().hex,
-        entries,
-        runner.POLICY["image"],
-        qa.SHELL
-        + """
+
+    def compile_contract():
+        return runner.isolated(
+            "factorium-module-" + uuid4().hex,
+            entries,
+            runner.POLICY["image"],
+            qa.SHELL
+            + """
 cd app
 npm ci --offline --ignore-scripts --no-fund --no-audit >/dev/null
 node contract.mjs
 """,
-        limited=True,
-    )
+            limited=True,
+        )
+
+    result = compile_contract()
+    if result.returncode == 22:
+        return "compiler" if compile_contract().returncode == 22 else "inconclusive"
     if result.returncode:
         return {20: "interface", 21: "conflict"}.get(result.returncode, "inconclusive")
     if node["role"] in ("backend", "integration"):
@@ -224,10 +230,17 @@ def source_once(call, run, suite):
     claim = call("inspect", run=run, suite=pin)
     try:
         smoke(runner.materialize(claim))
-        outcome = qa.source_suite(claim, suite)
+        outcome, signal = qa.source_suite(claim, suite)
     except (ValueError, OSError, subprocess.SubprocessError):
-        outcome = "inconclusive"
-    return call("report", run=run, suite=pin, digest=claim["digest"], outcome=outcome)
+        outcome, signal = "inconclusive", ""
+    return call(
+        "report",
+        run=run,
+        suite=pin,
+        digest=claim["digest"],
+        outcome=outcome,
+        signal=signal,
+    )
 
 
 if __name__ == "__main__":

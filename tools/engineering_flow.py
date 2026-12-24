@@ -394,6 +394,12 @@ class Batch:
         return op["run"]
 
     def build(self):
+        print(
+            "Building integrated candidate after",
+            len(self.state()["parallel"]["history"]),
+            "repairs",
+            flush=True,
+        )
         self.submit("build_source", status=202)
         assemble(self.t)
         return self.state()["candidate"]["run"]
@@ -467,4 +473,122 @@ def parallel_merge(t):
     browser(t, "source", b.d)
     print(
         "PASS concurrent isolated edits, fenced retry, interface and merge conflicts, integration and protected rerun"
+    )
+
+
+def repair_bounds(t):
+    import agent_runner as lab
+    from unittest.mock import patch
+
+    b = Batch(t)
+    backend = b.nodes[0]
+    path = next(k for k in backend["write"] if k.endswith("/domain.mjs"))
+    test = next(k for k in backend["write"] if k.endswith(".test.mjs"))
+
+    def issue():
+        return b.state()["parallel"]["result"]
+
+    def start():
+        op = dict(
+            task=backend["id"],
+            path=path,
+            hypothesis="The wrap calculation uses the wrong offset",
+            reproducer=issue()["reproducer"],
+        )
+        for wrong in [
+            dict(path=test),
+            dict(path="package-lock.json"),
+            dict(path="grader.mjs"),
+            dict(path="approval.json"),
+            dict(hypothesis=""),
+            dict(reproducer="0" * 64),
+        ]:
+            b.submit("repair_source", op | wrong, 409)
+        b.submit("repair_source", op)
+        assert b.state()["ready"][backend["id"]].keys() == {path}
+
+    def fix(value):
+        op = b.turn(backend, [dict(path=path, source=value)])
+        b.submit("queue_source", op)
+        assert lab.task_once(b.worker, op["run"])["state"] == "merged"
+        return op["run"]
+
+    def stage(index, replace=None):
+        return lab.task_once(b.worker, b.enqueue(index, replace))["state"]
+
+    def reset():
+        b.submit("rollback_source")
+        b.qa("pin", version=b.state()["version"], suite=b.pin)
+
+    with patch.object(lab.qa, "build", return_value=("a", {}, {})), patch.object(
+        product_runner, "materialize", return_value={}
+    ), patch.object(product_runner, "git_tree", return_value={}), patch.object(
+        lab.qa, "browser_script", side_effect=[[0, 2, 2], [0, 1, 1]]
+    ):
+        assert lab.qa.source_suite(dict(distribution="a"), [[0, 1, 1]]) == ("flaky", "")
+
+    assert (
+        stage(0, {"domain.mjs": "export function step(value){return (}"}) == "compiler"
+    )
+    assert issue()["class"] == "application"
+    start()
+    op = b.turn(backend, [dict(path=test, source="")])
+    b.submit("queue_source", op)
+    assert issue()["class"] == "policy" and not issue()["can_repair"]
+    assert not b.state()["ready"]
+    t.propose(agent="backend", source_task=backend["id"], status=409)
+    b.submit("build_source", status=409)
+    reset()
+
+    def wrong(n):
+        return (
+            "export function step(value){return value===7?"
+            + str(n)
+            + ":(value*3+7)%19}"
+        )
+
+    def broken():
+        for i in range(3):
+            assert stage(i, {"domain.mjs": wrong(4)}) == "merged"
+        run = b.build()
+        assert lab.source_once(b.qa, run, b.suite)["outcome"] == "logic"
+        assert "signal" not in issue() and issue()["can_repair"]
+        return b.state()["candidate"]
+
+    if t.args.faults:
+        broken()
+        for offset in [5, 6]:
+            start()
+            fix(wrong(offset))
+            run = b.build()
+            assert lab.source_once(b.qa, run, b.suite)["outcome"] == "logic"
+        assert issue()["pause"] == "repair limit reached"
+        t.restart()
+        assert b.state()["parallel"]["remaining"] == 0 and not issue()["can_repair"]
+        reset()
+
+    first = broken()
+    browser(t, "diagnosis", b.d)
+    start()
+    run = fix(b.source["domain.mjs"])
+    fresh = b.build()
+    b.qa("inspect", run=first["run"], suite=b.pin, status=409)
+    assert lab.source_once(b.qa, fresh, b.suite)["outcome"] == "pass"
+    t.restart()
+    state = b.state()
+    files = state["candidate"]["source"]["files"]
+    assert (
+        state["parallel"]["history"][0]["tree"]
+        == first["tree"]
+        != state["candidate"]["tree"]
+    )
+    assert files[test] == first["source"]["files"][test]
+    trace = files[path]["provenance"]
+    assert (
+        trace["run"] == run
+        and trace["repair"]["before"] == first["source"]["files"][path]["sha256"]
+    )
+    assert not issue()["can_repair"] and not state["candidate"]["source"]["verified"]
+    print(
+        "PASS compiler, policy, flaky checks, reproducible hidden defect, scoped repair, limits, provenance and independent rerun"
     )

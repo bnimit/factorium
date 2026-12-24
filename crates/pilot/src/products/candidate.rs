@@ -120,12 +120,13 @@ pub(super) async fn source(
             && agents::current(s, &r).await?,
     )?;
     let context = review.source_context(task, &r.grant.agent)?;
+    check(hash(context.to_string()) == r.grant.selection["source_context"])?;
     check(op["preimages"] == context["preimages"] && op.as_object().is_some_and(|m| m.len() == 3))?;
     let answer = agents::artifact(s, &r).await?;
     let files =
         factorium_domain::changeset::source_files(field(&answer, "next")?, &context["write"])
             .ok_or(BAD)?;
-    Ok(
+    review.repaired(
         json!({"schema":"factorium.source.v1","task":task,"run":r.run,"attempt":r.dispatch,"role":r.grant.agent,"prompt":r.grant.prompt,"receipt":r.receipt,
         "origin":r.origin,"request":r.grant.request,"preimages":context["preimages"],"files":files,"context":r.grant.selection["source_context"]}),
     )

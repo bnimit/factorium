@@ -261,3 +261,73 @@ mod tests {
         }
     }
 }
+
+/// Only coarse codes and an opaque reproducer reference leave the evaluator.
+pub(super) fn diagnosis(
+    outcome: &str,
+    run: &str,
+    digest: &str,
+    signal: &str,
+    history: &[Value],
+) -> Api<Value> {
+    let class = match outcome {
+        "pass" => "passed",
+        "compiler" | "logic" => "application",
+        "unsafe" => "policy",
+        "flaky" | "inconclusive" => "infrastructure",
+        _ => return Err(BAD),
+    };
+    check(if class == "application" {
+        candidate::digest(signal)
+    } else {
+        signal.is_empty()
+    })?;
+    let repeated = history
+        .iter()
+        .any(|prior| prior["issue"]["signal"] == signal);
+    let can_repair = class == "application" && !repeated && history.len() < 2;
+    let pause = if class == "passed" {
+        ""
+    } else if class != "application" {
+        "manual review"
+    } else if repeated {
+        "repeated failure"
+    } else if history.len() >= 2 {
+        "repair limit reached"
+    } else {
+        ""
+    };
+    let repro = hash(json!([run, digest, signal, outcome]).to_string());
+    Ok(
+        json!({"run":run,"digest":digest,"outcome":outcome,"class":class,"signal":signal,
+        "reproducer":repro,"can_repair":can_repair,"pause":pause}),
+    )
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    #[test]
+    fn only_novel_reproduced_failures_have_authority() {
+        let signal = hash("a");
+        let first = diagnosis("logic", "a", "d", &signal, &[]).unwrap();
+        let prior = json!({"issue":first});
+        assert_eq!(first["can_repair"], true);
+        assert!(diagnosis("logic", "a", "d", "", &[]).is_err());
+        assert!(diagnosis("unknown", "a", "d", "", &[]).is_err());
+        for code in ["unsafe", "flaky", "inconclusive", "pass"] {
+            assert_eq!(
+                diagnosis(code, "a", "d", "", &[]).unwrap()["can_repair"],
+                false
+            );
+        }
+        assert_eq!(
+            diagnosis("logic", "b", "e", &signal, std::slice::from_ref(&prior)).unwrap()["pause"],
+            "repeated failure"
+        );
+        assert_eq!(
+            diagnosis("compiler", "b", "e", &hash("b"), &[prior.clone(), prior]).unwrap()["pause"],
+            "repair limit reached"
+        );
+    }
+}

@@ -57,6 +57,7 @@ jobs:
           python3 -B tools/agent_flow.py --case source_generation --runtime browser --browser --faults
           python3 -B tools/agent_flow.py --case source_generation --runtime service --faults
           python3 -B tools/agent_flow.py --case parallel_merge --browser --faults
+          python3 -B tools/agent_flow.py --case repair_bounds --browser --faults
           python3 -B tools/product_flow.py --all --browser
   pilot:
     needs: documentation

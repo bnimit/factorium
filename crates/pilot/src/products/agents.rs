@@ -175,15 +175,35 @@ pub(super) async fn load(s: &mut Session<'_>, id: &str, run: &str) -> Api<RunV1>
     Ok(row.ok_or(S::NOT_FOUND)?.0)
 }
 
-pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
-    if !policy(s.app)?
+fn route_current(s: &Session<'_>, r: &RunV1) -> Api<bool> {
+    Ok(policy(s.app)?
         .models
         .get(&r.grant.model)
         .is_some_and(routing::Model::fresh)
-        || !s.on
-        || r.grant.policy != s.app.pin
-        || r.grant.generation != s.generation
-    {
+        && s.on
+        && r.grant.policy == s.app.pin
+        && r.grant.generation == s.generation)
+}
+
+// Recheck every generation and prompt against the same locked review.
+// Reopening the sealed starter per historical attempt delays lease renewals.
+pub(super) async fn source_current(
+    s: &mut Session<'_>,
+    r: &RunV1,
+    d: &Value,
+    review: &tasks::Review,
+) -> Api<bool> {
+    Ok(route_current(s, r)?
+        && r.grant.scope == "offline-source.v1"
+        && d["id"] == r.product
+        && d["revision"] == r.revision
+        && d["expired"] != true
+        && d["admission"]["checks"]["graph"].is_object()
+        && review.matches_turn(r, field(&r.grant.selection, "source_task")?)
+        && prompts::active(s, &r.grant.agent).await?.0 == r.grant.prompt)
+}
+pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
+    if !route_current(s, r)? {
         return Ok(false);
     }
     let d = match s.snapshot(&r.product).await {
@@ -192,19 +212,11 @@ pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
         Err(e) => return Err(e),
     };
     if r.grant.scope == "offline-source.v1" {
-        if d["revision"] != r.revision || !d["admission"]["checks"]["graph"].is_object() {
-            return Ok(false);
-        }
-        let task = field(&r.grant.selection, "source_task")?;
-        match tasks::Review::load(s, &d).await {
-            Ok(review) => {
-                if !review.matches_turn(r, task) {
-                    return Ok(false);
-                }
-            }
-            Err(S::CONFLICT | S::NOT_FOUND) => return Ok(false),
-            Err(e) => return Err(e),
-        }
+        return match tasks::Review::load(s, &d).await {
+            Ok(review) => source_current(s, r, &d, &review).await,
+            Err(S::CONFLICT | S::NOT_FOUND) => Ok(false),
+            Err(e) => Err(e),
+        };
     }
     if r.grant.scope == "offline-module.v1" {
         let w = tools::load(s, &r.product, &d).await?;
@@ -287,6 +299,7 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
                 && a.module.is_none(),
         )?;
         let review = tasks::Review::load(s, d).await?;
+        check(review.log.batch.as_ref().is_none_or(|b| b.available(task)))?;
         let context = review.source_context(task, &a.agent)?;
         // The project lock serializes creation. Replans and starter rollback
         // retain the same task identity, so neither replenishes the allowance.

@@ -93,7 +93,7 @@ def source_suite(claim, suite):
     require(isinstance(suite, list) and 1 <= len(suite) <= 8)
     dist, assets, _ = build(runner.git_tree(runner.materialize(claim), checkout=True))
     require(dist == claim["distribution"])
-    passed = True
+    failures = []
     for expected in suite:
         require(
             isinstance(expected, list)
@@ -104,8 +104,14 @@ def source_suite(claim, suite):
             "source-test.mjs", dict(assets=assets, steps=len(expected) - 2)
         )
         if seen != expected:
-            passed = False
-    return "pass" if passed else "failed"
+            failures.append((len(expected) - 2, seen))
+    if not failures:
+        return "pass", ""
+    for steps, seen in failures:
+        again = browser_script("source-test.mjs", dict(assets=assets, steps=steps))
+        if seen != again:
+            return "flaky", ""
+    return "logic", sha(canonical(failures))
 
 
 def observe(job):

@@ -17,7 +17,16 @@ type Work = {
   rollbacks: number;
   parallel?: {
     jobs: Array<{ run: string; task: string; state: string; attempt: number }>;
-    result?: { outcome: string };
+    remaining: number;
+    history: Array<{ path: string; run: string; tree?: string; cause: string }>;
+    result?: {
+      outcome: string;
+      class: string;
+      can_repair: boolean;
+      task?: string;
+      pause: string;
+      reproducer: string;
+    };
   };
 };
 type Turn = {
@@ -51,6 +60,18 @@ export function SourceWork({
     [turn, show] = useState<Turn>(),
     [quote, offer] = useState<{ plan: Quote; node: Node }>(),
     [provider, choose] = useState("openai");
+  const [path, pick] = useState("");
+  const [hypothesis, explain] = useState("");
+  const result = work?.parallel?.result;
+  const options =
+    work?.graph.nodes
+      .filter((n) => !result?.task || n.id === result.task)
+      .flatMap((n) =>
+        n.write
+          .filter((k) => !k.endsWith(".test.mjs"))
+          .map((k) => ({ task: n.id, path: k })),
+      ) ?? [];
+  const target = options.find((item) => item.path === path);
   const base = "/" + doc.id;
   const changes = base + "/changes";
   const runs = base + "/agent-runs";
@@ -130,10 +151,14 @@ export function SourceWork({
           version: work.version,
           consent: true,
           operation:
-            action === "adopt_source" && key
-              ? { task: key, run: turn?.run, preimages: work.ready[key] }
-              : undefined,
+            action === "repair_source"
+              ? { ...target, hypothesis, reproducer: result?.reproducer }
+              : action === "adopt_source" && key
+                ? { task: key, run: turn?.run, preimages: work.ready[key] }
+                : undefined,
         });
+        pick("");
+        explain("");
         identify("");
         show(undefined);
         offer(undefined);
@@ -170,9 +195,7 @@ export function SourceWork({
                 <p key={job.run}>
                   {work.graph.nodes.find((n) => n.id === job.task)?.role} ·{" "}
                   {job.state} · attempt {job.attempt} · {job.run}
-                  {["conflict", "interface", "inconclusive"].includes(
-                    job.state,
-                  ) &&
+                  {["conflict", "interface"].includes(job.state) &&
                     " · Ask the engineering lead to review and return this task."}
                 </p>
               ))}
@@ -181,6 +204,71 @@ export function SourceWork({
                 {work.parallel.result?.outcome ??
                   "Awaiting a candidate and evaluator"}
               </p>
+              {result && result.outcome !== "pass" && (
+                <div role="status">
+                  <h4>
+                    {result.class === "application"
+                      ? "Reproduced failure"
+                      : "Checks paused"}
+                  </h4>
+                  <p>
+                    {result.class} · {result.outcome} ·{" "}
+                    {work.parallel.remaining} repairs remaining
+                  </p>
+                  {result.pause && (
+                    <p>
+                      Stopped for {result.pause}. Review the last attempt before
+                      restoring the starter.
+                    </p>
+                  )}
+                  {result.can_repair && (
+                    <>
+                      <p>
+                        Choose one file. A new reviewed turn will receive the
+                        prior file and your hypothesis. Tests and private cases
+                        stay fixed.
+                      </p>
+                      <label>
+                        File to repair
+                        <select
+                          value={path}
+                          onChange={(e) => pick(e.target.value)}
+                        >
+                          <option value="">Select a file</option>
+                          {options.map((item) => (
+                            <option key={item.path}>{item.path}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Repair hypothesis
+                        <textarea
+                          value={hypothesis}
+                          minLength={12}
+                          maxLength={200}
+                          placeholder="Why did this fail? Use fictional details only."
+                          onChange={(e) => explain(e.target.value)}
+                        />
+                      </label>
+                      <button
+                        disabled={!target || hypothesis.trim().length < 12}
+                        onClick={() => void act("repair_source")}
+                      >
+                        Start scoped repair
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+              {work.parallel.history.map((h) => (
+                <details key={h.run}>
+                  <summary>
+                    Prior failure · {h.cause} · {h.path}
+                  </summary>
+                  <p>Run · {h.run}</p>
+                  {h.tree && <p>Tree · {h.tree}</p>}
+                </details>
+              ))}
             </div>
           )}
           <label>

@@ -13,10 +13,14 @@ struct Job {
     receipt: String,
 }
 #[derive(Default, Serialize, Deserialize)]
-pub(super) struct Batch {
+pub(in crate::pilot::products) struct Batch {
     suite: String,
     jobs: BTreeMap<String, Job>,
     result: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) repairs: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    rejected: Value,
 }
 impl Batch {
     pub(super) fn slots(&self) -> Vec<i64> {
@@ -26,15 +30,18 @@ impl Batch {
             .map(|j| j.until as i64)
             .collect()
     }
-    pub(super) fn busy(&self, key: &str) -> bool {
+    pub(in crate::pilot::products) fn available(&self, key: &str) -> bool {
+        self.result.is_null() && !self.busy(key)
+    }
+    fn busy(&self, key: &str) -> bool {
         self.jobs
             .values()
-            .any(|j| j.op["task"] == key && j.state != "returned")
+            .any(|j| j.op["task"] == key && !matches!(j.state.as_str(), "returned" | "superseded"))
     }
     pub(super) fn done(&self) -> bool {
         self.jobs
             .values()
-            .all(|j| matches!(j.state.as_str(), "merged" | "returned"))
+            .all(|j| matches!(j.state.as_str(), "merged" | "returned" | "superseded"))
     }
     pub(super) fn view(&self) -> Value {
         let jobs: Vec<_> = self
@@ -44,7 +51,12 @@ impl Batch {
                 |(run, j)| json!({"run":run,"task":j.op["task"],"state":j.state,"attempt":j.fence}),
             )
             .collect();
-        json!({"jobs":jobs,"result":self.result})
+        let mut result = self.result.clone();
+        if let Some(m) = result.as_object_mut() {
+            m.remove("signal");
+        }
+        let history:Vec<_>=self.repairs.iter().map(|v|json!({"path":v["path"],"run":v["issue"]["run"],"tree":v["issue"]["tree"],"cause":v["issue"]["outcome"]})).collect();
+        json!({"jobs":jobs,"result":result,"history":history,"remaining":2usize.saturating_sub(history.len())})
     }
 }
 
@@ -60,7 +72,21 @@ pub(in crate::pilot::products) async fn capacity(
 }
 impl Review {
     pub(super) async fn enqueue(&mut self, s: &mut Session<'_>, d: &Value, op: &Value) -> Api<()> {
-        let part = candidate::source(s, d, op, self).await?;
+        check(self.log.batch.as_ref().is_some_and(|b| b.result.is_null()))?;
+        let part = match candidate::source(s, d, op, self).await {
+            Err(BAD) if self.focus().is_some_and(|v| v["task"] == op["task"]) => {
+                let b = self.log.batch.as_mut().ok_or(BAD)?;
+                b.result = verdicts::diagnosis(
+                    "unsafe",
+                    field(op, "run")?,
+                    &hash(op.to_string()),
+                    "",
+                    &b.repairs,
+                )?;
+                return Ok(());
+            }
+            value => value?,
+        };
         let key = field(op, "task")?;
         let run = field(op, "run")?;
         let b = self.log.batch.as_mut().ok_or(S::CONFLICT)?;
@@ -148,7 +174,11 @@ pub(in crate::pilot::products) async fn worker(
     if j.receipt == receipt {
         return s.finish(json!({"state":j.state})).await;
     }
-    check(r.log.run.is_none() && matches!(j.state.as_str(), "queued" | "working"))?;
+    check(
+        r.log.run.is_none()
+            && matches!(j.state.as_str(), "queued" | "working")
+            && r.log.batch.as_ref().is_some_and(|b| b.result.is_null()),
+    )?;
     r.verify_sources(&mut s, &d).await?;
     let part = candidate::source(&mut s, &d, &j.op, &r).await?;
     let input = r.snapshot_task(&part)?;
@@ -187,9 +217,28 @@ pub(in crate::pilot::products) async fn worker(
                         r.log.generated.insert(key, part);
                         "merged"
                     }
+                    "interface" | "conflict" if part["repair"].is_object() => {
+                        let b = r.log.batch.as_mut().ok_or(BAD)?;
+                        b.result = verdicts::diagnosis("unsafe", run, &digest, "", &b.repairs)?;
+                        "unsafe"
+                    }
                     "pass" | "conflict" => "conflict",
                     "interface" => "interface",
-                    "inconclusive" => "inconclusive",
+                    "compiler" | "inconclusive" => {
+                        let b = r.log.batch.as_mut().ok_or(BAD)?;
+                        if b.result.is_null() {
+                            let signal = if outcome == "compiler" {
+                                hash(json!(["compiler", part["task"]]).to_string())
+                            } else {
+                                String::new()
+                            };
+                            b.result =
+                                verdicts::diagnosis(outcome, run, &digest, &signal, &b.repairs)?;
+                            b.result["task"] = part["task"].clone();
+                            b.rejected = part;
+                        }
+                        outcome.as_str()
+                    }
                     _ => return Err(BAD),
                 }
                 .into();
@@ -241,7 +290,7 @@ pub(in crate::pilot::products) async fn resolve(
         .and_then(|b| b.jobs.get_mut(&a.run))
         .ok_or(S::CONFLICT)?;
     check(
-        matches!(j.state.as_str(), "interface" | "conflict" | "inconclusive")
+        matches!(j.state.as_str(), "interface" | "conflict")
             || (j.fence == 3 && j.state == "working" && j.until <= now()),
     )?;
     j.state = "returned".into();
@@ -267,6 +316,7 @@ pub(in crate::pilot::products) enum Check {
         suite: String,
         digest: String,
         outcome: String,
+        signal: String,
     },
 }
 pub(in crate::pilot::products) async fn evaluate(
@@ -311,15 +361,19 @@ pub(in crate::pilot::products) async fn evaluate(
             if let Check::Report {
                 digest: ref reported,
                 ref outcome,
+                ref signal,
                 ..
             } = a
             {
                 check(
                     &digest == reported
-                        && matches!(outcome.as_str(), "pass" | "failed" | "inconclusive"),
+                        && matches!(
+                            outcome.as_str(),
+                            "pass" | "logic" | "inconclusive" | "flaky"
+                        ),
                 )?;
-                b.result =
-                    json!({"run":run,"digest":digest,"outcome":outcome,"tree":source["tree"]});
+                b.result = verdicts::diagnosis(outcome, run, &digest, signal, &b.repairs)?;
+                b.result["tree"] = source["tree"].clone();
                 b.result.clone()
             } else {
                 return s.finish(json!({"input":input,"digest":digest,"distribution":source["distribution"]})).await;
@@ -335,4 +389,83 @@ pub(in crate::pilot::products) async fn evaluate(
     )
     .await?;
     s.finish(out).await
+}
+
+impl Review {
+    // The previous attempt stays sealed. Only a single missing task can have
+    // a repair in progress, and only one file in that task can change.
+    pub(super) fn focus(&self) -> Option<&Value> {
+        let b = self.log.batch.as_ref()?;
+        let target = b.repairs.last()?;
+        (!self.log.generated.contains_key(target["task"].as_str()?)).then_some(target)
+    }
+    pub(super) fn begin_fix(&mut self, op: &Value) -> Api<()> {
+        let path = field(op, "path")?;
+        let task = field(op, "task")?;
+        let hypothesis = field(op, "hypothesis")?;
+        check(
+            op.as_object().is_some_and(|m| m.len() == 4)
+                && (12..=200).contains(&hypothesis.trim().len())
+                && discovery::permitted(hypothesis)
+                && !path.ends_with(".test.mjs")
+                && self.node(task)?["write"]
+                    .as_array()
+                    .is_some_and(|w| w.contains(&json!(path))),
+        )?;
+        let b = self.log.batch.as_mut().ok_or(S::CONFLICT)?;
+        check(
+            b.result["can_repair"] == true
+                && b.result["reproducer"] == op["reproducer"]
+                && b.repairs.len() < 2,
+        )?;
+        let prior = if b.result["outcome"] == "compiler" {
+            check(b.rejected["task"] == task && b.rejected["run"] == b.result["run"])?;
+            b.rejected.take()
+        } else {
+            check(
+                b.result["outcome"] == "logic"
+                    && self.log.run.as_deref() == b.result["run"].as_str(),
+            )?;
+            self.log.run = None;
+            self.log.generated.remove(task).ok_or(S::CONFLICT)?
+        };
+        let job = b.jobs.get_mut(field(&prior, "run")?).ok_or(BAD)?;
+        check(matches!(job.state.as_str(), "compiler" | "merged"))?;
+        job.state = "superseded".into();
+        b.repairs.push(json!({"issue":b.result.take(),"task":task,"path":path,"previous":prior,"hypothesis":hypothesis}));
+        Ok(())
+    }
+
+    pub(in crate::pilot::products) fn repaired(&self, mut part: Value) -> Api<Value> {
+        if let Some(fix) = self.focus().filter(|v| v["task"] == part["task"]) {
+            let path = field(fix, "path")?;
+            let previous = &fix["previous"];
+            let replacement = field(&part["files"], path)?.to_owned();
+            if previous["files"][path] == replacement {
+                return Err(BAD);
+            }
+            part["files"] = previous["files"].clone();
+            part["files"][path] = json!(replacement);
+            part["preimages"] = previous["preimages"].clone();
+            part["repair"] = json!({"path":path,"prior":previous["attempt"],"before":hash(field(&previous["files"],path)?),
+                "reproducer":fix["issue"]["reproducer"]});
+        }
+        Ok(part)
+    }
+    pub(super) fn trace(&self, id: &str, path: &str, part: &Value) -> Api<Value> {
+        let mut owner = part;
+        for repair in self.log.batch.iter().flat_map(|b| b.repairs.iter().rev()) {
+            if repair["task"] == id
+                && owner["repair"].is_object()
+                && owner["repair"]["path"] != path
+            {
+                owner = &repair["previous"];
+            }
+        }
+        let mut trace = json!({"task":id,"attempt":owner["attempt"],"role":owner["role"],"run":owner["run"],"preimage":owner["preimages"][path],"origin":owner["origin"],"request":owner["request"]});
+        if owner["repair"].is_object() {
+            trace["repair"] = owner["repair"].clone();
+        }
+        Ok(trace)
+    }
 }

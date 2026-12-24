@@ -12,7 +12,12 @@ from http.server import BaseHTTPRequestHandler
 from uuid import uuid4
 from discovery_pilot import Models
 from guided_flow import note_to_intent, research_rights, brief_trace, design_fit
-from engineering_flow import task_graph, source_generation, parallel_merge
+from engineering_flow import (
+    task_graph,
+    source_generation,
+    parallel_merge,
+    repair_bounds,
+)
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
 
@@ -1037,6 +1042,7 @@ def main():
         "task_graph": task_graph,
         "source_generation": source_generation,
         "parallel_merge": parallel_merge,
+        "repair_bounds": repair_bounds,
     }
     for case in (
         [args.case]
@@ -1049,6 +1055,15 @@ def main():
             pending = True
             continue
         guided = case in guidance
+        if case == "repair_bounds" and args.runtime in ("service", "both"):
+            import service_trial
+
+            service_trial.trial(repair=True)
+            print(
+                "PASS concurrent service trial, reproduced compiler failure, scoped correction and clean rerun"
+            )
+            if args.runtime == "service":
+                continue
         if case == "source_generation" and args.runtime in ("service", "both"):
             import service_trial
 
@@ -1058,7 +1073,7 @@ def main():
         EngineeringModels.coding = False
         with fixture(
             remote=EngineeringModels
-            if case in ("source_generation", "parallel_merge")
+            if case in ("source_generation", "parallel_merge", "repair_bounds")
             else Models
             if guided
             else Stream
