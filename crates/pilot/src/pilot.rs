@@ -58,6 +58,7 @@ pub enum Command {
     },
     Settings,
     Configure {
+        routing: Option<settings::Routing>,
         generation: i64,
         cap: i64,
         agents: BTreeMap<String, Choice>,
@@ -387,6 +388,7 @@ pub async fn handle(
             Ok(public(&settings, &spent, generation))
         }
         Command::Configure {
+            routing,
             generation: expected,
             cap,
             agents,
@@ -403,6 +405,17 @@ pub async fn handle(
                 .iter()
                 .map(|(k, v)| format!("{k}.{}", if v.is_empty() { "removed" } else { "replaced" }))
                 .collect();
+            if let Some(mode) = routing {
+                if app
+                    .policy
+                    .products
+                    .as_ref()
+                    .is_none_or(|p| p.agents.is_none())
+                {
+                    return Err(S::UNPROCESSABLE_ENTITY);
+                }
+                settings.routing = mode;
+            }
             settings.apply(&app, cap, agents, keys, &spent)?;
             sqlx::query("UPDATE pilot_control SET settings=$1,generation=generation+1")
                 .bind(sqlx::types::Json(&settings))
@@ -410,8 +423,16 @@ pub async fn handle(
                 .await
                 .map_err(offline)?;
             let output = public(&settings, &spent, generation + 1);
-            let fingerprint =
-                hash(json!([generation + 1, cap, output.0["agents"], app.pin]).to_string());
+            let fingerprint = hash(
+                json!([
+                    generation + 1,
+                    cap,
+                    settings.routing,
+                    output.0["agents"],
+                    app.pin
+                ])
+                .to_string(),
+            );
             audit(&mut tx, who, "settings", &fingerprint).await?;
             for event in changes {
                 audit(&mut tx, who, &event, &fingerprint).await?;

@@ -122,6 +122,8 @@ function renderKeys(data) {
 }
 function render(data) {
   el("prompts-link").hidden = !data.turns;
+  el("routing-panel").hidden = !data.turns;
+  if (data.turns) el("routing").value = data.routing;
   state = data;
   dirty = false;
   el("save").disabled = true;
@@ -254,6 +256,7 @@ function configuration() {
   }
   return {
     action: "configure",
+    routing: state.turns ? el("routing").value : undefined,
     generation: state.generation,
     cap,
     agents,

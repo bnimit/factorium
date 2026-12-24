@@ -40,8 +40,16 @@ pub struct TurnRequestV1 {
 #[serde(deny_unknown_fields)]
 pub struct RequestV1 {
     pub command_id: String,
-    pub expected_revision: i64,
     pub consent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    #[serde(flatten)]
+    pub route: RouteV1,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteV1 {
+    pub expected_revision: i64,
     pub agent: String,
     pub provider: String,
     pub model: Option<String>,

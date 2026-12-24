@@ -11,6 +11,8 @@ pub struct Policy {
     pub run: i64,
     pub day: i64,
     pub evaluation: i64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, routing::Model>,
 }
 
 fn policy(app: &App) -> Api<&Policy> {
@@ -26,6 +28,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route(
             "/v1/agent-prompts/{agent}",
             get(prompts::read).post(prompts::edit),
+        )
+        .route(
+            "/v1/products/{id}/agent-route",
+            axum::routing::post(preview),
         )
         .route("/v1/products/{id}/agent-runs", axum::routing::post(create))
         .route("/v1/products/{id}/agent-runs/{run}", get(view))
@@ -160,7 +166,14 @@ async fn load(s: &mut Session<'_>, id: &str, run: &str) -> Api<RunV1> {
 }
 
 async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
-    if !s.on || r.grant.policy != s.app.pin || r.grant.generation != s.generation {
+    if !policy(s.app)?
+        .models
+        .get(&r.grant.model)
+        .is_some_and(routing::Model::fresh)
+        || !s.on
+        || r.grant.policy != s.app.pin
+        || r.grant.generation != s.generation
+    {
         return Ok(false);
     }
     let d = match s.snapshot(&r.product).await {
@@ -201,27 +214,21 @@ async fn remaining(s: &mut Session<'_>, settings: &Settings, agent: &str) -> Api
         .min(p.evaluation - all)
         .min(settings.remaining(&s.app.policy, &spent, agent)))
 }
-async fn create(
-    State(app): State<Arc<App>>,
-    h: HeaderMap,
-    Path(id): Path<String>,
-    Json(a): Json<RequestV1>,
-) -> Api<Json<Value>> {
-    let (mut s, who, _) = access(&app, &h, &["operator"]).await?;
-    let d = s.snapshot(&id).await?;
-    let fp = hash(json!(["create", id, who, a]).to_string());
-    if let Some(out) = replay(&mut s, &a.command_id, &fp).await? {
-        return s.finish(out).await;
-    }
-    check(d["revision"] == a.expected_revision && a.consent && d["expired"] != true)?;
-    let goal = field(&d, "goal")?;
-    let excluded = field(&d, "excluded")?;
+struct Prepared {
+    turn: u8,
+    prompt: String,
+    offer: Result<routing::Offer, &'static str>,
+}
+async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<Prepared> {
+    check(d["revision"] == a.expected_revision && d["expired"] != true)?;
+    let goal = field(d, "goal")?;
+    let excluded = field(d, "excluded")?;
     check(discovery::permitted(goal) && (excluded.is_empty() || discovery::permitted(excluded)))?;
-    let (prompt, instruction) = prompts::active(&mut s, &a.agent).await?;
+    let (prompt, instruction) = prompts::active(s, &a.agent).await?;
     let (turn, previous) = if let Some(parent) = &a.parent {
-        let prior = load(&mut s, &id, parent).await?;
-        check(prior.state == "accepted" && prior.turn < 8 && current(&mut s, &prior).await?)?;
-        let answer = artifact(&mut s, &prior).await?;
+        let prior = load(s, id, parent).await?;
+        check(prior.state == "accepted" && prior.turn < 8 && current(s, &prior).await?)?;
+        let answer = artifact(s, &prior).await?;
         (
             prior.turn + 1,
             Some(ProposalV1 {
@@ -240,22 +247,66 @@ async fn create(
         previous,
     };
     let settings = Settings::load(&mut s.tx).await?;
-    let left = remaining(&mut s, &settings, &a.agent).await?;
-    let (tariff, provider, selection) = settings.route(
-        &app,
-        &a.agent,
-        &a.provider,
-        a.model.as_deref(),
-        &json!({"evidence":goal}),
-    )?;
-    let maximum = tariff.maximum().map_err(offline)?;
-    check(maximum <= left)?;
+    let left = remaining(s, &settings, &a.agent).await?;
+
     if let Some(previous) = &request.previous {
         check(discovery::permitted(&previous.summary) && discovery::permitted(&previous.next))?;
     }
-    let body = provider.turn_body(&request).map_err(|_| BAD)?;
+    let mut offer = routing::choose(s.app, policy(s.app)?, &settings, a, &request, left);
+    if let Ok(o) = &mut offer {
+        o.selection["quote"] = json!(hash(
+            json!([id, a, prompt, s.generation, s.app.pin, o.body, o.selection]).to_string()
+        ));
+    }
+    Ok(Prepared {
+        turn,
+        prompt,
+        offer,
+    })
+}
+
+async fn preview(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(a): Json<RouteV1>,
+) -> Api<Json<Value>> {
+    let (mut s, _, _) = access(&app, &h, &["operator"]).await?;
+    let d = s.snapshot(&id).await?;
+    let result = match prepare(&mut s, &id, &d, &a).await?.offer {
+        Ok(o) => o.selection,
+        Err(code) => json!({"blocked":code}),
+    };
+    s.finish(result).await
+}
+async fn create(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(a): Json<RequestV1>,
+) -> Api<Json<Value>> {
+    let (mut s, who, _) = access(&app, &h, &["operator"]).await?;
+    let d = s.snapshot(&id).await?;
+    let fp = hash(json!(["create", id, who, a]).to_string());
+    if let Some(out) = replay(&mut s, &a.command_id, &fp).await? {
+        return s.finish(out).await;
+    }
+
+    check(a.consent)?;
+    let Prepared {
+        turn,
+        prompt,
+        offer,
+    } = prepare(&mut s, &id, &d, &a.route).await?;
+    let routing::Offer {
+        tariff,
+        selection,
+        body,
+    } = offer.map_err(|_| S::CONFLICT)?;
+    check(a.quote.as_ref().is_none_or(|q| selection["quote"] == *q))?;
+    let maximum = tariff.maximum().map_err(offline)?;
     let grant = GrantV1 {
-        agent: a.agent,
+        agent: a.route.agent,
         provider: tariff.provider.clone(),
         model: tariff.model.clone(),
         prompt,
@@ -269,14 +320,23 @@ async fn create(
         tools: vec![],
         scope: "product-advice.v1".into(),
     };
-    let subject = hash(json!([id, a.expected_revision, a.command_id, a.parent, grant]).to_string());
+    let subject = hash(
+        json!([
+            id,
+            a.route.expected_revision,
+            a.command_id,
+            a.route.parent,
+            grant
+        ])
+        .to_string(),
+    );
     let mut r = RunV1 {
         schema: "agent.run.v1".into(),
         run: a.command_id.clone(),
         product: id.clone(),
-        revision: a.expected_revision,
+        revision: a.route.expected_revision,
         sequence: 0,
-        parent: a.parent,
+        parent: a.route.parent,
         turn,
         origin: if policy(&app)?.live {
             "live_model"
@@ -449,9 +509,6 @@ async fn settle(
     Ok(())
 }
 pub(in crate::pilot) async fn sweep(app: &App) -> Api<()> {
-    if policy(app).is_err() {
-        return Ok(());
-    }
     let mut s = scope(app).await?;
     let rows:Vec<sqlx::types::Json<RunV1>>=sqlx::query_scalar("SELECT snapshot FROM agent_runs WHERE (snapshot->>'state'='running' AND sent<clock_timestamp()-interval '95 seconds') OR (snapshot->>'state' IN ('review','ready','paused') AND expires<=clock_timestamp()) LIMIT 50")
         .fetch_all(&mut *s.tx).await.map_err(offline)?;
@@ -498,19 +555,28 @@ async fn worker(
     .fetch_one(&mut *s.tx)
     .await
     .map_err(offline)?;
-    if !current(&mut s, &r).await?
-        || r.approved_until <= now()
-        || left < r.grant.maximum
-        || active >= 4
-    {
+    // Never re-rank at dispatch. An unavailable key or changed tariff
+    // closes this attempt so it cannot starve the queue.
+    let g = &r.grant;
+    let approved =
+        current(&mut s, &r).await? && r.approved_until > now() && left >= g.maximum && active < 4;
+    let provider = app
+        .policy
+        .tariffs
+        .iter()
+        .find(|t| {
+            approved
+                && t.provider == g.provider
+                && t.model == g.model
+                && json!(t) == g.tariff
+                && t.maximum().ok() == Some(g.maximum)
+        })
+        .and_then(|t| settings.transport(&app, t).ok());
+    let Some(provider) = provider else {
         r.state = "blocked".into();
         change(&mut s, &mut r, &who, "blocked").await?;
         return s.finish(json!({"state":r.state})).await;
-    }
-    let g = &r.grant;
-    let (t, provider, _) =
-        settings.route(&app, &g.agent, &g.provider, Some(&g.model), &Value::Null)?;
-    check(json!(t) == g.tariff && t.maximum().map_err(offline)? == g.maximum)?;
+    };
     let body = payload(&mut s, &r).await?;
     let subject = json!({"agent":g.agent,"grant":g,"attempt":dispatch,"run":r.run});
     sqlx::query("INSERT INTO pilot_jobs(kind,digest,subject,requested_by,maximum) VALUES('agent',$1,$2,$3,$4)")
@@ -531,7 +597,14 @@ async fn worker(
     r.held = g.maximum;
     r.state = "running".into();
     change(&mut s, &mut r, &who, "dispatch").await?;
-    check(s.until > now() && r.approved_until > now())?;
+    check(
+        s.until > now()
+            && r.approved_until > now()
+            && policy(&app)?
+                .models
+                .get(&r.grant.model)
+                .is_some_and(routing::Model::fresh),
+    )?;
     s.tx.commit().await.map_err(offline)?;
     let (sender, mut rx) = tokio::sync::mpsc::channel(2);
     let invocation = provider.turn(body, sender);

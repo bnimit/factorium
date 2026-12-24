@@ -62,6 +62,20 @@
             a specific model to override it. Blank limits share the project
             budget.
           </p>
+          <div id="routing-panel" hidden>
+            <label for="routing">Advisory model preference</label>
+            <select id="routing" aria-describedby="routing-hint">
+              <option value="economy">Economy · lowest maximum cost</option>
+              <option value="balanced">Balanced · match task complexity</option>
+              <option value="quality">
+                Maximum quality · highest model class
+              </option>
+            </select>
+            <p id="routing-hint">
+              Applies to product advice only. Your provider, model overrides and
+              spending limits always apply.
+            </p>
+          </div>
           <div class="row" id="automatic"></div>
           <div id="columns" aria-hidden="true">
             <span>Agent</span><span>Model</span><span>Limit (USD)</span>

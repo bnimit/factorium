@@ -14,7 +14,7 @@ pub fn product_operation(task: &Value) -> Option<Value> {
 }
 
 const MAX_INPUT: u64 = 16384;
-const MAX_OUTPUT: u64 = 768;
+pub const MAX_OUTPUT: u64 = 768;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tariff {

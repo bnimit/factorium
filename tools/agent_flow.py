@@ -139,13 +139,30 @@ class Trial:
         data = r.read()
         c.close()
         assert r.status == status, (path, r.status, status)
-        return json.loads(data) if data else None
+        return json.loads(data) if status == 200 and data else None
 
     def prepare(self):
         self.restart()
         self.api("/v1/agent-prompts/intake", role="admin", status=404)
         self.policy["products"]["agents"] = dict(
-            worker="turn-worker", live=False, day=70000, evaluation=70000, run=70000
+            worker="turn-worker",
+            live=False,
+            day=70000,
+            evaluation=70000,
+            run=70000,
+            models={
+                t["model"]: dict(
+                    region="test",
+                    data_class="product_advice",
+                    available=True,
+                    schema="product-advice.v1",
+                    stream=True,
+                    max_request_bytes=8192,
+                    max_output_tokens=768,
+                    valid_until=4102444800,
+                )
+                for t in self.policy["tariffs"]
+            },
         )
         self.restart()
         self.api("/v1/agent-prompts/intake", role="admin")
@@ -209,6 +226,153 @@ class Trial:
 
     def send(self):
         return self.worker("dispatch", run=self.worker()["run"])
+
+
+def route_limits(t):
+    t.prepare()
+
+    def settings():
+        return t.api("/pilot", dict(action="settings"), "admin")
+
+    def configure(**kw):
+        values = dict(
+            action="configure",
+            generation=settings()["generation"],
+            cap=70000,
+            keys={},
+            agents={},
+        )
+        return t.api("/pilot", values | kw, "admin")
+
+    def preview(**kw):
+        body = dict(expected_revision=t.revision, agent="intake", provider="openai")
+        return t.api(t.root + "/agent-route", body | kw)
+
+    def blocked(code, **kw):
+        assert preview(**kw)["blocked"] == code
+        t.propose(status=409, **kw)
+
+    assert settings()["routing"] == "balanced"
+    query = dict(expected_revision=t.revision, agent="intake", provider="openai")
+    for role in ("reviewer", "admin", "turn-worker"):
+        t.api(t.root + "/agent-route", query, role, 403)
+    t.api(t.root + "/agent-route", query | {"tools": ["write"]}, status=422)
+    t.propose(status=422, tools=["write"])
+    blocked("unapproved_model", model="unpriced")
+    assert preview(agent="backend")["model"] == "gpt-test"
+    first = preview()
+    assert first["model"] == "gpt-small" and len(first["shortlist"]) == 2
+    assert (
+        first["ceiling"] == 70000 and 0 < first["estimate"] <= first["maximum"] == 60672
+    )
+    assert not Stream.calls and not sql(t.pg, "SELECT run FROM agent_runs")
+    if t.args.browser:
+        browser(t, "routing")
+    else:
+        configure(routing="quality")
+    assert settings()["routing"] == "quality"
+    t.propose(quote=first["quote"], status=409)
+    high = preview()
+    assert high["model"] == "gpt-test"
+    item = t.propose(quote=high["quote"])
+    assert t.api(t.path(item))["grant"]["selection"] == high
+    t.command(item, "approve", "reviewer")
+    configure(agents={"intake": dict(provider="anthropic")})
+    assert t.send()["state"] == "blocked"
+    blocked("override_conflict")
+    configure(agents={"intake": dict(model="gpt-small")})
+    assert preview()["model"] == "gpt-small"
+    blocked("override_conflict", model="gpt-test")
+    configure(keys={"openai": ""})
+    blocked("missing_key")
+    assert preview(provider="anthropic")["model"] == "claude-test"
+    configure(keys={"openai": "fixture-restored"}, agents={"intake": dict(limit=60671)})
+    blocked("budget")
+    configure(routing="economy")
+
+    a = t.policy["products"]["agents"]
+    models = a["models"]
+    small = models["gpt-small"]
+    original = small.copy()
+    for key, value, reason in [
+        ("available", False, "unavailable"),
+        ("region", "elsewhere", "region"),
+        ("data_class", "public", "data_class"),
+        ("schema", "tool.v2", "schema"),
+        ("stream", False, "stream"),
+        ("max_output_tokens", 767, "output"),
+        ("valid_until", 1, "expired_tariff"),
+    ]:
+        small[key] = value
+        t.restart()
+        blocked(reason, model="gpt-small")
+        assert preview()["model"] == "gpt-test"
+        small.update(original)
+    t.restart()
+    before = t.propose()
+    t.command(before, "approve", "reviewer")
+    t.policy["tariffs"][1]["input_micros_per_million"] = 2000000
+    t.restart()
+    assert t.send()["state"] == "blocked"
+    assert preview()["model"] == "gpt-test"
+    configure(routing="balanced")
+    assert preview()["model"] == "gpt-small"
+    configure(routing="quality", agents={"intake": dict(limit=50000)})
+    assert [r["model"] for r in preview()["shortlist"]] == ["gpt-test"]
+    blocked("budget", model="gpt-small")
+    configure(routing="balanced")
+    base = t.api(t.path(t.propose(model="gpt-small")))["request"]
+    small["max_request_bytes"] = len(
+        json.dumps(base, ensure_ascii=False, separators=(",", ":")).encode()
+    )
+    t.restart()
+    assert preview()["model"] == "gpt-small"
+    t.api(
+        t.root + "/commands",
+        dict(
+            action="edit",
+            command_id=uid(),
+            expected_revision=t.revision,
+            note="Changes",
+            goal=("List books. " * 76).strip(),
+            excluded="",
+            confirmed=False,
+        ),
+    )
+    t.revision = t.api(t.root)["revision"]
+    blocked("context", model="gpt-small")
+    assert preview()["model"] == "gpt-test"
+    stale = preview()
+    prompt = "/v1/agent-prompts/intake"
+    for action, role in [
+        ("draft", "admin"),
+        ("test", "admin"),
+        ("approve", "reviewer"),
+        ("activate", "admin"),
+    ]:
+        data = dict(
+            action=action, revision=t.api(prompt, role="admin")["revision"], version=1
+        )
+        if action == "draft":
+            data.update(
+                version=0,
+                text="List assumptions for this project and explain the key requirements with a short example. Ask for missing facts.",
+            )
+        t.api(prompt, data, role)
+    t.propose(quote=stale["quote"], status=409)
+    assert not Stream.calls
+    item = t.propose(quote=preview()["quote"])
+    t.command(item, "approve", "reviewer")
+    Stream.mode = "lost" if t.args.faults else "ok"
+    assert t.send()["state"] == ("held" if t.args.faults else "complete")
+    assert len(Stream.calls) == 1 and Stream.calls[0]["model"] == "gpt-test"
+    assert not t.worker()["run"]
+    if t.args.faults:
+        assert preview()["blocked"] == "no_eligible_model"
+        blocked("budget", model="gpt-test")
+    print(
+        "PASS advisory quotes, preferences, caps, eligibility, prompt and tariff changes, no fallback"
+    )
 
 
 def metered_turn(t):

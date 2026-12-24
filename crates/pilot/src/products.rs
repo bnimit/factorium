@@ -20,6 +20,8 @@ mod previews;
 mod prompts;
 #[path = "products/research.rs"]
 mod research;
+#[path = "products/routing.rs"]
+mod routing;
 #[path = "products/tasks.rs"]
 mod tasks;
 #[path = "products/verdicts.rs"]

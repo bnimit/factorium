@@ -88,6 +88,11 @@ impl Policy {
             ensure!(self.discovery.is_some());
             p.validate()?;
             if let Some(a) = &p.agents {
+                ensure!(
+                    a.models
+                        .keys()
+                        .all(|id| self.tariffs.iter().any(|t| t.model == *id))
+                );
                 ensure!(p.workspace && segment(&a.worker) && a.live != cfg!(debug_assertions));
                 ensure!(
                     [a.run, a.day, a.evaluation]

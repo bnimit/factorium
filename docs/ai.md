@@ -50,17 +50,59 @@ With product advice enabled, sign in as the project administrator and open **AI 
 
 An independent reviewer opens `/prompts`, selects the role and version and approves the tested wording. The administrator then chooses **Activate**. To restore the catalog or a previously used version, choose **Roll back**. Activation and rollback invalidate pending turns for that role. The shared instructions and permissions are fixed. These changes affect advisory turns only. The editor keeps up to 64 versions per role, including the original.
 
+### Choose a model for product advice
+
+In **AI settings → Advisory model preference**, choose how to rank eligible models. The preference applies only to reviewed product advice. Saving settings invalidates outstanding approvals. The `configure` action accepts an optional `routing` field. Omitting it keeps the current preference.
+
+| Preference | API value | Selection rule |
+| --- | --- | --- |
+| Economy | `economy` | Lowest maximum charge, then closest class |
+| Balanced (default) | `balanced` | Closest class for the task, then lowest maximum charge |
+| Maximum quality | `quality` | Highest configured class, then lowest maximum charge |
+
+Ranking uses local rules for role, goal length and sensitive terms. Model IDs break ties. Class labels come from the approved policy and do not guarantee answer quality. The operator chooses one provider. A saved role override restricts that choice. A model pin allows only that model. No mode can increase a spending limit, switch providers or retry a failed send.
+
+For a free preview, the owner sends `POST /v1/products/{id}/agent-route` with the saved revision and intended route. Include the optional `model` or accepted `parent` if using one.
+
+```json
+{"expected_revision":1,"agent":"intake","provider":"openai"}
+```
+
+Check the ranked `shortlist`, `reason`, selected `model` and remaining `ceiling`. Cost fields use integer USD micros. The rough `estimate` assumes one input token per three request bytes and half the output allowance. Only the full `maximum` counts for admission. Preview creates no reservation and sends nothing to a provider. Pass the returned `quote` with the same inputs when requesting review. A changed quote returns HTTP 409. Refresh and check the new terms. The reviewed snapshot retains the selection under `grant.selection`.
+
+A `blocked` result requires a change before review. For `override_conflict`, check the role setting. For `missing_key`, check the saved or mounted credential. For `budget`, check outstanding holds and limits. For `context`, shorten the request or review the model selection. For `no_eligible_model`, preview a specific model to see its reason. Ask the administrator to verify the approved profile for other restrictions.
+
 ### Run a private trial
 
 The feature is off by default. Use a pilot database dedicated to one tenant and project. With a workspace, discovery policy and encrypted settings available, add an `agents` object inside `products` before policy approval. A fictional debug configuration follows.
 
 ```json
-{"worker":"turn-worker","live":false,"run":70000,"day":70000,"evaluation":70000}
+{
+  "worker": "turn-worker",
+  "live": false,
+  "run": 70000,
+  "day": 70000,
+  "evaluation": 70000,
+  "models": {
+    "gpt-test": {
+      "region": "test",
+      "data_class": "product_advice",
+      "available": true,
+      "valid_until": 4102444800,
+      "schema": "product-advice.v1",
+      "stream": true,
+      "max_request_bytes": 8192,
+      "max_output_tokens": 768
+    }
+  }
+}
 ```
+
+Each model needs a matching tariff and an explicit profile. An empty or missing model map blocks all routes. Before upgrading an existing trial, update the approved policy and run the migration. Use exact version IDs, set the profile region to the approved project region and set `valid_until` to the actual rate expiry in Unix seconds. Verify availability, data handling and regional terms independently. These declarations do not configure vendor residency or check service health. The adapter requires streamed product advice with no tools, room for the serialized request (up to 8 KiB) and 768 output tokens.
 
 Use a dedicated worker identity. The three positive limits are per turn, per UTC day of dispatch and across the trial in USD micros. All remain subject to project and per-agent limits, including outstanding charges. Debug binaries accept loopback providers only. A release requires a separately authorized policy with `live` true, approved tariffs and a provider key. Keep the [gateway protections](operations.md) and restrict `POST /v1/products/agent-worker` to the service. Never expose worker credentials to the browser.
 
-1. The owner sends `POST /v1/products/{id}/agent-runs` with `command_id` (new UUID), `expected_revision`, `consent: true`, `agent` (catalog ID), `provider` and optional `model`. Save the returned run ID. Supply `parent` only to share an accepted proposal from this revision in a new reviewed request. Limit chains to eight turns.
+1. The owner sends `POST /v1/products/{id}/agent-runs` with `command_id` (new UUID), `expected_revision`, `consent: true`, `agent` (catalog ID), `provider` and optional `model`. Include the preview `quote` to bind your selection. Omitting the quote requests a fresh selection for review. Save the returned run ID. Supply `parent` only to share an accepted proposal from this revision in a new reviewed request. Limit chains to eight turns.
 2. Read `GET /v1/products/{id}/agent-runs/{run}`. The reviewer checks the exact request, provider, model, maximum, role and expiry. Send `POST` to that path with `/commands` appended using a new `command_id`, `expected_revision`, current `sequence`, `subject` digest and action `approve` or `decline`. Each approval expires with the earlier session assertion. A repeated command must be identical.
 3. On the trusted host, supply `PILOT_PORT`, `FACTORIUM_TEMPORAL_PORT`, `PRODUCT_WORKER` (experiment executable) and `AGENT_ASSERTION_FILE` (protected file with a fresh project-scoped worker assertion). Run `python3 -B tools/product_runner.py agent-once` per queued turn. Temporal receives an opaque dispatch ID and coarse status. The pilot checks the budget and current authority again before calling the provider.
 4. Read the snapshot or append `/events?after=0` and resume at the returned cursor. Progress events omit partial text. The owner can `pause` before dispatch, `resume` for fresh review, `cancel`, `revise` to supersede the turn, or `accept` a completed proposal. Acceptance records an advisory decision only. Changing the source requires a new request.

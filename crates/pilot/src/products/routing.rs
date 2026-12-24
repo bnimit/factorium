@@ -1,0 +1,181 @@
+//! Local, side-effect free routing for one advisory request. The grant binds the
+//! complete quote. A worker may only use its exact model and serialized body.
+use super::*;
+use crate::Tariff;
+use factorium_domain::agent::{RouteV1, TurnRequestV1};
+use factorium_pilot::provider::MAX_OUTPUT;
+use settings::{Class, Routing};
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Model {
+    region: String,
+    data_class: String,
+    available: bool,
+    valid_until: u64,
+    stream: bool,
+    schema: String,
+    max_request_bytes: usize,
+    max_output_tokens: u64,
+}
+impl Model {
+    fn permits(&self, region: &str, bytes: usize) -> Result<(), &'static str> {
+        if !self.available {
+            return Err("unavailable");
+        }
+        if self.valid_until <= now() {
+            return Err("expired_tariff");
+        }
+        if self.region != region {
+            return Err("region");
+        }
+        if self.data_class != "product_advice" {
+            return Err("data_class");
+        }
+        if self.schema != "product-advice.v1" {
+            return Err("schema");
+        }
+        if !self.stream {
+            return Err("stream");
+        }
+        if self.max_output_tokens < MAX_OUTPUT {
+            return Err("output");
+        }
+        if bytes > self.max_request_bytes {
+            return Err("context");
+        }
+        Ok(())
+    }
+    pub(super) fn fresh(&self) -> bool {
+        self.valid_until > now()
+    }
+}
+
+pub(super) struct Offer {
+    pub tariff: Tariff,
+    pub selection: Value,
+    pub body: Value,
+}
+struct Candidate<'a> {
+    tariff: &'a Tariff,
+    class: Class,
+    maximum: i64,
+    body: Value,
+    bytes: usize,
+    expires: u64,
+}
+impl Candidate<'_> {
+    fn rank(&self, mode: Routing, target: Class) -> (i64, i64, &str) {
+        let tier = self.class as u8;
+        let distance = i64::from(tier.abs_diff(target as u8));
+        let cost = self.maximum;
+        let name = self.tariff.model.as_str();
+        match mode {
+            Routing::Balanced => (distance, cost, name),
+            Routing::Economy => (cost, distance, name),
+            Routing::Quality => (-i64::from(tier), cost, name),
+        }
+    }
+}
+
+pub(super) fn choose(
+    app: &App,
+    policy: &agents::Policy,
+    settings: &Settings,
+    route: &RouteV1,
+    request: &TurnRequestV1,
+    ceiling: i64,
+) -> Result<Offer, &'static str> {
+    let choice = settings.agents.get(&route.agent);
+    let pinned = choice.and_then(|c| c.model.as_deref());
+    if choice
+        .and_then(|c| c.provider.as_ref())
+        .is_some_and(|p| p != &route.provider)
+        || matches!((pinned,route.model.as_deref()), (Some(a),Some(b)) if a!=b)
+        || pinned.is_some_and(|m| {
+            !app.policy
+                .tariffs
+                .iter()
+                .any(|t| t.model == m && t.provider == route.provider)
+        })
+    {
+        return Err("override_conflict");
+    }
+    let selected = pinned.or(route.model.as_deref());
+    let (target, task) = settings::complexity(&route.agent, &json!({"evidence":request.goal}));
+    let mut candidates = Vec::new();
+    let mut reasons = std::collections::BTreeSet::new();
+    for tariff in app
+        .policy
+        .tariffs
+        .iter()
+        .filter(|t| t.provider == route.provider && selected.is_none_or(|m| t.model == m))
+    {
+        let eligible = || {
+            let profile = policy.models.get(&tariff.model).ok_or("unapproved_model")?;
+            let body = tariff.turn_body(request).map_err(|_| "context")?;
+            let bytes = body.to_string().len();
+            profile.permits(&app.policy.region, bytes)?;
+            let maximum = tariff.maximum().map_err(|_| "tariff")?;
+            if maximum > ceiling {
+                return Err("budget");
+            }
+            Ok(Candidate {
+                tariff,
+                body,
+                bytes,
+                maximum,
+                class: app.policy.tier(tariff),
+                expires: profile.valid_until,
+            })
+        };
+        match eligible() {
+            Ok(item) => candidates.push(item),
+            Err(reason) => {
+                reasons.insert(reason);
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Err(match reasons.len() {
+            0 => "unapproved_model",
+            1 => reasons.pop_first().unwrap(),
+            _ => "no_eligible_model",
+        });
+    }
+    candidates.sort_by(|a, b| {
+        a.rank(settings.routing, target)
+            .cmp(&b.rank(settings.routing, target))
+    });
+    let shortlist: Vec<_> = candidates
+        .iter()
+        .map(|c| json!({"model":c.tariff.model,"class":c.class,"maximum":c.maximum}))
+        .collect();
+    let best = candidates.remove(0);
+    // One credential per provider. Validate it locally, never probe the vendor.
+    settings
+        .transport(app, best.tariff)
+        .map_err(|_| "missing_key")?;
+    let reason = if pinned.is_some() {
+        "Agent model override"
+    } else if selected.is_some() {
+        "Requested model"
+    } else {
+        match settings.routing {
+            Routing::Economy => "Lowest maximum cost",
+            Routing::Balanced => "Closest eligible model class",
+            Routing::Quality => "Highest eligible model class",
+        }
+    };
+    let selection = json!({
+        "mode":settings.routing,"target":target,"task":task,"reason":reason,
+        "shortlist":shortlist,"provider":route.provider,"model":best.tariff.model,
+        "class":best.class,"ceiling":ceiling,"maximum":best.maximum,"valid_until":best.expires,
+        "estimate":best.tariff.turn_estimate(best.bytes)
+    });
+    Ok(Offer {
+        tariff: best.tariff.clone(),
+        selection,
+        body: best.body,
+    })
+}

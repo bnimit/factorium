@@ -105,16 +105,25 @@ impl Vault {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Choice {
-    model: Option<String>,
-    provider: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) provider: Option<String>,
     limit: Option<i64>,
 }
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Routing {
+    Economy,
+    #[default]
+    Balanced,
+    Quality,
+}
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     cap: Option<i64>,
-    agents: BTreeMap<String, Choice>,
+    pub(crate) routing: Routing,
+    pub(crate) agents: BTreeMap<String, Choice>,
     keys: BTreeMap<String, Option<Sealed>>,
 }
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Copy, Default)]
@@ -126,14 +135,14 @@ pub enum Class {
     Advanced,
 }
 impl Policy {
-    fn tier(&self, t: &Tariff) -> Class {
+    pub(crate) fn tier(&self, t: &Tariff) -> Class {
         self.model_classes
             .get(&t.model)
             .copied()
             .unwrap_or_default()
     }
 }
-fn complexity(agent: &str, src: &Value) -> (Class, &'static str) {
+pub(crate) fn complexity(agent: &str, src: &Value) -> (Class, &'static str) {
     let task = src["evidence"].as_str().unwrap_or_default().to_lowercase();
     if [
         "security",
@@ -262,6 +271,10 @@ impl Settings {
         };
         let routing =
             json!({"mode":mode,"target":wanted,"class":app.policy.tier(tariff),"reason":why});
+        Ok((tariff, self.transport(app, tariff)?, routing))
+    }
+    pub(crate) fn transport(&self, app: &App, tariff: &Tariff) -> Api<Provider> {
+        let provider = tariff.provider.as_str();
         let key = match self.keys.get(provider) {
             Some(None) => return Err(S::CONFLICT),
             Some(Some(blob)) => app.vault.open(provider, blob)?,
@@ -272,11 +285,9 @@ impl Settings {
                 .cloned()
                 .ok_or(S::CONFLICT)?,
         };
-        let transport = app
-            .runtime
+        app.runtime
             .provider(&key, tariff.clone())
-            .map_err(|_| UNAVAILABLE)?;
-        Ok((tariff, transport, routing))
+            .map_err(|_| UNAVAILABLE)
     }
     pub fn public(&self, app: &App, spent: &Spend) -> Value {
         let mut keys = BTreeMap::new();
@@ -308,7 +319,7 @@ impl Settings {
             .iter()
             .map(|t| json!({"provider":t.provider,"model":t.model,"maximum":t.maximum().unwrap(),"class":app.policy.tier(t)}))
             .collect();
-        json!({"cap":self.cap(&app.policy),"ceiling":app.policy.cap_micros,"agents":self.agents,"keys":keys,"can_store_keys":app.vault.key.is_some(),"catalog":catalog,"models":models,"spent":spent,"research_sources":app.policy.products.as_ref().map(|p|p.sources.len()).unwrap_or(0),"turns":app.policy.products.as_ref().is_some_and(|p|p.agents.is_some()),"agent_tests":app.policy.allow_agent_tests,"issues":app.github.is_some()})
+        json!({"routing":self.routing,"cap":self.cap(&app.policy),"ceiling":app.policy.cap_micros,"agents":self.agents,"keys":keys,"can_store_keys":app.vault.key.is_some(),"catalog":catalog,"models":models,"spent":spent,"research_sources":app.policy.products.as_ref().map(|p|p.sources.len()).unwrap_or(0),"turns":app.policy.products.as_ref().is_some_and(|p|p.agents.is_some()),"agent_tests":app.policy.allow_agent_tests,"issues":app.github.is_some()})
     }
     pub fn apply(
         &mut self,

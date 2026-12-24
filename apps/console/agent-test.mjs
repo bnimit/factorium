@@ -14,6 +14,15 @@ try {
     new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
   );
   await page.goto(origin + "/settings");
+  if (stage === "routing") {
+    const policy = page.getByLabel("Advisory model preference");
+    await policy.selectOption("quality");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await page.getByText(/Settings saved/).waitFor();
+    await page.reload();
+    await policy.waitFor();
+    assert.equal(await policy.inputValue(), "quality");
+  }
   if (stage === "prompt") {
     await page.getByRole("link", { name: "Manage system prompts" }).click();
     await page.getByLabel("Agent role").selectOption("docs");
