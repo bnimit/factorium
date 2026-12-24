@@ -72,6 +72,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Account lifecycle | `python3 -B tools/accounts.py` |
 | GitHub sign-in, issues and drafts | `python3 -B tools/github_phase.py` |
 | Managed runs and controls | `python3 -B tools/phase3.py` and `python3 -B tools/phase5.py` with both worker images |
+| [Guided clarification](products.md#clarify-a-note), manual fallback, corrections and mobile conflicts | `python3 -B tools/agent_flow.py --case note_to_intent --browser --faults` |
 | Reviewed module change, saved state and independent export | `python3 -B tools/agent_flow.py --case original_slice --browser --faults` with the pinned product images |
 | Offline module tools, browser isolation and leases | `python3 -B tools/agent_flow.py --case isolated_tools --browser --faults` with the pinned product images |
 | Advisory routing, overrides, model eligibility and held charges | `python3 -B tools/agent_flow.py --case route_limits --browser --faults` |

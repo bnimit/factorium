@@ -1,6 +1,15 @@
 # Product workspace
 
-Open **Product workspace** on the pilot home page as the operator. Enter an idea, the outcome someone needs and anything you want to exclude. Wait for **Saved** before leaving. Confirm the goal when it reads correctly. No model key or connected repository is needed for manual planning.
+Open **Product workspace** on the pilot home page as the operator. Start with a single note in **Idea**. Wait for **Saved** before leaving. You can also enter a goal and exclusions directly and select **Confirm goal**. Manual planning needs no model key or repository.
+
+## Clarify a note
+
+1. In **Clarify your idea**, answer one question at a time. Choose **I’m unsure** or **Skip** to leave something open. After three unanswered questions, pause or review a provisional brief. **Pause** leaves the saved draft available under **Saved ideas**.
+2. For optional help, expand **Ask AI about this note**. Select a provider and **Preview request**. Review the full saved note, saved answers, model and maximum cost. Use Discovery instead to select fewer words. **Request independent review** asks a separate reviewer to approve. Keep the page open for the result or reopen the saved idea. In the local simulation you can opt into a reviewed session of up to three requests. Each follow-up still requires a preview and your decision to send.
+3. Check the quoted passage against your note. Confidence is the model’s own assessment. An unmatched quote prevents use in the workspace. The local simulation uses scripted suggestions. You can always write your own answers.
+4. Select **Review brief**. Correct the outcome, audience, constraints and exclusions. Keep unresolved details under **Still unknown**. **Save provisional brief** leaves the goal unconfirmed. To continue, check the confirmation box and select **Confirm brief**. The approved audience, constraints and open decisions help fill the definition editor.
+
+Saving a manual answer or a brief retires pending discovery work for the old version. A request already in flight may still incur a charge. To change the original note, discard any unsaved section edits first. Previously reviewed replies cannot attach to a corrected version.
 
 **Open discovery** continues the same draft. Preview the selected text, model and maximum charge there before asking for help. You can withdraw a pending request or continue manually after rejection. Reviewers use their own Discovery sessions. The local demo uses simulated identities and replies. Use fictional data.
 

@@ -17,6 +17,7 @@ from test_phase1 import await_port, process
 
 
 class Models(Forge):
+    guided = staticmethod(guided_reply)
     calls = []
     mode = "100644"
     scenario = "valid"
@@ -44,7 +45,7 @@ class Models(Forge):
         if self.scenario == "unknown":
             return self.reply({}, 502)
         answer = json.dumps(
-            guided_reply(data)
+            type(self).guided(data)
             if "Discovery v2" in str(data)
             else dict(
                 understanding="Record bird calls", question="Must it work offline?"

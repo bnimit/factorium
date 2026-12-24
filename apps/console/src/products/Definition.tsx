@@ -112,7 +112,13 @@ function initial(doc: Product): Spec {
   ) as Record<keyof typeof labels, string>;
   return {
     ...values,
-    persona: doc.answers.audience || "",
+    persona:
+      doc.intent?.audience ??
+      (["Unsure", "Skipped"].includes(doc.answers.audience)
+        ? ""
+        : doc.answers.audience || ""),
+    rules: values.rules || doc.intent?.constraints || "",
+    critical: values.critical || doc.intent?.unknowns || "",
     access: "",
     accessibility: s?.access || "",
     items: s?.items?.map((r) => ({ ...r, confirmed: false })) || [

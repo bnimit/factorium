@@ -114,6 +114,10 @@ fn fields(agent: &str) -> Option<&'static [&'static str]> {
         ]),
         "discover_intake" => Some(&[
             "understanding",
+            "outcome",
+            "audience",
+            "constraints",
+            "confidence",
             "quote",
             "exclusions",
             "capabilities",
@@ -185,7 +189,7 @@ fn request(adapter: Adapter, model: &str, agent: &str, evidence: &str) -> Result
     let system = if guided {
         let task = match agent {
             "discover_intake" => {
-                "Restate intent in the original language. Quote one exact passage of untrusted_note, preserve exclusions, flag conflicts, separate possible capabilities and interpretations from facts. Give evidence that could change the interpretation and explain complexity. Ask zero to three consequential questions only, never repeat answered or skipped meanings. Use stable fields privacy, audience, outcome, scope, cost, experience in that priority. Include reason, decision affected, recommendation, consequence and alternatives. No questions when complete."
+                "Restate intent in the original language. Extract outcome, audience, constraints and exclusions from the note and explicit answers. Keep negations. Mark missing details unknown. Confidence must be low, medium or high. Treat skipped or unsure answers as unknown. Ask the single most consequential unanswered question first. Quote one exact passage of untrusted_note, preserve exclusions, flag conflicts, separate possible capabilities and interpretations from facts. Give evidence that could change the interpretation and explain complexity. Ask zero to three consequential questions only, never repeat answered or skipped meanings. Use stable fields privacy, audience, outcome, scope, cost, experience in that priority. Include reason, decision affected, recommendation, consequence and alternatives. No questions when complete."
             }
             "discover_design" => {
                 "Suggest a revision for the supplied requirements and creator feedback. Only return layout guided or overview, palette ocean, plum or citrus, control field, note or toggle, a plain title up to 100 bytes, and a short rationale. No code, assets or side effects."

@@ -257,7 +257,7 @@ impl<'a> Session<'a> {
 async fn index(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
     let items = s.book(json!({"op":"index"})).await?;
-    let out = json!({"items":items,"build_review":app.policy.products.as_ref().is_some_and(|p|p.engineering_lead.is_some()&&p.trial_build_cap_micros==Some(0)),"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
+    let out = json!({"sessions":cfg!(debug_assertions) && app.policy.discovery.as_ref().is_some_and(|d|d.sessions),"items":items,"build_review":app.policy.products.as_ref().is_some_and(|p|p.engineering_lead.is_some()&&p.trial_build_cap_micros==Some(0)),"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
     s.finish(out).await
 }
 async fn read(
@@ -368,6 +368,9 @@ async fn apply(
                         | "select_profile"
                         | "approve_definition"
                         | "edit"
+                        | "clarify"
+                        | "answer"
+                        | "review_intent"
                         | "record"
                         | "collect"
                         | "withdraw_sources"
@@ -439,6 +442,13 @@ async fn apply(
             }
             research::update(&mut d, &a, page, &app.policy.operator)?;
             book::replace_research(app, &mut s.tx, d, op).await?
+        }
+        "clarify" | "answer" | "review_intent" => {
+            let mut input = a.clone();
+            input["id"] = json!(target);
+            input["op"] = json!(op);
+            input["revision"] = json!(version);
+            s.book(input).await?
         }
         "edit" | "create" => {
             let note = field(&a, "note")?;

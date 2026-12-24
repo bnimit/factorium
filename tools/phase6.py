@@ -72,6 +72,10 @@ def guided_reply(data):
         )
     return dict(
         understanding=note[:180],
+        outcome=note[:350],
+        audience=src["answers"].get("audience", "Unknown"),
+        constraints="Unknown",
+        confidence="low",
         quote=note[:80],
         exclusions="Check wording",
         capabilities="Unconfirmed",

@@ -164,7 +164,10 @@ pub(super) fn rebuild(
     } else {
         Value::Null
     };
-    let subject = json!({"purpose":"guided.v2","adapter":adapter,"key":key,"agent":agent,"book":s["book"],"revision":s["revision"],"mode":s["mode"],"grant":s["grant"],"scope":scope,"tariff":tariff,"maximum":maximum,"selection":selection,"policy":app.pin,"generation":generation,"request":hash(envelope.to_string())});
+    let mut subject = json!({"purpose":"guided.v2","adapter":adapter,"key":key,"agent":agent,"book":s["book"],"revision":s["revision"],"mode":s["mode"],"grant":s["grant"],"scope":scope,"tariff":tariff,"maximum":maximum,"selection":selection,"policy":app.pin,"generation":generation,"request":hash(envelope.to_string())});
+    if payload["workspace"] == true {
+        subject["workspace"] = json!(true);
+    }
     Ok(Plan {
         digest: hash(subject.to_string()),
         subject,
@@ -204,6 +207,9 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
             p.subject["agent"].as_str().unwrap_or_default(),
             v,
         );
+    }
+    if !matches!(v["confidence"].as_str(), Some("low" | "medium" | "high")) {
+        return false;
     }
     let quote = v["quote"].as_str().unwrap_or_default();
     v["grounded"] = json!(
@@ -247,11 +253,23 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
             && seen.insert(f.to_string())
             && seen.insert(x["question"].as_str().unwrap().trim().to_lowercase())
     });
+    if p.subject["workspace"] == true {
+        q.truncate(1);
+    }
     v["routing"] = json!(
         "Suggestion only. Server policy and existing model pins take precedence. No extra routing call."
     );
     true
 }
+fn paused(doc: &Value) -> bool {
+    doc["answers"].as_object().is_some_and(|m| {
+        m.values()
+            .filter(|v| matches!(v.as_str(), Some("Unsure" | "Skipped")))
+            .count()
+            >= 3
+    })
+}
+
 async fn request(
     app: &App,
     c: &mut PgConnection,
@@ -272,8 +290,15 @@ async fn request(
     {
         return Err(BAD);
     }
+    if a["workspace"] == true && task == "intake" {
+        check(doc["note"] == text && !paused(doc))?;
+    }
     let mut payload =
         json!({"input":{"untrusted_note":text,"answers":doc["answers"],"round":doc["round"]}});
+    if a["workspace"] == true {
+        check(app.policy.products.as_ref().is_some_and(|p| p.workspace))?;
+        payload["workspace"] = json!(true);
+    }
     if task != "intake" {
         check(doc["excluded"] == "" || permitted(field(doc, "excluded")?))?;
         payload["input"] = if task == "design" {
@@ -446,6 +471,35 @@ pub(in crate::pilot) async fn handle(
         ));
     }
     check(d["revision"] == a["revision"])?;
+    if matches!(op, "clarify" | "review_intent" | "suggestion") {
+        check(app.policy.products.as_ref().is_some_and(|p| p.workspace))?;
+    }
+    if op == "suggestion" {
+        let task = field(a, "task")?;
+        check(task == "intake" && !paused(&d))?;
+        let key:Option<String>=sqlx::query_scalar("SELECT digest FROM pilot_jobs JOIN pilot_discovery USING(digest) WHERE kind='discovery' AND subject->>'book'=$1 AND subject->'revision'=$2 AND subject->>'agent'=$3 AND phase IN ('review','queued','sending','complete') ORDER BY created DESC LIMIT 1")
+        .bind(id).bind(&d["revision"]).bind(task).fetch_optional(&mut *c).await.map_err(offline)?;
+        let Some(key) = key else { return Ok(json!({})) };
+        let r = row(c, &key).await?;
+        check(
+            on && r["owner"] == *owner
+                && r["subject"]["policy"] == app.pin
+                && r["subject"]["generation"] == generation
+                && r["retained"] == true
+                && bound(app, c, &r).await?,
+        )?;
+        let mut result =
+            json!({"digest":key,"state":r["state"],"simulation":cfg!(debug_assertions)});
+        if r["state"] == "complete" {
+            let v = open(app, &format!("candidate/{key}"), &r["candidate"])?;
+            if r["subject"]["workspace"] != true || v["grounded"] != true {
+                result["state"] = json!("check source");
+            } else {
+                result["candidate"] = v;
+            }
+        }
+        return Ok(result);
+    }
     if op == "activity" {
         return activity::view(c, &d, on).await;
     }
@@ -480,7 +534,52 @@ pub(in crate::pilot) async fn handle(
             check(on)?;
             return request(app, c, &d, a, generation, until).await;
         }
+        "clarify" => {
+            let k = field(a, "field")?;
+            let value = field(a, "value")?;
+            check(
+                d["confirmed"] == false
+                    && FIELDS.contains(&k)
+                    && safe(value, 350)
+                    && d["answers"][k].is_null()
+                    && !paused(&d),
+            )?;
+            d["answers"][k] = json!(value);
+            d["grant"] = json!("");
+            d["intent"] = Value::Null;
+            cancel(c, id).await?;
+        }
+        "review_intent" => {
+            check(d["confirmed"] == false && a["confirmed"].is_boolean())?;
+            let mut brief = json!({});
+            for k in [
+                "outcome",
+                "audience",
+                "constraints",
+                "exclusions",
+                "unknowns",
+            ] {
+                let text = field(&a["brief"], k)?;
+                if !(text.is_empty() && k != "outcome"
+                    || safe(text, if k == "outcome" { 1000 } else { 800 }))
+                {
+                    return Err(BAD);
+                }
+                brief[k] = json!(text);
+            }
+            if a["confirmed"] == true {
+                check(a["accept"] == true)?;
+                d["definition_input"] = Value::Null;
+                d["goal"] = brief["outcome"].clone();
+                d["excluded"] = brief["exclusions"].clone();
+                d["confirmed"] = json!(true);
+            }
+            d["intent"] = brief;
+            d["grant"] = json!("");
+            cancel(c, id).await?;
+        }
         "answer" => {
+            d["intent"] = Value::Null;
             let source = field(a, "source")?;
             let r = row(c, source).await?;
             check(
@@ -503,6 +602,16 @@ pub(in crate::pilot) async fn handle(
             };
             let map = entries.as_object().ok_or(BAD)?;
             check(!map.is_empty())?;
+            if r["subject"]["workspace"] == true {
+                check(
+                    v["grounded"] == true
+                        && !paused(&d)
+                        && map.len() == 1
+                        && v["questions"][0]["field"]
+                            .as_str()
+                            .is_some_and(|k| map.contains_key(k)),
+                )?;
+            }
             for (k, val) in map {
                 check(
                     d["answers"][k].is_null()
@@ -540,6 +649,7 @@ pub(in crate::pilot) async fn handle(
         }
         "edit" => {
             d["research"] = Value::Null;
+            d["intent"] = Value::Null;
             if let Some(note) = a.get("note") {
                 check(note.as_str().is_some_and(|s| safe(s, 4096)))?;
                 if *note != d["note"] {

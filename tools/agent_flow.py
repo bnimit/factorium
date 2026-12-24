@@ -10,6 +10,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler
 from uuid import uuid4
+from discovery_pilot import Models
+from guided_flow import note_to_intent
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
 
@@ -1016,15 +1018,20 @@ def main():
         if args.case
         else CASES[: int(args.through[1:]) - 64 if args.through else None]
     ):
-        if case not in globals():
+        guidance = {"note_to_intent": note_to_intent}
+        exercise = guidance.get(case, globals().get(case))
+        if not callable(exercise):
             print("PENDING", case)
             pending = True
             continue
-        with fixture(remote=Stream) as f:
+        guided = case in guidance
+        with fixture(remote=Models if guided else Stream) as f:
             trial = Trial(*f)
             trial.args = args
             try:
-                globals()[case](trial)
+                if guided:
+                    Models.calls.clear()
+                exercise(trial)
             finally:
                 trial.close()
     if pending:

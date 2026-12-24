@@ -423,3 +423,14 @@ main.engineering {
   display: block;
   margin-bottom: 1rem;
 }
+
+.conversation {
+  border-left: 4px solid #7738f5;
+  padding: 4px 0 4px 18px;
+}
+.guidance {
+  margin: 10px 0;
+}
+.guidance summary {
+  font-weight: 600;
+}

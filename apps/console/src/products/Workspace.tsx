@@ -9,9 +9,11 @@ import { Architecture, type ArchitectureData } from "./Architecture";
 import { Definition, type DefinitionData } from "./Definition";
 import { Evidence, type Research } from "./Evidence";
 
+import { Conversation, type ConversationData } from "./Conversation";
 type Draft = { note: string; goal: string; excluded: string };
 type Row = { id: string; revision: number; saved: string };
 export type Product = Draft &
+  ConversationData &
   DesignData &
   ArchitectureData &
   DefinitionData &
@@ -31,6 +33,7 @@ export type Product = Draft &
     review?: { decision: string; until: number };
   };
 type Index = {
+  sessions: boolean;
   build_review: boolean;
   sources: string[];
   project: string;
@@ -451,6 +454,29 @@ function Workspace() {
                         ? "Your goal is confirmed. Compare evidence and define a first release."
                         : "Continue manually or preview the exact words, model, routing reason and cost before requesting assistance."}
                     </p>
+                    {!current.confirmed && (
+                      <Conversation
+                        key={
+                          current.id + "-" + current.revision + "-" + resetKey
+                        }
+                        doc={current}
+                        sessions={index.sessions}
+                        save={change}
+                        begin={begin}
+                        editing={editing}
+                        disabled={writing || changed}
+                      />
+                    )}
+                    {current.confirmed && current.intent && (
+                      <details>
+                        <summary>Confirmed brief</summary>
+                        {Object.entries(current.intent).map(([k, v]) => (
+                          <p key={k}>
+                            {k} · {v || "Unspecified"}
+                          </p>
+                        ))}
+                      </details>
+                    )}
                     <a className="primary" href={discovery}>
                       Open discovery ↗
                     </a>
