@@ -83,6 +83,18 @@ function details(panel, r) {
     "small",
     r.selection.mode + " · " + r.selection.class + " · " + r.selection.reason,
   );
+  if (r.comparison) {
+    const report = r.comparison;
+    add(
+      panel,
+      "small",
+      "Local comparison only · " +
+        (report.blocked
+          ? "blocked · " + report.blocked
+          : report.model + " · " + money(report.maximum)) +
+        " · no change to the approved route",
+    );
+  }
   if (r.scope)
     add(
       panel,

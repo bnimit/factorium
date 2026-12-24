@@ -343,6 +343,28 @@ pub(super) async fn handle(
         }
         None
     };
+    let attempt = if let Some(route) = &probe
+        && app.policy.comparison.is_some()
+    {
+        let maximum = factorium_pilot::provider::accounting::Extras::default()
+            .total(
+                (120, route.input_micros_per_million),
+                (8, route.output_micros_per_million),
+            )
+            .map_err(offline)?;
+        Some(
+            hold_probe(
+                &mut tx,
+                app,
+                actor,
+                json!([row.id, row.revision, route, hash(&token)]),
+                maximum,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let event = if probe.is_some() {
         "router.check"
     } else {
@@ -399,6 +421,7 @@ pub(super) async fn handle(
 
         value["status"] = json!(phase);
         value["evidence"] = json!("fixture");
+        settle_probe(&mut tx, attempt, &mut value).await?;
         sqlx::query(
             "INSERT INTO pilot_provider_receipts(attempt,connection,revision,evidence)
            VALUES($1,$2,$3,$4)",

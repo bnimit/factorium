@@ -228,7 +228,15 @@ function clear(reason) {
   clearTimeout(timeout);
   state = null;
   el("reconnect").hidden = false;
-  for (const id of ["vault", "notice", "quote", "evidence", "direct", "ledger"])
+  for (const id of [
+    "vault",
+    "notice",
+    "quote",
+    "evidence",
+    "direct",
+    "ledger",
+    "holds",
+  ])
     el(id).replaceChildren();
   dirty = false;
   el("form").hidden = true;
@@ -326,7 +334,7 @@ async function update(save = false) {
 }
 el("form").oninput = (e) => {
   if (e.target.closest("#vault") || e.target.id === "team") return;
-  if (["role", "vendor"].includes(e.target.id)) {
+  if (["role", "vendor", "preference", "scenario"].includes(e.target.id)) {
     el("quote").replaceChildren();
     return;
   }
@@ -365,9 +373,25 @@ function renderSummary(data) {
         (data.enabled ? statusText[data.keys[m.provider]] : "Stopped"),
     );
   }
-  el("payer").textContent = data.simulation
-    ? "Local simulation · simulated USD only"
-    : "Direct provider account pays · USD · project " + data.project;
+  el("holds").replaceChildren();
+  for (const hold of data.holds || [])
+    add(
+      el("holds"),
+      "small",
+      hold.kind +
+        " · " +
+        hold.state +
+        " · " +
+        money(hold.maximum) +
+        " · " +
+        hold.attempt,
+    );
+  el("compare").hidden = !data.comparison_payer;
+  el("payer").textContent = data.comparison_payer
+    ? "Simulation · " + data.comparison_payer + " · USD, excluding funding fees"
+    : data.simulation
+      ? "Local simulation · simulated USD only"
+      : "Direct provider account pays · USD · project " + data.project;
   for (const [title, value] of [
     ["Settled", data.billing.settled],
     ["On hold", data.billing.held],
@@ -402,10 +426,70 @@ async function post(path, payload) {
     );
   return response.json();
 }
+function renderComparison(box, report) {
+  const title = report.blocked
+    ? "Comparison blocked · " + report.blocked.replaceAll("_", " ")
+    : "Comparison only · " +
+      report.model +
+      " · " +
+      money(report.maximum) +
+      " maximum";
+  add(box, "p", title);
+  add(
+    box,
+    "small",
+    report.policy +
+      " v" +
+      report.version +
+      " · target " +
+      report.target +
+      " · quality floor " +
+      report.quality_floor +
+      " · " +
+      money(report.remaining) +
+      " available",
+  );
+  if (report.pinned)
+    add(
+      box,
+      "small",
+      "Pinned to " +
+        report.pinned +
+        ". Change the override in Agent Configuration to compare alternatives.",
+    );
+  for (const item of report.eligible) {
+    add(
+      box,
+      "small",
+      item.model +
+        " · " +
+        item.class +
+        " · " +
+        money(item.maximum) +
+        " · quality " +
+        item.quality +
+        (item.quality_default ? " (default)" : "") +
+        " · " +
+        item.latency_ms +
+        " ms" +
+        (item.latency_default ? " (default)" : ""),
+    );
+  }
+  for (const [model, reason] of Object.entries(report.rejected))
+    add(box, "small", model + " · blocked · " + reason.replaceAll("_", " "));
+  if (report.blocked)
+    add(
+      box,
+      "small",
+      "Check the model policy, key and remaining spending limits. No automatic fallback.",
+    );
+}
 el("preview").onclick = async () => {
   const current = state,
     agent = el("role").value,
-    provider = el("vendor").value;
+    provider = el("vendor").value,
+    task = el("scenario").value,
+    preference = el("preference").value;
   const box = el("quote");
   if (dirty) {
     box.textContent = "Save or reload your changes before previewing.";
@@ -416,6 +500,7 @@ el("preview").onclick = async () => {
     const plan = await post("/pilot", {
       action: "preview",
       generation: current.generation,
+      comparison: current.comparison_payer ? { task, preference } : undefined,
       agent,
       provider,
     });
@@ -423,11 +508,14 @@ el("preview").onclick = async () => {
       state !== current ||
       dirty ||
       agent !== el("role").value ||
+      task !== el("scenario").value ||
+      preference !== el("preference").value ||
       provider !== el("vendor").value
     )
       return;
     if (plan.blocked) {
       box.textContent = "Blocked · " + plan.blocked;
+      if (plan.comparison) renderComparison(box, plan.comparison);
       return;
     }
     box.replaceChildren();
@@ -457,6 +545,7 @@ el("preview").onclick = async () => {
       "small",
       "Shared on approval only · fixed fictional exercise, role instructions and response format.",
     );
+    if (plan.comparison) renderComparison(box, plan.comparison);
   } catch (e) {
     box.textContent = e.message + " Reconnect to load saved settings.";
     el("reconnect").hidden = false;

@@ -1,4 +1,5 @@
 //! A bounded, text-only Anthropic Messages and OpenAI Responses adapter. No tools or automatic retries.
+pub mod accounting;
 pub mod catalog;
 mod gateway;
 use catalog::Adapter;
@@ -17,7 +18,7 @@ pub fn product_operation(task: &Value) -> Option<Value> {
     (op["schema"] == "factorium.patch.v1" && op["task"] == task["role"]).then(|| op.clone())
 }
 
-const MAX_INPUT: u64 = 16384;
+pub const MAX_INPUT: u64 = 16384;
 pub const MAX_OUTPUT: u64 = 768;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,11 +40,14 @@ impl Tariff {
             .all(|v| (1..=1_000_000_000).contains(v)),
             "invalid tariff"
         );
-        Ok(self.charge(MAX_INPUT, MAX_OUTPUT))
+        self.charge(MAX_INPUT, MAX_OUTPUT)
     }
-    fn charge(&self, input: u64, output: u64) -> i64 {
-        (input * self.input_micros_per_million + output * self.output_micros_per_million)
-            .div_ceil(1_000_000) as i64
+    fn charge(&self, input: u64, output: u64) -> Result<i64> {
+        ensure!(input <= MAX_INPUT && output <= MAX_OUTPUT);
+        accounting::Extras::default().total(
+            (input, self.input_micros_per_million),
+            (output, self.output_micros_per_million),
+        )
     }
 }
 
@@ -407,7 +411,7 @@ mod tests {
             output_micros_per_million: 15_000_000,
         };
         assert_eq!(tariff.maximum().unwrap(), 60672);
-        assert_eq!(tariff.charge(25, 18), 345);
+        assert_eq!(tariff.charge(25, 18).unwrap(), 345);
         let v = request(
             Adapter::Anthropic,
             &tariff.model,

@@ -71,6 +71,31 @@
                 ><select id="vendor"></select>
               </div>
             </div>
+            <div id="compare" hidden>
+              <p>
+                Compare locally using the same fictional idea. This does not
+                change the selected route or your saved preferences.
+              </p>
+              <div class="pair">
+                <div>
+                  <label for="scenario">Comparison task</label
+                  ><select id="scenario">
+                    <option value="synthetic">Synthetic test</option>
+                    <option value="discovery">Discovery</option>
+                    <option value="engineering">Engineering</option>
+                    <option value="advice">Advice with read access</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="preference">Compare preference</label
+                  ><select id="preference">
+                    <option value="balanced">Balanced</option>
+                    <option value="economy">Economy</option>
+                    <option value="quality">Quality</option>
+                  </select>
+                </div>
+              </div>
+            </div>
             <button id="preview">Preview route</button>
             <div id="quote" role="status"></div>
             <p>
@@ -121,6 +146,7 @@
             <h2>Usage &amp; Billing</h2>
             <p id="payer"></p>
             <div id="ledger" class="pair"></div>
+            <div id="holds"></div>
             <p>Lifetime budget for this project, including pending charges.</p>
             <label for="cap">Project limit in USD</label
             ><input

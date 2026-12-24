@@ -113,8 +113,12 @@ class Inference(Remote):
         )
 
 
-def exercise(service, path, faults):
-    with fixture(remote=Inference) as (folder, cfg, pg, _):
+def exercise(service, path, faults, comparison=None):
+    with fixture(remote=Inference) as (folder, cfg, pg, policy):
+        Inference.hits = []
+        Inference.fault = ""
+        if comparison:
+            comparison(folder, cfg, policy)
         cfg.update(
             PILOT_CONNECTIONS_ORIGIN="http://127.0.0.1:" + cfg["PILOT_PORT"],
             PILOT_CONNECTIONS_VERSION="1",
@@ -253,7 +257,26 @@ def exercise(service, path, faults):
                 saved["batch"]["remaining_today"] == 1
                 and not saved["batch"]["testable"]
             )
-            assert sql(pg, "SELECT count(*) FROM pilot_jobs") == "0"
+            if comparison:
+                assert call("settings")["billing"] == dict(
+                    held=1184 if faults else 0, settled=30
+                )
+                if faults:
+                    (hold,) = call("settings")["holds"]
+                    assert hold["kind"] == "probe" and hold["state"] == "uncertain"
+                    proof = dict(
+                        digest=hold["attempt"],
+                        charged=30,
+                        probe=True,
+                        evidence="b" * 64,
+                    )
+                    call("settle", 409, "admin", **proof)
+                    call("settle", 403, "operator", **proof)
+                    call("settle", 200, "reviewer", **proof)
+                    call("settle", 409, "reviewer", **proof)
+                    assert call("settings")["billing"] == dict(held=0, settled=60)
+            else:
+                assert sql(pg, "SELECT count(*) FROM pilot_jobs") == "0"
         if faults:
             for bad in [
                 dict(base="http://169.254.169.254/v1"),

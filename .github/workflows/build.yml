@@ -42,7 +42,7 @@ jobs:
       - name: Check the local product journey
         run: |
           export PATH="$(pg_config --bindir):$PATH"
-          python3 -B tools/provider_flow.py --through P05 --browser --faults
+          python3 -B tools/provider_flow.py --through P06 --browser --faults
           python3 -B tools/agent_flow.py --case metered_turn --browser --faults
           python3 -B tools/agent_flow.py --case route_limits --browser --faults
           python3 -B tools/agent_flow.py --case isolated_tools --browser --faults

@@ -524,3 +524,52 @@ async fn handle(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) ->
     tx.commit().await.map_err(offline)?;
     Ok(Json(result).into_response())
 }
+
+// Only metered, explicitly requested loopback probes in a comparison project.
+// The provider-specific quota and this project reservation commit together.
+async fn hold_probe(
+    conn: &mut PgConnection,
+    app: &App,
+    actor: &Claims,
+    reference: Value,
+    maximum: i64,
+) -> Api<String> {
+    let settings = Settings::load(conn).await?;
+    let spent = settings::spend(conn).await?;
+    if !settings.allows(&app.policy, &spent, "connection_check", maximum)
+        || maximum > crate::comparison::allowance(conn, app).await?.left
+        || actor.exp <= now()
+        || actor.auth_time + 300 <= now()
+    {
+        return Err(S::CONFLICT);
+    }
+    let subject =
+        json!({"agent":"connection_check","policy":app.pin,"route":reference,"maximum":maximum});
+    let id = hash(subject.to_string());
+    sqlx::query("INSERT INTO pilot_jobs(kind,digest,subject,requested_by,maximum) VALUES('probe',$1,$2,$3,$4)")
+      .bind(&id).bind(subject).bind(&actor.sub).bind(maximum).execute(&mut *conn).await.map_err(offline)?;
+    reserve(conn, &id, None).await?;
+    audit(conn, &actor.sub, "probe.held", &id).await?;
+    Ok(id)
+}
+
+async fn settle_probe(
+    conn: &mut PgConnection,
+    attempt: Option<String>,
+    report: &mut Value,
+) -> Api<()> {
+    let Some(id) = attempt else { return Ok(()) };
+    let charge = report["account_micros"]
+        .as_i64()
+        .filter(|_| report["status"] == "verified");
+    let updated=sqlx::query("UPDATE pilot_jobs SET state=CASE WHEN $2::bigint BETWEEN 0 AND maximum THEN 'complete' ELSE 'uncertain' END,
+       charged=CASE WHEN $2 BETWEEN 0 AND maximum THEN $2 END,
+       result=CASE WHEN $2 BETWEEN 0 AND maximum THEN $3 END
+       WHERE digest=$1 AND state='sending' AND kind='probe'")
+       .bind(&id).bind(charge).bind(&*report).execute(&mut *conn).await.map_err(offline)?;
+    if updated.rows_affected() != 1 {
+        return Err(S::CONFLICT);
+    }
+    report["attempt"] = json!(id);
+    Ok(())
+}

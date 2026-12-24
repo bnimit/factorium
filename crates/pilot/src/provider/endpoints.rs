@@ -277,6 +277,13 @@ pub(super) async fn handle(
     if held.rows_affected() != 1 {
         return Err(S::CONFLICT);
     }
+    let attempt = if let Some(maximum) = ep.charge(512, 32)["account_micros"].as_i64()
+        && app.policy.comparison.is_some()
+    {
+        Some(hold_probe(&mut tx, app, actor, json!([digest, name]), maximum).await?)
+    } else {
+        None
+    };
     audit(&mut tx, &actor.sub, "endpoint.attempt", &digest).await?;
     tx.commit().await.map_err(offline)?;
     let result = tokio::time::timeout(
@@ -302,6 +309,7 @@ pub(super) async fn handle(
     report["dispatch"] = json!(false);
     report["evidence"] = json!("fixture");
     report["feature"] = json!(feature);
+    settle_probe(&mut tx, attempt, &mut report).await?;
     let saved = sqlx::query(
         "UPDATE pilot_endpoint_checks SET result=$3
          WHERE digest=$1 AND feature=$2 AND result IS NULL",

@@ -201,7 +201,7 @@ impl Stream {
             message_id,
             input_tokens: input,
             output_tokens: output,
-            micros: t.charge(input, output),
+            micros: t.charge(input, output)?,
             answer: json!(answer),
         })
     }
@@ -234,7 +234,8 @@ impl Tariff {
     }
     /// Display only. Reservations use the full token limits.
     pub fn turn_estimate(&self, bytes: usize) -> i64 {
-        self.charge((bytes as u64).div_ceil(3), MAX_OUTPUT / 2)
+        self.charge((bytes as u64).div_ceil(3).min(MAX_INPUT), MAX_OUTPUT / 2)
+            .unwrap_or(i64::MAX)
     }
 }
 impl Provider {

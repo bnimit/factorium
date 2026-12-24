@@ -117,6 +117,60 @@ For deployment isolation see [local inference controls](operations.md#local-infe
 
 The `settings` and `configure` actions use the same authenticated JSON endpoint as [issue review](operations.md#issue-review-api). A save includes the read generation, project cap in integer USD micros, complete map of agent choices with nullable model and limit, and only key changes. An omitted key stays unchanged. An empty string removes it. An audit transaction records the settings digest and changed provider names without key material. The [drill](../tools/phase6.py) covers role denial, encryption, stale settings, removal, saved routing, spend enforcement, all 20 synthetic prompts and startup without a GitHub credential.
 
+## Compare routes locally
+
+In a debug pilot with a comparison policy, open **Settings → Intelligent Routing**. Choose a role, provider, task and preference, then **Preview route**. The direct preview always describes the synthetic test. The second result compares the same fictional idea under the selected task constraints. It shows the target model class, maximum, available budget, quality and latency inputs, excluded models and any active pin. A blocked comparison leaves the direct route unchanged. Changing the comparison controls makes no persistent edits.
+
+The comparison is optional and local. It makes no provider call, learns nothing from private work and cannot change the request a reviewer approves. When enabled, discovery previews, engineering requests and product advice previews also include a comparison for the actual task. It applies to direct models within the selected provider. Saved connections and local endpoints remain unavailable for agent dispatch.
+
+### Enable a fixture comparison
+
+Run [the local routing check](development.md#local-checks) for a disposable example. For a separate debug project, add a `comparison` object to `policy.json`, migrate and restart. Omit it to leave comparisons off. Release builds reject this field. Use the project's exact direct model IDs and region. This example uses fictional measurements and an illustrative expiry in Unix seconds.
+
+```json
+{
+  "version": 1,
+  "payer": "fixture",
+  "payer_micros": 70000,
+  "trial_micros": 70000,
+  "trial_calls": 4,
+  "day_micros": 65000,
+  "day_calls": 2,
+  "run_micros": 61000,
+  "quality_floor": 50,
+  "models": {
+    "gpt-small": {
+      "region": "test",
+      "healthy": true,
+      "verified_until": 1893456000,
+      "roles": ["intake", "backend"],
+      "data": ["synthetic", "discovery", "engineering"],
+      "tools": [],
+      "context": 20000,
+      "output": 768,
+      "quality": 76,
+      "latency_ms": 500
+    }
+  }
+}
+```
+
+Use `verified_until` for the reviewed price and capability expiry. Advice comparisons require `advice` data and the `read` capability. This does not grant tool access. Scores range from 0 to 100. Missing measurements use 60, 75 or 85 for quick, standard or advanced models and 5,000 ms for latency. Choose an eligible manual pin to limit the comparison to one model.
+
+| Preference | Ranking order |
+|---|---|
+| Economy | Lowest maximum, closest class, highest quality |
+| Balanced | Closest class, highest quality, lowest maximum |
+| Quality | Highest quality, closest class, lowest maximum |
+
+Ties use lower latency and then the exact model ID. Each estimate covers up to 16,384 input tokens and 768 output tokens including reasoning. An optional model `extras` object must supply all seven unsigned integer fields, including zeros for unused items. Use `cache_read_tokens`, `cache_read_micros_per_million`, `cache_write_tokens`, `cache_write_micros_per_million`, `request_micros`, `extra_units` and `extra_micros_per_unit`. These additional charges apply to the comparison only. Direct dispatch supports the two approved token rates. The calculation rounds the total up to a whole micro-USD. Account funding fees are separate.
+
+### Limits and unresolved charges
+
+The comparison project's limits **do** constrain simulated sends. Each approved attempt reserves its full direct maximum under the project lock. The lowest applicable role, project, run, trial, payer and UTC day allowance wins. Zero blocks a paid attempt. Explicit metered loopback checks also reserve their own maximum. Unmetered endpoint checks use their separate endpoint quotas. The project has one payer. Changing the payer label preserves the entire ledger. Daily limits use reservation time, with the upgrade day used for older entries missing a timestamp. Outstanding reservations count across day changes.
+
+A missing receipt, an overrun or a stalled send keeps the hold. An uncertain charge or a send older than 95 seconds blocks further metered work. Check **Usage & Billing** for attempt IDs. Use the existing discovery and product advice reconciliation actions for those requests. For a direct test or issue request, an independent administrator can post `{"action":"settle","digest":"ATTEMPT_ID","charged":123,"evidence":"RECEIPT_HASH"}` to [the pilot API](operations.md#issue-review-api). Use the authoritative amount in micro-USD and the 64-character hexadecimal SHA-256 digest of the verified receipt. Keep the receipt in your audit system. For a metered connection check, add `"probe":true` and use a separate administrator or reviewer. The requester cannot settle their own attempt. An amount above the hold remains blocked for investigation. Settlement records the decision once and produces no usable model output. A fresh request requires a fresh review.
+
 ## Reviewed product advice
 
 An operator can request a bounded advisory turn for a saved [product](products.md). It shares only the selected role instructions, saved goal, exclusions and optionally the previous accepted proposal. The original note, repository, private evidence and keys are excluded from the model input. The result offers a summary and next step. It cannot execute a tool, change product scope, approve work or create source files.

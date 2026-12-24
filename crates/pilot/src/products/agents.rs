@@ -229,6 +229,7 @@ async fn remaining(s: &mut Session<'_>, settings: &Settings, agent: &str) -> Api
     let (today,all):(i64,i64)=sqlx::query_as("SELECT coalesce(sum(coalesce(charged,maximum)) FILTER(WHERE created>=date_trunc('day',now(),'UTC')),0)::bigint,coalesce(sum(coalesce(charged,maximum)),0)::bigint FROM pilot_jobs WHERE kind='agent' AND state IN ('sending','uncertain','complete')")
         .fetch_one(&mut *s.tx).await.map_err(offline)?;
     Ok(p.run
+        .min(crate::comparison::allowance(&mut s.tx, s.app).await?.left)
         .min(p.day - today)
         .min(p.evaluation - all)
         .min(settings.remaining(&s.app.policy, &spent, agent)))
@@ -308,7 +309,21 @@ async fn preview(
     let (mut s, _, _) = access(&app, &h, &["operator"]).await?;
     let d = s.snapshot(&id).await?;
     let result = match prepare(&mut s, &id, &d, &a).await?.offer {
-        Ok(o) => o.selection,
+        Ok(mut o) => {
+            if app.policy.comparison.is_some() {
+                let settings = Settings::load(&mut s.tx).await?;
+                if let Some(report) = crate::comparison::advice(
+                    &app,
+                    &settings,
+                    &a.agent,
+                    &o.selection,
+                    a.model.as_deref(),
+                ) {
+                    o.selection["comparison"] = report;
+                }
+            }
+            o.selection
+        }
         Err(code) => json!({"blocked":code}),
     };
     s.finish(result).await
@@ -628,14 +643,7 @@ async fn worker(
     let subject = json!({"agent":g.agent,"grant":g,"attempt":dispatch,"run":r.run});
     sqlx::query("INSERT INTO pilot_jobs(kind,digest,subject,requested_by,maximum) VALUES('agent',$1,$2,$3,$4)")
         .bind(&r.subject).bind(subject).bind(&app.policy.operator).bind(g.maximum).execute(&mut *s.tx).await.map_err(offline)?;
-    sqlx::query(
-        "UPDATE pilot_jobs SET state='sending',reviewer=$2 WHERE digest=$1 AND kind='agent'",
-    )
-    .bind(&r.subject)
-    .bind(&app.policy.reviewer)
-    .execute(&mut *s.tx)
-    .await
-    .map_err(offline)?;
+    crate::pilot::reserve(&mut s.tx, &r.subject, Some(&app.policy.reviewer)).await?;
     sqlx::query("UPDATE agent_runs SET sent=clock_timestamp() WHERE run=$1::uuid")
         .bind(&r.run)
         .execute(&mut *s.tx)

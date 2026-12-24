@@ -353,9 +353,11 @@ async fn request(
         check(doc["round"] == 0)?;
     }
     if !send {
-        return Ok(
-            json!({"digest":digest,"scope":p.subject["scope"],"envelope":p.envelope,"maximum":p.maximum,"tariff":p.subject["tariff"],"selection":p.subject["selection"],"used":count}),
-        );
+        let mut result = json!({"digest":digest,"scope":p.subject["scope"],"envelope":p.envelope,"maximum":p.maximum,"tariff":p.subject["tariff"],"selection":p.subject["selection"],"used":count});
+        if let Some(report) = crate::comparison::observe(c, app, &settings, &p.subject).await? {
+            result["comparison"] = report;
+        }
+        return Ok(result);
     }
     payload["envelope"] = p.envelope;
     sqlx::query("INSERT INTO pilot_jobs(kind,digest,subject,requested_by,maximum) VALUES('discovery',$1,$2,$3,$4)").bind(digest).bind(&p.subject).bind(&app.policy.operator).bind(p.maximum).execute(&mut *c).await.map_err(offline)?;

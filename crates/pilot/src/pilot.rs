@@ -59,7 +59,15 @@ pub enum Command {
         subject: String,
     },
     Settings,
+    Settle {
+        #[serde(default)]
+        probe: bool,
+        digest: String,
+        charged: i64,
+        evidence: String,
+    },
     Preview {
+        comparison: Option<crate::comparison::Request>,
         generation: i64,
         agent: String,
         provider: String,
@@ -308,6 +316,26 @@ impl App {
         Ok((value, transport, tariff.maximum().map_err(offline)?))
     }
 }
+// All call sites hold the project lock through budget checks and commit.
+// No HTTP request may leave without exactly one durable reservation.
+async fn reserve(conn: &mut PgConnection, digest: &str, reviewer: Option<&str>) -> Api<()> {
+    let changed = sqlx::query(
+        "UPDATE pilot_jobs SET state='sending',reviewer=$2,reserved_at=clock_timestamp()
+        WHERE digest=$1 AND state='review' AND reserved_at IS NULL
+        AND ((kind='probe' AND $2 IS NULL) OR
+             (kind<>'probe' AND requested_by<>$2 AND (reviewer IS NULL OR reviewer=$2)))
+        AND EXISTS (SELECT 1 FROM pilot_control WHERE enabled)",
+    )
+    .bind(digest)
+    .bind(reviewer)
+    .execute(conn)
+    .await
+    .map_err(offline)?;
+    if changed.rows_affected() != 1 {
+        return Err(S::CONFLICT);
+    }
+    Ok(())
+}
 async fn audit(conn: &mut PgConnection, actor: &str, event: &str, digest: &str) -> Api<()> {
     sqlx::query("INSERT INTO pilot_audit(actor,event,subject) VALUES($1,$2,$3)")
         .bind(actor)
@@ -321,8 +349,9 @@ async fn audit(conn: &mut PgConnection, actor: &str, event: &str, digest: &str) 
 macro_rules! job_view {
     ($suffix:literal) => {
         concat!(
-            "SELECT subject || jsonb_build_object(
-             'digest',digest,'state',state,'maximum',maximum,'result',result,
+            "SELECT subject || CASE WHEN comparison IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('comparison',comparison) END || jsonb_build_object(
+             'digest',digest,'state',CASE WHEN result ? 'proof' THEN 'reconciled' ELSE state END,
+             'maximum',maximum,'result',CASE WHEN result ? 'proof' THEN NULL ELSE result END,
              'requested_by',requested_by,'reviewer',reviewer,'expires',expires,
              'delivery',(SELECT coalesce(jsonb_agg(to_jsonb(d) || jsonb_build_object('expired',expires<=clock_timestamp()) ORDER BY expires DESC),'[]') FROM pilot_delivery d WHERE d.job=pilot_jobs.digest),
              'verification',(SELECT evidence FROM pilot_checks WHERE digest=pilot_jobs.digest),
@@ -371,11 +400,22 @@ pub async fn handle(
     } else {
         Value::Null
     };
+    let holds = if p.comparison.is_some() && !billing.is_null() {
+        sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('attempt',digest,'kind',kind,'maximum',maximum,'state',state)
+            FROM pilot_jobs WHERE state IN ('sending','uncertain') ORDER BY reserved_at LIMIT 100")
+            .fetch_all(&mut *tx).await.map_err(offline)?
+    } else {
+        vec![]
+    };
     let public = |settings: &Settings, spent: &settings::Spend, revision: i64| {
         let mut data = settings.public(&app, spent);
         data["generation"] = json!(revision);
         data["simulation"] = json!(cfg!(debug_assertions));
         data["billing"] = billing.clone();
+        if let Some(profile) = &p.comparison {
+            data["holds"] = json!(holds);
+            data["comparison_payer"] = json!(profile.payer);
+        }
         data["enrollment"] = json!(app.enrollment.is_some());
         data["enabled"] = json!(enabled);
         data["project"] = json!(p.project);
@@ -402,7 +442,32 @@ pub async fn handle(
             tx.commit().await.map_err(offline)?;
             Ok(Json(report))
         }
+        Command::Settle {
+            probe,
+            digest,
+            charged,
+            evidence,
+        } if (role == "admin" || (role == "reviewer" && probe)) && p.comparison.is_some() => {
+            if actor.exp <= now()
+                || now().saturating_sub(actor.auth_time) > 300
+                || evidence.len() != 64
+                || !evidence.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(S::BAD_REQUEST);
+            }
+            let changed=sqlx::query("UPDATE pilot_jobs SET state='complete',charged=$2,result=jsonb_build_object('proof',$3::text)
+                WHERE digest=$1 AND kind=$5 AND requested_by<>$4 AND reviewer IS DISTINCT FROM $4 AND $2 BETWEEN 0 AND maximum AND
+                (state='uncertain' OR (state='sending' AND coalesce(reserved_at,(SELECT accounting_since FROM pilot_control))<clock_timestamp()-interval '95 seconds'))")
+              .bind(&digest).bind(charged).bind(&evidence).bind(who).bind(if probe{"probe"}else{"legacy"}).execute(&mut *tx).await.map_err(offline)?;
+            if changed.rows_affected() != 1 {
+                return Err(S::CONFLICT);
+            }
+            audit(&mut tx, who, "charge.reconciled", &digest).await?;
+            tx.commit().await.map_err(offline)?;
+            Ok(Json(json!({"settled":true})))
+        }
         Command::Preview {
+            comparison,
             generation: expected,
             agent,
             provider,
@@ -429,12 +494,26 @@ pub async fn handle(
                 settings.route(&app, &agent, &provider, None, &sample)
             {
                 let maximum = tariff.maximum().map_err(offline)?;
-                if settings.allows(p, &spent, &agent, maximum) {
-                    return Ok(Json(
-                        json!({"provider":provider,"model":tariff.model,"maximum":maximum,"selection":selection}),
-                    ));
+                let limit = crate::comparison::allowance(&mut tx, &app).await?;
+                let left = limit.left.min(settings.remaining(p, &spent, &agent));
+                let mut result = if maximum <= left {
+                    json!({"provider":provider,"model":tariff.model,"maximum":maximum,"selection":selection})
+                } else if maximum > limit.left {
+                    json!({"blocked":limit.reason})
+                } else {
+                    json!({"blocked":"Insufficient budget. Check the project and agent limits."})
+                };
+                if let Some(request) = comparison {
+                    let policy = p.comparison.as_ref().ok_or(S::FORBIDDEN)?;
+                    result["comparison"] = policy.compare(
+                        &app,
+                        crate::comparison::Scope::direct(&settings, &agent),
+                        &provider,
+                        &request,
+                        left,
+                    );
                 }
-                "Insufficient budget. Check the project and agent limits."
+                return Ok(Json(result));
             } else {
                 "Check this agent’s pinned model, provider and connection revision."
             };
@@ -556,8 +635,9 @@ pub async fn handle(
             {
                 return Err(S::CONFLICT);
             }
-            let row=sqlx::query("INSERT INTO pilot_jobs(digest,subject,requested_by,maximum) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
- .bind(&digest).bind(subject).bind(who).bind(maximum).execute(&mut *tx).await.map_err(offline)?;
+            let comparison = crate::comparison::observe(&mut tx, &app, &settings, &subject).await?;
+            let row=sqlx::query("INSERT INTO pilot_jobs(digest,subject,requested_by,maximum,comparison) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+ .bind(&digest).bind(subject).bind(who).bind(maximum).bind(comparison).execute(&mut *tx).await.map_err(offline)?;
             if row.rows_affected() == 1 {
                 audit(&mut tx, who, "request", &digest).await?
             }
@@ -622,15 +702,11 @@ pub async fn handle(
                 || actor.exp <= now()
                 || now().saturating_sub(actor.auth_time) > 300
                 || !settings.allows(p, &settings::spend(&mut tx).await?, agent, maximum)
+                || maximum > crate::comparison::allowance(&mut tx, &app).await?.left
             {
                 return Err(S::CONFLICT);
             }
-            sqlx::query("UPDATE pilot_jobs SET state='sending',reviewer=$2 WHERE digest=$1")
-                .bind(digest)
-                .bind(who)
-                .execute(&mut *tx)
-                .await
-                .map_err(offline)?;
+            reserve(&mut tx, digest, Some(who)).await?;
             audit(&mut tx, who, "sending", digest).await?;
             tx.commit().await.map_err(offline)?;
             let receipt = transport

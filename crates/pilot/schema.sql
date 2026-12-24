@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS pilot_jobs(
  result jsonb, reviewer text,
  CHECK((state='complete')=(charged IS NOT NULL AND result IS NOT NULL))
 );
+ALTER TABLE pilot_jobs ADD COLUMN IF NOT EXISTS comparison jsonb;
+ALTER TABLE pilot_jobs ADD COLUMN IF NOT EXISTS reserved_at timestamptz;
+-- Use a conservative upgrade window for old rows without rewriting history.
+ALTER TABLE pilot_control ADD COLUMN IF NOT EXISTS accounting_since timestamptz NOT NULL DEFAULT statement_timestamp();
 ALTER TABLE pilot_jobs ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'legacy'
  CHECK(kind IN ('legacy','discovery'));
 CREATE TABLE IF NOT EXISTS pilot_discovery(
@@ -71,7 +75,7 @@ CREATE TABLE IF NOT EXISTS pilot_audit(
 CREATE UNIQUE INDEX IF NOT EXISTS research_once ON pilot_audit(subject) WHERE event='research.read';
 REVOKE ALL ON pilot_control,pilot_jobs,pilot_audit FROM PUBLIC,pilot_api;
 GRANT SELECT,UPDATE(enabled,generation,settings) ON pilot_control TO pilot_api;
-GRANT SELECT,INSERT(digest,subject,requested_by,maximum,kind),UPDATE(state,reviewer,result,charged) ON pilot_jobs TO pilot_api;
+GRANT SELECT,INSERT(digest,subject,requested_by,maximum,kind,comparison),UPDATE(state,reviewer,result,charged,reserved_at) ON pilot_jobs TO pilot_api;
 GRANT INSERT(actor,event,subject) ON pilot_audit TO pilot_api;
 
 -- The engineering runner has no provider keys, session keys, or GitHub credentials.
@@ -85,7 +89,7 @@ CREATE OR REPLACE VIEW pilot_pending AS
  FROM pilot_jobs j CROSS JOIN pilot_control c
  WHERE j.kind='legacy' AND c.enabled AND c.policy=j.subject->>'policy'
  AND c.generation=(j.subject->>'generation')::bigint
- AND j.state='complete' AND j.subject->>'agent'='backend'
+ AND j.state='complete' AND j.result#>>'{answer,replacement}' IS NOT NULL AND j.subject->>'agent'='backend'
  AND j.subject ? 'inspection' AND NOT EXISTS(SELECT 1 FROM pilot_checks x WHERE x.digest=j.digest);
 REVOKE ALL ON pilot_checks,pilot_pending FROM PUBLIC,pilot_api;
 GRANT SELECT ON pilot_checks TO pilot_api;
@@ -146,7 +150,7 @@ GRANT SELECT,INSERT,UPDATE(state,attempt,lease,heartbeat,finished,manifest,artif
 
 -- Per-project agent state. The outbox is the ready row and its dispatch UUID.
 ALTER TABLE pilot_jobs DROP CONSTRAINT IF EXISTS pilot_jobs_kind_check;
-ALTER TABLE pilot_jobs ADD CONSTRAINT pilot_jobs_kind_check CHECK(kind IN ('legacy','discovery','agent'));
+ALTER TABLE pilot_jobs ADD CONSTRAINT pilot_jobs_kind_check CHECK(kind IN ('legacy','discovery','agent','probe'));
 CREATE TABLE IF NOT EXISTS agent_runs(
  tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
  run uuid PRIMARY KEY, product text NOT NULL, revision integer NOT NULL, snapshot jsonb NOT NULL,

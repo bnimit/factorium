@@ -8,7 +8,7 @@ MODEL = "studio/text-2026-01-01"
 TAG = "studio/fp4/test"
 
 
-def exercise(Exchange, service, oauth, path, faults):
+def exercise(Exchange, service, oauth, path, faults, comparison=None):
     class Router(Exchange):
         fault = ""
         calls = []
@@ -117,7 +117,9 @@ def exercise(Exchange, service, oauth, path, faults):
 
     Exchange.count = 0
     Exchange.broken = False
-    with fixture(remote=Router) as (folder, cfg, pg, _):
+    with fixture(remote=Router) as (folder, cfg, pg, profile):
+        if comparison:
+            comparison(folder, cfg, profile)
         origin = "http://127.0.0.1:" + cfg["PILOT_PORT"]
         cfg.update(PILOT_CONNECTIONS_ORIGIN=origin, PILOT_CONNECTIONS_VERSION="1")
         (folder / "connections-1.key").write_bytes(os.urandom(32))
@@ -151,6 +153,8 @@ def exercise(Exchange, service, oauth, path, faults):
             approved = dict(**target, digest=view["digest"], model=MODEL)
             receipt = request("check_route", **approved)
             assert receipt["account_micros"] == 15 and receipt["status"] == "verified"
+            if comparison:
+                assert call("settings")["billing"] == dict(held=0, settled=15)
             request("check_route", 409, **approved)
             Router.fault = "price"
             newer = request("refresh", **target)
@@ -208,6 +212,15 @@ def exercise(Exchange, service, oauth, path, faults):
                     assert check["reported_micros"] == (
                         16 if fault == "receipt" else 15
                     )
+                    if comparison:
+                        assert call("settings")["billing"]["held"] == 340
+                        call(
+                            "settle",
+                            digest=check["attempt"],
+                            probe=True,
+                            charged=check["reported_micros"],
+                            evidence="a" * 64,
+                        )
                     request("refresh", 409, **target)
                 request("rotate", **target, key="fixture-private-next")
                 request("catalog", 409, **target)

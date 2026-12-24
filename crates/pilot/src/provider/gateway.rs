@@ -124,7 +124,7 @@ impl Provider {
             message_id: id.into(),
             input_tokens: input,
             output_tokens: output,
-            micros: self.tariff.charge(input, output),
+            micros: self.tariff.charge(input, output)?,
             answer,
         })
     }

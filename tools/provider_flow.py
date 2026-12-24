@@ -39,6 +39,7 @@ def service(folder, cfg, log=None):
             claims=None,
             headers=None,
             response_headers=None,
+            bearer=None,
             **data,
         ):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -47,7 +48,8 @@ def service(folder, cfg, log=None):
                 path,
                 json.dumps(dict(action=action, **data)),
                 {
-                    "Authorization": "Bearer " + token(folder, who, **(claims or {})),
+                    "Authorization": "Bearer "
+                    + (bearer or token(folder, who, **(claims or {}))),
                     "X-Factorium": "pilot",
                     "Content-Type": "application/json",
                     **(headers or {}),
@@ -550,11 +552,15 @@ def main():
         if args.case
         else CASES[: int(args.through[1:]) if args.through else len(CASES)]
     )
+    import provider_routing
     import provider_router
     import provider_endpoints
 
     cases = {
         "gateway": gateway,
+        "routing": lambda f: provider_routing.exercise(
+            service, migrate, f, args.browser, Exchange, oauth, PATH
+        ),
         "settings": lambda f: settings(f, args.browser),
         "endpoints": lambda f: provider_endpoints.exercise(service, PATH, f),
         "openrouter": lambda f: provider_router.exercise(

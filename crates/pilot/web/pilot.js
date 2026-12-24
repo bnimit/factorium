@@ -392,6 +392,18 @@ function render(d) {
         " · Selected " +
         j.selection.class,
     );
+  if (j.comparison) {
+    const report = j.comparison;
+    add(
+      detail,
+      "small",
+      "Local comparison only · " +
+        (report.blocked
+          ? "blocked · " + report.blocked
+          : report.model + " · " + money(report.maximum)) +
+        " · no change to the approved route",
+    );
+  }
   if (
     j.intent?.kind === "studio" &&
     (j.expired || !d.enabled || j.generation !== d.generation)

@@ -131,7 +131,8 @@ async fn available(
         .discovery
         .as_ref()
         .is_some_and(|d| used + max <= d.cap_micros && (cfg!(debug_assertions) || d.live))
-        && settings.allows(&app.policy, &settings::spend(conn).await?, agent, max))
+        && settings.allows(&app.policy, &settings::spend(conn).await?, agent, max)
+        && max <= crate::comparison::allowance(conn, app).await?.left)
 }
 const ROWS:&str="SELECT jsonb_build_object('digest',digest,'state',phase,'ledger',j.state,'maximum',maximum,'charged',charged,
  'subject',subject,'owner',requested_by,'reviewer',reviewer,'expires',least(expires,to_timestamp(owner_until)),
@@ -321,7 +322,13 @@ pub async fn handle(
                 {
                     return Err(S::CONFLICT);
                 }
-                json!({"digest":p.digest,"maximum":p.maximum,"envelope":p.envelope,"tariff":p.subject["tariff"],"selection":p.subject["selection"]})
+                let mut result = json!({"digest":p.digest,"maximum":p.maximum,"envelope":p.envelope,"tariff":p.subject["tariff"],"selection":p.subject["selection"]});
+                if let Some(report) =
+                    crate::comparison::observe(&mut tx, &app, &settings, &p.subject).await?
+                {
+                    result["comparison"] = report;
+                }
+                result
             }
         }
         Action::Approve { ref digest } | Action::Reject { ref digest } if role == "reviewer" => {
@@ -462,11 +469,7 @@ async fn dispatch(app: &App) -> Api<bool> {
             return Ok(true);
         }
     };
-    sqlx::query("UPDATE pilot_jobs SET state='sending' WHERE digest=$1 AND kind='discovery'")
-        .bind(&digest)
-        .execute(&mut *tx)
-        .await
-        .map_err(offline)?;
+    reserve(&mut tx, &digest, Some(&app.policy.reviewer)).await?;
     sqlx::query("UPDATE pilot_discovery SET phase='sending',sent=clock_timestamp(),payload=NULL WHERE digest=$1").bind(&digest).execute(&mut *tx).await.map_err(offline)?;
     audit(&mut tx, "worker", "discovery.sending", &digest).await?;
     tx.commit().await.map_err(offline)?;

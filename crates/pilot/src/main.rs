@@ -1,3 +1,5 @@
+#[path = "provider/comparison.rs"]
+mod comparison;
 mod engineering;
 mod github;
 mod pilot;
@@ -44,6 +46,8 @@ fn segment(s: &str) -> bool {
 #[serde(deny_unknown_fields)]
 struct Policy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    comparison: Option<comparison::Policy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     discovery: Option<DiscoveryPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     products: Option<pilot::products::Policy>,
@@ -84,6 +88,9 @@ struct DiscoveryPolicy {
 }
 impl Policy {
     fn validate(&self) -> Result<()> {
+        if let Some(c) = &self.comparison {
+            c.validate(self)?;
+        }
         if let Some(p) = &self.products {
             ensure!(self.discovery.is_some());
             p.validate()?;

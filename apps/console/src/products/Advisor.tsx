@@ -5,6 +5,7 @@ type Advice = Record<string, string>;
 type Preview = {
   digest: string;
   envelope: unknown;
+  comparison?: unknown;
   selection: unknown;
   tariff: { model: string; provider: string };
   maximum: number;
@@ -127,6 +128,12 @@ export function Advisor({
               {proposal.plan.tariff.provider} / {proposal.plan.tariff.model} ·
               maximum ${(proposal.plan.maximum / 1e6).toFixed(6)}
             </p>
+            {proposal.plan.comparison != null && (
+              <details>
+                <summary>Local route comparison only</summary>
+                <pre>{JSON.stringify(proposal.plan.comparison, null, 2)}</pre>
+              </details>
+            )}
             <pre>{JSON.stringify(proposal.plan.selection, null, 2)}</pre>
             <pre>{JSON.stringify(proposal.plan.envelope, null, 2)}</pre>
             <button onClick={() => void act("send")}>
