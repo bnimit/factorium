@@ -17,21 +17,110 @@
       <section id="heading">
         <div>
           <h1>AI settings</h1>
-          <a id="prompts-link" href="/prompts" hidden>Manage system prompts</a>
+
           <p id="context"></p>
         </div>
         <button class="primary" id="save" disabled>Save changes</button>
       </section>
       <p id="message" role="status">Checking administrator access…</p>
+      <button id="reconnect" hidden>Reconnect</button>
       <div id="form" hidden>
         <aside>
-          <section>
-            <h2>Provider keys</h2>
+          <nav aria-label="AI settings">
+            <a href="#connections">AI Connections</a>
+            <a href="#library">Model Library</a>
+            <a href="#routes">Intelligent Routing</a>
+            <a href="#roles">Agent Configuration</a>
+            <a href="#billing">Usage &amp; Billing</a>
+          </nav>
+          <p>
+            Saving changes closes pending reviews. Approved sends may still
+            finish.
+          </p>
+        </aside>
+        <div>
+          <section id="connections" tabindex="-1">
+            <h2>AI Connections</h2>
             <p id="hint"></p>
             <div id="keys"></div>
+            <div id="vault"></div>
+            <p id="notice" role="status"></p>
           </section>
-          <section>
-            <h2>Spending limit</h2>
+          <section id="library" tabindex="-1">
+            <h2>Model Library</h2>
+            <p>
+              Direct models use project-approved rates. Final eligibility
+              depends on the task, key and available budget.
+            </p>
+            <div id="direct"></div>
+            <div id="evidence"></div>
+          </section>
+          <section id="routes" tabindex="-1">
+            <h2>Intelligent Routing</h2>
+            <p>
+              Try a synthetic task with saved settings. This local preview sends
+              nothing and costs $0.
+            </p>
+            <div class="pair">
+              <div>
+                <label for="role">Agent to preview</label
+                ><select id="role"></select>
+              </div>
+              <div>
+                <label for="vendor">Direct provider</label
+                ><select id="vendor"></select>
+              </div>
+            </div>
+            <button id="preview">Preview route</button>
+            <div id="quote" role="status"></div>
+            <p>
+              To run a test, an operator must request review in the
+              <a href="/">review queue</a>. A reviewer must approve the send.
+              Live tests can incur charges.
+            </p>
+            <div id="routing-panel" hidden>
+              <label for="routing">Advisory model preference</label>
+              <select id="routing" aria-describedby="routing-hint">
+                <option value="economy">Economy · lowest maximum cost</option>
+                <option value="balanced">
+                  Balanced · match task complexity
+                </option>
+                <option value="quality">
+                  Maximum quality · highest model class
+                </option>
+              </select>
+              <p id="routing-hint">
+                Applies to product advice only. Your provider, model overrides
+                and spending limits always apply.
+              </p>
+            </div>
+          </section>
+          <section id="roles" tabindex="-1">
+            <a id="prompts-link" href="/prompts" hidden
+              >Manage system prompts</a
+            >
+            <div class="row">
+              <h2>Agent Configuration</h2>
+              <select id="team" aria-label="Filter by team">
+                <option value="">All teams</option>
+              </select>
+            </div>
+            <p>
+              Auto matches each task to a model from your chosen provider.
+              Choose a specific model to override it. Blank limits share the
+              project budget.
+            </p>
+            <div class="row" id="automatic"></div>
+            <div id="columns" aria-hidden="true">
+              <span>Agent</span><span>Model</span><span>Limit (USD)</span>
+            </div>
+            <div id="agents"></div>
+          </section>
+
+          <section id="billing" tabindex="-1">
+            <h2>Usage &amp; Billing</h2>
+            <p id="payer"></p>
+            <div id="ledger" class="pair"></div>
             <p>Lifetime budget for this project, including pending charges.</p>
             <label for="cap">Project limit in USD</label
             ><input
@@ -45,43 +134,7 @@
             <p id="spent"></p>
             <p id="ceiling"></p>
           </section>
-          <p>
-            Saving changes closes pending reviews. Approved sends may still
-            finish.
-          </p>
-        </aside>
-        <section>
-          <div class="row">
-            <h2>Agent models</h2>
-            <select id="team" aria-label="Filter by team">
-              <option value="">All teams</option>
-            </select>
-          </div>
-          <p>
-            Auto matches each task to a model from your chosen provider. Choose
-            a specific model to override it. Blank limits share the project
-            budget.
-          </p>
-          <div id="routing-panel" hidden>
-            <label for="routing">Advisory model preference</label>
-            <select id="routing" aria-describedby="routing-hint">
-              <option value="economy">Economy · lowest maximum cost</option>
-              <option value="balanced">Balanced · match task complexity</option>
-              <option value="quality">
-                Maximum quality · highest model class
-              </option>
-            </select>
-            <p id="routing-hint">
-              Applies to product advice only. Your provider, model overrides and
-              spending limits always apply.
-            </p>
-          </div>
-          <div class="row" id="automatic"></div>
-          <div id="columns" aria-hidden="true">
-            <span>Agent</span><span>Model</span><span>Limit (USD)</span>
-          </div>
-          <div id="agents"></div>
-        </section>
+        </div>
       </div>
     </main>
   </body>

@@ -155,6 +155,7 @@ def gateway(faults):
         with service(folder, cfg) as call:
             state = call("settings")
             assert state["spent"]["backend"] == 123
+            assert state["billing"] == dict(held=123, settled=0)
             for k in ("keys", "generation", "models", "agents", "cap"):
                 assert state[k] == saved[k], k
             assert (
@@ -468,6 +469,69 @@ def oauth(folder, cfg, pg, request, origin, faults):
         assert request("list")["revoke_upstream"]
 
 
+def settings(faults, browser):
+    import time
+    from provider_endpoints import Inference
+
+    with fixture(remote=Inference) as (folder, cfg, pg, _):
+        origin = "http://127.0.0.1:" + cfg["PILOT_PORT"]
+        (folder / "connections-1.key").write_bytes(os.urandom(32))
+        cfg.update(PILOT_CONNECTIONS_ORIGIN=origin, PILOT_CONNECTIONS_VERSION="1")
+        (folder / "endpoints.json").write_text(
+            json.dumps(
+                [
+                    dict(
+                        id="local",
+                        kind="ollama",
+                        model="gpt-small",
+                        base="http://127.0.0.1:" + cfg["PILOT_TEST_PORT"] + "/v1",
+                        ip="127.0.0.1",
+                        network="fixture",
+                        features=["text"],
+                        daily_calls=1,
+                        timeout_ms=1200,
+                        valid_until=int(time.time()) + 600,
+                        cloud_disabled=True,
+                        isolated=True,
+                        billing={"mode": "unmetered"},
+                    )
+                ]
+            )
+        )
+        with service(folder, cfg) as call:
+            data = call("settings")
+            call(
+                "configure",
+                generation=data["generation"],
+                cap=data["cap"],
+                agents={},
+                keys={p: "" for p in data["keys"]},
+            )
+            if browser:
+                subprocess.run(
+                    ["node", "apps/console/settings-test.mjs"],
+                    input=json.dumps(
+                        dict(
+                            origin=origin,
+                            admin=token(folder, "admin"),
+                            operator=token(folder, "operator"),
+                        )
+                    ),
+                    text=True,
+                    check=True,
+                )
+            state = call("settings")
+            target = dict(
+                agent="intake", provider="openai", generation=state["generation"]
+            )
+            call("preview", 403, "operator", **target)
+            assert call("preview", **target)["blocked"]
+            assert state["billing"] == dict(held=0, settled=0)
+            if faults:
+                call("preview", 409, **{**target, "generation": -1})
+            assert sql(pg, "SELECT count(*) FROM pilot_jobs") == "0"
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Enable assertions")
@@ -491,6 +555,7 @@ def main():
 
     cases = {
         "gateway": gateway,
+        "settings": lambda f: settings(f, args.browser),
         "endpoints": lambda f: provider_endpoints.exercise(service, PATH, f),
         "openrouter": lambda f: provider_router.exercise(
             Exchange, service, oauth, PATH, f

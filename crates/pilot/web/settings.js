@@ -1,7 +1,11 @@
 const el = (id) => document.getElementById(id);
 const usd = (n) => String(n / 1e6);
 const money = (n) => "$" + usd(n);
-const names = { anthropic: "Anthropic", openai: "OpenAI" };
+const names = {
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+};
 const teams = {
   Discover: "Discovery",
   Define: "Definition",
@@ -32,6 +36,7 @@ function message(text, error = false) {
   target.textContent = text;
 }
 function changed() {
+  el("quote").replaceChildren();
   dirty = true;
   el("save").disabled = busy;
   message("Unsaved changes. Saving closes all pending reviews.");
@@ -106,7 +111,10 @@ function renderKeys(data) {
               field.maxLength = 1024;
               field.focus();
             }
-            action(controls, "Cancel", reset);
+            action(controls, "Cancel", () => {
+              reset();
+              controls.firstElementChild.focus();
+            });
           },
         );
       if (active)
@@ -138,6 +146,9 @@ function render(data) {
     ? "Synthetic tests available for all " + data.catalog.length + " agents."
     : "Model choices apply when each role is enabled.";
   renderKeys(data);
+  el("reconnect").hidden = true;
+  renderSummary(data);
+  loadVault(data);
   const spent = Object.values(data.spent).reduce((a, b) => a + b, 0);
   el("cap").value = usd(data.cap);
   el("usage").max = data.cap || 1;
@@ -216,6 +227,9 @@ function clear(reason) {
   el("prompts-link").hidden = true;
   clearTimeout(timeout);
   state = null;
+  el("reconnect").hidden = false;
+  for (const id of ["vault", "notice", "quote", "evidence", "direct", "ledger"])
+    el(id).replaceChildren();
   dirty = false;
   el("form").hidden = true;
   el("keys").replaceChildren();
@@ -265,6 +279,10 @@ function configuration() {
 }
 async function update(save = false) {
   if (busy) return;
+  if (save && el("vault").querySelector("input[type=password]")?.value) {
+    message("Save or cancel the separate connection first.", true);
+    return;
+  }
   busy = true;
   try {
     if (!window.isSecureContext) throw Error("Open settings over HTTPS.");
@@ -290,11 +308,14 @@ async function update(save = false) {
       );
     if (!response.ok)
       throw Error("Settings unavailable. Refresh to verify the saved state.");
-    render(await response.json());
+    const data = await response.json();
+    if (save && !state) return;
+    render(data);
     message(
       save ? "Settings saved. Request a fresh review before sending." : "",
     );
   } catch (err) {
+    if (!state) el("reconnect").hidden = false;
     message(err.message, true);
     el("message").scrollIntoView({ block: "nearest" });
   } finally {
@@ -304,11 +325,414 @@ async function update(save = false) {
   }
 }
 el("form").oninput = (e) => {
-  if (e.target.id !== "team") changed();
+  if (e.target.closest("#vault") || e.target.id === "team") return;
+  if (["role", "vendor"].includes(e.target.id)) {
+    el("quote").replaceChildren();
+    return;
+  }
+  changed();
 };
 el("save").onclick = () => update(true);
 window.addEventListener("pagehide", () => clear("Refresh to reconnect."));
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) update();
 });
+function renderSummary(data) {
+  for (const id of [
+    "role",
+    "vendor",
+    "quote",
+    "direct",
+    "ledger",
+    "notice",
+    "vault",
+    "evidence",
+  ])
+    el(id).replaceChildren();
+  for (const a of data.catalog) add(el("role"), "option", a.name).value = a.id;
+  for (const p of Object.keys(data.keys))
+    add(el("vendor"), "option", names[p]).value = p;
+  for (const m of data.models) {
+    const row = add(el("direct"), "article");
+    add(row, "b", names[m.provider] + " / " + m.model);
+    add(
+      row,
+      "small",
+      m.class +
+        " · " +
+        money(m.maximum) +
+        " maximum · " +
+        (data.enabled ? statusText[data.keys[m.provider]] : "Stopped"),
+    );
+  }
+  el("payer").textContent = data.simulation
+    ? "Local simulation · simulated USD only"
+    : "Direct provider account pays · USD · project " + data.project;
+  for (const [title, value] of [
+    ["Settled", data.billing.settled],
+    ["On hold", data.billing.held],
+  ]) {
+    const box = add(el("ledger"), "div");
+    add(box, "span", title).className = "label";
+    add(box, "b", money(value));
+  }
+}
+el("reconnect").onclick = () => update();
+async function post(path, payload) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "X-Factorium": "pilot", "Content-Type": "application/json" },
+    cache: "no-store",
+    redirect: "error",
+    body: JSON.stringify(payload),
+  });
+  if (response.status === 401 || response.status === 403) {
+    clear("Sign in again with administrator access and MFA.");
+    throw Error("Session unavailable.");
+  }
+  if (!response.ok)
+    throw Error(
+      {
+        404: "This check is unavailable. Verify project enrollment.",
+        409: "Stale or blocked. Check the stop state and reload connections.",
+        422: "Check the key format and provider.",
+        502: "Check failed. Review upstream revocation before trying again.",
+      }[response.status] ||
+        "Connection unavailable. Refresh to verify the outcome.",
+    );
+  return response.json();
+}
+el("preview").onclick = async () => {
+  const current = state,
+    agent = el("role").value,
+    provider = el("vendor").value;
+  const box = el("quote");
+  if (dirty) {
+    box.textContent = "Save or reload your changes before previewing.";
+    return;
+  }
+  el("preview").disabled = true;
+  try {
+    const plan = await post("/pilot", {
+      action: "preview",
+      generation: current.generation,
+      agent,
+      provider,
+    });
+    if (
+      state !== current ||
+      dirty ||
+      agent !== el("role").value ||
+      provider !== el("vendor").value
+    )
+      return;
+    if (plan.blocked) {
+      box.textContent = "Blocked · " + plan.blocked;
+      return;
+    }
+    box.replaceChildren();
+    add(
+      box,
+      "b",
+      "Reviewer → " +
+        (current.simulation ? "Local simulation of " : "External account at ") +
+        names[plan.provider] +
+        " / " +
+        plan.model,
+    );
+    add(
+      box,
+      "p",
+      plan.selection.reason +
+        " · " +
+        plan.selection.mode +
+        " · " +
+        plan.selection.class +
+        " · maximum " +
+        money(plan.maximum) +
+        " USD",
+    );
+    add(
+      box,
+      "small",
+      "Shared on approval only · fixed fictional exercise, role instructions and response format.",
+    );
+  } catch (e) {
+    box.textContent = e.message + " Reconnect to load saved settings.";
+    el("reconnect").hidden = false;
+  } finally {
+    el("preview").disabled = false;
+  }
+};
+const connection = (action, values = {}) =>
+  post("/v1/connections", { action, ...values });
+function vaultButton(parent, title, fn) {
+  const button = add(parent, "button", title);
+  button.onclick = async () => {
+    if (busy) return;
+    const current = state;
+    busy = true;
+    el("save").disabled = true;
+    el("vault").inert = true;
+    el("evidence").inert = true;
+    el("notice").textContent = "Checking…";
+    try {
+      const msg = await fn();
+      if (state === current && msg) el("notice").textContent = msg;
+    } catch (e) {
+      if (state === current) el("notice").textContent = e.message;
+    } finally {
+      busy = false;
+      el("save").disabled = !dirty;
+      el("vault").inert = false;
+      el("evidence").inert = false;
+      if (current === state)
+        (button.isConnected
+          ? button
+          : el("vault").querySelector("input, a, button")
+        )?.focus();
+    }
+  };
+  return button;
+}
+function mutation(parent, label, cmd, args, msg) {
+  vaultButton(parent, label, async () => {
+    const current = state;
+    const result = await connection(cmd, args);
+    if (current !== state) return;
+    await loadVault(current);
+    return msg + (result.status ? " · " + result.status : "");
+  });
+}
+async function loadVault(current) {
+  const area = el("vault"),
+    evidence = el("evidence");
+  area.replaceChildren();
+  evidence.replaceChildren();
+  add(area, "h3", "Additional connections · dispatch disabled");
+  if (!current.enrollment) {
+    add(
+      area,
+      "p",
+      "OpenRouter and compatible endpoints require the optional connection vault. Ask your administrator to enable enrollment.",
+    );
+    return;
+  }
+  try {
+    const { connections, setup, revoke_upstream } = await connection("list");
+    const { endpoints } = current.enabled
+      ? await connection("endpoints")
+      : { endpoints: [] };
+    if (state !== current) return;
+    add(
+      area,
+      "p",
+      "Saved separately. Key checks are local. Network checks use fixed samples on loopback only. No paid runs.",
+    );
+    if (revoke_upstream) {
+      add(
+        area,
+        "p",
+        "Uncertain exchange. Revoke the key upstream first, then confirm after expiry.",
+      );
+      mutation(
+        area,
+        "I revoked the upstream key",
+        "confirm_revocation",
+        {},
+        "Revocation recorded",
+      );
+    } else if (setup) {
+      if (setup === "returned")
+        mutation(
+          area,
+          "Finish guided simulation",
+          "finish",
+          {},
+          "Connection saved",
+        );
+      else
+        add(
+          area,
+          "p",
+          "Waiting for the simulated provider. Cancel if you lost the authorization page.",
+        );
+      mutation(area, "Cancel setup", "cancel", {}, "Setup cancelled");
+    } else if (current.enabled) {
+      vaultButton(area, "Set up OpenRouter", () => showSetup(area, current));
+    }
+    vaultButton(area, "Reload connections", () =>
+      loadVault(current).then(() => "Connections refreshed"),
+    );
+    for (const c of connections) {
+      const row = add(area, "article"),
+        ref = { id: c.id, revision: c.revision };
+      add(
+        row,
+        "b",
+        names[c.provider] +
+          " · " +
+          c.scope +
+          " · " +
+          c.state +
+          " · v" +
+          c.revision,
+      );
+      if (c.state === "saved" && current.enabled) {
+        vaultButton(row, "Check local key", async () => {
+          await connection("verify", ref);
+          return "Local key verified. Provider access remains untested.";
+        });
+        mutation(row, "Disable", "disable", ref, "Key removed");
+        if (current.simulation && c.provider === "openrouter") {
+          mutation(
+            row,
+            "Refresh network catalog",
+            "refresh",
+            ref,
+            "Catalog refreshed",
+          );
+          await showCatalog(current, c, ref);
+          if (state !== current) return;
+        }
+      }
+      if (current.enabled)
+        vaultButton(row, "Replace saved key", () =>
+          showSetup(area, current, ref, c.provider),
+        );
+      mutation(row, "Disconnect", "disconnect", ref, "Connection disconnected");
+    }
+    for (const ep of endpoints) {
+      const item = add(evidence, "article");
+      add(item, "b", ep.kind + " / " + ep.id + " / " + ep.model);
+      add(
+        item,
+        "small",
+        "Dispatch disabled · " + ep.remaining_today + " checks left today",
+      );
+      for (const f of ep.features) {
+        add(item, "small", f + " · " + (ep.checks[f] || "unverified"));
+        if (ep.testable && !ep.checks[f])
+          mutation(
+            item,
+            "Check " + f + " on loopback",
+            "check_endpoint",
+            { id: ep.id, digest: ep.digest, feature: f },
+            "Endpoint checked",
+          );
+      }
+    }
+  } catch (e) {
+    if (current !== state) return;
+    add(area, "p", e.message);
+    vaultButton(area, "Reload connections", () => loadVault(current));
+  }
+}
+async function showCatalog(current, c, ref) {
+  let catalog;
+  try {
+    catalog = await connection("catalog", ref);
+  } catch (e) {
+    if (current === state)
+      add(
+        el("evidence"),
+        "p",
+        "OpenRouter · " +
+          c.scope +
+          " · no usable catalog. Check enrollment and refresh.",
+      );
+    return;
+  }
+  if (current !== state) return;
+  for (const r of catalog.routes) {
+    const row = add(el("evidence"), "article");
+    add(
+      row,
+      "b",
+      "OpenRouter · " +
+        c.scope +
+        " → " +
+        r.provider +
+        " / " +
+        r.tag +
+        " / " +
+        r.model,
+    );
+    add(
+      row,
+      "small",
+      (catalog.fresh ? catalog.status : "Stale · refresh required") +
+        " · " +
+        (catalog.receipt?.evidence || catalog.evidence) +
+        " · " +
+        catalog.region +
+        " · dispatch disabled",
+    );
+    if (catalog.fresh && catalog.status === "fresh")
+      mutation(
+        row,
+        "Check route on loopback",
+        "check_route",
+        { ...ref, digest: catalog.digest, model: r.model },
+        "Route checked",
+      );
+  }
+}
+function showSetup(area, current, ref, provider = "openrouter") {
+  area.replaceChildren();
+  add(
+    area,
+    "h3",
+    names[provider] + " · " + (ref ? "replacement" : "personal connection"),
+  );
+  add(
+    area,
+    "p",
+    current.simulation
+      ? "Use fixture keys only."
+      : "Paste a key to store it encrypted. Dispatch remains disabled.",
+  );
+  const field = add(area, "input");
+  field.type = "password";
+  field.autocomplete = "new-password";
+  field.maxLength = 1024;
+  field.setAttribute("aria-label", names[provider] + " API key");
+  vaultButton(area, "Save connection", async () => {
+    const key = field.value.trim();
+    field.value = "";
+    await connection(ref ? "rotate" : "create", {
+      ...(ref || { scope: "personal", provider }),
+      key,
+    });
+    if (current === state) await loadVault(current);
+    return "Connection saved";
+  });
+  if (!ref && current.simulation)
+    vaultButton(area, "Start guided simulation", async () => {
+      if (dirty)
+        return "Save or discard direct changes before leaving settings.";
+      const { authorization_url } = await connection("begin");
+      if (current !== state) return;
+      const url = new URL(authorization_url);
+      if (
+        url.protocol !== "http:" ||
+        url.hostname !== "127.0.0.1" ||
+        url.pathname !== "/auth" ||
+        url.username ||
+        url.password
+      )
+        throw Error("Invalid simulation URL.");
+      area.replaceChildren();
+      const link = add(area, "a", "Continue to simulated authorization");
+      link.href = url.href;
+      link.rel = "noreferrer";
+      mutation(area, "Cancel setup", "cancel", {}, "Setup cancelled");
+      return "Return here in the same session to finish within five minutes.";
+    });
+  vaultButton(area, "Cancel setup", async () => {
+    await loadVault(current);
+    return "Setup cancelled";
+  });
+  return "Choose how to save this connection.";
+}
 update();

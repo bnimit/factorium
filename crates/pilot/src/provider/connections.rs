@@ -409,7 +409,10 @@ async fn handle(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) ->
             .fetch_one(&mut *tx)
             .await
             .map_err(offline)?;
-            json!({"connections":rows.iter().map(|r|r.public()).collect::<Vec<_>>(),"revoke_upstream":blocked})
+            let setup:Option<String>=sqlx::query_scalar("SELECT phase FROM pilot_oauth WHERE actor=$1 AND expires>clock_timestamp() AND generation=$2 AND session_hash=$3")
+                .bind(&actor.sub).bind(generation).bind(hash(headers.get("authorization").ok_or(S::UNAUTHORIZED)?.as_bytes()))
+                .fetch_optional(&mut *tx).await.map_err(offline)?;
+            json!({"setup":setup,"connections":rows.iter().map(|r|r.public()).collect::<Vec<_>>(),"revoke_upstream":blocked})
         }
         Command::Create {
             scope,

@@ -6,10 +6,11 @@ type Preview = {
   digest: string;
   envelope: unknown;
   selection: unknown;
-  tariff: { model: string };
+  tariff: { model: string; provider: string };
   maximum: number;
 };
 type Job = {
+  tariff: Preview["tariff"];
   book: string;
   revision: number;
   agent: string;
@@ -123,8 +124,8 @@ export function Advisor({
         {proposal && (
           <>
             <p>
-              {proposal.plan.tariff.model} · maximum $
-              {(proposal.plan.maximum / 1e6).toFixed(6)}
+              {proposal.plan.tariff.provider} / {proposal.plan.tariff.model} ·
+              maximum ${(proposal.plan.maximum / 1e6).toFixed(6)}
             </p>
             <pre>{JSON.stringify(proposal.plan.selection, null, 2)}</pre>
             <pre>{JSON.stringify(proposal.plan.envelope, null, 2)}</pre>
@@ -136,7 +137,11 @@ export function Advisor({
         <button onClick={() => void act("refresh")}>Refresh advice</button>
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      {job && <p role="status">Request · {job.state}</p>}
+      {job && (
+        <p role="status">
+          Request · {job.state} · {job.tariff.provider} / {job.tariff.model}
+        </p>
+      )}
       {job?.candidate && (
         <>
           <h3>Unconfirmed suggestion</h3>

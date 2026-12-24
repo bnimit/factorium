@@ -262,3 +262,149 @@ h3 {
   background: var(--blue);
   color: white;
 }
+#form {
+  grid-template-columns: minmax(195px, 23%) minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+#form section {
+  margin-bottom: 44px;
+  min-width: 0;
+}
+#form aside {
+  display: block;
+}
+#form nav {
+  counter-reset: step;
+  display: grid;
+  margin-bottom: 24px;
+}
+nav a {
+  border-top: 1px solid var(--rule);
+  padding: 14px 0;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  font-size: 15px;
+  color: #141821;
+}
+nav a:before {
+  counter-increment: step;
+  content: counter(step, decimal-leading-zero);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  border-left: 5px solid #7641f4;
+  padding-left: 10px;
+  color: var(--muted);
+}
+nav a:nth-child(2):before {
+  border-color: #087df5;
+}
+nav a:nth-child(3):before {
+  border-color: #ff8315;
+}
+nav a:nth-child(4):before {
+  border-color: #00b782;
+}
+nav a:nth-child(5):before {
+  border-color: #ef3288;
+}
+nav a:hover {
+  color: var(--blue);
+}
+#form article {
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}
+#vault {
+  margin-top: 20px;
+  --team: #7641f4;
+}
+#vault input {
+  margin: 8px 0;
+}
+#vault button,
+#evidence button,
+#preview {
+  margin: 10px 8px 0 0;
+}
+#vault b,
+#vault a {
+  display: block;
+}
+#notice,
+#quote:not(:empty) {
+  color: var(--blue);
+  font-weight: 600;
+}
+#quote:not(:empty) {
+  padding: 18px;
+  background: #f0f5ff;
+  margin-top: 16px;
+  border-left: 5px solid #087df5;
+}
+#quote p {
+  margin-bottom: 4px;
+}
+.pair,
+#keys {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+#ledger {
+  padding: 20px;
+  background: #f5f7fc;
+  font-size: 24px;
+  margin-top: 18px;
+}
+#prompts-link {
+  display: inline-block;
+  margin-bottom: 12px;
+}
+#roles select {
+  margin-top: 0;
+}
+#preview {
+  background: #1844b3;
+  color: white;
+}
+#form :focus-visible {
+  outline: 3px solid #2458e5;
+  outline-offset: 3px;
+}
+@media (min-width: 821px) {
+  #form aside {
+    position: sticky;
+    top: 155px;
+    align-self: start;
+  }
+}
+@media (max-width: 820px) {
+  #form:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #form nav {
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  }
+}
+@media (max-width: 550px) {
+  .pair,
+  #keys {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  nav a {
+    padding: 9px 0;
+  }
+  #heading {
+    position: static;
+  }
+  html {
+    scroll-padding-top: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

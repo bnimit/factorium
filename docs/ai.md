@@ -16,6 +16,16 @@ Keys and model choices apply to the pilot. Saving a key leaves local Ideas, Quic
 
 Each live provider request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
 
+## Navigate AI settings
+
+Open **Settings** in the pilot as a project administrator with recent MFA. Use the five links to jump between sections. Saving direct settings closes pending reviews. Reconnect after a competing edit and check the saved values before making changes again.
+
+- **AI Connections** shows direct key status. The optional [connection vault](#manage-saved-connections) has its own save action. **Check local key** checks that the server can read a saved key. **Refresh network catalog** and endpoint checks contact a configured loopback simulator only when you choose them. In a debug pilot with a simulated authorization service, choose **Set up OpenRouter**, start the guided simulation, follow the loopback link and finish in the same session. You can cancel before the exchange. Revoke an uncertain key upstream before confirming recovery.
+- **Model Library** separates direct models and approved maximums from endpoint checks and OpenRouter catalog evidence. A matching model name does not make a saved connection eligible for dispatch.
+- **Intelligent Routing** previews a synthetic exercise using saved settings. Select the agent and direct provider to see the recipient, model, data categories and maximum charge, or the reason it is blocked. A preview makes no model request and reserves no money. Start a potentially billable test separately in the operator review queue.
+- **Agent Configuration** lets you choose a provider or pin a direct model for any of the twenty roles, set limits and open the prompt editor where enabled.
+- **Usage & Billing** separates settled charges from pending holds. The project limit includes both. All amounts use USD. Simulated charges are fictional. Actual provider invoices may include additional account fees.
+
 ## Try it locally
 
 Follow the [local build instructions](../README.md#create-a-project-locally) and launch with `python3 -B tools/phase2.py --demo --temporal temporal`. The **Settings** link opens the pilot admin page. **Account → AI settings** also appears for administrators. The terminal prints three separate loopback links for the admin, operator and reviewer. These local links exercise disposable identities, PostgreSQL and model doubles. They accept only test credentials. The pilot preview resets on exit, including when the main demo uses `--keep-data`. Opening the static HTML file alone cannot access settings.

@@ -59,6 +59,11 @@ pub enum Command {
         subject: String,
     },
     Settings,
+    Preview {
+        generation: i64,
+        agent: String,
+        provider: String,
+    },
     Configure {
         routing: Option<settings::Routing>,
         generation: i64,
@@ -357,10 +362,22 @@ pub async fn handle(
     let p = &app.policy;
     let (mut tx, enabled, generation) = app.lock().await?;
     let mut settings = Settings::load(&mut tx).await?;
+    let billing = if role == "admin" && matches!(cmd, Command::Settings | Command::Configure { .. })
+    {
+        sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object(
+            'settled',coalesce(sum(charged) FILTER (WHERE state='complete'),0),
+            'held',coalesce(sum(maximum) FILTER (WHERE state IN ('uncertain','sending')),0)) FROM pilot_jobs")
+            .fetch_one(&mut *tx).await.map_err(offline)?
+    } else {
+        Value::Null
+    };
     let public = |settings: &Settings, spent: &settings::Spend, revision: i64| {
         let mut data = settings.public(&app, spent);
         data["generation"] = json!(revision);
         data["simulation"] = json!(cfg!(debug_assertions));
+        data["billing"] = billing.clone();
+        data["enrollment"] = json!(app.enrollment.is_some());
+        data["enabled"] = json!(enabled);
         data["project"] = json!(p.project);
         data["valid_for"] = json!(actor.exp.min(actor.auth_time + 300).saturating_sub(now()));
         Json(data)
@@ -384,6 +401,44 @@ pub async fn handle(
             audit(&mut tx, who, "inspected", &hash(report.to_string())).await?;
             tx.commit().await.map_err(offline)?;
             Ok(Json(report))
+        }
+        Command::Preview {
+            generation: expected,
+            agent,
+            provider,
+        } if role == "admin" => {
+            if expected != generation
+                || actor.exp <= now()
+                || now().saturating_sub(actor.auth_time) > 300
+            {
+                return Err(S::CONFLICT);
+            }
+            factorium_domain::catalog::role(&agent).map_err(|_| S::BAD_REQUEST)?;
+            let spent = settings::spend(&mut tx).await?;
+            let sample = json!({"test":true,"evidence":SAMPLE});
+            let reason = if !enabled {
+                "Pilot stopped. Resume in the review queue."
+            } else if !p.allow_agent_tests {
+                "Synthetic tests disabled by project policy."
+            } else if !matches!(
+                settings.public(&app, &spent)["keys"][&provider].as_str(),
+                Some("mounted" | "saved")
+            ) {
+                "Add a direct key in AI Connections and save changes."
+            } else if let Ok((tariff, _, selection)) =
+                settings.route(&app, &agent, &provider, None, &sample)
+            {
+                let maximum = tariff.maximum().map_err(offline)?;
+                if settings.allows(p, &spent, &agent, maximum) {
+                    return Ok(Json(
+                        json!({"provider":provider,"model":tariff.model,"maximum":maximum,"selection":selection}),
+                    ));
+                }
+                "Insufficient budget. Check the project and agent limits."
+            } else {
+                "Check this agent’s pinned model, provider and connection revision."
+            };
+            Ok(Json(json!({"blocked":reason})))
         }
         Command::Settings if role == "admin" => {
             let spent = settings::spend(&mut tx).await?;

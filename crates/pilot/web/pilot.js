@@ -1,3 +1,7 @@
+const providerName = (key) =>
+  ({ openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter" })[
+    key
+  ] ?? key;
 const el = (id) => document.getElementById(id);
 const money = (n) => "$" + (n / 1e6).toFixed(6);
 const title = (s) => s[0].toUpperCase() + s.slice(1);
@@ -244,7 +248,7 @@ function render(d) {
           .filter(
             (n) => allowed.has(n) && ["mounted", "saved"].includes(r.keys[n]),
           )
-          .map((n) => [n, n === "openai" ? "OpenAI" : "Anthropic"]),
+          .map((n) => [n, providerName(n)]),
         prev,
       );
       fillModels(prevModel);
@@ -312,7 +316,13 @@ function render(d) {
     add(
       btn,
       "small",
-      j.tariff.model + " · " + state(j, d) + " · " + j.digest.slice(0, 7),
+      providerName(j.tariff.provider) +
+        " / " +
+        j.tariff.model +
+        " · " +
+        state(j, d) +
+        " · " +
+        j.digest.slice(0, 7),
     );
   }
   const j = current;
@@ -323,7 +333,7 @@ function render(d) {
     "h2",
     title(j.agent) +
       (j.test ? " test → " : " → ") +
-      (j.tariff.provider === "openai" ? "OpenAI" : "Anthropic"),
+      providerName(j.tariff.provider),
   );
   add(row, "span", state(j, d), "state " + j.state);
   add(
@@ -490,8 +500,7 @@ function requestFor(panel, d, agent, label, task) {
     "aria-label",
     panel.tagName === "DETAILS" ? "Studio AI service" : agent + " provider",
   );
-  for (const p of providers)
-    add(picker, "option", p === "openai" ? "OpenAI" : "Anthropic").value = p;
+  for (const p of providers) add(picker, "option", providerName(p)).value = p;
   add(row, "small", choice.model || "Auto · choose a model for this task");
   button(
     row,
