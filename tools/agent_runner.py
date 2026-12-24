@@ -40,15 +40,33 @@ def leftovers():
     ).strip()
 
 
+# Copy only the distributable files to a clean directory and measure the
+# resulting bytes inside the container. Never import candidate JavaScript in Node.
+ASSEMBLE = b"""
+const fs = require('node:fs'), crypto = require('node:crypto');
+fs.mkdirSync('dist');
+const dist={};
+for(const name of ['app.mjs','index.html','shell.mjs','worker.mjs']){
+    fs.copyFileSync(name,'dist/'+name);
+    dist[name]=fs.readFileSync('dist/'+name,'utf8');
+    if (!dist[name].length) process.exit(1);
+}
+process.stdout.write(crypto.createHash('sha256').update(JSON.stringify(dist)).digest('hex'));
+"""
+
+
 def build(files):
+    require(set(files) == {"app.mjs", *FILES})
     entries = {k: v.encode() for k, v in files.items()}
-    isolated(
+    entries["assemble.cjs"] = ASSEMBLE
+    measured = isolated(
         entries,
         runner.POLICY["image"],
         qa.SHELL
-        + '\nfor f in app.mjs worker.mjs shell.mjs; do node --check "$f" || exit 1; done',
-    )
-    return sha(runner.canonical(files))
+        + '\nfor f in app.mjs worker.mjs shell.mjs; do node --check "$f" || exit 1; done\nnode assemble.cjs',
+    ).decode("ascii")
+    require(measured == sha(runner.canonical(files)))
+    return measured
 
 
 def observe(files, steps=(), state=None):
@@ -83,11 +101,29 @@ def execute(kind, source):
         return dict(ok=False)
 
 
-def once(call, ticket):
+def once(call, ticket, suite=None):
     require(re.fullmatch("[0-9a-f]{64}", ticket))
     grant = call("claim", ticket=ticket)
     require(sha(grant["source"].encode()) == grant["base"])
-    result = execute(grant["kind"], grant["source"])
+    try:
+        lab = sys.modules[__name__]
+        if grant["kind"] == "verify":
+            result = dict(ok=True, proof=qa.module_proof(grant, suite, lab))
+        elif grant["kind"] in ("interact", "browser"):
+            import product_preview
+
+            result = product_preview.module_view(grant, lab)
+        else:
+            result = execute(grant["kind"], grant["source"])
+    except (
+        KeyError,
+        ValueError,
+        OSError,
+        subprocess.SubprocessError,
+        TypeError,
+        IndexError,
+    ):
+        result = dict(ok=False)
     return call("finish", ticket=ticket, lease=grant["lease"], result=result)
 
 
@@ -100,4 +136,13 @@ if __name__ == "__main__":
         lambda: path.read_text().strip(),
         f"/v1/products/{product}/lab",
     )
-    print("passed" if once(call, ticket)["ok"] else "failed")
+    if ticket == "next":
+        ticket = call("next").get("ticket")
+        if not ticket:
+            sys.exit("idle")
+    suite = None
+    if os.environ.get("LAB_SUITE_FILE"):
+        checks = Path(os.environ["LAB_SUITE_FILE"])
+        require(checks.stat().st_size <= 8192)
+        suite = json.loads(checks.read_bytes())
+    print("passed" if once(call, ticket, suite)["ok"] else "failed")

@@ -37,6 +37,10 @@ struct ResultV1 {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     view: Option<Screen>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proof: Option<candidate::Proof>,
 }
 #[derive(Deserialize, Serialize)]
 struct Call {
@@ -49,11 +53,34 @@ struct Call {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Op {
-    Open { path: String, patch: String },
-    Approve {},
+    Open {
+        path: String,
+        patch: String,
+    },
+    Remember {
+        #[serde(flatten)]
+        entry: memory::Entry,
+    },
+    Adopt {
+        run: String,
+    },
+    Approve {
+        suite: Option<String>,
+    },
+    Verify {},
+    Seal {},
+    Download {},
+    Restore {},
+    Interact {
+        button: u8,
+    },
     List {},
-    Read { path: String },
-    Search { query: String },
+    Read {
+        path: String,
+    },
+    Search {
+        query: String,
+    },
     Diff {},
     ApplyPatch {},
     Build {},
@@ -71,7 +98,7 @@ enum Worker {
     Finish {
         ticket: String,
         lease: String,
-        result: ResultV1,
+        result: Box<ResultV1>,
     },
 }
 pub(super) async fn purge(s: &mut Session<'_>) -> Api<()> {
@@ -138,12 +165,34 @@ pub(super) async fn view(
     State(app): State<Arc<App>>,
     h: HeaderMap,
     Path(id): Path<String>,
+    RawQuery(query): RawQuery,
 ) -> Api<Json<Value>> {
     enabled(&app)?;
     let (mut s, _, _) = agents::access(&app, &h, &["operator", "reviewer"]).await?;
     let d = s.snapshot(&id).await?;
     let mut w = load(&mut s, &id, &d).await?;
     w["fence"] = json!(fence(&w));
+    if let Some(mode) = query {
+        if mode != "screen" {
+            return Err(BAD);
+        }
+        if w["state"] == "sealed" {
+            candidate::current(&mut s, &id, &w).await?;
+        }
+        let job = w["job"]
+            .is_object()
+            .then(|| json!({"deadline":w["job"]["deadline"]}));
+        return s
+            .finish(
+                json!({"state":w["state"],"screen":w["screen"],"base":w["base"],"fence":w["fence"],
+            "digest":w["digest"],"revision":w["revision"],"job":job,
+            "results":{"interact":{"ok":w["results"]["interact"]["ok"]}}}),
+            )
+            .await;
+    }
+    for key in ["saved", "pending_state", "prior"] {
+        w.as_object_mut().ok_or(BAD)?.remove(key);
+    }
     if let Some(job) = w["job"].as_object_mut() {
         job.remove("lease");
     }
@@ -156,7 +205,11 @@ fn active(w: &Value) -> Api<()> {
     check(w["until"].as_u64().is_some_and(|v| v > now()) && w["state"] == "active")
 }
 async fn worker(s: &mut Session<'_>, w: &mut Value, role: &str, a: Worker) -> Api<Value> {
-    active(w)?;
+    if w["job"]["kind"] == "interact" {
+        check(w["state"] == "sealed")?
+    } else {
+        active(w)?
+    }
     let job = &w["job"];
     check(job["role"] == role && job["base"] == w["base"])?;
     let valid: bool =
@@ -182,7 +235,17 @@ async fn worker(s: &mut Session<'_>, w: &mut Value, role: &str, a: Worker) -> Ap
                 .await
                 .map_err(offline)?;
             w["job"]["lease"] = json!(lease);
-            Ok(json!({"lease":lease,"base":w["base"],"kind":kind,"source":w["source"]}))
+            let mut grant =
+                json!({"lease":lease,"base":w["base"],"kind":kind,"source":w["source"]});
+            if kind == "verify" {
+                grant["suite"] = w["suite"].clone();
+                grant["before"] = w["before"].clone();
+            }
+            if matches!(kind.as_str(), "browser" | "interact") {
+                grant["saved"] = w["saved"].clone();
+                grant["button"] = w["job"]["button"].clone();
+            }
+            Ok(grant)
         }
         Worker::Finish {
             ticket,
@@ -190,15 +253,64 @@ async fn worker(s: &mut Session<'_>, w: &mut Value, role: &str, a: Worker) -> Ap
             result,
         } => {
             check(job["ticket"] == ticket && job["lease"] == lease)?;
+            let visual = matches!(kind.as_str(), "browser" | "interact") && result.ok;
             check(
-                result.view.is_some() == (kind == "browser" && result.ok)
-                    && result.view.as_ref().is_none_or(Screen::valid),
+                result.view.is_some() == visual
+                    && result.saved.is_some() == visual
+                    && result.view.as_ref().is_none_or(Screen::valid)
+                    && result.proof.is_some() == (kind == "verify" && result.ok),
             )?;
+            let mut result = result;
+            if let Some(saved) = result.saved.take() {
+                check(
+                    saved.len() <= 4096
+                        && serde_json::from_str::<Value>(&saved).is_ok_and(|v| v.is_object()),
+                )?;
+                if kind == "interact" {
+                    w["screen"] = json!(result.view);
+                    w["saved"] = json!(saved);
+                } else {
+                    w["pending_state"] = json!(saved);
+                }
+            }
+            if !result.ok {
+                w["failure"] =
+                    json!({"action":kind,"code":"isolated_check_failed","base":w["base"]});
+            }
             w["results"][&kind] = json!(result);
             w["job"] = Value::Null;
             Ok(json!(result))
         }
     }
+}
+async fn queue(
+    s: &mut Session<'_>,
+    w: &mut Value,
+    kind: &str,
+    fence: &str,
+    key: &str,
+    button: Option<u8>,
+) -> Api<Value> {
+    let busy: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agent_labs WHERE deadline>clock_timestamp()")
+            .fetch_one(&mut *s.tx)
+            .await
+            .map_err(offline)?;
+    check(busy < 2)?;
+    let ticket = hash(json!([fence, key, kind, w["base"], button]).to_string());
+    let role = if kind == "verify" {
+        "lab-check"
+    } else {
+        "lab-worker"
+    };
+    let until = if kind == "interact" {
+        s.until
+    } else {
+        w["until"].as_u64().ok_or(BAD)?.min(s.until)
+    };
+    let deadline = until.min(now() + 60);
+    w["job"] = json!({"role":role,"kind":kind,"ticket":ticket,"deadline":deadline,"base":w["base"],"button":button});
+    Ok(json!({"ticket":ticket}))
 }
 pub(super) async fn command(
     State(app): State<Arc<App>>,
@@ -217,6 +329,25 @@ pub(super) async fn command(
     check(d["confirmed"] == true)?;
     let mut w = load(&mut s, &id, &d).await?;
     let op = field(&raw, "action")?.to_string();
+    if op != "withdraw" && op != "recover" {
+        candidate::current(&mut s, &id, &w).await?;
+    }
+    if op == "next" {
+        if role != "lab-worker" {
+            return Err(S::FORBIDDEN);
+        }
+        let j = &w["job"];
+        let allowed = j["role"] == role
+            && j["lease"].is_null()
+            && j["deadline"].as_u64().is_some_and(|v| v > now());
+        return s
+            .finish(if allowed {
+                json!({"ticket":j["ticket"]})
+            } else {
+                json!({})
+            })
+            .await;
+    }
     let out = if matches!(op.as_str(), "claim" | "finish") {
         if !matches!(role, "lab-worker" | "lab-check") {
             return Err(S::FORBIDDEN);
@@ -230,7 +361,7 @@ pub(super) async fn command(
         .await?
     } else {
         let a: Call = serde_json::from_value(raw).map_err(|_| BAD)?;
-        let expected = if matches!(a.op, Op::Approve {}) {
+        let expected = if matches!(a.op, Op::Approve { .. }) {
             "reviewer"
         } else {
             "operator"
@@ -241,7 +372,28 @@ pub(super) async fn command(
         check(uuid(&a.command_id) && a.fence == fence(&w) && w["base"] == a.base)?;
         w["command"] = json!(a.command_id);
         match a.op {
+            Op::Remember { entry } => memory::remember(&mut w, &d, entry, &who)?,
+            Op::Adopt { run } => candidate::adopt(&mut s, &id, &mut w, &run, &a.command_id).await?,
+            Op::Restore {} => {
+                check(w["prior"]["state"] == "sealed" && w["job"].is_null())?;
+                let mut previous = w["prior"].take();
+                previous["sequence"] = w["sequence"].clone();
+                previous["failure"] = w["failure"].clone();
+                candidate::download(&previous)?;
+                w = previous;
+                json!({"digest":w["digest"]})
+            }
+            Op::Download {} => candidate::download(&w)?,
+            Op::Interact { button } => {
+                check(
+                    w["state"] == "sealed"
+                        && w["job"].is_null()
+                        && w["screen"]["actions"].get(button as usize).is_some(),
+                )?;
+                queue(&mut s, &mut w, &op, &a.fence, &a.command_id, Some(button)).await?
+            }
             Op::Withdraw {} => {
+                memory::withdraw(&mut s, &id).await?;
                 w = json!({"id":id,"revision":d["revision"],"generation":s.generation,"sequence":w["sequence"],"state":"withdrawn","base":hash(""),"source":"","results":{}});
                 json!({"removed":true})
             }
@@ -269,7 +421,12 @@ pub(super) async fn command(
                     json!({"review":"patch"})
                 }
             }
-            Op::Approve {} => {
+            Op::Approve { suite } => {
+                check(
+                    suite.is_some() == w["proposal"].is_object()
+                        && suite.as_deref().is_none_or(candidate::digest),
+                )?;
+                w["suite"] = json!(suite);
                 check(w["state"] == "review" && w["until"].as_u64().is_some_and(|v| v > now()))?;
                 w["until"] = json!(s.until.min(w["until"].as_u64().ok_or(BAD)?));
                 w["state"] = json!("active");
@@ -306,21 +463,20 @@ pub(super) async fn command(
                         w["applied"] = json!(true);
                         json!({"base":w["base"]})
                     }
-                    Op::Build {} | Op::Test {} | Op::Browser {} => {
+                    Op::Seal {} => candidate::seal(&mut w)?,
+                    Op::Build {} | Op::Test {} | Op::Browser {} | Op::Verify {} => {
+                        if op == "verify" {
+                            check(
+                                w["suite"].is_string()
+                                    && ["build", "test", "browser"]
+                                        .iter()
+                                        .all(|k| w["results"][k]["ok"] == true),
+                            )?;
+                        }
                         let count = w["executions"].as_u64().unwrap_or(0);
                         check(w["applied"] == true && count < 4)?;
                         w["executions"] = json!(count + 1);
-                        let busy: i64 = sqlx::query_scalar(
-                            "SELECT count(*) FROM agent_labs WHERE deadline>clock_timestamp()",
-                        )
-                        .fetch_one(&mut *s.tx)
-                        .await
-                        .map_err(offline)?;
-                        check(busy < 2)?;
-                        let ticket = hash(json!([a.fence, a.command_id, op, a.base]).to_string());
-                        let deadline = w["until"].as_u64().ok_or(BAD)?.min(now() + 60);
-                        w["job"] = json!({"role":"lab-worker","kind":op,"ticket":ticket,"deadline":deadline,"base":a.base});
-                        json!({"ticket":ticket})
+                        queue(&mut s, &mut w, &op, &a.fence, &a.command_id, None).await?
                     }
                     _ => return Err(BAD),
                 }

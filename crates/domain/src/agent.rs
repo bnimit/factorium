@@ -29,6 +29,8 @@ pub enum TurnResultV1 {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnRequestV1 {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<Value>,
     pub agent: String,
     pub instruction: String,
     pub goal: String,
@@ -49,6 +51,8 @@ pub struct RequestV1 {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteV1 {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     pub expected_revision: i64,
     pub agent: String,
     pub provider: String,

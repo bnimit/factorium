@@ -211,6 +211,41 @@ def observe(job):
     return list(rows.values())
 
 
+def module_proof(grant, suite, lab):
+    """Only send gestures to the page. The expected screens stay with the evaluator."""
+    require(
+        isinstance(suite, dict)
+        and set(suite) == {"steps", "title", "actions", "bodies"}
+    )
+    require(sha(canonical(suite)) == grant["suite"])
+    steps = suite["steps"]
+    require(isinstance(steps, list) and 2 <= len(steps) <= 8 and steps[-1] == "reload")
+    expected = [
+        dict(title=suite["title"], actions=suite["actions"], body=b)
+        for b in suite["bodies"]
+    ]
+    require(
+        len(expected) == len(steps) + 1
+        and expected[-1] == expected[-2]
+        and len(set(suite["bodies"])) > 1
+    )
+    before = grant["before"]
+    blank = 'export function view(){return {title:"Empty shell",body:"Empty",actions:Array.from({length:8},(_,i)=>"Button "+i)}};export function update(){return {}}'
+    baseline = lab.observe(lab.assets(before or blank), steps)["frames"]
+    require(baseline != expected)
+    files = lab.assets(grant["source"])
+    distribution = lab.build(files)
+    actual = lab.observe(files, steps)["frames"]
+    require(actual == expected)
+    return dict(
+        suite=grant["suite"],
+        distribution=distribution,
+        negative=True,
+        observed=sha(canonical(actual)),
+        baseline=sha(before.encode()),
+    )
+
+
 def once(call, product):
     job = call("inspect", id=product)
     return call("submit", id=product, target=job["target"], checks=observe(job))[

@@ -18,6 +18,9 @@ crates/**
 !apps/console/dist/
 !apps/console/dist/products.js
 !apps/console/dist/products.css
+!fixtures/product-starters/module/index.html
+!fixtures/product-starters/module/shell.mjs
+!fixtures/product-starters/module/worker.mjs
 !fixtures/product-starters/web/README.md
 !fixtures/product-starters/web/ci.sh
 !fixtures/product-starters/web/index.html

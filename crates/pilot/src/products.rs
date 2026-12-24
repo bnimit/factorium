@@ -8,12 +8,16 @@ pub(crate) mod agents;
 pub(super) mod architecture;
 #[path = "products/build.rs"]
 pub(in crate::pilot) mod build;
+#[path = "products/candidate.rs"]
+mod candidate;
 #[path = "products/definition.rs"]
 mod definition;
 #[path = "products/delivery.rs"]
 pub(crate) mod delivery;
 #[path = "products/export.rs"]
 mod export;
+#[path = "products/memory.rs"]
+mod memory;
 #[path = "products/previews.rs"]
 mod previews;
 #[path = "products/prompts.rs"]
@@ -272,6 +276,9 @@ async fn read(
             .await?;
     }
     admission::redact(&mut d);
+    if tools::enabled(&app).is_ok() {
+        d["module_lab"] = json!(true);
+    }
     s.finish(d).await
 }
 async fn events(

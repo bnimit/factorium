@@ -161,7 +161,7 @@ async fn change(s: &mut Session<'_>, r: &mut RunV1, who: &str, reason: &str) -> 
     .await
 }
 
-async fn load(s: &mut Session<'_>, id: &str, run: &str) -> Api<RunV1> {
+pub(super) async fn load(s: &mut Session<'_>, id: &str, run: &str) -> Api<RunV1> {
     if !uuid(run) {
         return Err(S::NOT_FOUND);
     }
@@ -175,7 +175,7 @@ async fn load(s: &mut Session<'_>, id: &str, run: &str) -> Api<RunV1> {
     Ok(row.ok_or(S::NOT_FOUND)?.0)
 }
 
-async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
+pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
     if !policy(s.app)?
         .models
         .get(&r.grant.model)
@@ -191,11 +191,20 @@ async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
         Err(S::NOT_FOUND | S::CONFLICT) => return Ok(false),
         Err(e) => return Err(e),
     };
+    if r.grant.scope == "offline-module.v1" {
+        let w = tools::load(s, &r.product, &d).await?;
+        if w["context"].is_null()
+            || w["context"] != r.grant.selection["module"]
+            || (w["state"] != "planning" && w["proposal"]["run"] != r.run)
+        {
+            return Ok(false);
+        }
+    }
     Ok(d["revision"] == r.revision
         && d["expired"] != true
         && prompts::active(s, &r.grant.agent).await?.0 == r.grant.prompt)
 }
-async fn artifact(s: &mut Session<'_>, r: &RunV1) -> Api<Value> {
+pub(super) async fn artifact(s: &mut Session<'_>, r: &RunV1) -> Api<Value> {
     let v: Option<Value> = sqlx::query_scalar("SELECT result FROM agent_runs WHERE run=$1::uuid")
         .bind(&r.run)
         .fetch_one(&mut *s.tx)
@@ -237,7 +246,12 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     let (prompt, instruction) = prompts::active(s, &a.agent).await?;
     let (turn, previous) = if let Some(parent) = &a.parent {
         let prior = load(s, id, parent).await?;
-        check(prior.state == "accepted" && prior.turn < 8 && current(s, &prior).await?)?;
+        check(
+            prior.grant.scope == "product-advice.v1"
+                && prior.state == "accepted"
+                && prior.turn < 8
+                && current(s, &prior).await?,
+        )?;
         let answer = artifact(s, &prior).await?;
         (
             prior.turn + 1,
@@ -249,7 +263,14 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     } else {
         (1, None)
     };
+    let module = if let Some(context) = &a.module {
+        check(a.agent == "frontend" && a.parent.is_none())?;
+        Some(memory::context(s, id, d, context).await?)
+    } else {
+        None
+    };
     let request = TurnRequestV1 {
+        module,
         agent: a.agent.clone(),
         instruction,
         goal: goal.into(),
@@ -264,6 +285,9 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     }
     let mut offer = routing::choose(s.app, policy(s.app)?, &settings, a, &request, left);
     if let Ok(o) = &mut offer {
+        if let Some(ctx) = &a.module {
+            o.selection["module"] = json!(ctx);
+        }
         o.selection["quote"] = json!(hash(
             json!([id, a, prompt, s.generation, s.app.pin, o.body, o.selection]).to_string()
         ));
@@ -328,7 +352,12 @@ async fn create(
         policy: app.pin.clone(),
         until: s.until,
         tools: vec![],
-        scope: "product-advice.v1".into(),
+        scope: if a.route.module.is_some() {
+            "offline-module.v1"
+        } else {
+            "product-advice.v1"
+        }
+        .into(),
     };
     let subject = hash(
         json!([

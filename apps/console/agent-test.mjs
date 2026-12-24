@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-const { origin, token, stage } = JSON.parse(readFileSync(0, "utf8"));
+const { origin, token, stage, product } = JSON.parse(readFileSync(0, "utf8"));
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -13,7 +13,17 @@ try {
   await page.route("**/*", (r) =>
     new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
   );
-  await page.goto(origin + "/settings");
+  if (stage === "module") {
+    page.setDefaultTimeout(14000);
+    await page.goto(origin + "/products?product=" + product);
+    const preview = page.getByRole("region", {
+      name: "Offline module preview",
+    });
+    await preview
+      .getByRole("button", { name: "Turn", exact: true })
+      .press("Enter");
+    await preview.getByText("2", { exact: true }).waitFor();
+  } else await page.goto(origin + "/settings");
   if (stage === "routing") {
     const policy = page.getByLabel("Advisory model preference");
     await policy.selectOption("quality");

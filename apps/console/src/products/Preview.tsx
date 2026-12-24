@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useProductStream } from "../live";
 import { Handoff } from "./Handoff";
 import { Health, Flow } from "./Health";
@@ -387,5 +387,139 @@ function Session({ children, call, doc, review }: Props) {
         </fieldset>
       )}
     </div>
+  );
+}
+
+type ModuleState = {
+  state: string;
+  revision: number;
+  digest: string;
+  fence: string;
+  base: string;
+  screen?: { title: string; body: string; actions: string[] };
+  job?: { deadline: number };
+  results?: { interact?: { ok: boolean } };
+};
+
+// The pilot renders plain labels and status text. Executable bytes only go
+// to the isolated worker or an explicit application/json download.
+export function ModulePreview({
+  doc,
+  call,
+}: {
+  doc: Product;
+  call: typeof request;
+}) {
+  const path = "/" + doc.id + "/lab";
+  const [snapshot, set] = useState<ModuleState>();
+  const [error, report] = useState("");
+  const [busy, lock] = useState(false);
+  const [epoch, refresh] = useState(0);
+  useEffect(() => {
+    let disposed = false,
+      timer: ReturnType<typeof setTimeout>;
+    if (busy) return;
+    async function sync() {
+      try {
+        const v = await call<ModuleState>(path + "?screen");
+        if (disposed) return;
+        if (v.revision !== doc.revision || v.state !== "sealed") {
+          set(undefined);
+          return;
+        }
+        set(v);
+        timer = setTimeout(sync, v.job ? 700 : 5000);
+      } catch {
+        if (!disposed) {
+          set(undefined);
+          report("Preview unavailable. Refresh the workspace.");
+        }
+      }
+    }
+    void sync();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [path, doc.revision, call, epoch, busy]);
+  async function act(action: string, button?: number) {
+    if (busy || !snapshot) return;
+    lock(true);
+    report("");
+    try {
+      const data = await call<object>(path, {
+        command_id: crypto.randomUUID(),
+        base: snapshot.base,
+        fence: snapshot.fence,
+        action,
+        button,
+      });
+      if (action === "download") {
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify(data)], { type: "application/json" }),
+        );
+        const a = document.createElement("a");
+        a.download = "module.json";
+        a.href = url;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }
+      set(await call<ModuleState>(path + "?screen"));
+    } catch {
+      report(
+        "Action unavailable. Check the current revision and worker status.",
+      );
+    } finally {
+      lock(false);
+      refresh((n) => n + 1);
+    }
+  }
+  if (!snapshot?.screen || snapshot.state !== "sealed")
+    return error ? <p role="alert">{error}</p> : null;
+  const pending = !!snapshot.job;
+  const expired = !!snapshot.job && snapshot.job.deadline * 1000 <= Date.now();
+  return (
+    <section className="module-preview" aria-label="Offline module preview">
+      <small>Offline preview · Simulated model · Verified build</small>
+      <h2>{snapshot.screen.title}</h2>
+      <output aria-live="polite">{snapshot.screen.body}</output>
+      <div>
+        {snapshot.screen.actions.map((name, i) => (
+          <button
+            type="button"
+            key={i}
+            disabled={busy || pending}
+            onClick={() => act("interact", i)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {expired ? (
+        <button type="button" disabled={busy} onClick={() => act("recover")}>
+          Clear expired request
+        </button>
+      ) : pending ? (
+        <p role="status">Waiting for the isolated browser worker…</p>
+      ) : snapshot.results?.interact?.ok === false ? (
+        <p role="alert">The action failed. Your saved state is unchanged.</p>
+      ) : null}
+      {error && <p role="alert">{error}</p>}
+      <details>
+        <summary>Source and verification</summary>
+        <p>
+          Save this SHA-256 receipt separately. This bundle contains the
+          application source without your saved data.
+        </p>
+        <code>{snapshot.digest}</code>
+        <button
+          type="button"
+          disabled={busy || pending}
+          onClick={() => act("download")}
+        >
+          Download module
+        </button>
+      </details>
+    </section>
   );
 }

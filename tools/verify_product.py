@@ -117,10 +117,60 @@ find dist -type f -exec sha256sum {} \; | LC_ALL=C sort | sha256sum | cut -d' ' 
     )
 
 
+def verify_module(raw, receipt, rebuild=False):
+    # Check the external receipt first. Never trust file paths or commands
+    # supplied by an archive, even when its own hashes agree.
+    import agent_runner as lab
+    import product_runner as runner
+    import product_checks as qa
+
+    require(len(raw) <= 65536 and sha(raw) == receipt)
+    data = json.loads(raw)
+    require(runner.canonical(data) == raw and set(data) == {"manifest", "files"})
+    files = data["files"]
+    require(files == lab.assets(files["app.mjs"]))
+    m = data["manifest"]
+    require(
+        m["schema"] == "candidate.v2"
+        and m["profile"] == "offline-module.v1"
+        and m["origin"] == "simulated_model"
+        and m["recipe"] == "node-check-static.v1"
+        and m["image"] == runner.POLICY["image"]
+        and m["browser"] == qa.BROWSER
+        and m["dependencies"] == []
+        and m["state_schema"] == 1
+    )
+    blobs = {k: v.encode() for k, v in files.items()}
+    inventory = {
+        k: dict(
+            sha256=sha(v),
+            bytes=len(v),
+            mode="0644",
+            origin="simulated_model" if k == "app.mjs" else "platform",
+        )
+        for k, v in blobs.items()
+    }
+    require(m["files"] == inventory and m["tree"] == sha(runner.canonical(inventory)))
+    require(
+        m["distribution"]
+        == sha(runner.canonical(files))
+        == m["verification"]["distribution"]
+    )
+    require(m["verification"]["negative"] is True and m["proposal"]["receipt"])
+    if rebuild:
+        require(lab.build(files) == m["distribution"])
+        frames = lab.observe(files, [0, "reload"])["frames"]
+        require(len(frames) == 3 and frames[-1] == frames[-2])
+    return blobs
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument(
+        "--module", action="store_true", help="Verify a sealed offline module bundle"
+    )
     parser.add_argument(
         "--build",
         action="store_true",
@@ -129,8 +179,12 @@ if __name__ == "__main__":
     parser.add_argument("--extract", type=Path, help="Create a new private directory")
     args = parser.parse_args()
     require(args.archive.stat().st_size <= 400000)
-    files = verify(args.archive.read_bytes(), args.sha256)
-    if args.build:
+    files = (
+        verify_module(args.archive.read_bytes(), args.sha256, args.build)
+        if args.module
+        else verify(args.archive.read_bytes(), args.sha256)
+    )
+    if args.build and not args.module:
         print(json.dumps(clean_build(files)))
     if args.extract:
         args.extract.mkdir(mode=0o700)

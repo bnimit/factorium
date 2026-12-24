@@ -405,3 +405,21 @@ main.engineering {
   border-bottom: 1px solid #dfe2ea;
   font-size: 14px;
 }
+
+.module-preview {
+  border-top: 3px solid #214be0;
+  overflow-wrap: anywhere;
+}
+.module-preview output {
+  display: block;
+  font-size: 1.4rem;
+  margin-bottom: 1rem;
+}
+.module-preview button {
+  max-width: 100%;
+  margin: 0 0.5rem 0.5rem 0;
+}
+.module-preview code {
+  display: block;
+  margin-bottom: 1rem;
+}

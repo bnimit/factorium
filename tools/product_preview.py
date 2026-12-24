@@ -7,6 +7,15 @@ import product_checks as qa
 import product_runner as runner
 
 
+def module_view(grant, lab):
+    button = grant.get("button")
+    steps = [] if button is None else [button, "reload"]
+    page = lab.observe(lab.assets(grant["source"]), steps, grant.get("saved"))
+    frames = page["frames"]
+    runner.require(not steps or frames[-1] == frames[-2])
+    return dict(ok=True, view=frames[-1], saved=page["saved"])
+
+
 def once(call):
     task = call("next")
     if not task:

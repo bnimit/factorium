@@ -34,6 +34,9 @@ flowchart TD
       M -->|Declined| O[Continue manually]
       N --> P1[Confirm understanding]
       O --> P1
+      P1 -->|Optional offline lab| LAB[Review a simulated single-module change]
+      LAB --> CHECK[Compare starter and candidate in isolated browsers]
+      CHECK -->|Verified| MODULE[Try the module and verify a portable download]
       P1 --> Q[Compare evidence and propose release checks]
       Q --> R{Independent product decision}
       R --> S[Export a planning package]
@@ -56,6 +59,8 @@ flowchart TD
 ```
 
 **Start with your own idea.** For an Android voice journal, you can [save a private feature list](docs/planning.md#private-discovery) or [draft acceptance checks](docs/planning.md#quick-plans). Studio cannot run an Android app. To ask for a model interpretation, [open Discovery in the pilot](docs/ai.md#save-and-clarify-an-idea) and enter only the text you choose. No draft or approval transfers automatically.
+
+**Test a small browser application.** The [offline module lab](docs/products.md#offline-module-lab) uses a simulated coding response, a separate source review and real browser checks. The debug pilot can preserve saved state across a reviewed change. Setup and approval use the API. The verified preview and download appear in the product workspace.
 
 **Try an example.** **Start discovery** in the local workspace compares fictional evidence. It performs no web search or customer interviews. You can [test a Studio preview](docs/planning.md#try-a-working-preview) or [walk through a checklist prototype](docs/planning.md#walkthrough). A passing preview check covers the tested behavior. Customer demand still needs independent evidence.
 

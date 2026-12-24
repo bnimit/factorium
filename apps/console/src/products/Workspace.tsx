@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DiscoveryImport } from "../discovery-import";
 import "./workspace.css";
+import { ModulePreview } from "./Preview";
 import { ReleaseReview } from "./Handoff";
 import { Design, EngineeringReview, type DesignData } from "./Design";
 import { Architecture, type ArchitectureData } from "./Architecture";
@@ -16,6 +17,7 @@ export type Product = Draft &
   DefinitionData &
   Research &
   Row & {
+    module_lab?: boolean;
     confirmed: boolean;
     answers: Record<string, string>;
     expires: number;
@@ -423,6 +425,18 @@ function Workspace() {
                   workspace
                 />
               )}
+              {current?.module_lab &&
+                current.confirmed &&
+                ready &&
+                !editing &&
+                !changed &&
+                !writing && (
+                  <ModulePreview
+                    key={current.id + current.revision}
+                    doc={current}
+                    call={request}
+                  />
+                )}
               {current && (ready || editing || writing) && (
                 <>
                   <section>
