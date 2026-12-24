@@ -93,6 +93,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Guided discovery and review | `python3 -B tools/discovery_pilot.py --conversation` |
 | Provider recovery and authentication | `python3 -B tools/discovery_pilot.py --release --browser` |
 | Workspace continuity | `python3 -B tools/product_flow.py --case workspace_resume --browser --faults` also checks the fixed offline starter with Temporal and the pinned Node image. |
+| [Specialist questions](products.md#compare-evidence), feed authorization, rate limits and revoked reads | `python3 -B tools/agent_flow.py --case research_rights --browser --faults` with disposable loopback sources |
 | Research consent, provenance and withdrawal | `python3 -B tools/product_flow.py --case research_rights` |
 | Definition and approval | `python3 -B tools/product_flow.py --case definition_trace` |
 | Architecture options and constraints | `python3 -B tools/product_flow.py --case profile_fit --browser` |

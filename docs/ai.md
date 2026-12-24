@@ -276,7 +276,9 @@ Exact review is the default. The local demo also offers a simulated session with
 
 ## Compare evidence
 
-Confirm an understanding, then open **Evidence**. Grant a fictional excerpt to one role with a deadline. Changing the source set removes older draft history and invalidates previous conclusions. Use the separate market, research and feasibility panels to select excerpts. Each request shows the goal, exclusions and chosen cards before approval. Branches can wait independently. Save your final assessments together after the replies arrive. Refreshing discards unsaved entries.
+For a question before you have evidence, use [the product workspace](products.md#compare-evidence). Those requests use only the confirmed goal and exclusions as product context. Treat the output as a proposal. A competitor listing, scripted example or model confidence rating cannot verify demand.
+
+For a source-based assessment, confirm an understanding, then open **Evidence**. Grant a fictional excerpt to one role with a deadline. Changing the source set removes older draft history and invalidates previous conclusions. Use the separate market, research and feasibility panels to select excerpts. Each request shows the goal, exclusions and chosen cards before approval. Branches can wait independently. Save your final assessments together after the replies arrive. Refreshing discards unsaved entries.
 
 A manual assessment works without a provider. State a claim, opposition, limitation and method for each branch. Copy an exact quotation with its excerpt ID or leave both empty for an unverified claim. Never treat a scripted reply as evidence. Withdraw stale cards and reassess. These steps do not contact customers or fetch competitors’ websites.
 

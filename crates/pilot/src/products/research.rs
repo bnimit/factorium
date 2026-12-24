@@ -42,6 +42,35 @@ struct Page {
     as_of: u64,
     excerpt: String,
 }
+// Reserve before network I/O under the existing project lock. Failed reads
+// still consume a slot. The pilot role retains insert-only audit access.
+pub(super) async fn reserve(s: &mut Session<'_>, key: &str) -> Api<()> {
+    let app = s.app;
+    let claim = hash(format!("{}:{}:{key}", app.pin, app.policy.operator));
+    let rows=sqlx::query("INSERT INTO pilot_audit(actor,event,subject) VALUES($1,'research.read',$2) ON CONFLICT DO NOTHING")
+        .bind(&app.policy.operator).bind(claim).execute(&mut *s.tx).await.map_err(offline)?;
+    check(rows.rows_affected() == 1)?;
+    // ON CONFLICT alone would silently admit reads on a pre-upgrade database.
+    let hour: i64 = sqlx::query_scalar(
+        "SELECT floor(extract(epoch from clock_timestamp())/3600)::bigint
+         WHERE (SELECT count(*) FROM pg_index
+                WHERE indrelid='pilot_audit'::regclass AND indisvalid AND indisunique
+                AND indexrelid IN ('research_once'::regclass,'research_limit'::regclass)) = 2",
+    )
+    .fetch_one(&mut *s.tx)
+    .await
+    .map_err(offline)?;
+    for slot in 0..12 {
+        let subject = hash(json!([app.policy.tenant, app.policy.project, hour, slot]).to_string());
+        let row=sqlx::query("INSERT INTO pilot_audit(actor,event,subject) VALUES($1,'research.slot',$2) ON CONFLICT DO NOTHING")
+            .bind(&app.policy.operator).bind(subject).execute(&mut *s.tx).await.map_err(offline)?;
+        if row.rows_affected() == 1 {
+            return Ok(());
+        }
+    }
+    Err(S::TOO_MANY_REQUESTS)
+}
+
 pub(super) async fn retrieve(s: &str) -> Api<(String, u64)> {
     tokio::time::timeout(Duration::from_secs(5), fetch(s))
         .await
@@ -99,6 +128,11 @@ fn clean(t: &str, max: usize) -> bool {
             "<",
             ">",
             "ignore previous",
+            "ignore all",
+            "disregard",
+            "reveal secrets",
+            "follow these",
+            "tool call",
             "instructions",
             "system prompt",
             "credentials",
@@ -114,6 +148,10 @@ fn word<'a>(a: &'a Value, k: &str, max: usize) -> Api<&'a str> {
     clean(t, max).then_some(t).ok_or(BAD)
 }
 pub(super) fn rights(a: &Value) -> Api<()> {
+    check(
+        a.get("confidence")
+            .is_none_or(|c| matches!(c.as_str(), Some("low" | "medium" | "high" | "unknown"))),
+    )?;
     let exp = a["expires"].as_u64().ok_or(BAD)?;
     check(a["consent"] == true && exp > now() && exp <= now() + 2592000)?;
     for k in ["claim", "opposition", "uncertainty"] {
@@ -146,7 +184,26 @@ pub(super) fn update(
         }
         "research_plan" => {
             let plan = &a["plan"];
-            check(plan["personal"].is_boolean() && plan.as_object().is_some_and(|m| m.len() == 7))?;
+            let expanded = plan.get("experiment").is_some();
+            check(
+                plan["personal"].is_boolean()
+                    && plan
+                        .as_object()
+                        .is_some_and(|m| m.len() == if expanded { 14 } else { 7 }),
+            )?;
+            if expanded {
+                for k in [
+                    "competitors",
+                    "monetization",
+                    "integrations",
+                    "operating_cost",
+                    "privacy",
+                    "experiment",
+                    "stop",
+                ] {
+                    word(plan, k, 350)?;
+                }
+            }
             for k in ["question", "disprove", "buy", "adapt", "wait", "build"] {
                 word(plan, k, 350)?;
             }
@@ -182,7 +239,7 @@ pub(super) fn update(
             });
             check(expiry > now())?;
             let card = json!({"id":&id[..16],"branch":a["branch"],"kind":kind,"source":source,"excerpt":excerpt,"allowed":true,"expires":expiry,
- "provenance":{"url":url,"captured":now(),"as_of":date,"digest":hash(&excerpt),"owner":owner,"classification":class,"position":position,"claim":a["claim"],"opposition":a["opposition"],"uncertainty":a["uncertainty"]}});
+ "provenance":{"url":url,"confidence":a["confidence"].as_str().unwrap_or("unknown"),"permitted_use":a["branch"],"captured":now(),"as_of":date,"digest":hash(&excerpt),"owner":owner,"classification":class,"position":position,"claim":a["claim"],"opposition":a["opposition"],"uncertainty":a["uncertainty"]}});
             if d["cards"].is_null() {
                 d["cards"] = json!([])
             }
@@ -217,6 +274,17 @@ pub(super) fn update(
             "investigate"
         };
         d["research"]["outcome"] = json!(outcome);
+        d["research"]["demand"] =
+            json!(if d["cards"].as_array().is_some_and(|cs| cs
+                .iter()
+                .any(|c| c["branch"] == "research"
+                    && c["provenance"]["classification"] == "observed"
+                    && c["provenance"]["position"] == "support"))
+            {
+                "Observation available for review"
+            } else {
+                "Demand unverified"
+            });
     }
     Ok(())
 }

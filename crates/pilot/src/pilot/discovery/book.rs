@@ -202,6 +202,13 @@ pub(super) fn validate(p: &Plan, v: &mut Value) -> bool {
         return v["counter"].is_string();
     }
     if p.subject["agent"] != "intake" {
+        if !v["query"]
+            .as_str()
+            .is_some_and(|q| safe(q, 200) && permitted(q))
+            || !matches!(v["confidence"].as_str(), Some("low" | "medium" | "high"))
+        {
+            return false;
+        }
         return evidence::citation(
             &input["cards"],
             p.subject["agent"].as_str().unwrap_or_default(),
@@ -297,6 +304,7 @@ async fn request(
         json!({"input":{"untrusted_note":text,"answers":doc["answers"],"round":doc["round"]}});
     if a["workspace"] == true {
         check(app.policy.products.as_ref().is_some_and(|p| p.workspace))?;
+        check(task == "intake" || (evidence::ROLES.contains(&task) && a["refs"] == json!([])))?;
         payload["workspace"] = json!(true);
     }
     if task != "intake" {
@@ -476,7 +484,10 @@ pub(in crate::pilot) async fn handle(
     }
     if op == "suggestion" {
         let task = field(a, "task")?;
-        check(task == "intake" && !paused(&d))?;
+        check(
+            (task == "intake" && !paused(&d))
+                || (evidence::ROLES.contains(&task) && d["confirmed"] == true),
+        )?;
         let key:Option<String>=sqlx::query_scalar("SELECT digest FROM pilot_jobs JOIN pilot_discovery USING(digest) WHERE kind='discovery' AND subject->>'book'=$1 AND subject->'revision'=$2 AND subject->>'agent'=$3 AND phase IN ('review','queued','sending','complete') ORDER BY created DESC LIMIT 1")
         .bind(id).bind(&d["revision"]).bind(task).fetch_optional(&mut *c).await.map_err(offline)?;
         let Some(key) = key else { return Ok(json!({})) };
@@ -492,7 +503,7 @@ pub(in crate::pilot) async fn handle(
             json!({"digest":key,"state":r["state"],"simulation":cfg!(debug_assertions)});
         if r["state"] == "complete" {
             let v = open(app, &format!("candidate/{key}"), &r["candidate"])?;
-            if r["subject"]["workspace"] != true || v["grounded"] != true {
+            if r["subject"]["workspace"] != true || (task == "intake" && v["grounded"] != true) {
                 result["state"] = json!("check source");
             } else {
                 result["candidate"] = v;

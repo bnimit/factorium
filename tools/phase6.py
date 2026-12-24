@@ -62,6 +62,19 @@ def guided_reply(data):
             "feasibility": ["assumptions", "risks"],
         }[role]
         return dict(
+            query=role + " public comparison",
+            confidence="low",
+            **{
+                "market": dict(monetization="Pricing unverified"),
+                "research": dict(
+                    experiment="Test one task and stop if it cannot be completed"
+                ),
+                "feasibility": dict(
+                    integrations="Check interfaces",
+                    operating_cost="Unknown",
+                    privacy="Review storage",
+                ),
+            }[role],
             claim=role + " needs verification",
             opposition="Check contrary observations",
             limitation="Example only",

@@ -1,3 +1,4 @@
+import { Guidance } from "./Conversation";
 import { useState } from "react";
 import type { Product } from "./Workspace";
 
@@ -8,6 +9,13 @@ const prompts = {
   adapt: "Adapt a tool",
   wait: "Do nothing",
   build: "Build from scratch",
+  competitors: "Competing products or manual alternatives",
+  monetization: "Pricing or revenue assumptions",
+  integrations: "Services and integrations needed",
+  operating_cost: "Expected running costs and assumptions",
+  privacy: "Data and privacy risks",
+  experiment: "Smallest test that could disprove the idea",
+  stop: "What result would make you stop?",
 };
 type Plan = Record<keyof typeof prompts, string> & { personal: boolean };
 type Source = {
@@ -22,6 +30,9 @@ type Source = {
     classification: string;
     position: string;
     captured: number;
+    as_of: number;
+    confidence?: string;
+    permitted_use?: string;
     digest: string;
     claim: string;
     opposition: string;
@@ -30,10 +41,98 @@ type Source = {
   };
 };
 export type Research = {
-  research?: { plan: Plan; outcome: string };
+  research?: { plan: Plan; outcome: string; demand?: string };
   cards?: Source[];
 };
 export type Command = (action: string, fields: object) => Promise<void>;
+const branches = {
+  market: "Market analyst",
+  research: "User researcher",
+  feasibility: "Feasibility engineer",
+};
+type Suggestion = Record<string, string>;
+function Questions({
+  doc,
+  disabled,
+  choose,
+}: {
+  doc: Product;
+  disabled: boolean;
+  choose: (text: string) => void;
+}) {
+  const [branch, select] = useState("market"),
+    [proposal, show] = useState<{
+      candidate?: Suggestion;
+      simulation?: boolean;
+    }>({});
+  const candidate = proposal.candidate;
+  return (
+    <details>
+      <summary>Plan a research question with AI</summary>
+      <p>
+        Ask one specialist at a time. Suggestions are unverified. No query runs
+        automatically and no interview is implied.
+      </p>
+      <label>
+        Specialist
+        <select
+          disabled={disabled}
+          value={branch}
+          onChange={(e) => {
+            select(e.target.value);
+            show({});
+          }}
+        >
+          {Object.entries(branches).map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Guidance<Suggestion>
+        key={branch}
+        task={branch}
+        doc={doc}
+        disabled={disabled}
+        update={show}
+      />
+      {candidate && (
+        <>
+          <p className="tag">
+            {proposal.simulation ? "Simulation" : "Model proposal"} ·{" "}
+            {candidate.confidence} confidence
+          </p>
+          <h3>{candidate.query}</h3>
+          {[
+            "workaround",
+            "competitors",
+            "monetization",
+            "experiment",
+            "assumptions",
+            "integrations",
+            "operating_cost",
+            "privacy",
+            "risks",
+            "opposition",
+            "limitation",
+            "method",
+          ].map(
+            (k) =>
+              candidate[k] && (
+                <p key={k}>
+                  <strong>{k.replace("_", " ")}</strong> · {candidate[k]}
+                </p>
+              ),
+          )}
+          <button disabled={disabled} onClick={() => choose(candidate.query)}>
+            Use question in my plan
+          </button>
+        </>
+      )}
+    </details>
+  );
+}
 export function Evidence({
   doc,
   sources,
@@ -49,6 +148,7 @@ export function Evidence({
   begin: (s: string) => void;
   stale: boolean;
 }) {
+  const [question, setQuestion] = useState(doc.research?.plan.question || "");
   const [url, choose] = useState(""),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
@@ -57,9 +157,11 @@ export function Evidence({
     fail("");
     try {
       await save(action, fields);
-    } catch {
+    } catch (e) {
       fail(
-        "Could not save. Check the current version and excerpt rights. If the source is unavailable or unsafe, use a manual entry.",
+        (e as Error).message.includes("hourly")
+          ? (e as Error).message
+          : "Could not save. Check the current version and excerpt rights. If the source is unavailable or unsafe, use a manual entry.",
       );
     } finally {
       lock(false);
@@ -72,8 +174,22 @@ export function Evidence({
         For “{doc.goal}”, what can you learn before building? Changing evidence
         reopens assessments and review. Withdrawal clears old content.
       </p>
+      <p>
+        Competitor listings alone cannot establish demand.{" "}
+        {doc.research?.demand}
+      </p>
       {doc.research && <p role="status">Next step · {doc.research.outcome}</p>}
-      <details>
+      {!stale && (
+        <Questions
+          doc={doc}
+          disabled={!!editing || busy}
+          choose={(q) => {
+            setQuestion(q);
+            begin("plan");
+          }}
+        />
+      )}
+      <details open={editing === "plan" || undefined}>
         <summary>Research plan</summary>
         <fieldset
           disabled={editing === "source"}
@@ -98,7 +214,15 @@ export function Evidence({
                   name={k}
                   required
                   maxLength={350}
-                  defaultValue={doc.research?.plan[k as keyof typeof prompts]}
+                  {...(k === "question"
+                    ? {
+                        value: question,
+                        onChange: (e) => setQuestion(e.target.value),
+                      }
+                    : {
+                        defaultValue:
+                          doc.research?.plan[k as keyof typeof prompts],
+                      })}
                 />
               </label>
             ))}
@@ -125,11 +249,17 @@ export function Evidence({
             {c.provenance && (
               <>
                 <p>
-                  {c.provenance.url} · {c.provenance.owner} ·{" "}
+                  {c.provenance.url} · {c.provenance.owner} · Saved{" "}
                   {new Date(c.provenance.captured * 1000).toLocaleString()}
                 </p>
                 <p>
                   {c.provenance.position} · {c.provenance.claim}
+                </p>
+                <p>
+                  Source date ·{" "}
+                  {new Date(c.provenance.as_of * 1000).toLocaleString()} · For{" "}
+                  {c.provenance.permitted_use || c.branch} only · Confidence{" "}
+                  {c.provenance.confidence || "unknown"}
                 </p>
                 <p>Opposition · {c.provenance.opposition}</p>
                 <p>Uncertainty · {c.provenance.uncertainty}</p>
@@ -180,7 +310,8 @@ export function Evidence({
             {url ? (
               <p>
                 Public GET · {url} · No query terms or idea text. One reported
-                excerpt up to 600 characters, expires within 24 hours.
+                excerpt up to 600 bytes, expires within 24 hours. The project
+                can attempt 12 reads per UTC hour, including failed reads.
               </p>
             ) : (
               <>
@@ -217,6 +348,15 @@ export function Evidence({
                 <option>support</option>
                 <option>alternative</option>
                 <option>contrary</option>
+              </select>
+            </label>
+            <label>
+              Confidence in the claim
+              <select name="confidence">
+                <option>unknown</option>
+                <option>low</option>
+                <option>medium</option>
+                <option>high</option>
               </select>
             </label>
             {["claim", "opposition", "uncertainty"].map((k) => (

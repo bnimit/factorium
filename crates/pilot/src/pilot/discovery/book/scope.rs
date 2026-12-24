@@ -139,7 +139,11 @@ pub fn apply(d: &mut Value, s: &Value) -> Api<()> {
                     && x["provenance"]["classification"] != "synthetic"
                     && x["id"] == r["reference"]
                     && match k {
-                        "research" => x["kind"] == "observation",
+                        "research" => {
+                            x["kind"] == "observation"
+                                && (x["provenance"].is_null()
+                                    || x["provenance"]["position"] == "support")
+                        }
                         "feasibility" => x["kind"] == "measurement",
                         _ => x["kind"] != "opposing",
                     }

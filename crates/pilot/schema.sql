@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS pilot_audit(
  actor text NOT NULL, event text NOT NULL, subject text NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS research_once ON pilot_audit(subject) WHERE event='research.read';
+CREATE UNIQUE INDEX IF NOT EXISTS research_limit ON pilot_audit(subject) WHERE event='research.slot';
 REVOKE ALL ON pilot_control,pilot_jobs,pilot_audit FROM PUBLIC,pilot_api;
 GRANT SELECT,UPDATE(enabled,generation,settings) ON pilot_control TO pilot_api;
 GRANT SELECT,INSERT(digest,subject,requested_by,maximum,kind,comparison),UPDATE(state,reviewer,result,charged,reserved_at) ON pilot_jobs TO pilot_api;

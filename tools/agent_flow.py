@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 from uuid import uuid4
 from discovery_pilot import Models
-from guided_flow import note_to_intent
+from guided_flow import note_to_intent, research_rights
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
 
@@ -1007,18 +1007,21 @@ def main():
     parser = argparse.ArgumentParser()
     g = parser.add_mutually_exclusive_group(required=True)
     g.add_argument("--case", choices=CASES)
-    g.add_argument("--through", choices=["F68", "F72", "F76", "F79"])
+    g.add_argument("--through", choices=["F68", "F69", "F70", "F72", "F76", "F79"])
     g.add_argument("--all", action="store_true")
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--faults", action="store_true")
     args = parser.parse_args()
     pending = False
+    guidance = {
+        "note_to_intent": note_to_intent,
+        "research_rights": research_rights,
+    }
     for case in (
         [args.case]
         if args.case
         else CASES[: int(args.through[1:]) - 64 if args.through else None]
     ):
-        guidance = {"note_to_intent": note_to_intent}
         exercise = guidance.get(case, globals().get(case))
         if not callable(exercise):
             print("PENDING", case)

@@ -47,6 +47,39 @@ try {
     );
     await button("Cancel preview").click();
     assert.equal(await button("Request independent review").count(), 0);
+  } else if (stage === "research") {
+    await p.getByText("Plan a research question with AI").click();
+    await p
+      .getByRole("heading", { name: "market public comparison" })
+      .waitFor();
+    await p.getByText(/Pricing unverified/).waitFor();
+    const sel = p.getByLabel("Specialist");
+    await sel.selectOption("feasibility");
+    await p
+      .getByRole("heading", { name: "feasibility public comparison" })
+      .waitFor();
+    await p.getByText(/Review storage/).waitFor();
+    await sel.selectOption("research");
+    await p
+      .getByRole("heading", { name: "research public comparison" })
+      .waitFor();
+    await p.getByText(/Test one task/).waitFor();
+    await button("Use question in my plan").press("Enter");
+    assert.equal(
+      await p.getByLabel(/Which alternative/).inputValue(),
+      "research public comparison",
+    );
+    assert(await p.getByLabel("Idea", { exact: true }).isDisabled());
+    await button("Discard section edits").click();
+    await p.getByText("Add evidence", { exact: true }).click();
+    await p.getByLabel("Destination").selectOption({ index: 1 });
+    await p.getByText(/12 reads per UTC hour/).waitFor();
+    await button("Retrieve and save").click();
+    assert(
+      await p
+        .getByRole("checkbox", { name: /I authorize/ })
+        .evaluate((e) => !e.validity.valid),
+    );
   } else if (stage === "manual") {
     await idea.fill("Make a voice journal without sharing.");
     await p.getByText("Saved · v1").waitFor();

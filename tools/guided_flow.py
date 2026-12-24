@@ -5,7 +5,7 @@ import subprocess
 from uuid import uuid4
 
 from discovery_pilot import Models
-from phase6 import guided_reply, token
+from phase6 import guided_reply, token, sql
 
 ROOT = "/v1/products"
 API = "/v1/discoveries"
@@ -230,3 +230,195 @@ def note_to_intent(t):
     print(
         "PASS reviewed note, paraphrase, exclusions, session, stale answer, correction and manual brief"
     )
+
+
+def research_rights(t):
+    from concurrent.futures import ThreadPoolExecutor
+    from research_proxy import sources
+
+    with sources() as (urls, hits, entered, release):
+        t.policy["products"]["sources"] = list(urls.values())
+        setup(t)
+        note = "Private fictional note about local diaries"
+        goal = "Organize audio offline"
+        d = change(
+            t,
+            create(t, note),
+            "edit",
+            note=note,
+            goal=goal,
+            excluded="No cloud",
+            confirmed=True,
+        )
+        for branch, field in [
+            ("market", "monetization"),
+            ("research", "experiment"),
+            ("feasibility", "operating_cost"),
+        ]:
+            r = ask(t, d, task=branch)
+            assert r["candidate"]["query"] and r["candidate"][field]
+            assert note not in str(Models.calls[-1]) and not hits
+        browser(t, "research", d)
+        assert not hits
+        plan = dict(
+            personal=False,
+            question="What exists already?",
+            disprove="Who prefers paper?",
+            buy="Compare apps",
+            adapt="Test a plugin",
+            build="Try recorder",
+            wait="Continue manually",
+            competitors="Diary tools",
+            monetization="Price unknown",
+            integrations="Microphone",
+            operating_cost="Device only",
+            privacy="No sharing",
+            experiment="Check one recording",
+            stop="Audio leaves device",
+        )
+        d = change(t, d, "research_plan", plan=plan)
+        assert d["research"]["demand"] == "Demand unverified"
+        fields = dict(
+            claim="An alternative exists",
+            opposition="Fit unknown",
+            uncertainty="Verify costs",
+            classification="reported",
+            branch="market",
+            position="alternative",
+            confidence="low",
+            consent=True,
+            expires=int(time.time()) + 3600,
+        )
+        for patch in [
+            dict(consent=False),
+            dict(expires=1),
+            dict(confidence="certain"),
+            dict(classification="observed"),
+        ]:
+            change(t, d, "collect", 409, url=urls["catalog"], **(fields | patch))
+        change(t, d, "collect", 409, url=urls["catalog"] + "?note=private", **fields)
+        assert not hits
+        if t.args.faults:
+            sql(t.pg, "DROP INDEX research_limit")
+            change(t, d, "collect", 503, url=urls["catalog"], **fields)
+            assert not hits
+            t.restart()
+            for path in ["redirect", "old", "future", "instructions", "oversize"]:
+                change(t, d, "collect", 502, url=urls[path], **fields)
+            assert hits == [
+                "/redirect",
+                "/old",
+                "/future",
+                "/instructions",
+                "/oversize",
+            ]
+        d = change(t, d, "collect", url=urls["catalog"], **fields)
+        assert hits.count("/catalog") == 1
+        card = d["cards"][0]
+        provenance = card["provenance"]
+        assert (
+            provenance["url"] == urls["catalog"]
+            and provenance["permitted_use"] == "market"
+            and provenance["confidence"] == "low"
+        )
+        assert provenance["as_of"] <= provenance["captured"] < card["expires"]
+        book(
+            t,
+            d,
+            "preview",
+            409,
+            workspace=True,
+            key=str(uuid4()),
+            provider="openai",
+            task="research",
+            mode="exact",
+            grant="",
+            refs=[card["id"]],
+            text=goal,
+        )
+        assert d["research"]["demand"] == "Demand unverified"
+        d = change(
+            t,
+            d,
+            "collect",
+            url=urls["contrary"],
+            **(fields | dict(position="contrary")),
+        )
+        assert d["research"]["outcome"] == "resolve opposition"
+        d = change(
+            t,
+            d,
+            "record",
+            source="Sample only",
+            excerpt="Fictional interest",
+            **(
+                fields
+                | dict(
+                    branch="research", position="support", classification="synthetic"
+                )
+            ),
+        )
+        assert d["research"]["demand"] == "Demand unverified"
+        d = change(
+            t,
+            d,
+            "record",
+            source="Feature comparison",
+            excerpt="One diary tool has a microphone",
+            **(
+                fields
+                | dict(
+                    branch="research", position="alternative", classification="observed"
+                )
+            ),
+        )
+        assert d["research"]["demand"] == "Demand unverified"
+        d = change(
+            t,
+            d,
+            "record",
+            source="Local trial",
+            excerpt="One volunteer completed a task",
+            **(
+                fields
+                | dict(branch="research", position="support", classification="observed")
+            ),
+        )
+        assert d["research"]["demand"] == "Observation available for review"
+        assert d["research"]["outcome"] == "resolve opposition"
+        with ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(
+                change, t, d, "collect", 409, url=urls["slow"], **fields
+            )
+            assert entered.wait(3)
+            cleared = change(t, d, "withdraw_sources")
+            release.set()
+            pending.result()
+        assert not cleared["cards"] and not cleared["research"]
+        history = book(t, cleared, "history")
+        assert len(history) == 1 and "competing offline" not in str(history)
+        assert not book(t, cleared, "suggestion", task="market")
+        if t.args.faults:
+            # A failed read consumes the slot and survives service restart.
+            # Allow the clock to cross one UTC hour during the test.
+            def attempts():
+                return int(
+                    sql(
+                        t.pg,
+                        "SELECT count(*) FROM pilot_audit WHERE event='research.slot' AND at>=date_trunc('hour',clock_timestamp())",
+                    )
+                )
+
+            t.restart()
+            for _ in range(24):
+                if attempts() == 12:
+                    break
+                change(t, cleared, "collect", 502, url=urls["old"], **fields)
+            assert attempts() == 12 and 12 <= len(hits) <= 24
+            used = len(hits)
+            change(t, cleared, "collect", 429, url=urls["old"], **fields)
+            assert len(hits) == used
+        assert len(Models.calls) == 3
+        print(
+            "PASS reviewed specialist proposals, source rights, limited disclosure, conflicts, withdrawal and read limits"
+        )

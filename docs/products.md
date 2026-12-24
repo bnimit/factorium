@@ -19,9 +19,11 @@ To reuse a discovery file, open it in a new idea, verify the checksum, select th
 
 ## Compare evidence
 
-After confirming a goal, expand **Research plan**. Write down how buying, adapting, waiting and building would work for you. Identify evidence that would change your mind. Personal tools can skip commercial demand claims.
+After confirming a goal, expand **Research plan**. Compare buying, adapting, waiting and building. Include competitors, how you might charge, what you need to integrate, running costs and privacy concerns. Describe the smallest useful experiment and a result that would make you stop. Write “Unknown” for assumptions you still need to check. Personal tools can skip commercial demand claims.
 
-Use **Add evidence** to enter an excerpt, choose the assessment allowed to see it and record a claim, counterpoint and uncertainty. Keep reported, measured, observed and synthetic examples separate. The next step reflects how you classified the evidence. A contrary finding calls for resolving the disagreement first. These prompts do not establish demand.
+For optional help, open **Plan a research question with AI**. Choose a market analyst, user researcher or feasibility engineer. Preview the goal, exclusions, model and spending limit before requesting an independent review. This request includes no evidence cards or original note field. Check whether the goal repeats private details before sending. Each specialist proposes a question and assumptions. **Use question in my plan** copies the wording into the editor. You decide whether to save it. This does not run a search or contact anyone.
+
+Use **Add evidence** to enter an excerpt, choose the assessment allowed to see it and record a claim, confidence level, counterpoint and uncertainty. Each saved excerpt shows its source, time, permitted assessment and expiration. Keep reported, measured, observed and synthetic examples separate. The next step reflects how you classified the evidence. A contrary finding calls for resolving the disagreement first. These prompts do not establish demand.
 
 Manual entry works without a connection to a source. If your administrator has enabled public feeds, you can authorize one read of the displayed destination. No idea or query text is sent. A feed can supply a reported excerpt only. Review the saved quotation before using it in Discovery. Use **Withdraw all sources** to retire dependent assessments and approvals. Use Discovery to clear expired evidence. Withdrawal cannot recall copies already sent.
 
@@ -192,6 +194,10 @@ The product commands `design` and `accept_design` require the current architectu
 POST JSON with `action` set to `create` at `/v1/products` or `edit` at `/v1/products/{id}/commands`. Send a fresh UUID as `command_id`, `expected_revision` (zero on create), `note`, `goal` and `excluded`. Creation always starts unconfirmed. Only send `confirmed: true` on explicit confirmation. Retry identical requests with the same ID. A 409 requires reviewing the current state. Read the draft at `/v1/products/{id}`. Poll its `/events?after=N` endpoint with the last cursor to detect changes without transferring draft text.
 
 For optional research add a `sources` array inside `products`. Default is empty. Only configure approved, no-cost endpoints for public excerpts. The release accepts up to eight exact HTTPS addresses with public IPv4 resolution, no query or credentials and no redirects. Limit outbound access to those destinations. Debug builds accept only explicit loopback test ports. Each successful GET must return HTTP 200 and `application/json` with exactly `as_of` (Unix seconds within the last day) and `excerpt` (plain text up to 600 bytes), within 4096 bytes total. Permission ends at the earlier of the selected expiry or one day after the feed timestamp. Failed reads need fresh authorization.
+
+Apply the pilot migration before enabling collection. The Rust service reserves one of 12 reads per project per UTC hour before each authorized GET, including failed attempts. Each request has a five-second total time limit. A missing audit index blocks collection. A 429 response means the hourly allowance is used up. Check the database migration on a 503. Manual entries use no source allowance. Expiry blocks use of the excerpt. Encrypted draft history follows the normal retention period until withdrawal or deletion.
+
+The `research_plan` command accepts a `plan` containing `question`, `disprove`, `buy`, `adapt`, `wait`, `build` and the boolean `personal`. To save the extended plan, supply all seven additional text fields `competitors`, `monetization`, `integrations`, `operating_cost`, `privacy`, `experiment` and `stop`. Each text field has a 350-byte limit. Both `record` and `collect` accept optional `confidence` of `unknown`, `low`, `medium` or `high`. Confidence cannot establish demand or authorize disclosure.
 
 ## Offline module lab
 

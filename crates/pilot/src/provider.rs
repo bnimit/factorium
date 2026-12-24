@@ -72,6 +72,9 @@ fn fields(agent: &str) -> Option<&'static [&'static str]> {
             "risks",
         ]),
         "discover_market" => Some(&[
+            "query",
+            "confidence",
+            "monetization",
             "workaround",
             "competitors",
             "claim",
@@ -82,6 +85,9 @@ fn fields(agent: &str) -> Option<&'static [&'static str]> {
             "method",
         ]),
         "discover_research" => Some(&[
+            "query",
+            "confidence",
+            "experiment",
             "reported",
             "observed",
             "claim",
@@ -92,6 +98,11 @@ fn fields(agent: &str) -> Option<&'static [&'static str]> {
             "method",
         ]),
         "discover_feasibility" => Some(&[
+            "query",
+            "confidence",
+            "integrations",
+            "operating_cost",
+            "privacy",
             "assumptions",
             "risks",
             "claim",
@@ -198,13 +209,13 @@ fn request(adapter: Adapter, model: &str, agent: &str, evidence: &str) -> Result
                 "Compare only supplied profiles. Recommend one supplied id in profile. Explain a simpler eligible alternative or keeping the current process, effort, ongoing costs and risks. No added permissions."
             }
             "discover_market" => {
-                "Compare workarounds and competitors, including keeping the current solution. State pricing gaps."
+                "Propose one public search query using generic terms only. Compare workarounds and competitors including no change. List monetization assumptions. A competitor is not demand. Never invent interviews. Use low, medium or high confidence."
             }
             "discover_research" => {
-                "Separate reported demand from observed use. Never generalize from one observation. Identify whom to test with and how to disprove."
+                "Propose one public search query using generic terms only. Separate reports from observations. Never invent interviews or infer demand from a competitor. Propose a validation experiment with a stopping threshold. Use low, medium or high confidence."
             }
             "discover_feasibility" => {
-                "Give assumptions, risks and a measurable reversible feasibility spike."
+                "Propose one public search query using generic terms only. Give assumptions, risks, integration requirements, ongoing cost assumptions, privacy limits and a measurable reversible feasibility spike. Never invent interviews. Use low, medium or high confidence."
             }
             "discover_product" => {
                 "Rank reversible options by value, uncertainty and effort. Compare no change. State exclusions, counterargument, estimate assumptions, cheapest disproof and stop condition. Give ordered independent steps with success, failure and recovery examples. Do not invent demand."

@@ -66,6 +66,7 @@ export async function request<T>(path: string, body?: object): Promise<T> {
           404: "Workspace unavailable.",
           409: "The saved version or permission changed. Compare before retrying.",
           422: "Check the fields, remove sensitive information and shorten long entries.",
+          429: "The hourly source limit was reached. Use manual entry or wait until the next UTC hour.",
           507: "Storage limit reached. Export before deleting an older draft.",
         } as Record<number, string>
       )[res.status] || "Request failed. Your edits are still here.",

@@ -429,9 +429,7 @@ async fn apply(
                         && d["cards"].as_array().is_none_or(|v| v.len() < 9),
                 )?;
                 let generation = s.generation;
-                let claim = hash(format!("{}:{}:{key}", app.pin, app.policy.operator));
-                let rows=sqlx::query("INSERT INTO pilot_audit(actor,event,subject) VALUES($1,'research.read',$2) ON CONFLICT DO NOTHING").bind(&app.policy.operator).bind(&claim).execute(&mut *s.tx).await.map_err(offline)?;
-                check(rows.rows_affected() == 1)?;
+                research::reserve(&mut s, key).await?;
                 s.tx.commit().await.map_err(offline)?;
                 page = Some(research::retrieve(url).await?);
                 s = Session::begin(app, &h).await?;
