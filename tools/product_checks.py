@@ -89,6 +89,25 @@ def browser_script(script, payload):
     return json.loads(result)
 
 
+def source_suite(claim, suite):
+    require(isinstance(suite, list) and 1 <= len(suite) <= 8)
+    dist, assets, _ = build(runner.git_tree(runner.materialize(claim), checkout=True))
+    require(dist == claim["distribution"])
+    passed = True
+    for expected in suite:
+        require(
+            isinstance(expected, list)
+            and 3 <= len(expected) <= 18
+            and all(isinstance(n, int) and not isinstance(n, bool) for n in expected)
+        )
+        seen = browser_script(
+            "source-test.mjs", dict(assets=assets, steps=len(expected) - 2)
+        )
+        if seen != expected:
+            passed = False
+    return "pass" if passed else "failed"
+
+
 def observe(job):
     start = time.monotonic()
     plan = job["plan"]

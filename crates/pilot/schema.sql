@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS product_builds(
  UNIQUE(tenant,project,owner,command), UNIQUE(tenant,project,owner,subject)
 );
 ALTER TABLE product_builds ADD COLUMN IF NOT EXISTS parent uuid REFERENCES product_builds(run),
+ ADD COLUMN IF NOT EXISTS task_slots bigint[] NOT NULL DEFAULT '{}',
  ADD COLUMN IF NOT EXISTS edits jsonb,
  ADD COLUMN IF NOT EXISTS preview jsonb,
  ADD COLUMN IF NOT EXISTS preview_until timestamptz,
@@ -146,7 +147,7 @@ CREATE POLICY build_scope ON product_builds TO pilot_api USING(
  AND project=current_setting('factorium.discovery_project',true)
  AND owner=current_setting('factorium.product_owner',true));
 REVOKE ALL ON product_builds FROM PUBLIC,pilot_api;
-GRANT SELECT,INSERT,UPDATE(state,attempt,lease,heartbeat,finished,manifest,artifact,cancellation,edits,preview,preview_until,preview_job,next_render)
+GRANT SELECT,INSERT,UPDATE(state,attempt,lease,heartbeat,finished,manifest,artifact,cancellation,task_slots,edits,preview,preview_until,preview_job,next_render)
  ON product_builds TO pilot_api;
 
 -- Per-project agent state. The outbox is the ready row and its dispatch UUID.

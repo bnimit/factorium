@@ -78,6 +78,18 @@ impl Policy {
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .merge(agents::routes())
+        .route(
+            "/v1/products/{id}/source-worker",
+            axum::routing::post(tasks::parallel::worker),
+        )
+        .route(
+            "/v1/products/{id}/source-integration",
+            axum::routing::post(tasks::parallel::resolve),
+        )
+        .route(
+            "/v1/products/{id}/source-checks",
+            axum::routing::post(tasks::parallel::evaluate),
+        )
         .route("/v1/products", get(index).post(create))
         .route(
             "/v1/products/engineering-review",

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler
 from uuid import uuid4
 from discovery_pilot import Models
 from guided_flow import note_to_intent, research_rights, brief_trace, design_fit
-from engineering_flow import task_graph, source_generation
+from engineering_flow import task_graph, source_generation, parallel_merge
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
 
@@ -1036,6 +1036,7 @@ def main():
         "design_fit": design_fit,
         "task_graph": task_graph,
         "source_generation": source_generation,
+        "parallel_merge": parallel_merge,
     }
     for case in (
         [args.case]
@@ -1057,7 +1058,7 @@ def main():
         EngineeringModels.coding = False
         with fixture(
             remote=EngineeringModels
-            if case == "source_generation"
+            if case in ("source_generation", "parallel_merge")
             else Models
             if guided
             else Stream

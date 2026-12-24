@@ -1,5 +1,7 @@
 //! Approved starter -> sealed operations -> separately authorized candidate.
 use super::*;
+#[path = "parallel.rs"]
+pub(super) mod parallel;
 use axum::extract::State;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use factorium_domain::changeset::{self, ORDER};
@@ -10,6 +12,8 @@ use factorium_pilot::provider::product_operation;
 pub(super) struct Journal {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     graph: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch: Option<parallel::Batch>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     generated: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -89,9 +93,16 @@ impl Review {
             &format!("changes/{}", self.parent),
             &json!(self.log).to_string(),
         )?;
-        sqlx::query("UPDATE product_builds SET edits=$2 WHERE run=$1::uuid")
+        sqlx::query("UPDATE product_builds SET edits=$2,task_slots=$3 WHERE run=$1::uuid")
             .bind(&self.parent)
             .bind(json!(blob))
+            .bind(
+                self.log
+                    .batch
+                    .as_ref()
+                    .map(|b| b.slots())
+                    .unwrap_or_default(),
+            )
             .execute(&mut *s.tx)
             .await
             .map_err(offline)?;
@@ -280,13 +291,16 @@ pub(super) async fn view(
     let mut ready = json!({});
     for n in r.log.graph["nodes"].as_array().into_iter().flatten() {
         let key = field(n, "id")?;
+        if r.log.batch.as_ref().is_some_and(|b| b.busy(key)) {
+            continue;
+        }
         if let Ok(ctx) = r.source_context(key, field(n, "role")?) {
             ready[key] = ctx["preimages"].clone();
         }
     }
     let old = include_str!("../../../../fixtures/product-starters/web/src/main.tsx");
     check(build::main_digest() == hash(old))?;
-    s.finish(json!({"version":r.version(),"base":r.base,"graph":r.log.graph,"ready":ready,"generated":r.log.generated,"rollbacks":r.log.discarded.len(),"tasks":if r.input["project"]["record"].is_object(){r.tasks.clone()}else{json!([])},"proposals":proposals,"conflicts":conflicts,
+    s.finish(json!({"parallel":r.log.batch.as_ref().map(|b| b.view()),"version":r.version(),"base":r.base,"graph":r.log.graph,"ready":ready,"generated":r.log.generated,"rollbacks":r.log.discarded.len(),"tasks":if r.input["project"]["record"].is_object(){r.tasks.clone()}else{json!([])},"proposals":proposals,"conflicts":conflicts,
         "preview":app.policy.products.as_ref().is_some_and(|p|p.preview),
         "enabled":app.policy.products.as_ref().is_some_and(|p|p.evaluator.is_some()),
         "verdict":r.log.verdict,"round":r.log.history.len(),"repair":r.repair()?,
@@ -340,12 +354,21 @@ pub(super) async fn apply(
         check(a.base == r.base && a.version == r.version())?;
         if !matches!(
             a.action.as_str(),
-            "replan" | "adopt_source" | "build_source" | "rollback_source" | "cancel"
+            "replan"
+                | "queue_source"
+                | "adopt_source"
+                | "build_source"
+                | "rollback_source"
+                | "cancel"
         ) {
-            check(r.input["project"]["record"].is_object() && r.log.generated.is_empty())?;
+            check(
+                r.input["project"]["record"].is_object()
+                    && r.log.generated.is_empty()
+                    && r.log.batch.is_none(),
+            )?;
         }
         match a.action.as_str() {
-            "adopt_source" | "build_source" | "rollback_source" => {
+            "queue_source" | "adopt_source" | "build_source" | "rollback_source" => {
                 check(
                     cfg!(debug_assertions)
                         && r.log.graph.is_object()
@@ -354,7 +377,12 @@ pub(super) async fn apply(
                         && a.consent == Some(true),
                 )?;
                 match a.action.as_str() {
+                    "queue_source" => {
+                        r.enqueue(&mut s, &d, a.operation.as_ref().ok_or(BAD)?)
+                            .await?;
+                    }
                     "adopt_source" => {
+                        check(r.log.batch.is_none())?;
                         let op = a.operation.as_ref().ok_or(BAD)?;
                         let part = candidate::source(&mut s, &d, op, &r).await?;
                         r.log.generated.insert(field(op, "task")?.to_owned(), part);
@@ -365,12 +393,13 @@ pub(super) async fn apply(
                                 && !r.log.generated.is_empty()
                                 && a.operation.is_none(),
                         )?;
+                        check(r.log.batch.as_ref().is_none_or(|b| b.done()))?;
                         r.verify_sources(&mut s, &d).await?;
                         r.queue(&mut s, &d, &a).await?;
                     }
                     _ => {
                         check(
-                            !r.log.generated.is_empty()
+                            (!r.log.generated.is_empty() || r.log.batch.is_some())
                                 && a.operation.is_none()
                                 && r.log.discarded.len() < 3,
                         )?;
@@ -381,12 +410,14 @@ pub(super) async fn apply(
                         }
                         r.log.discarded.push(json!({"run":r.log.run.take(),"reverted":hash(json!(r.log.generated).to_string())}));
                         r.log.generated.clear();
+                        r.log.batch = None;
                     }
                 }
             }
             "replan" => {
                 check(
                     r.log.run.is_none()
+                        && r.log.batch.is_none()
                         && r.log.operations.is_empty()
                         && a.selection.is_none()
                         && a.consent == Some(true),

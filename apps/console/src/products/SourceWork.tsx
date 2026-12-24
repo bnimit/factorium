@@ -15,6 +15,10 @@ type Work = {
   generated: Record<string, { attempt: string; files: Record<string, string> }>;
   candidate?: { state: string; source?: unknown };
   rollbacks: number;
+  parallel?: {
+    jobs: Array<{ run: string; task: string; state: string; attempt: number }>;
+    result?: { outcome: string };
+  };
 };
 type Turn = {
   run: string;
@@ -116,7 +120,10 @@ export function SourceWork({
           });
         }
         await call(changes, {
-          action,
+          action:
+            action === "adopt_source" && work.parallel
+              ? "queue_source"
+              : action,
           command_id: crypto.randomUUID(),
           expected_revision: doc.revision,
           base: work.base,
@@ -156,6 +163,26 @@ export function SourceWork({
             {count} of {work.graph.nodes.length} tasks staged ·{" "}
             {work.candidate?.state || "Preparing changes"}
           </p>
+          {work.parallel && (
+            <div>
+              <h4>Isolated task checks</h4>
+              {work.parallel.jobs.map((job) => (
+                <p key={job.run}>
+                  {work.graph.nodes.find((n) => n.id === job.task)?.role} ·{" "}
+                  {job.state} · attempt {job.attempt} · {job.run}
+                  {["conflict", "interface", "inconclusive"].includes(
+                    job.state,
+                  ) &&
+                    " · Ask the engineering lead to review and return this task."}
+                </p>
+              ))}
+              <p>
+                Independent checks ·{" "}
+                {work.parallel.result?.outcome ??
+                  "Awaiting a candidate and evaluator"}
+              </p>
+            </div>
+          )}
           <label>
             Simulated provider
             <select
@@ -233,7 +260,9 @@ export function SourceWork({
                 <>
                   <pre>{turn.proposal.next}</pre>
                   <button onClick={() => void act("adopt_source")}>
-                    Accept and stage files
+                    {work.parallel
+                      ? "Accept and queue checks"
+                      : "Accept and stage files"}
                   </button>
                 </>
               )}
@@ -250,7 +279,7 @@ export function SourceWork({
               <pre>{JSON.stringify(work.candidate.source, null, 2)}</pre>
             </details>
           )}
-          {count > 0 && !active && (
+          {(count > 0 || work.parallel) && !active && (
             <details>
               <summary>Discard staged source</summary>
               <p>

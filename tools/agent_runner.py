@@ -135,7 +135,119 @@ def once(call, ticket, suite=None):
     return call("finish", ticket=ticket, lease=grant["lease"], result=result)
 
 
+def task_check(claim):
+    job = claim["input"]
+    require(sha(runner.canonical(job)) == claim["digest"])
+    node, part = job["node"], job["part"]
+    work = job["starter"]
+    require("patch" not in work)
+    source = runner.materialize(dict(input=work, digest=sha(runner.canonical(work))))
+    require(runner.git_tree(source)[1] == node["base"])
+    fresh = runner.git_tree(source, checkout=True)
+    require(node["id"] == part["task"] and node["role"] == part["role"])
+    require(
+        set(node["write"]) == part["files"].keys()
+        and set(job["reads"]) <= set(node["read"])
+    )
+    require(
+        job["before"]
+        == part["preimages"]
+        == {k: sha(fresh.get(k, b"")) for k in node["write"]}
+    )
+    changes = job["reads"] | part["files"]
+    for path, data in changes.items():
+        require(
+            path == "src/main.tsx"
+            or re.fullmatch(
+                r"src/features/[0-4]/(View\.tsx|(domain|domain\.test|storage)\.mjs)",
+                path,
+            )
+        )
+        fresh[path] = data.encode()
+    entries = {"app/" + k: v for k, v in fresh.items()}
+    entries.update(runner.cache(fresh))
+    entries["app/paths.json"] = runner.canonical(sorted(changes))
+    entries["app/contract.mjs"] = Path("tools/source_contract.mjs").read_bytes()
+    result = runner.isolated(
+        "factorium-module-" + uuid4().hex,
+        entries,
+        runner.POLICY["image"],
+        qa.SHELL
+        + """
+cd app
+npm ci --offline --ignore-scripts --no-fund --no-audit >/dev/null
+node contract.mjs
+""",
+        limited=True,
+    )
+    if result.returncode:
+        return {20: "interface", 21: "conflict"}.get(result.returncode, "inconclusive")
+    if node["role"] in ("backend", "integration"):
+        smoke(fresh)
+    if node["role"] == "integration":
+        qa.build(fresh)
+    return "pass"
+
+
+def smoke(source):
+    tests = {
+        "app/" + k: v
+        for k, v in source.items()
+        if k.startswith("src/features/") and k.endswith(".mjs")
+    }
+    isolated(
+        tests,
+        runner.POLICY["image"],
+        qa.SHELL
+        + "cd app; timeout 12 node --test src/features/*/domain.test.mjs >/dev/null 2>&1",
+    )
+
+
+def task_once(call, run, claim=None):
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    claim = claim or call("claim", run=run)
+    receipt = dict(run=run, lease=claim["lease"], fence=claim["fence"])
+    with ThreadPoolExecutor(1) as pool:
+        work = pool.submit(task_check, claim)
+        while not wait([work], timeout=3).done:
+            call("heartbeat", **receipt)
+        try:
+            outcome = work.result()
+        except (ValueError, OSError, subprocess.SubprocessError):
+            outcome = "inconclusive"
+    return call("complete", **receipt, digest=claim["digest"], outcome=outcome)
+
+
+def source_once(call, run, suite):
+    pin = sha(runner.canonical(suite))
+    claim = call("inspect", run=run, suite=pin)
+    try:
+        smoke(runner.materialize(claim))
+        outcome = qa.source_suite(claim, suite)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        outcome = "inconclusive"
+    return call("report", run=run, suite=pin, digest=claim["digest"], outcome=outcome)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] in ("task", "checks"):
+        mode, product, run = sys.argv[1:]
+        require(str(UUID(product)) == product and str(UUID(run)) == run)
+        endpoint = "source-worker" if mode == "task" else "source-checks"
+        path = Path(os.environ["LAB_ASSERTION_FILE"])
+        call = runner.connect(
+            int(os.environ["PILOT_PORT"]),
+            lambda: path.read_text().strip(),
+            f"/v1/products/{product}/{endpoint}",
+        )
+        if mode == "task":
+            print(task_once(call, run)["state"])
+        else:
+            suite = Path(os.environ["LAB_SUITE_FILE"])
+            require(suite.stat().st_size <= 8192)
+            print(source_once(call, run, json.loads(suite.read_bytes()))["outcome"])
+        sys.exit(0)
     product, ticket = sys.argv[1:]
     require(str(UUID(product)) == product)
     path = Path(os.environ["LAB_ASSERTION_FILE"])

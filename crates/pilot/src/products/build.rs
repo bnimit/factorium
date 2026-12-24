@@ -302,6 +302,7 @@ pub(super) async fn broker(
         return s.finish(json!({"state":"created"})).await;
     }
     if matches!(op, Operation::Claim { .. }) {
+        tasks::parallel::capacity(&mut s, Some(&run)).await?;
         let lease:String=sqlx::query_scalar("UPDATE product_builds SET state='building',attempt=attempt+1,
           lease=gen_random_uuid(),heartbeat=clock_timestamp()+interval '10 seconds'
           WHERE run=$1::uuid AND attempt<3 AND (state='queued' OR (state='building' AND heartbeat<=clock_timestamp()))

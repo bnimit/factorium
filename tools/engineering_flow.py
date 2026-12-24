@@ -202,7 +202,6 @@ def task_graph(t):
 
 
 def source_generation(t):
-    import json
     import agent_runner
     from copy import deepcopy
 
@@ -223,29 +222,7 @@ def source_generation(t):
     assert nodes[-1]["id"] not in before["ready"]
     t.propose(agent="integration", source_task=nodes[-1]["id"], status=409)
     t.propose(agent="review", source_task=nodes[0]["id"], status=409)
-    source = {
-        "domain.mjs": "export function step(value){return (value*3+7)%19}",
-        "domain.test.mjs": "import {step} from './domain.mjs';if(step(9)!==15)throw Error()",
-        "storage.mjs": "export function load(){return Number(localStorage.getItem('kiln')||0)} export function save(v){localStorage.setItem('kiln',String(v))}",
-        "View.tsx": """import React from 'react';import {step} from './domain.mjs';import {load,save} from './storage.mjs';
-export default function View(){const [v,set]=React.useState(load);return <button onClick={()=>{const n=step(v);save(n);set(n)}}>Position {v}</button>}""",
-        "main.tsx": "import React from 'react';import {createRoot} from 'react-dom/client';import View from './features/0/View';createRoot(document.getElementById('app')).render(<View/>)",
-    }
-
-    def turn(n, files):
-        stream.proposal = json.dumps(files)
-        start = len(stream.calls)
-        r = t.propose(agent=n["role"], source_task=n["id"])
-        assert len(stream.calls) == start
-        t.command(r, "approve", "reviewer")
-        assert t.send()["state"] == "complete"
-        assert len(stream.calls) == start + 1 and "kiln rotation" in str(
-            stream.calls[-1]
-        )
-        assert "Original private note" not in str(stream.calls[-1])
-        t.command(t.api(t.path(r)), "accept")
-        return dict(run=r["run"], task=n["id"], preimages=state()["ready"][n["id"]])
-
+    source, turn = proposals(t, state, stream)
     for n in nodes:
         s = state()
         files = [dict(path=k, source=source[k.split("/")[-1]]) for k in n["write"]]
@@ -337,4 +314,157 @@ export default function View(){const [v,set]=React.useState(load);return <button
         assert len(stream.calls) == prior
     print(
         "PASS original multi-file rotation, provider receipts, preimages, clean rebuild, persisted behavior and rollback"
+    )
+
+
+def proposals(t, state, stream):
+    import json
+
+    source = {
+        "domain.mjs": "export function step(value){return (value*3+7)%19}",
+        "domain.test.mjs": "import {step} from './domain.mjs';if(step(9)!==15)throw Error()",
+        "storage.mjs": "export function load(){return Number(localStorage.getItem('kiln')||0)} export function save(v){localStorage.setItem('kiln',String(v))}",
+        "View.tsx": """import React from 'react';import {step} from './domain.mjs';import {load,save} from './storage.mjs';
+export default function View(){const [v,set]=React.useState(load);return <button onClick={()=>{const n=step(v);save(n);set(n)}}>Position {v}</button>}""",
+        "main.tsx": "import React from 'react';import {createRoot} from 'react-dom/client';import View from './features/0/View';createRoot(document.getElementById('app')).render(<View/>)",
+    }
+
+    def turn(n, files):
+        stream.proposal = json.dumps(files)
+        start = len(stream.calls)
+        r = t.propose(agent=n["role"], source_task=n["id"])
+        assert len(stream.calls) == start
+        t.command(r, "approve", "reviewer")
+        assert t.send()["state"] == "complete"
+        assert len(stream.calls) == start + 1 and "kiln rotation" in str(
+            stream.calls[-1]
+        )
+        assert "Original private note" not in str(stream.calls[-1])
+        t.command(t.api(t.path(r)), "accept")
+        return dict(run=r["run"], task=n["id"], preimages=state()["ready"][n["id"]])
+
+    return source, turn
+
+
+class Batch:
+    def __init__(self, t):
+        t.prepare()
+        t.policy["products"]["evaluator"] = "evaluator"
+        self.t = t
+        self.path, self.d = admitted(t, generation=True)
+        hybrid, stream = t.source_models
+        hybrid.coding = True
+        t.root, t.revision = self.path, self.d["revision"]
+        assemble(t)
+        self.nodes = self.state()["graph"]["nodes"]
+        self.source, self.turn = proposals(t, self.state, stream)
+        self.suite = [[0, 7, 7], [0, 7, 9, 15, 15]]
+        self.pin = product_runner.sha(product_runner.canonical(self.suite))
+        self.qa("pin", version=self.state()["version"], suite=self.pin)
+
+    def state(self):
+        return self.t.api(self.path + "/changes")
+
+    def submit(self, action, op=None, status=200):
+        submit(self.t, self.path, self.d, self.state(), action, op, status)
+
+    def qa(self, action, status=200, **fields):
+        return self.t.api(
+            self.path + "/source-checks",
+            dict(action=action, **fields),
+            "evaluator",
+            status,
+        )
+
+    def worker(self, action, status=200, **fields):
+        return self.t.api(
+            self.path + "/source-worker",
+            dict(action=action, **fields),
+            "builder",
+            status,
+        )
+
+    def enqueue(self, index, replace=None):
+        node = self.nodes[index]
+        source = self.source | (replace or {})
+        op = self.turn(
+            node, [dict(path=k, source=source[k.split("/")[-1]]) for k in node["write"]]
+        )
+        self.submit("queue_source", op)
+        return op["run"]
+
+    def build(self):
+        self.submit("build_source", status=202)
+        assemble(self.t)
+        return self.state()["candidate"]["run"]
+
+
+def parallel_merge(t):
+    import time
+    import agent_runner as lab
+    from concurrent.futures import ThreadPoolExecutor
+
+    b = Batch(t)
+    backend = b.enqueue(
+        0, {"domain.mjs": "export function step(value,extra){return value}"}
+    )
+    old = b.worker("claim", run=backend)
+    b.worker("claim", run=backend, status=409)
+    t.api(b.path + "/source-worker", dict(action="claim", run=backend), status=403)
+    front = b.enqueue(1, {"View.tsx": b.source["View.tsx"].replace("step", "rotate")})
+    time.sleep(10.1)
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(b.worker, "claim", run=run) for run in (backend, front)]
+        left, right = [job.result() for job in jobs]
+        assert left["fence"] > old["fence"] and left["lease"] != old["lease"]
+        b.worker(
+            "complete",
+            run=backend,
+            lease=old["lease"],
+            fence=old["fence"],
+            outcome="pass",
+            digest=old["digest"],
+            status=409,
+        )
+        jobs = [
+            pool.submit(lab.task_once, b.worker, run, claim)
+            for run, claim in [(backend, left), (front, right)]
+        ]
+        assert [job.result()["state"] for job in jobs] == ["interface", "conflict"]
+        assert not b.state()["generated"]
+        for run in (backend, front):
+            a = dict(
+                version=b.state()["version"], integration=b.nodes[-1]["id"], run=run
+            )
+            t.api(b.path + "/source-integration", a, status=403)
+            t.api(b.path + "/source-integration", a, "engineer")
+            t.api(b.path + "/source-integration", a, "engineer", 409)
+        runs = [b.enqueue(i) for i in range(2)]
+        claims = [b.worker("claim", run=k) for k in runs]
+        jobs = [
+            pool.submit(lab.task_once, b.worker, k, c) for k, c in zip(runs, claims)
+        ]
+        assert all(job.result()["state"] == "merged" for job in jobs)
+    t.restart()
+    first = claims[0]
+    replay = dict(
+        run=runs[0], lease=first["lease"], fence=first["fence"], digest=first["digest"]
+    )
+    assert b.worker("complete", outcome="pass", **replay)["state"] == "merged"
+    b.worker("complete", outcome="conflict", status=409, **replay)
+    assert len(b.state()["generated"]) == 2
+    assert lab.task_once(b.worker, b.enqueue(2))["state"] == "merged"
+    run = b.build()
+    b.qa("inspect", run=run, suite="0" * 64, status=409)
+    t.api(
+        b.path + "/source-checks",
+        dict(action="inspect", run=run, suite=b.pin),
+        "builder",
+        403,
+    )
+    assert lab.source_once(b.qa, run, b.suite)["outcome"] == "pass"
+    assert not b.state()["candidate"]["source"]["verified"]
+    browser(t, "source", b.d)
+    print(
+        "PASS concurrent isolated edits, fenced retry, interface and merge conflicts, integration and protected rerun"
     )

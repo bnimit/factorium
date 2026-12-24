@@ -1,7 +1,7 @@
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-const { assets } = JSON.parse(readFileSync("input.json", "utf8"));
+const { assets, steps = 3 } = JSON.parse(readFileSync("input.json", "utf8"));
 const origin = "http://example.invalid";
 const browser = await chromium.launch({
   executablePath: process.env.CHROME,
@@ -27,7 +27,7 @@ try {
   await page.goto(origin);
   const read = async () => Number((await button.innerText()).split(" ").at(-1));
   const seen = [await read()];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < steps; i++) {
     await button.press("Enter");
     seen.push(await read());
   }
