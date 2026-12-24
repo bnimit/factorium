@@ -152,6 +152,17 @@ async fn change(s: &mut Session<'_>, r: &mut RunV1, who: &str, reason: &str) -> 
         .execute(&mut *s.tx)
         .await
         .map_err(offline)?;
+    if r.grant.scope == "offline-source.v1" {
+        tasks::iteration::event(
+            s,
+            &r.product,
+            r.revision,
+            &r.grant.agent,
+            &r.state,
+            r.grant.selection["source_task"].as_str(),
+        )
+        .await?;
+    }
     audit(
         &mut s.tx,
         who,

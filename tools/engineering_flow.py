@@ -347,9 +347,12 @@ export default function View(){const [v,set]=React.useState(load);return <button
 
 
 class Batch:
-    def __init__(self, t, *, protected=False):
-        t.prepare()
+    def __init__(self, t, *, protected=False, prepared=False):
+        if not prepared:
+            t.prepare()
         t.policy["products"]["evaluator"] = "evaluator"
+        if protected:
+            t.policy["products"]["preview"] = True
         self.t = t
         self.path, self.d = admitted(t, generation=True)
         hybrid, stream = t.source_models
@@ -703,4 +706,139 @@ def protected_verdict(t):
     browser(t, "protected", b.d)
     print(
         "PASS owner-pinned conditions, private behavioral probes, known-bad control, report integrity and exact tree"
+    )
+
+
+def visible_iteration(t):
+    import agent_runner
+    import product_preview
+    import time
+    from unittest.mock import patch
+
+    b, _ = verified_source(t)
+
+    def read(after=0):
+        return t.api(b.path + "/iteration?after=" + str(after))
+
+    start = read()
+    assert (
+        len(start["roles"]) == 20
+        and len([s for s in start["steps"] if "gate" in s]) == 6
+    )
+    assert any(s.get("checkpoint") == "draft_pr_receipt" for s in start["steps"])
+    assert len(start["turns"]) == 3 and len(start["files"]) == 5
+    assert all("prompt" not in x and "source" not in x for x in start["events"])
+    assert read(start["cursor"])["events"] == [] and read(start["cursor"] + 1)["reset"]
+    receipt = start["batch"]["result"]["receipt"]
+
+    def action(kind, status=200, **fields):
+        b.submit("trial_" + kind, dict(receipt=receipt) | fields, status)
+        return read()["preview"]
+
+    def worker(action, status=200, **fields):
+        return t.api(
+            b.path + "/source-render",
+            dict(action=action, **fields),
+            "evaluator",
+            status,
+        )
+
+    def run(kind, **fields):
+        w = action(kind, **fields)
+        assert product_preview.source_once(worker, w["job"]) == "ready"
+        return read()["preview"]
+
+    b.submit("trial_open", dict(receipt="0" * 64), 409)
+    pending = action("open", seconds=2)
+    stale = worker("claim", job=pending["job"])
+    time.sleep(2.1)
+    worker("fail", job=pending["job"], token=stale["token"], status=409)
+    assert read()["preview"]["state"] == "expired"
+    assert run("open")["screen"]["value"] == 0
+    old = b.state()
+    paused = action("pause")
+    assert paused["state"] == "paused" and not paused["screen"]
+    submit(t, b.path, b.d, old, "trial_accept", dict(receipt=receipt), 409)
+    run("resume")
+    assert run("press")["screen"]["value"] == 7
+    delta = action(
+        "plan",
+        note="Start each kiln session with an empty counter",
+        task=b.nodes[0]["id"],
+        data="irreversible",
+    )["delta"]
+    assert (
+        delta["checks"]
+        and delta["maximum_micros"] == 0
+        and delta["parent"] == start["batch"]["result"]["tree"]
+    )
+    assert run("press")["screen"]["value"] == 9
+    action("migrate", 409, delta="0" * 64)
+    job = action("migrate", delta=delta["digest"])["job"]
+    with patch.object(product_preview, "render_source", side_effect=ValueError()):
+        assert product_preview.source_once(worker, job) == "blocked"
+    recovered = run("restore", delta=delta["digest"])
+    assert recovered["branch"] != "main" and recovered["screen"]["value"] == 7
+    assert run("main")["screen"]["value"] == 9
+    assert run("migrate", delta=delta["digest"])["screen"]["value"] == 0
+    action("accept", 409)
+    assert run("main")["screen"]["value"] == 9
+    assert action("accept")["decision"]["receipt"] == receipt
+    b.submit("rollback_source", status=409)
+    t.restart()
+    assert read()["preview"]["screen"]["value"] == 9
+    browser(t, "iteration", b.d)
+    assert action("stop")["state"] == "stopped"
+    job = action("open")["job"]
+    t.api(b.path + "/source-render", dict(action="claim", job=job), "builder", 403)
+    claim = worker("claim", job=job)
+    action("revoke")
+    worker(
+        "complete",
+        job=job,
+        token=claim["token"],
+        value=0,
+        saved={},
+        label="Advance",
+        status=409,
+    )
+    action("open", 409)
+    if t.args.faults:
+        t.source_models[0].coding = False
+        b = Batch(t, prepared=True)
+        n = b.nodes[0]
+        path = next(k for k in n["write"] if k.endswith("/domain.mjs"))
+        assert (
+            agent_runner.task_once(
+                b.worker,
+                b.enqueue(0, {"domain.mjs": "export function step(value){return (}"}),
+            )["state"]
+            == "compiler"
+        )
+        issue = b.state()["parallel"]["result"]
+        b.submit(
+            "repair_source",
+            dict(
+                task=n["id"],
+                path=path,
+                hypothesis="Close the expression in the rotation rule",
+                reproducer=issue["reproducer"],
+            ),
+        )
+        op = b.turn(n, [dict(path=path, source=b.source["domain.mjs"])])
+        b.submit("queue_source", op)
+        lease = b.worker("claim", run=op["run"])
+        b.submit("rollback_source")
+        b.worker(
+            "complete",
+            run=op["run"],
+            fence=lease["fence"],
+            lease=lease["lease"],
+            digest=lease["digest"],
+            outcome="pass",
+            status=409,
+        )
+        assert not b.state()["generated"]
+    print(
+        "PASS scoped event cursors, verified preview, expiry, pause, copied migration, recovery, stale commands and revocation"
     )

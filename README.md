@@ -56,7 +56,10 @@ flowchart TD
       SC --> SI[Build the integrated source and run private checks]
       SI -->|Reproduced failure and owner approval| SR[Review a single-file repair]
       SR -->|New approved turn| SC
-      SI -->|Pass or pause| SE[Inspect evidence only]
+      SI -->|Diagnostic or paused| SE[Inspect evidence]
+      SI -->|Protected pass and owner request| SP[Try a disposable preview]
+      SP -->|Change request| SD[Review scope and rehearse data changes on a copy]
+      SP -->|Owner accepts| SA[Record the exact tree]
       Y --> MAN[Inspect the build manifest]
       UAT -->|Accepted version| PKG[Download and verify the private app]
       PKG -->|Optional| DEST{Review one private GitHub action}
@@ -69,7 +72,7 @@ flowchart TD
 
 **Test a small browser application.** The [offline module lab](docs/products.md#offline-module-lab) uses a simulated coding response, a separate source review and real browser checks. The debug pilot can preserve saved state across a reviewed change. Setup and approval use the API. The verified preview and download appear in the product workspace.
 
-**Check work from multiple agents.** The debug pilot can [check independent changes in parallel](docs/products.md#concurrent-source-checks) and [repair a reproduced failure](docs/products.md#repair-a-failed-source-check). Authors use simulated responses. The isolated builds and browser checks run locally. This trial produces evidence only and cannot publish a product.
+**Check work from multiple agents.** The debug pilot can [check independent changes in parallel](docs/products.md#concurrent-source-checks) and [repair a reproduced failure](docs/products.md#repair-a-failed-source-check). Authors use simulated responses. The isolated builds and browser checks run locally. Follow the [project activity and preview](docs/products.md#follow-a-source-trial) to inspect handoffs and try a verified numeric action. The source trial cannot publish a product.
 
 **Try an example.** **Start discovery** in the local workspace compares fictional evidence. It performs no web search or customer interviews. You can [test a Studio preview](docs/planning.md#try-a-working-preview) or [walk through a checklist prototype](docs/planning.md#walkthrough). A passing preview check covers the tested behavior. Customer demand still needs independent evidence.
 

@@ -160,6 +160,11 @@ CREATE TABLE IF NOT EXISTS agent_runs(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agent_dispatch ON agent_runs((snapshot->>'dispatch'));
 CREATE INDEX IF NOT EXISTS agent_ready ON agent_runs((snapshot->>'state'),expires);
+CREATE TABLE IF NOT EXISTS source_events(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ revision integer NOT NULL, seq bigint NOT NULL, event jsonb NOT NULL,
+ PRIMARY KEY(tenant,project,owner,product,revision,seq)
+);
 CREATE TABLE IF NOT EXISTS agent_events(
  tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
  run uuid REFERENCES agent_runs NOT NULL, seq bigint NOT NULL, event jsonb NOT NULL,
@@ -181,7 +186,7 @@ CREATE TABLE IF NOT EXISTS agent_labs(
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['agent_runs','agent_events','agent_commands','agent_prompts','agent_labs'] LOOP
+ FOREACH tab IN ARRAY ARRAY['agent_runs','agent_events','source_events','agent_commands','agent_prompts','agent_labs'] LOOP
   EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
   EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
   EXECUTE format('DROP POLICY IF EXISTS agent_scope ON %I',tab);

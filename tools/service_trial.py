@@ -117,7 +117,7 @@ class RecoveryDenied(Exception):
     pass
 
 
-def trial(fault=False, *, repair=False):
+def trial(fault=False, *, repair=False, preview=None):
     prefix = "factorium-service-" + uuid4().hex
     backend, web = prefix + "-private", prefix + "-client"
     db, api, chrome = prefix + "-db", prefix + "-api", prefix + "-chrome"
@@ -146,7 +146,7 @@ def trial(fault=False, *, repair=False):
                 "--entrypoint",
                 "sleep",
                 POSTGRES,
-                "110",
+                "240" if preview is not None else "110",
             )
         docker("network", "connect", backend, api)
         for name, nets in [(db, {backend}), (api, {backend, web})]:
@@ -199,28 +199,32 @@ COMMIT;"""
         )
         docker("exec", "-d", api, "sh", "-ec", "cd /tmp; exec ./api")
 
-        entries = checks.browser_entries(
-            "service-test.mjs",
-            dict(
-                tokens=tokens,
-                repair=repair,
-                assets=assets,
-                host=meta["NetworkSettings"]["Networks"][web]["IPAddress"],
-            ),
-        )
-        result = docker(
-            *restricted(web, chrome, checks.BROWSER, "65534:65534"),
-            "-i",
-            "--entrypoint",
-            "timeout",
-            checks.BROWSER,
-            "35",
-            "sh",
-            "-ec",
-            checks.CHROME,
-            data=runner.archive(entries),
-            timeout=42,
-        )
+        def render(action=None):
+            entries = checks.browser_entries(
+                "service-test.mjs",
+                dict(
+                    tokens=tokens if action is None else tokens[:1],
+                    preview=action,
+                    repair=repair,
+                    assets=assets,
+                    host=meta["NetworkSettings"]["Networks"][web]["IPAddress"],
+                ),
+            )
+            return docker(
+                *restricted(web, chrome, checks.BROWSER, "65534:65534"),
+                "-i",
+                "--entrypoint",
+                "timeout",
+                checks.BROWSER,
+                "35",
+                "sh",
+                "-ec",
+                checks.CHROME,
+                data=runner.archive(entries),
+                timeout=42,
+            )
+
+        result = render()
         require(result.strip() == b"passed")
         query = "SELECT tenant,slot,revision FROM bookings ORDER BY tenant"
         before = sql(query)
@@ -242,6 +246,40 @@ COMMIT;"""
             sql(query) == before
             and sql("SET ROLE red; SELECT count(*) FROM bookings") == b"1"
         )
+        if preview is not None:
+            # Only after the independent browser and restore controls pass.
+            sql("DELETE FROM bookings WHERE tenant='red'")
+            code = runner.sha(binary + runner.canonical(assets))
+
+            def backup():
+                run(db, "pg_dump -h /tmp -Fc -f copy trial")
+                return runner.sha(code.encode() + run(db, "sha256sum copy"))
+
+            def recover(digest, migrate):
+                require(digest == runner.sha(code.encode() + run(db, "sha256sum copy")))
+                main = sql(query)
+                run(
+                    db,
+                    "dropdb --if-exists -h /tmp recovery; createdb -h /tmp recovery; pg_restore -h /tmp --exit-on-error -d recovery copy",
+                )
+                if migrate:
+                    try:
+                        run(
+                            db,
+                            'psql -h /tmp -d recovery -v ON_ERROR_STOP=1 -c "BEGIN; ALTER TABLE bookings DROP COLUMN revision; SELECT revision FROM bookings; COMMIT"',
+                        )
+                    except RuntimeError:
+                        pass
+                    else:
+                        raise RecoveryDenied()
+                rows = run(
+                    db,
+                    'psql -XAtq -v ON_ERROR_STOP=1 -h /tmp -d recovery -c "SET ROLE red; SELECT count(revision) FROM bookings"',
+                ).strip()
+                require(rows in (b"0", b"1") and main == sql(query))
+                return "Recovery copy · " + rows.decode() + " booking"
+
+            preview_session(preview, render, backup, recover)
         run(db, "dropdb -h /tmp trial; pg_ctl -D pg -m fast -w stop")
     finally:
         for name in (chrome, api, db, prefix + "-compile"):
@@ -264,6 +302,93 @@ COMMIT;"""
         )
     print(
         "PASS private React/Rust/PostgreSQL trial, booking race, tenant isolation, upgrade, restore and cleanup"
+    )
+
+
+def actions():
+    import select
+    import sys
+    import time
+
+    until = time.monotonic() + 90
+    print(
+        "Private booking trial · show, book, backup, restore, migrate, pause, resume, stop or revoke",
+        flush=True,
+    )
+    while time.monotonic() < until:
+        if not select.select([sys.stdin], [], [], max(0, until - time.monotonic()))[0]:
+            return
+        command = sys.stdin.readline(80)
+        if not command:
+            return
+        yield command.strip()
+
+
+def preview_session(commands, render, backup, recover):
+    saved = None
+    paused = False
+    for i, action in enumerate(commands):
+        if i >= 20 or action in ("stop", "revoke"):
+            print("Closed", flush=True)
+            return
+        if action in ("pause", "resume"):
+            paused = action == "pause"
+            message = "Paused" if paused else "Ready"
+        elif paused:
+            message = "Paused"
+        elif action in ("show", "book"):
+            result = render(action).strip()
+            require(result in (b"0 booking", b"1 booking"))
+            message = result.decode()
+        elif action == "backup":
+            saved = backup()
+            message = "Saved code and data reference"
+        elif saved and action in ("restore", "migrate"):
+            message = recover(saved, action == "migrate")
+        else:
+            message = "Unavailable"
+        print(message, flush=True)
+
+
+def visible():
+    import contextlib
+    import io
+
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        trial(
+            preview=[
+                "show",
+                "backup",
+                "pause",
+                "book",
+                "resume",
+                "show",
+                "book",
+                "migrate",
+                "restore",
+                "show",
+                "revoke",
+                "book",
+            ]
+        )
+    require(
+        output.getvalue().splitlines()[:-1]
+        == [
+            "0 booking",
+            "Saved code and data reference",
+            "Paused",
+            "Paused",
+            "Ready",
+            "0 booking",
+            "1 booking",
+            "Recovery copy · 0 booking",
+            "Recovery copy · 0 booking",
+            "1 booking",
+            "Closed",
+        ]
+    )
+    print(
+        "PASS isolated booking preview, pause, failed migration, separate recovery, newer data and revocation"
     )
 
 

@@ -245,3 +245,117 @@ export function useProductStream<T extends { version: string; until?: number }>(
   }, [data]);
   return { data, failed, refresh: () => update((n) => n + 1) };
 }
+
+type Frame = {
+  seq: number;
+  role: string;
+  at: number;
+  status: string;
+  task?: string;
+};
+type Cursor = {
+  id: string;
+  revision: number;
+  cursor: number;
+  reset: boolean;
+  events: Frame[];
+  preview: { until?: number };
+};
+
+// Snapshots are authoritative. Only append a contiguous suffix. On a gap,
+// discard the local cursor and explicitly request a fresh history window.
+export function useIteration<T extends Cursor>(
+  id: string,
+  revision: number,
+  call: typeof import("./products/Workspace").request,
+) {
+  const [data, set] = useState<T>(),
+    [stale, freeze] = useState(true),
+    [tick, bump] = useState(0);
+  useEffect(() => {
+    let closed = false,
+      cursor = 0,
+      events: Frame[] = [];
+    let timer: ReturnType<typeof setTimeout>,
+      expire: ReturnType<typeof setTimeout>;
+    const offline = () => {
+      freeze(true);
+      set(undefined);
+    };
+    const resume = () => {
+      if (document.visibilityState === "visible") bump((n) => n + 1);
+    };
+    window.addEventListener("offline", offline);
+    document.addEventListener("visibilitychange", resume);
+    async function poll() {
+      const timeout = setTimeout(() => {
+        if (!closed) {
+          offline();
+          bump((n) => n + 1);
+        }
+      }, 5000);
+      let received = false;
+      try {
+        const next = await call<T>("/" + id + "/iteration?after=" + cursor);
+        if (closed) return;
+        received = true;
+        if (
+          next.id !== id ||
+          next.revision !== revision ||
+          next.cursor < cursor ||
+          (!cursor && !next.reset)
+        )
+          throw Error();
+        let expected = next.reset ? Math.max(0, next.cursor - 64) : cursor;
+        const history = next.reset ? [] : [...events];
+        for (const e of next.events) {
+          if (e.seq <= expected) {
+            const previous = history.find((old) => old.seq === e.seq);
+            if (!previous || JSON.stringify(previous) !== JSON.stringify(e))
+              throw Error();
+            continue;
+          }
+          if (e.seq !== ++expected) throw Error();
+          history.push(e);
+        }
+        if (expected !== next.cursor) throw Error();
+        cursor = expected;
+        events = history.slice(-64);
+        clearTimeout(expire);
+        if (next.preview.until) {
+          const ms = next.preview.until * 1000 - Date.now();
+          if (ms <= 0) throw Error();
+          expire = setTimeout(offline, ms);
+        }
+        set({ ...next, events });
+        freeze(false);
+      } catch {
+        if (closed) return;
+        if (received) {
+          cursor = 0;
+          events = [];
+        }
+        offline();
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!closed) timer = setTimeout(poll, 1800);
+    }
+    void poll();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+      clearTimeout(expire);
+      window.removeEventListener("offline", offline);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [id, revision, call, tick]);
+  return {
+    data,
+    stale,
+    refresh: () => {
+      freeze(true);
+      bump((n) => n + 1);
+    },
+  };
+}

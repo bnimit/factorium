@@ -1,0 +1,157 @@
+.iteration {
+  min-width: 0;
+  margin: 26px 0;
+  border-top: 2px solid #1c2330;
+  color: #172233;
+}
+.iteration h4 {
+  margin: 14px 0 10px;
+}
+.iteration-top,
+.map-tools,
+.iteration-metrics {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.iteration-top h4 {
+  font-size: 23px;
+  letter-spacing: -0.04em;
+}
+.iteration-top small {
+  color: #166538;
+  font-weight: 700;
+}
+.iteration-metrics {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid #dfe3eb;
+  padding: 10px 0;
+}
+.iteration nav {
+  display: flex;
+  overflow: auto;
+  border-bottom: 1px solid #ccd4e1;
+}
+.iteration nav button {
+  border: 0;
+  padding: 10px 9px;
+  border-radius: 0;
+  margin: 0;
+  font-size: 14px;
+}
+.iteration nav button[aria-pressed="true"] {
+  box-shadow: inset 0 -3px #4d35db;
+  color: #4323bf;
+}
+.iteration .focus-role {
+  font-size: 14px;
+  padding: 12px;
+  background: #f4f6fa;
+  margin: 12px 0;
+}
+.iteration fieldset {
+  margin: 0;
+  min-width: 0;
+}
+.map-tools {
+  gap: 4px;
+  font-size: 14px;
+}
+.map-tools strong {
+  margin-right: auto;
+}
+.map-tools button {
+  padding: 4px 10px;
+  min-height: 36px;
+  font-size: 14px;
+  margin: 0;
+}
+.map-window {
+  border: 1px solid #e0e4eb;
+  overflow: auto;
+  margin: 10px 0;
+  max-height: 65vh;
+  background: #fff;
+}
+.map-plane {
+  position: relative;
+  transform-origin: top left;
+  width: 900px;
+  height: 624px;
+}
+.map-plane .handoff-node {
+  position: absolute;
+  padding: 3px 6px;
+  margin: 0;
+  border: 1px solid #d1d9e7;
+  border-left: 5px solid;
+  border-radius: 5px;
+  line-height: 1.1;
+  height: 42px;
+  background: white;
+  text-align: left;
+  box-shadow: 0 2px 3px #0e243909;
+  color: #162133;
+}
+.handoff-node b,
+.handoff-node span {
+  display: block;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.handoff-node span {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #42536a;
+}
+.map-plane .handoff-node[aria-pressed="true"] {
+  outline: 2px solid #563ac8;
+  outline-offset: 1px;
+}
+.map-plane .handoff-node:hover {
+  background: #f5f2ff;
+}
+.map-plane .handoff-node:focus-visible {
+  outline: 3px solid #172233;
+  outline-offset: 2px;
+}
+.map-plane .moving {
+  stroke: #563ac8;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  animation: handoff 1s linear infinite;
+}
+@keyframes handoff {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-plane .moving {
+    animation: none;
+  }
+}
+.source-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px;
+  margin: 14px 0 22px;
+  border: 1px solid #d1d9e7;
+  background: white;
+}
+.source-screen output {
+  font-size: 54px;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+}
+.source-screen button {
+  background: #4125bf;
+  color: white;
+}

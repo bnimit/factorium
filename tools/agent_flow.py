@@ -18,6 +18,7 @@ from engineering_flow import (
     parallel_merge,
     repair_bounds,
     protected_verdict,
+    visible_iteration,
 )
 from phase6 import APP, fixture, sql, token
 from test_phase1 import process, await_port, port
@@ -1045,6 +1046,7 @@ def main():
         "parallel_merge": parallel_merge,
         "repair_bounds": repair_bounds,
         "protected_verdict": protected_verdict,
+        "visible_iteration": visible_iteration,
     }
     for case in (
         [args.case]
@@ -1057,6 +1059,12 @@ def main():
             pending = True
             continue
         guided = case in guidance
+        if case == "visible_iteration" and args.runtime in ("service", "both"):
+            import service_trial
+
+            service_trial.visible()
+            if args.runtime == "service":
+                continue
         if case == "repair_bounds" and args.runtime in ("service", "both"):
             import service_trial
 
@@ -1081,6 +1089,7 @@ def main():
                 "parallel_merge",
                 "repair_bounds",
                 "protected_verdict",
+                "visible_iteration",
             )
             else Models
             if guided

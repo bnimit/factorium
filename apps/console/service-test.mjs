@@ -1,7 +1,7 @@
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-const { tokens, assets, host, repair } = JSON.parse(
+const { tokens, assets, host, repair, preview } = JSON.parse(
   readFileSync("input.json", "utf8"),
 );
 const root = "http://" + host + ":8080";
@@ -25,49 +25,69 @@ try {
     });
   });
   await page.goto(root);
-  const statuses = await page.evaluate(
-    async (token) =>
-      Promise.all(
-        [0, 1].map(
-          async () =>
-            (
-              await fetch("/slot", {
-                method: "POST",
-                headers: { Authorization: "Bearer " + token },
-              })
-            ).status,
+  if (preview) {
+    if (preview === "book") {
+      const status = await page.evaluate(
+        async (token) =>
+          (
+            await fetch("/slot", {
+              method: "POST",
+              headers: { Authorization: "Bearer " + token },
+            })
+          ).status,
+        tokens[0],
+      );
+      assert([200, 409].includes(status));
+    }
+    await page.getByLabel("Trial identity").fill(tokens[0]);
+    await page.getByRole("button").press("Enter");
+    const text = await page.getByText(/^[01] booking$/).innerText();
+    console.log(text);
+  } else {
+    const statuses = await page.evaluate(
+      async (token) =>
+        Promise.all(
+          [0, 1].map(
+            async () =>
+              (
+                await fetch("/slot", {
+                  method: "POST",
+                  headers: { Authorization: "Bearer " + token },
+                })
+              ).status,
+          ),
         ),
-      ),
-    tokens[0],
-  );
-  assert.deepEqual(statuses.sort(), [200, 409]);
-  await page.getByLabel("Trial identity").fill(tokens[0]);
-  await page
-    .getByRole("button", { name: repair ? "Show bookings" : "My slots" })
-    .press("Enter");
-  await page.getByText("1 booking").waitFor();
-  const result = await page.evaluate(async (token) => {
-    const check = async (method, identity) => {
-      const r = await fetch("/slot", {
-        method,
-        headers: { Authorization: "Bearer " + identity },
-      });
-      return [r.status, await r.text()];
-    };
-    return [
-      await check("GET", "wrong"),
-      await check("GET", token),
-      await check("POST", token),
-      await check("GET", token),
-    ];
-  }, tokens[1]);
-  assert.deepEqual(result, [
-    [401, ""],
-    [200, "0"],
-    [200, "9"],
-    [200, "1"],
-  ]);
-  console.log("passed");
+      tokens[0],
+    );
+    assert.deepEqual(statuses.sort(), [200, 409]);
+    await page.getByLabel("Trial identity").fill(tokens[0]);
+    await page
+      .getByRole("button", { name: repair ? "Show bookings" : "My slots" })
+      .press("Enter");
+    await page.getByText("1 booking").waitFor();
+    const result = await page.evaluate(async (token) => {
+      const check = async (method, identity) => {
+        const r = await fetch("/slot", {
+          method,
+          headers: { Authorization: "Bearer " + identity },
+        });
+        return [r.status, await r.text()];
+      };
+      return [
+        await check("GET", "wrong"),
+        await check("GET", token),
+        await check("POST", token),
+        await check("GET", token),
+      ];
+    }, tokens[1]);
+    assert.deepEqual(result, [
+      [401, ""],
+      [200, "0"],
+      [200, "9"],
+      [200, "1"],
+    ]);
+    console.log("passed");
+  }
 } finally {
   await browser.close();
 }

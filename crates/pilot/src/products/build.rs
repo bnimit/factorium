@@ -307,6 +307,17 @@ pub(super) async fn broker(
           lease=gen_random_uuid(),heartbeat=clock_timestamp()+interval '10 seconds'
           WHERE run=$1::uuid AND attempt<3 AND (state='queued' OR (state='building' AND heartbeat<=clock_timestamp()))
           RETURNING lease::text").bind(&run).fetch_optional(&mut *s.tx).await.map_err(offline)?.ok_or(S::CONFLICT)?;
+        if work["patch"]["schema"] == "factorium.source.v1" {
+            tasks::iteration::event(
+                &mut s,
+                field(&row, "id")?,
+                row["revision"].as_i64().ok_or(BAD)?,
+                "integration",
+                "building",
+                None,
+            )
+            .await?;
+        }
         audit(&mut s.tx, actor, "project.claim", &run).await?;
         return s
             .finish(json!({"state":"building","lease":lease,"input":work,"digest":row["input"]}))
@@ -344,6 +355,17 @@ pub(super) async fn broker(
     .map_err(offline)?;
     check(result.rows_affected() == 1)?;
     if state != "building" {
+        if work["patch"]["schema"] == "factorium.source.v1" {
+            tasks::iteration::event(
+                &mut s,
+                field(&row, "id")?,
+                row["revision"].as_i64().ok_or(BAD)?,
+                "integration",
+                state,
+                None,
+            )
+            .await?;
+        }
         audit(&mut s.tx, actor, &format!("project.{state}"), &run).await?;
     }
     let mut result = json!({"state":state});

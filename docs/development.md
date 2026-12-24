@@ -103,6 +103,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Concurrent edits, conflict review and independent checks | `python3 -B tools/agent_flow.py --case parallel_merge --browser --faults` |
 | Repair limits, hidden cases and service compilation | `python3 -B tools/agent_flow.py --case repair_bounds --browser --faults` |
 | Protected source evaluation and broken controls | `python3 -B tools/agent_flow.py --case protected_verdict --browser --faults` |
+| Project activity, reconnect, disposable previews and rollback | `python3 -B tools/agent_flow.py --case visible_iteration --browser --faults` |
 | Private service trial and damaged backup | `python3 -B tools/agent_flow.py --case source_generation --runtime service --faults` |
 | Architecture options and constraints | `python3 -B tools/product_flow.py --case profile_fit --browser` |
 | Design preview and independent build review | `python3 -B tools/product_flow.py --case design_consent --browser` |

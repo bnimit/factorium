@@ -259,6 +259,31 @@ Open **Offline source trial** and refresh after a task or evaluator run. A synta
 
 API clients read `parallel.result` in the changes snapshot. When `can_repair` is true, send `repair_source` with the current changes version, base, revision, consent and a new command ID. Include `task`, `path`, `hypothesis` and the current `reproducer` reference in `operation`. The next request's write set contains one path. Test files, build policy, dependency locks, approvals and evaluation cases are outside this scope.
 
+### Follow a source trial
+
+In **Offline source trial**, open **Project activity** after the starter is created. **Orchestration** uses the shared Vivid layout with 20 roles, six approval gates and a separate draft PR receipt checkpoint. The draft checkpoint stays empty in this local trial. Arrows show dependencies. Highlighted moving paths indicate active work, with a static highlight when reduced motion is on. Use the zoom buttons, scroll the map, and choose a role with a click or the keyboard. Idle roles have no recorded work.
+
+The selected role stays in focus across **Conversation**, **Preview**, **Changes** and **Health**. Inspect the task, allowed tools, last model route, elapsed time, recorded spend, holds and next owner. **Changes** lists staged files. **Health** shows evidence and recent handoffs. A simulated provider name identifies the selected route. No live model call follows from viewing the map.
+
+The console polls `GET /v1/products/{id}/iteration?after=N` starting at zero. Each response includes a current snapshot, a cursor and a scoped event suffix. A reset replaces history with up to 64 events. A lost response hides stale controls. Reconnection uses the last cursor, ignores exact duplicates and requests a fresh snapshot on gaps. A command from an older tab cannot overwrite a later decision. Refresh work after another tab changes the trial.
+
+### Try a verified browser build
+
+Enable `products.preview` before starting the pilot. Follow [independent source verification](#independent-source-verification). A diagnostic pass alone cannot open this preview.
+
+1. Choose **Preview** and **Open private preview**. For each evaluator job shown, a separate operator sets `PILOT_PORT` and `EVALUATOR_ASSERTION_FILE`, then runs `python3 -B tools/product_preview.py source PRODUCT_UUID JOB_UUID`. Each action rebuilds the bound source and runs in a fresh isolated browser. The workspace receives a label and a number. It never executes the candidate or provides a public link.
+2. Use the action button and refresh after the worker runs. A preview lasts up to five minutes and permits 40 actions. Pausing fences outstanding work and hides the view. Resume creates a new render request without extending the deadline. Stop discards the session. Revoke disables further preview access to that candidate. **Accept this exact build** records the main tree and independent receipt. Acceptance grants no deployment, export or repository access.
+3. Select a source role. In **Conversation**, describe one change using fictional details and choose a data policy. **Prepare change review** maps the request to the selected task, requirements, affected paths, checks, local cost and data policy. It saves a paired snapshot of the verified code reference and data. Review this proposal before revising the product definition. It does not edit source automatically.
+4. **Try on a copy** preserves or resets the copied numeric value. Irreversible changes always use a separate branch. The worker checks that the saved data can be read again. **Restore backup as a branch** opens the paired snapshot, even after a failed trial. **Return to main data** reads the newer main state. Trial data expires with the session.
+
+API owners use `/changes` with the current version, base, expected revision, consent, a fresh command UUID and `operation.receipt` from `batch.result.receipt`. The actions are `trial_open`, `trial_press`, `trial_pause`, `trial_resume`, `trial_stop`, `trial_revoke` and `trial_accept`. For `trial_plan` add `note`, `task` and `data` (`preserve`, `reset` or `irreversible`). Supply the current delta digest as `operation.delta` for `trial_migrate` and `trial_restore`. Use `trial_main` to return. Only the evaluator can claim or complete the corresponding job at `/source-render`.
+
+### Try the isolated booking service
+
+On the prepared disposable machine run `python3 -B tools/product_preview.py service`. This is a separate terminal preview of the fixed React, Rust and PostgreSQL example. It opens only after the booking race, identity separation and database restore checks pass. It cannot provision a service for a user project.
+
+Enter `show`, `backup`, `book`, then `restore`. The recovery database should show zero bookings and a new `show` should still show one. The `migrate` command rehearses a failing schema change on a copy and checks rollback. Use `pause`, `resume`, `stop` or `revoke` to control access. The session ends after 90 seconds or 20 commands. Disposable credentials, internal networks and storage are scoped to the trial.
+
 ## Offline module lab
 
 The debug pilot can try a single browser module on a dedicated disposable machine. Use fictional data and reviewed synthetic code only. This mode is off by default. Release builds reject the lab policy. Keep production credentials, unrelated workspaces and customer files off this machine. Use separate project identities for the tool worker and independent verifier.

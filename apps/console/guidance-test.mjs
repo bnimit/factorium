@@ -100,6 +100,72 @@ try {
   } else if (stage === "source-build") {
     await button("Build staged source offline").press("Enter");
     await p.getByText(/3 of 3 tasks staged · queued/).waitFor();
+  } else if (stage === "iteration") {
+    const panel = p.getByRole("region", { name: "Project activity" });
+    const tab = (name) => panel.getByRole("button", { name, exact: true });
+    await panel.getByText(/Synced/).waitFor();
+    assert.equal(await panel.locator("[data-step]").count(), 27);
+    await tab("Zoom in").press("Enter");
+    await panel.locator('[data-step="frontend"]').press("Enter");
+    for (const name of ["Changes", "Conversation", "Health", "Preview"]) {
+      await tab(name).press("Enter");
+      assert.match(await panel.locator(".focus-role").innerText(), /frontend/i);
+    }
+    assert.equal(await panel.locator("output").innerText(), "9");
+    const rival = await ctx.newPage();
+    await rival.goto(p.url());
+    const other = rival.getByRole("region", { name: "Project activity" });
+    await other.getByRole("button", { name: "Preview", exact: true }).click();
+    const paused = rival.waitForResponse(
+      (r) => r.url().endsWith("/changes") && r.request().method() === "POST",
+    );
+    await other
+      .getByRole("button", { name: "Pause preview", exact: true })
+      .click();
+    assert.equal((await paused).status(), 200);
+    await other.getByText("Private preview · paused").waitFor();
+    await p.bringToFront();
+    await panel.getByText("Private preview · paused").waitFor();
+    assert.equal(await panel.locator("output").count(), 0);
+    const cursors = [];
+    let mode = "loss";
+    await p.route("**/iteration?after=*", async (route) => {
+      const cursor = Number(
+        new URL(route.request().url()).searchParams.get("after"),
+      );
+      cursors.push(cursor);
+      if (mode === "loss") {
+        mode = "duplicate";
+        return route.abort();
+      }
+      const response = await route.fetch(
+        mode === "duplicate"
+          ? { url: origin + "/v1/products/" + product + "/iteration?after=0" }
+          : {},
+      );
+      const json = await response.json();
+      if (mode === "duplicate" && json.reset) {
+        json.events.push(json.events.at(-1));
+        mode = "gap";
+      } else if (mode === "gap" && cursor) {
+        json.cursor += 2;
+        json.events = [{ ...json.events[0], seq: json.cursor }];
+        mode = "restore";
+      }
+      await route.fulfill({ response, json });
+    });
+    for (let i = 0; i < 2; i++) {
+      await p.getByText(/Activity unavailable or stale/).waitFor();
+      await panel.getByText(/Synced/).waitFor();
+    }
+    assert(
+      cursors[0] > 0 &&
+        cursors[1] === cursors[0] &&
+        cursors[2] > 0 &&
+        cursors[3] === 0,
+    );
+    assert.match(await panel.locator(".focus-role").innerText(), /frontend/i);
+    await rival.close();
   } else if (stage === "protected") {
     await p.getByText("Independent checks passed").waitFor();
     await p.getByText("Check requirements and evidence").press("Enter");

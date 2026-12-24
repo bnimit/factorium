@@ -20,7 +20,7 @@ pub(in crate::pilot::products) struct Batch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     protection: Option<protected::Protection>,
     jobs: BTreeMap<String, Job>,
-    result: Value,
+    pub(super) result: Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) repairs: Vec<Value>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -259,6 +259,17 @@ pub(in crate::pilot::products) async fn worker(
             json!({"state":j.state})
         }
     };
+    if !matches!(cmd, Command::Heartbeat { .. }) {
+        iteration::event(
+            &mut s,
+            &id,
+            d["revision"].as_i64().ok_or(BAD)?,
+            field(&input["node"], "role")?,
+            &j.state,
+            j.op["task"].as_str(),
+        )
+        .await?;
+    }
     r.log.batch.as_mut().ok_or(BAD)?.jobs.insert(run.clone(), j);
     r.save(&mut s).await?;
     audit(&mut s.tx, &app.assertion(&h)?.sub, "source.worker", run).await?;
@@ -305,6 +316,15 @@ pub(in crate::pilot::products) async fn resolve(
     j.state = "returned".into();
     let task = j.op["task"].clone();
     r.save(&mut s).await?;
+    iteration::event(
+        &mut s,
+        &id,
+        d["revision"].as_i64().ok_or(BAD)?,
+        "integration",
+        "returned",
+        task.as_str(),
+    )
+    .await?;
     audit(&mut s.tx, &app.assertion(&h)?.sub, "source.return", &a.run).await?;
     s.finish(json!({"state":"returned","task":task})).await
 }
@@ -436,6 +456,20 @@ pub(in crate::pilot::products) async fn evaluate(
         }
     };
     r.save(&mut s).await?;
+    let action = match a {
+        Check::Inspect { .. } => "checking",
+        Check::Pin { .. } | Check::Protect { .. } => "pinned",
+        _ => field(&out, "outcome")?,
+    };
+    iteration::event(
+        &mut s,
+        &id,
+        d["revision"].as_i64().ok_or(BAD)?,
+        "automation",
+        action,
+        None,
+    )
+    .await?;
     audit(
         &mut s.tx,
         &app.assertion(&h)?.sub,

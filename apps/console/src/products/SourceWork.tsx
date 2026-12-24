@@ -1,3 +1,4 @@
+import { Iteration } from "./Iteration";
 import { useState, useEffect } from "react";
 import type { Product, request } from "./Workspace";
 
@@ -202,6 +203,7 @@ export function SourceWork({
         Independent checks apply only to the exact build. Publishing is
         disabled.
       </p>
+      <Iteration doc={doc} call={call} />
       {error && <p role="alert">{error}</p>}
       {work && (
         <fieldset disabled={busy}>

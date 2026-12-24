@@ -1,5 +1,7 @@
 //! Approved starter -> sealed operations -> separately authorized candidate.
 use super::*;
+#[path = "iteration.rs"]
+pub(super) mod iteration;
 #[path = "parallel.rs"]
 pub(super) mod parallel;
 use axum::extract::State;
@@ -12,6 +14,8 @@ use factorium_pilot::provider::product_operation;
 pub(super) struct Journal {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     graph: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    iteration: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) batch: Option<parallel::Batch>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -372,17 +376,19 @@ pub(super) async fn apply(
         check(prior == fingerprint)?;
     } else {
         check(a.base == r.base && a.version == r.version())?;
-        if !matches!(
-            a.action.as_str(),
-            "replan"
-                | "approve_checks"
-                | "repair_source"
-                | "queue_source"
-                | "adopt_source"
-                | "build_source"
-                | "rollback_source"
-                | "cancel"
-        ) {
+        if !a.action.starts_with("trial_")
+            && !matches!(
+                a.action.as_str(),
+                "replan"
+                    | "approve_checks"
+                    | "repair_source"
+                    | "queue_source"
+                    | "adopt_source"
+                    | "build_source"
+                    | "rollback_source"
+                    | "cancel"
+            )
+        {
             check(
                 r.input["project"]["record"].is_object()
                     && r.log.generated.is_empty()
@@ -390,6 +396,9 @@ pub(super) async fn apply(
             )?;
         }
         match a.action.as_str() {
+            cmd if cmd.starts_with("trial_") => {
+                r.trial(&mut s, &d, &a).await?;
+            }
             "approve_checks" | "repair_source" | "queue_source" | "adopt_source"
             | "build_source" | "rollback_source" => {
                 check(
@@ -442,9 +451,11 @@ pub(super) async fn apply(
                                 .bind(run).bind(&r.parent).fetch_one(&mut *s.tx).await.map_err(offline)?;
                             check(!busy)?;
                         }
+                        check(r.log.iteration["accepted"].is_null())?;
                         r.log.discarded.push(json!({"run":r.log.run.take(),"reverted":hash(json!(r.log.generated).to_string())}));
                         r.log.generated.clear();
                         r.log.batch = None;
+                        r.log.iteration = Value::Null;
                     }
                 }
             }
@@ -525,6 +536,20 @@ pub(super) async fn apply(
             _ => return Err(BAD),
         }
         r.save(&mut s).await?;
+        if r.log.graph.is_object() {
+            iteration::event(
+                &mut s,
+                &id,
+                a.expected_revision,
+                "owner",
+                &a.action,
+                a.operation
+                    .as_ref()
+                    .and_then(|v| v["task"].as_str())
+                    .filter(|k| r.node(k).is_ok()),
+            )
+            .await?;
+        }
         audit(
             &mut s.tx,
             owner,
