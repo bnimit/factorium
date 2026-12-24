@@ -93,6 +93,27 @@ impl Policy {
                         .keys()
                         .all(|id| self.tariffs.iter().any(|t| t.model == *id))
                 );
+                if let Some(l) = &a.lab {
+                    ensure!(cfg!(debug_assertions) && !a.live && l.worker != l.verifier);
+                    for id in [&l.worker, &l.verifier] {
+                        ensure!(
+                            segment(id)
+                                && ![
+                                    Some(&a.worker),
+                                    Some(&self.operator),
+                                    Some(&self.admin),
+                                    Some(&self.reviewer),
+                                    self.studio_operator.as_ref(),
+                                    p.engineering_lead.as_ref(),
+                                    p.build_broker.as_ref(),
+                                    p.evaluator.as_ref(),
+                                    p.delivery.as_ref().map(|d| &d.maintainer),
+                                    p.delivery.as_ref().map(|d| &d.broker)
+                                ]
+                                .contains(&Some(id))
+                        );
+                    }
+                }
                 ensure!(p.workspace && segment(&a.worker) && a.live != cfg!(debug_assertions));
                 ensure!(
                     [a.run, a.day, a.evaluation]

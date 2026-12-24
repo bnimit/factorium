@@ -6,6 +6,8 @@ use factorium_domain::agent::*;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lab: Option<tools::Lab>,
     pub worker: String,
     pub live: bool,
     pub run: i64,
@@ -25,6 +27,10 @@ fn policy(app: &App) -> Api<&Policy> {
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route(
+            "/v1/products/{id}/lab",
+            get(tools::view).post(tools::command),
+        )
         .route(
             "/v1/agent-prompts/{agent}",
             get(prompts::read).post(prompts::edit),
@@ -66,6 +72,10 @@ pub(super) async fn access<'a>(
     let actor = app.assertion(h)?;
     let role = if actor.sub == policy.worker {
         "worker"
+    } else if policy.lab.as_ref().is_some_and(|l| l.worker == actor.sub) {
+        "lab-worker"
+    } else if policy.lab.as_ref().is_some_and(|l| l.verifier == actor.sub) {
+        "lab-check"
     } else {
         app.auth(h)?.1
     };
@@ -510,6 +520,7 @@ async fn settle(
 }
 pub(in crate::pilot) async fn sweep(app: &App) -> Api<()> {
     let mut s = scope(app).await?;
+    tools::purge(&mut s).await?;
     let rows:Vec<sqlx::types::Json<RunV1>>=sqlx::query_scalar("SELECT snapshot FROM agent_runs WHERE (snapshot->>'state'='running' AND sent<clock_timestamp()-interval '95 seconds') OR (snapshot->>'state' IN ('review','ready','paused') AND expires<=clock_timestamp()) LIMIT 50")
         .fetch_all(&mut *s.tx).await.map_err(offline)?;
     for sqlx::types::Json(mut r) in rows {

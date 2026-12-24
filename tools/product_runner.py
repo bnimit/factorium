@@ -229,7 +229,7 @@ def archive(entries):
     return buf.getvalue()
 
 
-def isolated(name, entries, image, script):
+def isolated(name, entries, image, script, *, limited=False):
     command = DOCKER + [
         "run",
         "--name",
@@ -253,11 +253,37 @@ def isolated(name, entries, image, script):
         image,
         "-k",
         "1",
-        "45",
+        "18" if limited else "45",
         "sh",
         "-ec",
         script,
     ]
+    if limited:
+        require(re.fullmatch(r"factorium-module-[a-f0-9]{32}", name))
+        # Bound stdout inside the container. Neither application diagnostics
+        # nor a generated command line is passed back to the host.
+        command[-1] = (
+            "( "
+            + script
+            + "\n) > /tmp/result && test $(wc -c </tmp/result) -le 32768 && cat /tmp/result"
+        )
+        try:
+            return subprocess.run(
+                command,
+                env=ENV,
+                input=archive(entries),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=26,
+            )
+        finally:
+            subprocess.run(
+                DOCKER + ["rm", "-f", name],
+                env=ENV,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=6,
+            )
     output = subprocess.run(
         command, env=ENV, input=archive(entries), capture_output=True, timeout=50
     )

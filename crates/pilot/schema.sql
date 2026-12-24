@@ -166,10 +166,15 @@ CREATE TABLE IF NOT EXISTS agent_prompts(
  tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
  agent text NOT NULL, sealed jsonb NOT NULL, PRIMARY KEY(tenant,project,owner,agent)
 );
+CREATE TABLE IF NOT EXISTS agent_labs(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ revision bigint NOT NULL, generation bigint NOT NULL, sealed jsonb, deadline timestamptz,
+ PRIMARY KEY(tenant,project,owner,product)
+);
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['agent_runs','agent_events','agent_commands','agent_prompts'] LOOP
+ FOREACH tab IN ARRAY ARRAY['agent_runs','agent_events','agent_commands','agent_prompts','agent_labs'] LOOP
   EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
   EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
   EXECUTE format('DROP POLICY IF EXISTS agent_scope ON %I',tab);
@@ -183,3 +188,4 @@ BEGIN
 END $$;
 GRANT UPDATE(snapshot,payload,result,sent) ON agent_runs TO pilot_api;
 GRANT UPDATE(sealed) ON agent_prompts TO pilot_api;
+GRANT UPDATE(revision,generation,sealed,deadline) ON agent_labs TO pilot_api;

@@ -22,6 +22,7 @@ PUBLIC_DOCS = {
 }
 PUBLIC_ASSETS = {
     "fixtures/product-starters/web/index.html",
+    "fixtures/product-starters/module/index.html",
     "apps/console/index.html",
     "crates/pilot/web/index.html",
     "crates/pilot/web/discovery.html",

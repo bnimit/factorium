@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; worker-src 'self'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+  />
+  <title>Offline workspace</title>
+  <style>
+    body {
+      font: 1.2rem system-ui;
+      color: #141821;
+      background: #fff;
+      margin: 8vw;
+      max-width: 42rem;
+      overflow-wrap: anywhere;
+    }
+    button {
+      font: inherit;
+      max-width: 100%;
+      background: #1742a5;
+      color: white;
+      padding: 0.75rem;
+      margin: 0 0.5rem 0.5rem 0;
+      border: 0;
+      border-radius: 0.4rem;
+    }
+    button:focus-visible {
+      outline: 3px solid #141821;
+      outline-offset: 3px;
+    }
+  </style>
+  <main>
+    <h1>Starting…</h1>
+    <p role="status"></p>
+    <div></div>
+  </main>
+  <script type="module" src="./shell.mjs"></script>
+</html>

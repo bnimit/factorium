@@ -69,7 +69,7 @@ def browser(previous, current, record):
     )
 
 
-def browser_script(script, payload):
+def browser_entries(script, payload):
     core = Path("apps/console/node_modules/playwright-core")
     entries = {
         "input.json": canonical(payload),
@@ -81,7 +81,11 @@ def browser_script(script, payload):
             entries[
                 "node_modules/playwright-core/" + p.relative_to(core).as_posix()
             ] = p.read_bytes()
-    (result,) = sandbox(BROWSER, CHROME, entries)
+    return entries
+
+
+def browser_script(script, payload):
+    (result,) = sandbox(BROWSER, CHROME, browser_entries(script, payload))
     return json.loads(result)
 
 

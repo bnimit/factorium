@@ -24,6 +24,8 @@ mod research;
 mod routing;
 #[path = "products/tasks.rs"]
 mod tasks;
+#[path = "products/tools.rs"]
+pub(crate) mod tools;
 #[path = "products/verdicts.rs"]
 mod verdicts;
 use axum::{
