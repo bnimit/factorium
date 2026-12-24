@@ -39,6 +39,34 @@ Each entry in the administrator’s model list includes an opaque `route_id` sco
 3. Start the upgraded service and check `/readyz`, provider status, model pins and held charges. A storage-only migration preserves the settings generation and ledger. Do not mix old and new workers.
 4. To revert, stop the new service, reconcile all sending or uncertain charges through the normal review process, and back up the current database. With the same approved policy, owner access and temporary key mount, run `factorium-pilot restore-direct` in migration mode before starting the previous release. This converts the key envelopes back in place. It refuses unresolved charges. Never roll back the spending ledger to an earlier backup to bypass a hold.
 
+## Manage saved connections
+
+The optional pilot API stores credentials separately from the direct provider settings. Enrolling a key does not select a model or allow a worker to spend. The response always reports `dispatch: false`. Existing direct keys and mounted secrets remain under their existing controls. Use the direct Settings page for active OpenAI and Anthropic requests. Keep OpenRouter keys out of those fields. There is no live OpenRouter sign-in or model execution through the connection API.
+
+### Enable the vault
+
+1. Run the [upgrade procedure](#upgrade-an-existing-pilot). On the runtime only, set `PILOT_CONNECTIONS_ORIGIN` to the exact HTTPS pilot origin without a trailing slash and `PILOT_CONNECTIONS_VERSION` to a positive integer such as `1`. For debug builds use the exact `http://127.0.0.1` origin with the pilot port. Omit the version to leave enrollment disabled.
+2. Supply an independent, cryptographically random 32-byte binary `connections-1.key` under `PILOT_DIR`. Use the configured version in the filename. Keep identical mounts on all replicas. Never reuse the settings key. Retain protected recovery copies separately. Restrict the gateway to the intended origin and authenticated project. Suppress request bodies, query strings, cookies and authorization headers in logs and traces.
+3. To rotate the wrapping key, drain replicas, add a fresh key under a higher version, change the configured version and restart together. Keep the previous key mounted until every credential encrypted under it has been replaced or disconnected. Use `verify` before and after rotation. A missing or substituted key prevents opening affected credentials. Recover the matching version from the secret manager. Replacing an existing key file in place cannot recover data.
+4. To roll back to a release without enrollment, disconnect every enrolled account and resolve incomplete exchanges first. Disabling the API alone preserves stored records. Disconnecting erases the local encrypted value. Revoke the credential separately with the vendor and protect historical database backups under the applicable retention policy.
+
+### Connection commands
+
+Send authenticated JSON via `POST /v1/connections` with `X-Factorium: pilot`, the pilot bearer assertion, recent MFA and the matching tenant and project claims. Use a short-lived assertion from the identity gateway. The API returns metadata only. Keep secrets out of command history, URL parameters, source control and browser storage.
+
+| JSON action | Fields and behavior |
+| --- | --- |
+| `list` | Returns the caller’s personal records. Administrators also see project records. Reviewers cannot manage credentials. |
+| `create` | Supply `scope` of `personal` or `project`, `provider` of `openai`, `anthropic` or `openrouter`, and a write-only `key`. Only administrators can enroll project accounts. One record per scope, owner and provider. Debug builds accept synthetic `fixture-` values only. |
+| `verify` | Supply `id` and current `revision`. Checks local decryption and integrity. A successful response makes no vendor request and provides no assurance about the vendor account balance or key validity. |
+| `rotate` | Supply `id`, `revision` and a replacement `key`. Advances the revision and uses the current wrapping key. |
+| `disable` | Supply `id` and `revision`. Removes local key material and reserves the record. Use `rotate` to supply a new credential. |
+| `disconnect` | Supply `id` and `revision`. Removes local key material and releases the slot. |
+
+Reload after a 409 conflict. A 404 can mean the API is disabled or the record is outside the caller’s scope. A 503 requires checking the vault mounts, database and audit permissions. Rotate credentials outside Factorium as part of offboarding. Migrate the approved identity policy after removing an operator or administrator to clear credentials that no longer have an authorized personal owner. Project credentials are managed separately.
+
+The development build includes a loopback-only PKCE exercise. `begin` issues a browser transaction. The callback accepts a one-use code and returns to Settings. Only the initiating authenticated session can `finish` or `cancel` within five minutes and before assertion expiry. If `revoke_upstream` appears after an interrupted exchange, check and revoke the potentially issued key before reconnecting. After expiry use `confirm_revocation` to acknowledge recovery. This command records the operator’s confirmation and cannot revoke a remote key.
+
 ## Enable real provider credentials
 
 - Use the release pilot and identity gateway described in [pilot operations](operations.md). Set `FACTORIUM_PILOT_ORIGIN` to its HTTPS origin without a path when launching the orchestration server. Its Settings link opens the pilot's own `/settings` page. The pilot also has a direct admin link in its review queue. The simulation login cannot grant pilot access. Exclude request bodies, cookies and authorization headers from gateway, tracing and database logs.

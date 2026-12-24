@@ -254,6 +254,7 @@ struct App {
     github: Option<Github>,
     runtime: runtime::Runtime,
     vault: settings::Vault,
+    enrollment: Option<pilot::connections::Enrollment>,
     reads: tokio::sync::Semaphore,
     discovery_work: tokio::sync::Notify,
 }
@@ -311,6 +312,7 @@ async fn migrate(
                 == pin
         )
     }
+    pilot::connections::revoke_departed(&mut tx, p, restore).await?;
     settings::migrate_direct(&mut tx, p, dir, restore).await?;
     tx.commit().await?;
     Ok(())
@@ -369,6 +371,7 @@ async fn start() -> Result<()> {
     let bind = runtime.bind()?;
     let app = Arc::new(App {
         db,
+        enrollment: pilot::connections::Enrollment::load(&dir, &policy)?,
         catalog: Catalog::direct(&policy.tenant, &policy.project, &policy.tariffs)?,
         policy,
         pin,
@@ -383,6 +386,7 @@ async fn start() -> Result<()> {
     let router = Router::new()
         .route("/v1/discoveries", post(pilot::discovery::handle))
         .merge(web::routes())
+        .merge(pilot::connections::routes())
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(runtime::ready))
         .route("/pilot", post(pilot::handle))

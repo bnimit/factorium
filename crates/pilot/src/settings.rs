@@ -31,6 +31,23 @@ pub(crate) struct Sealed {
 }
 
 impl Vault {
+    pub(crate) fn enrollment(p: &Policy, version: i32, material: &[u8]) -> Result<Self> {
+        let key = UnboundKey::new(&AES_256_GCM, material)
+            .map_err(|_| anyhow::anyhow!("invalid enrollment key"))?;
+        Ok(Self {
+            key: Some(LessSafeKey::new(key)),
+            mounted: BTreeMap::new(),
+            scope: json!([
+                "factorium-connections-v1",
+                p.tenant,
+                p.project,
+                p.issuer,
+                version
+            ])
+            .to_string(),
+        })
+    }
+
     pub fn load(dir: &Path, p: &Policy) -> Result<Self> {
         let path = dir.join("settings.key");
         let key = if path.try_exists()? {
@@ -386,7 +403,9 @@ impl Settings {
                 } else if name == "anthropic" {
                     key.starts_with("sk-ant-")
                 } else {
-                    key.starts_with("sk-") && !key.starts_with("sk-ant-")
+                    key.starts_with("sk-")
+                        && !key.starts_with("sk-ant-")
+                        && !key.starts_with("sk-or-")
                 };
                 if !valid
                     || !(12..=1024).contains(&key.len())

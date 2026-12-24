@@ -541,6 +541,7 @@ async fn sweep(app: &App) -> Api<()> {
         eprintln!("Agent recovery unavailable");
     }
     let (mut tx, _, _) = scoped_lock(app).await?;
+    super::connections::expire(&mut tx).await?;
     sqlx::query("UPDATE discovery_versions v SET content=NULL WHERE content IS NOT NULL AND NOT EXISTS (SELECT 1 FROM discovery_versions n WHERE n.id=v.id AND n.saved>now()-interval '30 days')").execute(&mut *tx).await.map_err(offline)?;
     products::build::sweep(&mut tx, app).await?;
     let expired:Vec<String>=sqlx::query_scalar("SELECT digest FROM pilot_discovery WHERE phase IN ('review','queued') AND owner_until<=extract(epoch from now())")
@@ -622,6 +623,7 @@ async fn release_gateway() {
         github: None,
         runtime,
         vault,
+        enrollment: None,
         reads: tokio::sync::Semaphore::new(1),
         discovery_work: tokio::sync::Notify::new(),
     });

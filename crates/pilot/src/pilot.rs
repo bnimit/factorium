@@ -1,3 +1,5 @@
+#[path = "provider/connections.rs"]
+pub mod connections;
 mod delivery;
 pub mod discovery;
 #[path = "products.rs"]
@@ -152,9 +154,9 @@ impl App {
     async fn lock(&self) -> Api<(Tx<'_>, bool, i64)> {
         let mut tx = self.db.begin().await.map_err(offline)?;
         let (enabled, generation) = sqlx::query_as(
-            "SELECT enabled,generation FROM pilot_control WHERE policy=$1 FOR UPDATE",
+            "SELECT enabled,generation FROM pilot_control WHERE policy=$1 AND direct_catalog=$2 FOR UPDATE",
         )
-        .bind(&self.pin)
+        .bind(&self.pin).bind(sqlx::types::Json(&self.catalog))
         .fetch_one(&mut *tx)
         .await
         .map_err(offline)?;

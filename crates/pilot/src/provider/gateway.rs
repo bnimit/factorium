@@ -12,6 +12,10 @@ impl Provider {
         tariff.maximum()?;
         ensure!(!key.trim().is_empty(), "missing provider secret");
         let adapter = Adapter::direct(&tariff.provider)?;
+        ensure!(
+            !key.trim().starts_with("sk-or-"),
+            "invalid direct credential"
+        );
         let openai = adapter == Adapter::Openai;
         let value = if openai {
             format!("Bearer {}", key.trim())
@@ -123,5 +127,23 @@ impl Provider {
             micros: self.tariff.charge(input, output),
             answer,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_router_keys_on_the_direct_endpoints() {
+        for (provider, model) in [("openai", "gpt-test"), ("anthropic", "claude-test")] {
+            let tariff = Tariff {
+                provider: provider.into(),
+                model: model.into(),
+                input_micros_per_million: 1,
+                output_micros_per_million: 1,
+            };
+            assert!(Provider::new(tariff, "sk-or-fixture-only").is_err());
+        }
     }
 }

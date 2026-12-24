@@ -190,3 +190,28 @@ END $$;
 GRANT UPDATE(snapshot,payload,result,sent) ON agent_runs TO pilot_api;
 GRANT UPDATE(sealed) ON agent_prompts TO pilot_api;
 GRANT UPDATE(revision,generation,sealed,deadline) ON agent_labs TO pilot_api;
+
+-- Enrollment is independent of the active direct menu and its approval generation.
+CREATE TABLE IF NOT EXISTS pilot_wrappers(
+ version integer PRIMARY KEY CHECK(version>0), fingerprint text UNIQUE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pilot_connections(
+ id text PRIMARY KEY, owner text NOT NULL, issuer text NOT NULL,
+ scope text NOT NULL CHECK(scope IN ('personal','project')),
+ provider text NOT NULL CHECK(provider IN ('anthropic','openai','openrouter')),
+ revision bigint NOT NULL CHECK(revision>0), key_version integer NOT NULL REFERENCES pilot_wrappers,
+ state text NOT NULL CHECK(state IN ('saved','disabled','disconnected')), secret jsonb,
+ CHECK((state='saved')=(secret IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS connection_slot ON pilot_connections(scope,owner,provider)
+ WHERE state <> 'disconnected';
+CREATE TABLE IF NOT EXISTS pilot_oauth(
+ actor text PRIMARY KEY, ticket text UNIQUE NOT NULL, session_hash text NOT NULL,
+ generation bigint NOT NULL, expires timestamptz NOT NULL, key_version integer NOT NULL REFERENCES pilot_wrappers,
+ phase text NOT NULL CHECK(phase IN ('pending','returned','exchanging')),
+ payload jsonb, CHECK((phase='exchanging')=(payload IS NULL))
+);
+REVOKE ALL ON pilot_wrappers,pilot_connections,pilot_oauth FROM PUBLIC,pilot_api;
+GRANT SELECT,INSERT ON pilot_wrappers TO pilot_api;
+GRANT SELECT,INSERT,UPDATE(revision,key_version,state,secret) ON pilot_connections TO pilot_api;
+GRANT SELECT,INSERT,UPDATE(phase,payload),DELETE ON pilot_oauth TO pilot_api;

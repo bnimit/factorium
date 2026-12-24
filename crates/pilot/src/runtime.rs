@@ -42,6 +42,9 @@ impl Runtime {
             .username(if migration { "postgres" } else { "pilot_api" }))
     }
     pub fn github(&self) -> String {
+        self.fixture_origin()
+    }
+    pub fn fixture_origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
     pub fn provider(&self, key: &str, tariff: Tariff) -> Result<Provider> {
