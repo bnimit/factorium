@@ -67,13 +67,46 @@ def restricted(net, name, image, uid):
     ]
 
 
-def packages(prefix, repair):
+MIGRATION = b"""CREATE TABLE bookings(tenant text DEFAULT current_user NOT NULL,slot int NOT NULL,PRIMARY KEY(tenant,slot));
+INSERT INTO bookings VALUES('postgres',1);
+ALTER TABLE bookings ENABLE ROW LEVEL SECURITY;
+CREATE POLICY members ON bookings USING(tenant=current_user) WITH CHECK(tenant=current_user);
+GRANT SELECT,INSERT ON bookings TO red,blue;
+BEGIN;
+ALTER TABLE bookings ADD COLUMN revision int NOT NULL DEFAULT 1;
+COMMIT;"""
+CHECK = b"""import {readFileSync} from "node:fs";
+import assert from "node:assert/strict";
+const [red,blue]=readFileSync("tokens","utf8").trim().split("\\n");
+const get = async token => fetch("http://api:8080/slot", {headers:{Authorization:"Bearer "+token}});
+assert.equal((await get("invalid")).status,401);
+for(const token of [red,blue]){
+ const result=await get(token);
+ assert.equal(result.status,200);
+ assert.equal(await result.text(),"1");
+}
+"""
+
+
+def source():
     client = runner.files("compact")
     client["src/main.tsx"] = UI
     client["src/project.json"] = runner.canonical(
         dict(store="trial", screens=[dict(requirement="slot")])
     )
-    server = Path("tools/booking_trial.rs").read_bytes()
+    return client | {
+        "service/main.rs": Path("tools/booking_trial.rs").read_bytes(),
+        "service/001.sql": MIGRATION,
+        "service/check.mjs": CHECK,
+        "service/images.json": runner.canonical(
+            dict(postgres=POSTGRES, rust=RUST, node=runner.POLICY["image"])
+        ),
+    }
+
+
+def packages(prefix, repair, snapshot):
+    client = {k: v for k, v in snapshot.items() if not k.startswith("service/")}
+    server = snapshot["service/main.rs"]
     if repair:
         # Two synthetic source proposals in disposable checkouts. The UI
         # remains fixed across the service-only repair.
@@ -117,7 +150,12 @@ class RecoveryDenied(Exception):
     pass
 
 
-def trial(fault=False, *, repair=False, preview=None):
+def trial(fault=False, *, repair=False, preview=None, snapshot=None):
+    if snapshot is None:
+        snapshot = source()
+    else:
+        # Only the fixed booking example is authorized to use internal networks.
+        require(snapshot == source() and not repair and preview is None)
     prefix = "factorium-service-" + uuid4().hex
     backend, web = prefix + "-private", prefix + "-client"
     db, api, chrome = prefix + "-db", prefix + "-api", prefix + "-chrome"
@@ -132,7 +170,7 @@ def trial(fault=False, *, repair=False, preview=None):
         ).strip()
 
     try:
-        assets, binary = packages(prefix, repair)
+        assets, binary = packages(prefix, repair, snapshot)
         for net in (backend, web):
             docker("network", "create", "--internal", net)
             status = json.loads(docker("network", "inspect", net))[0]
@@ -168,15 +206,8 @@ createdb -h /tmp trial""",
         )
         sql(
             f"""CREATE ROLE red LOGIN PASSWORD '{red}';
-CREATE ROLE blue LOGIN PASSWORD '{blue}';
-CREATE TABLE bookings(tenant text DEFAULT current_user NOT NULL,slot int NOT NULL,PRIMARY KEY(tenant,slot));
-INSERT INTO bookings VALUES('postgres',1);
-ALTER TABLE bookings ENABLE ROW LEVEL SECURITY;
-CREATE POLICY members ON bookings USING(tenant=current_user) WITH CHECK(tenant=current_user);
-GRANT SELECT,INSERT ON bookings TO red,blue;
-BEGIN;
-ALTER TABLE bookings ADD COLUMN revision int NOT NULL DEFAULT 1;
-COMMIT;"""
+CREATE ROLE blue LOGIN PASSWORD '{blue}';"""
+            + snapshot["service/001.sql"].decode()
         )
         require(sql("SELECT revision FROM bookings WHERE slot=1") == b"1")
         require(
@@ -226,6 +257,21 @@ COMMIT;"""
 
         result = render()
         require(result.strip() == b"passed")
+        docker(
+            *restricted(web, chrome, runner.POLICY["image"], "1000:1000"),
+            "-i",
+            "--entrypoint",
+            "sh",
+            runner.POLICY["image"],
+            "-ec",
+            checks.SHELL + "node check.mjs",
+            data=runner.archive(
+                {
+                    "check.mjs": snapshot["service/check.mjs"],
+                    "tokens": "\n".join(tokens).encode(),
+                }
+            ),
+        )
         query = "SELECT tenant,slot,revision FROM bookings ORDER BY tenant"
         before = sql(query)
         require(before == b"blue|9|1\npostgres|1|1\nred|9|1")
@@ -303,6 +349,7 @@ COMMIT;"""
     print(
         "PASS private React/Rust/PostgreSQL trial, booking race, tenant isolation, upgrade, restore and cleanup"
     )
+    return runner.sha(binary + runner.canonical(assets))
 
 
 def actions():

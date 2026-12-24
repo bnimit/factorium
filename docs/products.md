@@ -170,6 +170,8 @@ This checks the archive and file inventory without running app code. In a matchi
 
 ### Optional private GitHub delivery
 
+This live path is restricted to the record-based product above. The source trial only supports a local delivery rehearsal. The standalone booking example has no repository connection.
+
 Downloading works independently of GitHub. Delivery is disabled in the demo. For an authorized pilot with private previews enabled, configure `products.delivery` **before** review. Pin one organization, owner ID, App ID, installation and two separate identities. This example uses fictional IDs for a local test fixture.
 
 ```json
@@ -278,11 +280,40 @@ Enable `products.preview` before starting the pilot. Follow [independent source 
 
 API owners use `/changes` with the current version, base, expected revision, consent, a fresh command UUID and `operation.receipt` from `batch.result.receipt`. The actions are `trial_open`, `trial_press`, `trial_pause`, `trial_resume`, `trial_stop`, `trial_revoke` and `trial_accept`. For `trial_plan` add `note`, `task` and `data` (`preserve`, `reset` or `irreversible`). Supply the current delta digest as `operation.delta` for `trial_migrate` and `trial_restore`. Use `trial_main` to return. Only the evaluator can claim or complete the corresponding job at `/source-render`.
 
+### Take an accepted source trial with you
+
+For the single-action browser trial, open **Preview** after **Accept this exact build**. Under **Portable product**, check the reviewed settings and file list. Source files and approved requirements travel with the app. Screen them for personal information and secrets before consenting to export. The download excludes trial data, provider prompts and private test evidence. A saved copy cannot be recalled.
+
+1. Save the **archive SHA-256** and the **acceptance pin** separately from the download. The pin combines the independent receipt, Git SHA-256 source tree and built distribution digest. Keep the values from the trusted review session. Anyone who can change an archive can also replace hashes inside it.
+2. Confirm permission and choose **Download product**. To verify on another machine, copy the [standalone Python 3 verifier](../tools/verify_product.py) from a trusted checkout. In a new private directory, set `ARCHIVE_SHA256` and `ACCEPTANCE` to the two saved values and substitute your archive filename.
+
+```sh
+python3 -I -B verify_product.py product.tar --sha256 "$ARCHIVE_SHA256" --acceptance "$ACCEPTANCE" --extract ./verified
+```
+
+The verifier checks the exact archive, profile file list, file modes, license inventory and source tree before writing to a new directory. It runs no app code. If verification fails, stop and check both values with the owner. For the supervised offline rebuild, run the same command from the prepared checkout using `python3 -B tools/verify_product.py` without `-I`, add `--build` and omit `--extract`. This uses the pinned images, local npm cache and isolated browser.
+
+For independent use, read the root README, GUIDE.md and ARCHITECTURE.md inside the package. Supply the locked npm cache in a disposable Linux environment and run `sh verify.sh`. Serve the built files on a fresh private origin. Activate the action and reload to check persistence. No Factorium account, model provider or GitHub connection is needed. The nested README and IndexedDB configuration describe the original starter.
+
+To compare a requested change, keep the earlier archive and its two trusted values. Carry the reviewed change into a separately approved project, then verify it in a second directory. Compare the requirement in `app/src/project.json`, the task and role in `TRACE.json` and the hashes under `manifest.json`. To roll back, verify the earlier package again and use its own profile. Restore only a separately authorized matching data copy.
+
+For API clients, inspect `GET /v1/products/{id}/export` for `digest`, `acceptance`, `tree`, `distribution`, file digests and export status. POST to the same path with `action` set to `download`, the exact `digest`, `consent: true`, a fresh `command_id` UUID and `expected_revision`. Decode the returned base64 `archive` without changing its bytes. The server checks current approvals and the accepted source on every request.
+
+If the operator enabled a local test forge before review, each private create, initial push, branch and draft pull request needs its own owner request and maintainer decision. An uncertain write blocks further requests. Reconcile the existing subject by reading the destination. The activity view identifies the local gate and draft receipt. Live GitHub delivery stays disabled.
+
 ### Try the isolated booking service
 
 On the prepared disposable machine run `python3 -B tools/product_preview.py service`. This is a separate terminal preview of the fixed React, Rust and PostgreSQL example. It opens only after the booking race, identity separation and database restore checks pass. It cannot provision a service for a user project.
 
 Enter `show`, `backup`, `book`, then `restore`. The recovery database should show zero bookings and a new `show` should still show one. The `migrate` command rehearses a failing schema change on a copy and checks rollback. Use `pause`, `resume`, `stop` or `revoke` to control access. The session ends after 90 seconds or 20 commands. Disposable credentials, internal networks and storage are scoped to the trial.
+
+To take this fixed example to a different environment, run `python3 -B tools/booking_handoff.py` on the prepared machine. Review the successful booking, tenant isolation and restore checks. Save the acceptance pin. When ready to approve this exact snapshot, set `ACCEPTANCE` to that value and run the command below. The checks run again. A changed result or an existing destination blocks export.
+
+```sh
+python3 -B tools/booking_handoff.py --accept "$ACCEPTANCE" --output booking.tar
+```
+
+Save the printed archive SHA-256 separately. Use the [same standalone verification procedure](#take-an-accepted-source-trial-with-you) with `booking.tar`. Follow the package guide for the client build, Rust API, private proxy, PostgreSQL migration and disposable access files. Generate new credentials privately. This package contains no database dump. Keep test data and backups separate.
 
 ## Offline module lab
 

@@ -8,7 +8,7 @@ from test_phase1 import process, await_port, port
 import product_runner
 
 
-def admitted(t, multi=False, generation=False):
+def admitted(t, multi=False, generation=False, requested_action=None):
     t.policy["products"].update(
         engineering_lead="engineer",
         trial_build_cap_micros=0,
@@ -27,7 +27,7 @@ def admitted(t, multi=False, generation=False):
             "rules"
         ] = "Begin at zero. Each kiln rotation multiplies the previous position by three, adds seven and wraps modulo nineteen. Save the position."
         spec["items"][0].update(
-            action="Advance the kiln",
+            action=requested_action or "Advance the kiln",
             success="Show seven, nine, fifteen",
             failure="Storage unavailable",
             recovery="Keep previous position",
@@ -347,14 +347,16 @@ export default function View(){const [v,set]=React.useState(load);return <button
 
 
 class Batch:
-    def __init__(self, t, *, protected=False, prepared=False):
+    def __init__(self, t, *, protected=False, prepared=False, requested_action=None):
         if not prepared:
             t.prepare()
         t.policy["products"]["evaluator"] = "evaluator"
         if protected:
             t.policy["products"]["preview"] = True
         self.t = t
-        self.path, self.d = admitted(t, generation=True)
+        self.path, self.d = admitted(
+            t, generation=True, requested_action=requested_action
+        )
         hybrid, stream = t.source_models
         hybrid.coding = True
         t.root, t.revision = self.path, self.d["revision"]
@@ -610,12 +612,22 @@ def repair_bounds(t):
     )
 
 
-def verified_source(t, faults=False):
+def verified_source(t, faults=False, *, requested_action=None):
     from copy import deepcopy
     import agent_runner as lab
     import protected_checks as qa
 
-    b = Batch(t, protected=True)
+    b = Batch(
+        t,
+        protected=True,
+        prepared=bool(requested_action),
+        requested_action=requested_action,
+    )
+    if requested_action:
+        # The fictional author changes only the reviewed button label.
+        b.source["View.tsx"] = b.source["View.tsx"].replace(
+            "Position {v}", "Rotation {v}"
+        )
     initial = b.state()
     plan = initial["parallel"]["protection"]["contract"]
     assert not initial["ready"] and plan["max_micros"] == 0

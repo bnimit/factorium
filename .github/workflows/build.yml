@@ -60,6 +60,7 @@ jobs:
           python3 -B tools/agent_flow.py --case repair_bounds --browser --faults
           python3 -B tools/agent_flow.py --case protected_verdict --browser --faults
           python3 -B tools/agent_flow.py --case visible_iteration --browser --faults
+          python3 -B tools/agent_flow.py --case portable_delivery --browser --faults
           python3 -B tools/product_flow.py --all --browser
   pilot:
     needs: documentation

@@ -117,6 +117,12 @@ def uid():
     return str(uuid4())
 
 
+def portable_delivery(t):
+    from portable_flow import browser_product
+
+    browser_product(t)
+
+
 class Trial:
     def __init__(self, tmp, cfg, pg, policy):
         self.tmp, self.cfg, self.pg, self.policy = tmp, cfg, pg, policy
@@ -1047,6 +1053,7 @@ def main():
         "repair_bounds": repair_bounds,
         "protected_verdict": protected_verdict,
         "visible_iteration": visible_iteration,
+        "portable_delivery": portable_delivery,
     }
     for case in (
         [args.case]
@@ -1059,6 +1066,12 @@ def main():
             pending = True
             continue
         guided = case in guidance
+        if case == "portable_delivery" and args.runtime in ("service", "both"):
+            from portable_flow import service
+
+            service()
+            if args.runtime == "service":
+                continue
         if case == "visible_iteration" and args.runtime in ("service", "both"):
             import service_trial
 
@@ -1090,6 +1103,7 @@ def main():
                 "repair_bounds",
                 "protected_verdict",
                 "visible_iteration",
+                "portable_delivery",
             )
             else Models
             if guided

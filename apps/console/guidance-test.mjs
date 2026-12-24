@@ -100,6 +100,18 @@ try {
   } else if (stage === "source-build") {
     await button("Build staged source offline").press("Enter");
     await p.getByText(/3 of 3 tasks staged · queued/).waitFor();
+  } else if (stage === "portable") {
+    await button("Preview").click();
+    await p.getByText(/Save the acceptance pin/).waitFor();
+    const download = button("Download product");
+    assert(await download.isDisabled());
+    await p.getByLabel(/permission to export/).check();
+    const event = p.waitForEvent("download");
+    await download.press("Enter");
+    assert.match(
+      (await event).suggestedFilename(),
+      /^product-[a-f0-9]{10}\.tar$/,
+    );
   } else if (stage === "iteration") {
     const panel = p.getByRole("region", { name: "Project activity" });
     const tab = (name) => panel.getByRole("button", { name, exact: true });

@@ -1,7 +1,6 @@
 """Check a downloaded archive against a separately obtained SHA-256 receipt."""
 import argparse
 from hashlib import sha256
-import io
 import json
 from pathlib import Path
 import re
@@ -24,11 +23,89 @@ def sha(data):
     return sha256(data).hexdigest()
 
 
-def check_files(files):
-    require(set(files) == REQUIRED)
-    manifest = json.loads(files["manifest.json"])
+BASE = REQUIRED - {
+    "app/src/" + name
+    for name in ("records.mjs", "Entry.tsx", "rules.mjs", "examples.test.mjs")
+}
+FEATURE = {"app/src/main.tsx"} | {
+    "app/src/features/0/" + name
+    for name in ("domain.mjs", "domain.test.mjs", "storage.mjs", "View.tsx")
+}
+NUMERIC = BASE | FEATURE | {"TRACE.json", "RELEASE.md"}
+BOOKING = BASE | {
+    "TRACE.json",
+    "RELEASE.md",
+    "app/service/main.rs",
+    "app/service/001.sql",
+    "app/service/images.json",
+    "app/service/check.mjs",
+}
+PROFILES = {
+    "private-browser.v1": REQUIRED,
+    "numeric-browser.v1": NUMERIC,
+    "booking-service.v1": BOOKING,
+}
+
+
+def tree_hash(sources):
+    """Compute Git SHA-256 tree IDs without a checkout or a Git installation."""
+
+    def oid(kind, body):
+        return sha256(f"{kind} {len(body)}\0".encode() + body).digest()
+
+    def walk(folder):
+        items = []
+        for key, value in folder.items():
+            directory = isinstance(value, dict)
+            name = key.encode("ascii")
+            entry = (b"40000 " if directory else b"100644 ") + name + b"\0"
+            items.append(
+                (
+                    name + (b"/" if directory else b""),
+                    entry + (walk(value) if directory else oid("blob", value)),
+                )
+            )
+        return oid("tree", b"".join(v for _, v in sorted(items)))
+
+    root = {}
+    for path, body in sources.items():
+        *dirs, name = path.split("/")
+        folder = root
+        for key in dirs:
+            folder = folder.setdefault(key, {})
+        folder[name] = body
+    return walk(root).hex()
+
+
+def sources_of(files):
+    return {k[4:]: v for k, v in files.items() if k.startswith("app/")}
+
+
+def unique(pairs):
+    data = dict(pairs)
+    require(len(data) == len(pairs))
+    return data
+
+
+def check_files(files, acceptance=None):
+    manifest = json.loads(files["manifest.json"], object_pairs_hook=unique)
+    profile = manifest["schema"]
+    require(PROFILES.get(profile) == set(files))
+    keys = {"schema", "files", "tree", "distribution"}
+    if profile != "private-browser.v1":
+        keys.add("receipt")
+        require(
+            isinstance(acceptance, str)
+            and re.fullmatch(r"[a-f0-9]{64}(\.[a-f0-9]{64}){2}", acceptance)
+        )
+        require(
+            acceptance
+            == ".".join(manifest[k] for k in ("receipt", "tree", "distribution"))
+        )
+    else:
+        require(acceptance is None)
     require(
-        manifest["schema"] == "private-browser.v1"
+        set(manifest) == keys
         and manifest["files"]
         == {k: sha(v) for k, v in files.items() if k != "manifest.json"}
     )
@@ -36,25 +113,63 @@ def check_files(files):
         files["LICENSE"].startswith(b"Private-use terms")
         and files["app/migrations/001.mjs"].strip()
     )
-    project = json.loads(files["app/src/project.json"])
-    require(
-        set(project)
-        == {"record", "title", "store", "screens", "entities", "rules", "requirements"}
-    )
-    require(re.fullmatch(r"private-[a-f0-9]{64}", project.pop("store")))
-    require(
-        not re.search(
-            r"(?i)@|https?://|password|private key|[0-9]{7,}|github_pat_|ghp_|\bsk-|bearer\s|access_token|authorization:|api_key",
-            json.dumps(project, ensure_ascii=False),
+    project = json.loads(files["app/src/project.json"], object_pairs_hook=unique)
+    if profile == "booking-service.v1":
+        require(project == {"store": "trial", "screens": [{"requirement": "slot"}]})
+        require(
+            json.loads(files["TRACE.json"], object_pairs_hook=unique)
+            == {
+                "slot": [
+                    "src/main.tsx",
+                    "service/main.rs",
+                    "service/001.sql",
+                    "service/check.mjs",
+                ]
+            }
         )
-    )
-    lock = json.loads(files["app/package-lock.json"])["packages"]
-    inventory = json.loads(files["DEPENDENCIES.json"])
+    else:
+        fields = {"title", "store", "screens", "entities", "rules", "requirements"}
+        require(
+            set(project)
+            == (fields if profile == "numeric-browser.v1" else fields | {"record"})
+        )
+        require(re.fullmatch(r"private-[a-f0-9]{64}", project.pop("store")))
+        sensitive = r"(?i)@|https?://|password|private key|[0-9]{7,}|github_pat_|ghp_|\bsk-|bearer\s|access_token|authorization:|api[_-]key|-----begin|AKIA"
+        require(not re.search(sensitive, json.dumps(project, ensure_ascii=False)))
+        if profile == "numeric-browser.v1":
+            trace = json.loads(files["TRACE.json"], object_pairs_hook=unique)
+            require(
+                set(trace) == {k[4:] for k in FEATURE}
+                and len(project["requirements"]) == 1
+            )
+            roles = {
+                "app/src/main.tsx": "integration",
+                "app/src/features/0/View.tsx": "frontend",
+            }
+            for k in FEATURE:
+                item = trace[k[4:]]
+                require(
+                    set(item) == {"requirement", "role", "task"}
+                    and item["requirement"] == project["requirements"][0]["id"]
+                    and item["role"] == roles.get(k, "backend")
+                    and re.fullmatch(
+                        r"[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-a[a-f0-9]{3}-[a-f0-9]{12}",
+                        item["task"],
+                    )
+                )
+                require(
+                    not re.search(sensitive + r"|\\[xu]|prompt:", files[k].decode())
+                )
+    lock = json.loads(files["app/package-lock.json"], object_pairs_hook=unique)[
+        "packages"
+    ]
+    inventory = json.loads(files["DEPENDENCIES.json"], object_pairs_hook=unique)
     require(
         len(inventory) == len(lock) - 1
         and {item["path"] for item in inventory} == set(lock) - {""}
     )
     for item in inventory:
+        require(set(item) == {"path", "license", "version", "integrity"})
         package = lock[item["path"]]
         require(package["license"] in {"MIT", "BSD-3-Clause", "ISC", "Apache-2.0"})
         require(
@@ -62,34 +177,64 @@ def check_files(files):
             and package["integrity"].startswith("sha512-")
         )
         require(all(package[k] == item[k] for k in ("license", "version", "integrity")))
+    require(tree_hash(sources_of(files)) == manifest["tree"])
     return manifest
 
 
-def verify(archive, expected):
+def pack(files):
+    """The same fixed-mode, zero-owner USTAR subset as the download endpoint."""
+    data = bytearray()
+    for name, body in sorted(files.items()):
+        require(len(name) < 100 and 0 < len(body) < 100000)
+        header = tarfile.TarInfo(name)
+        header.size = len(body)
+        raw = bytearray(header.tobuf(format=tarfile.USTAR_FORMAT))
+        # The Rust writer leaves the two device-number fields entirely empty.
+        raw[329:345] = bytes(16)
+        raw[148:156] = b" " * 8
+        raw[148:156] = f"{sum(raw):06o}\0 ".encode()
+        data.extend(raw + body + bytes(-len(body) % 512))
+    return bytes(data) + bytes(1024)
+
+
+def verify(archive, expected, acceptance=None):
     require(len(archive) <= 400000 and sha(archive) == expected)
     files = {}
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
-        for entry in tar:
-            require(
-                entry.name in REQUIRED
-                and entry.name not in files
-                and entry.isreg()
-                and entry.mode == 0o644
-                and 0 < entry.size < 100000
-                and not entry.pax_headers
-            )
-            files[entry.name] = tar.extractfile(entry).read()
-    check_files(files)
+    allowed = set.union(*PROFILES.values())
+    # Parse only plain headers. Never follow links, extension records or paths.
+    pos = 0
+    while pos < len(archive) - 1024:
+        header = archive[pos : pos + 512]
+        name = header[:100].split(b"\0")[0].decode("ascii")
+        require(name in allowed and name not in files and header[156:157] == b"0")
+        size = int(header[124:135], 8)
+        require(0 < size < 100000)
+        pos += 512
+        files[name] = archive[pos : pos + size]
+        pos += (size + 511) // 512 * 512
+    require(archive == pack(files))
+    check_files(files, acceptance)
     return files
 
 
-def clean_build(files):
+def clean_build(files, acceptance=None):
     # Only use the local supervisor with operator-approved packages. No host execution.
     import product_runner as runner
     from uuid import uuid4
 
-    manifest = check_files(files)
-    sources = {k[4:]: v for k, v in files.items() if k.startswith("app/")}
+    manifest = check_files(files, acceptance)
+    sources = sources_of(files)
+    if manifest["schema"] == "booking-service.v1":
+        import service_trial
+
+        distribution = service_trial.trial(snapshot=sources)
+        require(distribution == manifest["distribution"])
+        return dict(
+            tree=manifest["tree"],
+            distribution=distribution,
+            state="verified",
+            files=len(files),
+        )
     require(runner.git_tree(sources)[1] == manifest["tree"])
     script = r"""
 export HOME=/tmp/home npm_config_cache=/tmp/cache
@@ -109,6 +254,27 @@ find dist -type f -exec sha256sum {} \; | LC_ALL=C sort | sha256sum | cut -d' ' 
         result.returncode == 0
         and result.stdout.decode().strip() == manifest["distribution"]
     )
+    if manifest["schema"] == "numeric-browser.v1":
+        import product_checks as qa
+        import protected_checks as checks
+
+        dist, assets, _ = qa.build(sources)
+        require(dist == manifest["distribution"])
+        steps = checks.unit(sources, 3)
+        rows = checks.observe(assets, [1, 3], [320, 1280])
+        require(
+            all(
+                r["security"]
+                and r["accessible"]
+                and r.get("invalid") == 0
+                and not r.get("incomplete")
+                for r in rows
+            )
+        )
+        require(
+            [r["values"] for r in rows]
+            == [steps[:2] + [steps[1]], steps + [steps[-1]]] * 2
+        )
     return dict(
         tree=manifest["tree"],
         distribution=manifest["distribution"],
@@ -297,6 +463,10 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("--sha256", required=True)
     parser.add_argument(
+        "--acceptance",
+        help="Independent receipt.tree.distribution pin for generated apps",
+    )
+    parser.add_argument(
         "--module", action="store_true", help="Verify a sealed offline module bundle"
     )
     parser.add_argument(
@@ -318,12 +488,12 @@ if __name__ == "__main__":
     files = (
         verify_module(args.archive.read_bytes(), args.sha256, args.build, report=report)
         if args.module
-        else verify(args.archive.read_bytes(), args.sha256)
+        else verify(args.archive.read_bytes(), args.sha256, args.acceptance)
     )
     if args.module_report:
         print(json.dumps(report))
     if args.build and not args.module:
-        print(json.dumps(clean_build(files)))
+        print(json.dumps(clean_build(files, args.acceptance)))
     if args.extract:
         args.extract.mkdir(mode=0o700)
         for path, data in files.items():

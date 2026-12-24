@@ -184,9 +184,12 @@ class Repository:
         require(self.git("rev-parse", "FETCH_HEAD") == expected)
         return self.git("rev-parse", "FETCH_HEAD^{tree}")
 
-    def push(self, dest, marker):
+    def commit(self, dest, marker):
         parent = ["-p", dest["revision"]] if dest["revision"] else []
-        commit = self.git("commit-tree", self.tree, *parent, "-m", marker)
+        return self.git("commit-tree", self.tree, *parent, "-m", marker)
+
+    def push(self, dest, marker):
+        commit = self.commit(dest, marker)
         ref = "refs/heads/" + dest["branch"]
         # The compare-and-create lease requires a missing ref, including on races.
         self.git(
@@ -235,6 +238,10 @@ def observe(forge, repo, intent, before):
             and heads.get(dest["base"]) == dest["revision"]
         )
         require(repo.fetch(dest["base"], dest["revision"]) != repo.tree)
+    if intent.get("acceptance") and kind != "draft":
+        # Recreate the exact object ID on read-only recovery after a lost response.
+        stamp = f"@{intent['accepted_at']} +0000"
+        repo.env.update(GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp)
     if before and kind != "draft":
         require(dest["branch"] not in heads)
         return lambda: repo.push(dest, marker)
@@ -248,6 +255,8 @@ def observe(forge, repo, intent, before):
     require(parents == ([dest["revision"]] if dest["revision"] else []))
     receipt.update(branch=dest["branch"], head=head, package=intent["package"])
     if kind != "draft":
+        if intent.get("acceptance"):
+            require(head == repo.commit(dest, marker))
         require(repo.git("log", "-1", "--format=%B", head) == marker)
         return receipt
     require(head == dest["head"])
@@ -276,11 +285,14 @@ def deliver(call, subject, forge, rebuild=clean_build):
     require(subject == intent["subject"])
     sending = intent["state"] != "granted"
     try:
+        pin = intent.get("acceptance")
+        require(not pin or not intent["live"])
         files = verify(
-            base64.b64decode(handoff["archive"], validate=True), intent["package"]
+            base64.b64decode(handoff["archive"], validate=True), intent["package"], pin
         )
         if not sending:
-            require(rebuild(files)["tree"] == intent["tree"])
+            report = rebuild(files, pin) if pin else rebuild(files)
+            require(report["tree"] == intent["tree"])
         forge.authorize(intent)
         with tempfile.TemporaryDirectory() as tmp:
             repo = Repository(forge, tmp, files)

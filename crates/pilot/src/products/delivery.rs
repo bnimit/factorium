@@ -83,8 +83,9 @@ impl Target {
 }
 
 async fn load(s: &mut Session<'_>, id: &str) -> Api<(Current, export::Package)> {
-    scope(s.app)?;
-    let c = Current::load(s, id).await?;
+    let policy = scope(s.app)?;
+    let c = Current::handoff(s, id).await?;
+    check(!policy.live || c.review.log.batch.is_none())?;
     let package = export::package(&c)?;
     check(c.review.log.workspace["export"] == package.info["digest"])?;
     Ok((c, package))
@@ -127,6 +128,10 @@ pub(super) async fn request(
     check(a["action"] == "request" && a["digest"] == p.info["digest"] && a["consent"] == true)?;
     let mut item = json!({"id":id,"revision":c.doc["revision"],"action":target,"tree":c.manifest["tree"],"package":p.info["digest"],
      "app_id":policy.app_id,"installation":policy.installation,"owner_id":policy.owner_id,"live":policy.live,"request":a["command_id"]});
+    if let Some(pin) = p.info.get("acceptance") {
+        item["acceptance"] = pin.clone();
+        item["accepted_at"] = c.manifest["accepted_at"].clone();
+    }
     let subject = hash(json!([app.pin, s.generation, item]).to_string());
     if previews::reserve(&mut s, &id, &c.doc, &a, "delivery").await? {
         let w = &mut c.review.log.workspace;

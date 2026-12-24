@@ -1529,6 +1529,8 @@ def forge_handoff(api, p, info, report):
                 )
             ]
 
+            raise OSError("response lost")
+
     fake = Local()
     uri = p + "/delivery"
     review = p + "/release-review"
@@ -1584,7 +1586,7 @@ def forge_handoff(api, p, info, report):
         return sub
 
     def send(sub, expected):
-        result = delivery.deliver(worker, sub, fake, lambda _: report)
+        result = delivery.deliver(worker, sub, fake, lambda *_: report)
         assert result["state"] == expected
         return api(uri)["current"].get("receipt")
 
@@ -1655,6 +1657,10 @@ def forge_handoff(api, p, info, report):
         sub = grant(initial)
         with replace.object(delivery.Repository, "push", lost):
             send(sub, "uncertain")
+        fake.denied = True
+        send(sub, "uncertain")
+        intent(initial, 409)
+        fake.denied = False
         head = send(sub, "complete")["head"]
         send(grant(initial), "blocked")
         # Prepare a separate existing repository with a real, distinct base.
@@ -1673,11 +1679,20 @@ def forge_handoff(api, p, info, report):
             name="existing",
         )
         send(grant(dict(branch, revision=head)), "blocked")
-        result = send(grant(branch), "complete")
+        sub = grant(branch)
+        with replace.object(delivery.Repository, "push", lost):
+            send(sub, "uncertain")
+        result = send(sub, "complete")
         assert result["package"] == info["digest"]
         send(grant(branch), "blocked")
         draft = dict(branch, kind="draft", head=result["head"])
-        result = send(grant(draft), "complete")
+        sub = grant(draft)
+        send(sub, "uncertain")
+        intent(draft, 409)
+        fake.result[0]["head"]["sha"] = base
+        send(sub, "uncertain")
+        fake.result[0]["head"]["sha"] = draft["head"]
+        result = send(sub, "complete")
         assert result["number"] == 7 and result["draft"] and fake.requests == 2
         assert {
             r["action"]["kind"] for r in api(uri)["history"] if r["state"] == "complete"

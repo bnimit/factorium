@@ -33,6 +33,14 @@ fn source(c: &Current) -> Api<Files> {
     let mut metadata = work["project"].clone();
     metadata.as_object_mut().ok_or(BAD)?.remove("store");
     check(definition::safe_strings(&metadata))?;
+    if c.review.log.batch.is_some() {
+        check(
+            metadata["requirements"]
+                .as_array()
+                .is_some_and(|items| items.len() == 1)
+                && shareable_metadata(&metadata),
+        )?;
+    }
     let labels = metadata.to_string().to_ascii_lowercase();
     check(
         !["github_pat_", "ghp_", "bearer "]
@@ -44,10 +52,50 @@ fn source(c: &Current) -> Api<Files> {
     )?;
     files.insert("src/project.json".into(), work["project"].to_string());
     let patch: Files = serde_json::from_value(work["patch"]["files"].clone()).map_err(offline)?;
+    if c.review.log.batch.is_some() {
+        check(
+            patch.len() == 5
+                && patch.iter().all(|(path, text)| {
+                    matches!(
+                        path.as_str(),
+                        "src/main.tsx"
+                            | "src/features/0/View.tsx"
+                            | "src/features/0/domain.mjs"
+                            | "src/features/0/domain.test.mjs"
+                            | "src/features/0/storage.mjs"
+                    ) && shareable(text)
+                }),
+        )?;
+    }
     files.extend(patch);
     check(json!(digests(&files)) == c.manifest["files"])?;
     Ok(files)
 }
+fn shareable_metadata(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.is_empty() || shareable(s),
+        Value::Array(v) => v.iter().all(shareable_metadata),
+        Value::Object(m) => m.values().all(shareable_metadata),
+        _ => true,
+    }
+}
+fn shareable(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    discovery::permitted(source)
+        && ![
+            "github_pat_",
+            "ghp_",
+            "bearer ",
+            "prompt:",
+            "api-key",
+            "-----begin",
+            "\\x",
+            "\\u",
+        ]
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
+
 fn digests(files: &Files) -> Files {
     files
         .iter()
@@ -88,6 +136,9 @@ pub(super) struct Package {
     pub archive: String,
 }
 pub(super) fn package(c: &Current) -> Api<Package> {
+    if c.review.log.batch.is_some() {
+        return generated(c);
+    }
     c.accepted()?;
     let src = source(c)?;
     let project = &c.review.work()?["project"];
@@ -112,6 +163,23 @@ pub(super) fn package(c: &Current) -> Api<Package> {
     let guide = format!(
         "# Product guide\n\n{behavior}{category} Choose Save. Edit and Update replace a record. Delete removes it. Reopen on the same origin in the same profile to read it again. On a failed write, check the value, site storage and available space before retrying.\n\n## Operations and limits\n\nThis is a single-device trial for fictional records. There is no cloud sync, hosted backup or production service. Clearing site data deletes records. Keep a private backup of the browser profile before upgrading. Retain the previous files and profile together. Restore a copy in a separate profile to avoid overwriting newer entries. Test keyboard use, save, reload and deletion after changes.\n"
     );
+    let mut files = base_files(src)?;
+    for (path, data) in [
+        ("README.md", README),
+        ("LICENSE", LICENSE),
+        ("GUIDE.md", &guide),
+        ("ARCHITECTURE.md", ARCH),
+        ("AGENTS.md", CONTEXT),
+        (
+            "verify.sh",
+            "#!/bin/sh\nset -eu\ncd app\nsh ci.sh\nnode --test src/examples.test.mjs\n",
+        ),
+    ] {
+        files.insert(path.into(), data.into());
+    }
+    seal(c, files, project, None)
+}
+fn base_files(src: Files) -> Api<Files> {
     let lock: Value = serde_json::from_str(&src["package-lock.json"]).map_err(offline)?;
     let mut inventory = vec![];
     for (name, pkg) in lock["packages"].as_object().ok_or(BAD)? {
@@ -131,24 +199,68 @@ pub(super) fn package(c: &Current) -> Api<Package> {
         .into_iter()
         .map(|(p, v)| (format!("app/{p}"), v))
         .collect();
-    for (path, data) in [
-        ("README.md", README),
+    files.insert("DEPENDENCIES.json".into(), json!(inventory).to_string());
+    Ok(files)
+}
+
+fn generated(c: &Current) -> Api<Package> {
+    let mut files = base_files(source(c)?)?;
+    let work = c.review.work()?;
+    let project = &work["project"];
+    let receipt = field(&c.manifest, "receipt")?;
+    let mut trace = json!({});
+    for (path, item) in work["patch"]["trace"].as_object().ok_or(BAD)? {
+        trace[path] = json!({"task":item["task"],"role":item["role"],"requirement":project["requirements"][0]["id"]});
+    }
+    let guide = format!(
+        "# Using the app\n\nReviewed action\n\n    {}\n\nOpen the app with empty site storage. Activate the button by keyboard or pointer. Check that the number changes according to the reviewed rule in app/src/project.json and survives reload. Use fictional values on one device. Clearing site data loses the position.\n\n## Upgrade and restore\n\nKeep each build with its own origin and browser profile. Back up a closed profile separately with permission. Try upgrades on a copy first. For rollback, open the previous build and its matching copy in isolation. Never replace newer data. No automatic migration or hosted recovery is provided.\n",
+        field(&project["requirements"][0], "action")?.replace(['\r', '\n'], " ")
+    );
+    let readme=README.replace("It tests the database migration, validation, record operations and builds the application.","It runs the scaffold tests, builds static assets and runs the generated rule test.");
+    for (path, text) in [
+        ("README.md", readme.as_str()),
         ("LICENSE", LICENSE),
         ("GUIDE.md", &guide),
-        ("ARCHITECTURE.md", ARCH),
-        ("AGENTS.md", CONTEXT),
+        (
+            "ARCHITECTURE.md",
+            "# Local API\n\nReact mounts View from src/main.tsx. In src/features/0, domain.mjs exports step(number) and storage.mjs supplies load() and save(number) for one local numeric position. The button advances the value. Reload reads it from local storage. There is no server API. The nested README, IndexedDB settings, migration and store test belong to the unchanged starter only. No runtime settings or secrets are needed.\n",
+        ),
+        (
+            "RELEASE.md",
+            "# Private trial snapshot\n\nSingle numeric action with browser persistence. Independent verification and owner acceptance apply only to the tree and distribution in manifest.json. TRACE.json maps generated paths to their requirement and role. No accounts, synchronization or user data are included.\n",
+        ),
+        (
+            "AGENTS.md",
+            "# Working on this snapshot\n\nRead README.md and GUIDE.md. Follow TRACE.json to the reviewed files. Start a fresh branch. Preserve the local data format. Run sh verify.sh offline and rehearse the guide with keyboard, reload and an empty profile. Record new evidence separately. Obtain permission before changing data or publishing.\n",
+        ),
         (
             "verify.sh",
-            "#!/bin/sh\nset -eu\ncd app\nsh ci.sh\nnode --test src/examples.test.mjs\n",
+            "#!/bin/sh\nset -eu\ncd app\nsh ci.sh\nnode --test src/features/0/domain.test.mjs\n",
         ),
     ] {
-        files.insert(path.into(), data.into());
+        files.insert(path.into(), text.into());
     }
-    files.insert("DEPENDENCIES.json".into(), json!(inventory).to_string());
-    let manifest = json!({"schema":"private-browser.v1","tree":c.manifest["tree"],"distribution":c.manifest["dist"],"files":digests(&files)});
+    files.insert("TRACE.json".into(), trace.to_string());
+    seal(c, files, project, Some(receipt))
+}
+
+fn seal(c: &Current, mut files: Files, project: &Value, receipt: Option<&str>) -> Api<Package> {
+    let mut manifest = json!({"schema":"private-browser.v1","tree":c.manifest["tree"],"distribution":c.manifest["dist"],"files":digests(&files)});
+    if let Some(pin) = receipt {
+        manifest["schema"] = json!("numeric-browser.v1");
+        manifest["receipt"] = json!(pin);
+    }
     files.insert("manifest.json".into(), manifest.to_string());
     let bytes = archive(&files)?;
-    let info = json!({"tree":c.manifest["tree"],"digest":hash(&bytes),"bytes":bytes.len(),"project":project,"files":digests(&files),"distribution":c.manifest["dist"]});
+    let mut info = json!({"tree":c.manifest["tree"],"digest":hash(&bytes),"bytes":bytes.len(),"project":project,"files":digests(&files),"distribution":c.manifest["dist"]});
+    if let Some(pin) = receipt {
+        info["acceptance"] = json!(format!(
+            "{}.{}.{}",
+            pin,
+            field(&manifest, "tree")?,
+            field(&manifest, "distribution")?
+        ));
+    }
     Ok(Package {
         info,
         archive: STANDARD.encode(bytes),
@@ -190,7 +302,7 @@ pub(super) async fn inspect(
     Path(id): Path<String>,
 ) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
-    let c = Current::load(&mut s, &id).await?;
+    let c = Current::handoff(&mut s, &id).await?;
     let mut info = package(&c)?.info;
     info["exported"] = json!(c.review.log.workspace["export"] == info["digest"]);
     if let Some(scope) = app
@@ -198,6 +310,7 @@ pub(super) async fn inspect(
         .products
         .as_ref()
         .and_then(|p| p.delivery.as_ref())
+        .filter(|scope| !scope.live || c.review.log.batch.is_none())
     {
         info["delivery"] = json!({"account":scope.account,"live":scope.live});
     }
@@ -210,7 +323,7 @@ pub(super) async fn download(
     Json(a): Json<Value>,
 ) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
-    let mut c = Current::load(&mut s, &id).await?;
+    let mut c = Current::handoff(&mut s, &id).await?;
     let package = package(&c)?;
     check(
         a["digest"] == package.info["digest"] && a["action"] == "download" && a["consent"] == true,
@@ -229,4 +342,23 @@ pub(super) async fn download(
     }
     s.finish(json!({"digest":package.info["digest"],"archive":package.archive}))
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shareable;
+    #[test]
+    fn screen_untrusted_source() {
+        assert!(shareable("export function step(n){return (3*n+7)%19}"));
+        for text in [
+            "// person@example.invalid",
+            "// 4155550123",
+            "// prompt: hidden",
+            "const x='sk-fictional'",
+            "// github_pat_example",
+            r#"let name="\u0040""#,
+        ] {
+            assert!(!shareable(text));
+        }
+    }
 }

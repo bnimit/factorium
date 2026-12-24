@@ -3,6 +3,7 @@ import { geometry, ids, labels } from "../geometry";
 import vivid from "../../../../design/vivid.json";
 import { useIteration } from "../live";
 import type { Product, request } from "./Workspace";
+import { Handoff } from "./Handoff";
 import "./iteration.css";
 
 type Task = {
@@ -56,10 +57,12 @@ type Projection = {
       outcome: string;
       verified?: boolean;
       receipt?: string;
+      target?: { distribution: string };
       checks?: Record<string, string>;
       pause?: string;
     };
   };
+  delivery?: { state?: string; draft?: number };
   preview: {
     state: string;
     until?: number;
@@ -68,7 +71,7 @@ type Projection = {
     has_main: boolean;
     recovery: boolean;
     screen?: { label: string; value: number };
-    decision?: { tree: string };
+    decision?: { tree: string; receipt: string };
     delta?: {
       digest: string;
       scope: string;
@@ -85,6 +88,9 @@ const money = (v: number) => "$" + (v / 1e6).toFixed(v ? 6 : 0);
 
 function responsibility(d: Projection, key: string) {
   if (["G0", "G1", "G2"].includes(key)) return "Granted";
+  if (key === "G3" && d.delivery?.state) return "Local · " + d.delivery.state;
+  if (key === "draft_pr_receipt" && d.delivery?.draft)
+    return "Local draft #" + d.delivery.draft;
   if (key.startsWith("G")) return "Closed";
   if (key === "draft_pr_receipt") return "No receipt";
   if (key === "uat" && d.preview.decision) return "Accepted";
@@ -493,7 +499,23 @@ export function Iteration({
               p.branch === "main" &&
               !p.decision &&
               button("accept", "Accept this exact build")}
-            {p.decision && <p>Accepted tree · {p.decision.tree}</p>}
+            {p.decision && (
+              <>
+                <p>Accepted tree · {p.decision.tree}</p>
+                {!stale && (
+                  <Handoff
+                    key={p.decision.tree}
+                    doc={doc}
+                    call={call}
+                    accepted={[
+                      p.decision.receipt,
+                      p.decision.tree,
+                      result?.target?.distribution,
+                    ].join(".")}
+                  />
+                )}
+              </>
+            )}
             {p.until && (
               <>
                 {p.state === "paused"

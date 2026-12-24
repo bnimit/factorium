@@ -19,6 +19,12 @@ pub(super) fn decode(app: &App, name: &str, value: &Value) -> Api<Value> {
 }
 impl Current {
     pub async fn load(s: &mut Session<'_>, id: &str) -> Api<Self> {
+        Self::load_for(s, id, false).await
+    }
+    pub async fn handoff(s: &mut Session<'_>, id: &str) -> Api<Self> {
+        Self::load_for(s, id, true).await
+    }
+    async fn load_for(s: &mut Session<'_>, id: &str, exporting: bool) -> Api<Self> {
         if !s.app.policy.products.as_ref().is_some_and(|p| p.preview) {
             return Err(S::NOT_FOUND);
         }
@@ -26,6 +32,21 @@ impl Current {
         build::sweep(&mut s.tx, s.app).await?;
         let mut review = tasks::Review::load(s, &doc).await?;
         let run = review.log.run.clone().ok_or(S::CONFLICT)?;
+        if review.log.batch.is_some() {
+            check(exporting)?;
+            let manifest = review.accepted_build(s, &doc).await?;
+            if review.log.workspace.is_null() {
+                review.log.workspace = json!({"events":[]});
+            }
+            return Ok(Self {
+                review,
+                run,
+                manifest,
+                doc,
+                session: Value::Null,
+                attempt: Value::Null,
+            });
+        }
         let verdict = review.log.verdict.as_ref().ok_or(S::CONFLICT)?;
         check(
             verdict["state"] == "pass"

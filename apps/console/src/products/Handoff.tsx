@@ -3,6 +3,7 @@ import type { request, Product } from "./Workspace";
 type Info = {
   digest: string;
   tree: string;
+  acceptance?: string;
   bytes: number;
   project: unknown;
   files: Record<string, string>;
@@ -45,6 +46,20 @@ function Details({ info }: { info: Info }) {
       </p>
       <small>Archive SHA-256</small>
       <code>{info.digest}</code>
+      {info.acceptance && (
+        <>
+          <p>
+            Save the acceptance pin separately. It identifies the independent
+            check, accepted source and built files.
+          </p>
+          <code style={{ overflowWrap: "anywhere" }}>{info.acceptance}</code>
+          <p>
+            Use both values with verify_product.py before unpacking. The app
+            runs offline after setup. GitHub delivery is disabled for this
+            trial.
+          </p>
+        </>
+      )}
       <details>
         <summary>Included product settings and file digests</summary>
         <pre>
@@ -59,7 +74,11 @@ function Details({ info }: { info: Info }) {
   );
 }
 type Props = { call: typeof request };
-export function Handoff({ doc, call }: Props & { doc: Product }) {
+export function Handoff({
+  doc,
+  call,
+  accepted,
+}: Props & { doc: Product; accepted?: string }) {
   const [info, set] = useState<Info>(),
     [error, fail] = useState(""),
     [busy, lock] = useState(false),
@@ -67,15 +86,21 @@ export function Handoff({ doc, call }: Props & { doc: Product }) {
   const path = "/" + doc.id + "/export";
   useEffect(() => {
     let closed = false;
+    set(undefined);
+    agree(false);
     call<Info>(path)
       .then((x) => {
-        if (!closed) set(x);
+        if (closed) return;
+        if (accepted !== x.acceptance) throw Error();
+        set(x);
       })
-      .catch(() => fail("Check the current approval and product details."));
+      .catch(() => {
+        if (!closed) fail("Check the current approval and product details.");
+      });
     return () => {
       closed = true;
     };
-  }, [call, path]);
+  }, [call, path, accepted]);
   async function download() {
     if (!info) return;
     lock(true);

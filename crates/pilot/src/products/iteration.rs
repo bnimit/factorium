@@ -39,6 +39,29 @@ fn live(w: &Value) -> bool {
 
 impl Review {
     async fn verified(&self, s: &mut Session<'_>, d: &Value) -> Api<Value> {
+        Ok(self.verified_build(s, d).await?.0)
+    }
+
+    pub(in crate::pilot::products) async fn accepted_build(
+        &self,
+        s: &mut Session<'_>,
+        d: &Value,
+    ) -> Api<Value> {
+        let (target, mut manifest) = self.verified_build(s, d).await?;
+        let accepted = &self.log.iteration["accepted"];
+        check(
+            accepted["tree"] == target["tree"]
+                && accepted["receipt"] == target["receipt"]
+                && target["receipt"].is_string()
+                && manifest["tree"] == target["tree"]
+                && manifest["dist"] == target["dist"],
+        )?;
+        manifest["receipt"] = target["receipt"].clone();
+        manifest["accepted_at"] = accepted["at"].clone();
+        Ok(manifest)
+    }
+
+    async fn verified_build(&self, s: &mut Session<'_>, d: &Value) -> Api<(Value, Value)> {
         check(cfg!(debug_assertions) && s.app.policy.products.as_ref().is_some_and(|p| p.preview))?;
         let result = &self.log.batch.as_ref().ok_or(S::CONFLICT)?.result;
         let target = &result["target"];
@@ -63,9 +86,10 @@ impl Review {
         )?;
         let harness =
             self.log.batch.as_ref().ok_or(BAD)?.view()["protection"]["contract"]["harness"].clone();
-        Ok(
+        Ok((
             json!({"harness":harness,"tree":target["tree"],"run":target["run"],"receipt":result["receipt"],"dist":target["distribution"],"digest":digest}),
-        )
+            row["manifest"]["result"].clone(),
+        ))
     }
 
     fn projection(&self, eligible: bool) -> Value {
@@ -252,7 +276,25 @@ pub(in crate::pilot::products) async fn view(
     .fetch_optional(&mut *s.tx)
     .await
     .map_err(offline)?;
-    s.finish(json!({"id":id,"revision":rev,"base":r.base,"version":r.version(),"cursor":cursor,"reset":reset,"events":events,
+    let delivery = &r.log.workspace["delivery"];
+    let draft = std::iter::once(delivery)
+        .chain(
+            r.log.workspace["deliveries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev(),
+        )
+        .find(|entry| entry["state"] == "complete" && entry["receipt"]["draft"] == true)
+        .map(|entry| &entry["receipt"]["number"]);
+    let state = if matches!(delivery["state"].as_str(), Some("granted" | "pending"))
+        && delivery["until"].as_u64().is_some_and(|t| t <= now())
+    {
+        json!("expired")
+    } else {
+        delivery["state"].clone()
+    };
+    s.finish(json!({"delivery":{"state":state,"draft":draft},"id":id,"revision":rev,"base":r.base,"version":r.version(),"cursor":cursor,"reset":reset,"events":events,
         "roles":roles,"steps":GRAPH["steps"],"tasks":r.log.graph["nodes"],"turns":turns,"files":files,"build":phase,
         "batch":batch,"preview":r.projection(eligible)})).await
 }
