@@ -486,7 +486,15 @@ def main():
         if args.case
         else CASES[: int(args.through[1:]) if args.through else len(CASES)]
     )
-    cases = {"gateway": gateway, "connections": lambda f: connections(f, args.browser)}
+    import provider_router
+
+    cases = {
+        "gateway": gateway,
+        "openrouter": lambda f: provider_router.exercise(
+            Exchange, service, oauth, PATH, f
+        ),
+        "connections": lambda f: connections(f, args.browser),
+    }
     for name in selected:
         if name not in cases:
             raise SystemExit(f"Incomplete case {name}")

@@ -44,6 +44,9 @@ impl Runtime {
     pub fn github(&self) -> String {
         self.fixture_origin()
     }
+    pub fn router_origin(&self) -> String {
+        self.fixture_origin()
+    }
     pub fn fixture_origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
@@ -88,6 +91,9 @@ impl Runtime {
             .password(password.trim_end())
             .ssl_mode(sqlx::postgres::PgSslMode::VerifyFull)
             .ssl_root_cert(dir.join("db.crt")))
+    }
+    pub fn router_origin(&self) -> String {
+        "https://openrouter.ai".into()
     }
     pub fn github(&self) -> String {
         "https://api.github.com".into()

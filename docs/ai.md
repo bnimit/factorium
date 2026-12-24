@@ -67,6 +67,21 @@ Reload after a 409 conflict. A 404 can mean the API is disabled or the record is
 
 The development build includes a loopback-only PKCE exercise. `begin` issues a browser transaction. The callback accepts a one-use code and returns to Settings. Only the initiating authenticated session can `finish` or `cancel` within five minutes and before assertion expiry. If `revoke_upstream` appears after an interrupted exchange, check and revoke the potentially issued key before reconnecting. After expiry use `confirm_revocation` to acknowledge recovery. This command records the operator’s confirmation and cannot revoke a remote key.
 
+### Check OpenRouter routes locally
+
+Run `python3 -B tools/provider_flow.py --case openrouter --faults` after the [local build](development.md#local-checks). The exercise uses a disposable project, synthetic OAuth and pasted credentials, and a loopback server. It sends a fixed two-word prompt and reads back simulated generation receipts. Release deployments keep OpenRouter network access disabled.
+
+To reproduce the check with your own fixture server, enable the debug vault, set the pilot’s test port to that server and mount `openrouter.json` in the pilot directory. The [example fixture](../tools/provider_router.py) supplies a short-lived configuration. Match the approved project region, require `zdr_only`, choose a `ttl_seconds` between 1 and 3600, set `valid_until` in Unix seconds, and pin up to eight routes with distinct dated model IDs, provider names and region-specific endpoint tags. Keep personal and project credentials separate.
+
+Use the [connection commands](#connection-commands) with the connection’s `id` and `revision`.
+
+- `refresh` reads the model list and pinned endpoints. Check the region, exact endpoint, token rates in millionths of a dollar per million tokens, advertised parameters and expiry. Each successful refresh creates a new digest. No scheduled requests run.
+- `catalog` reads the last successful snapshot without a network request. A failed refresh or expired snapshot leaves prior information available for inspection only. Refresh before attempting another check.
+- `check_route` requires the reviewed `digest` and exact `model`. It can run once per fresh snapshot. The check forbids fallback and tool use, and compares account usage against the generation receipt. An upstream price breakdown is excluded from the account total. A verified result describes the fixture only. It grants no agent access.
+- A `checking` or `quarantined` result blocks further checks for that revision. Review the audit trail and retained receipt before retiring the credential. A reported amount on a mismatch is evidence for reconciliation, never a settled charge.
+
+The exercise rejects unpinned processors, aliases, ambiguous endpoint matches, unsupported fees and missing usage. Treat provider retention and region settings as declarations requiring independent verification. Never use the exercise as evidence of live processing location or actual billing.
+
 ## Enable real provider credentials
 
 - Use the release pilot and identity gateway described in [pilot operations](operations.md). Set `FACTORIUM_PILOT_ORIGIN` to its HTTPS origin without a path when launching the orchestration server. Its Settings link opens the pilot's own `/settings` page. The pilot also has a direct admin link in its review queue. The simulation login cannot grant pilot access. Exclude request bodies, cookies and authorization headers from gateway, tracing and database logs.

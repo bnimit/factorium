@@ -182,7 +182,7 @@ async fn begin(
     audit(&mut tx, &actor.sub, "connection.begin", &id).await?;
     tx.commit().await.map_err(offline)?;
     let mut url =
-        reqwest::Url::parse(&format!("{}/auth", app.runtime.fixture_origin())).map_err(offline)?;
+        reqwest::Url::parse(&format!("{}/auth", app.runtime.router_origin())).map_err(offline)?;
     url.query_pairs_mut()
         .append_pair("callback_url", &format!("{}{CALLBACK}", e.origin))
         .append_pair("code_challenge", &challenge)
@@ -196,11 +196,13 @@ async fn begin(
         .into_response())
 }
 
-#[cfg(debug_assertions)]
 async fn exchange(app: &App, code: &str, verifier: &str) -> Api<Zeroizing<String>> {
+    if !cfg!(debug_assertions) {
+        return Err(S::NOT_FOUND);
+    }
     let request = factorium_pilot::provider::client()
         .map_err(offline)?
-        .post(format!("{}/api/v1/auth/keys", app.runtime.fixture_origin()))
+        .post(format!("{}/api/v1/auth/keys", app.runtime.router_origin()))
         .json(&json!({"code":code,"code_verifier":verifier,"code_challenge_method":"S256"}));
     let mut response = factorium_pilot::provider::bounded(request, 4096)
         .await
@@ -210,11 +212,6 @@ async fn exchange(app: &App, code: &str, verifier: &str) -> Api<Zeroizing<String
         _ => Err(S::BAD_GATEWAY),
     }
 }
-#[cfg(not(debug_assertions))]
-async fn exchange(_app: &App, _code: &str, _verifier: &str) -> Api<Zeroizing<String>> {
-    Err(S::NOT_FOUND)
-}
-
 pub(super) async fn command(
     app: &App,
     e: &Enrollment,

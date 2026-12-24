@@ -28,6 +28,7 @@ db = "db.example.org"
 render("registry.example.org/factorium:latest", db, success=False)
 render(image, "*.example.org", success=False)
 render(image, "localhost", success=False)
+render(image, "openrouter.ai", success=False)
 for mode, kind in [("serve", "Deployment"), ("migrate", "Job")]:
     docs = render(image, db, mode)
     assert "Secret" not in docs and "Ingress" not in docs
@@ -44,6 +45,17 @@ for mode, kind in [("serve", "Deployment"), ("migrate", "Job")]:
     assert app["volumeMounts"][0]["readOnly"]
     sources = str(pod["volumes"])
     policy = str(docs["CiliumNetworkPolicy"])
+    assert "openrouter.ai" not in policy
+    targets = {
+        item["matchName"]
+        for rule in docs["CiliumNetworkPolicy"]["spec"]["egress"]
+        for item in rule.get("toFQDNs", [])
+    }
+    assert targets == (
+        {db, "api.openai.com", "api.anthropic.com", "api.github.com"}
+        if mode == "serve"
+        else {db}
+    )
     assert db in policy and "0.0.0.0" not in policy
     if mode == "serve":
         assert "pilot-runtime" in sources and "pilot-owner" not in sources

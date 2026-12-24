@@ -215,3 +215,19 @@ REVOKE ALL ON pilot_wrappers,pilot_connections,pilot_oauth FROM PUBLIC,pilot_api
 GRANT SELECT,INSERT ON pilot_wrappers TO pilot_api;
 GRANT SELECT,INSERT,UPDATE(revision,key_version,state,secret) ON pilot_connections TO pilot_api;
 GRANT SELECT,INSERT,UPDATE(phase,payload),DELETE ON pilot_oauth TO pilot_api;
+
+-- Local provider evidence is versioned separately from the execution ledger.
+CREATE TABLE IF NOT EXISTS pilot_catalogs(
+ connection text NOT NULL REFERENCES pilot_connections, revision bigint NOT NULL,
+ token text NOT NULL, snapshot jsonb, expires timestamptz NOT NULL,
+ phase text NOT NULL CHECK(phase IN ('refreshing','fresh','checking','verified','quarantined')),
+ receipt jsonb, PRIMARY KEY(connection,revision)
+);
+REVOKE ALL ON pilot_catalogs FROM PUBLIC,pilot_api;
+GRANT SELECT,INSERT,UPDATE(token,snapshot,expires,phase,receipt) ON pilot_catalogs TO pilot_api;
+CREATE TABLE IF NOT EXISTS pilot_provider_receipts(
+ attempt text PRIMARY KEY, connection text NOT NULL REFERENCES pilot_connections,
+ revision bigint NOT NULL, evidence jsonb NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON pilot_provider_receipts FROM PUBLIC,pilot_api;
+GRANT INSERT ON pilot_provider_receipts TO pilot_api;

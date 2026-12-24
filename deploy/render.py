@@ -29,7 +29,10 @@ def render(stage, image, host):
             )
         )
 
+    # Enrollment metadata and catalog entries cannot expand external egress.
     dns = ["api.github.com", "api.anthropic.com", "api.openai.com"] if serving else []
+    if host in {"openrouter.ai", *dns} or host.endswith(".openrouter.ai"):
+        raise ValueError("database and model destinations must be separate")
 
     def ports(n, protocol="TCP"):
         return [dict(ports=[dict(port=str(n), protocol=protocol)])]

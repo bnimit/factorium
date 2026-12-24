@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 
 #[path = "oauth.rs"]
 mod oauth;
+#[path = "openrouter.rs"]
+mod openrouter;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -23,6 +25,7 @@ pub fn routes() -> Router<Arc<App>> {
 
 pub struct Enrollment {
     origin: String,
+    router: Option<openrouter::Config>,
     version: i32,
     wrappers: BTreeMap<i32, (Vault, String)>,
 }
@@ -70,6 +73,7 @@ impl Enrollment {
         Ok(Some(Self {
             version,
             origin,
+            router: openrouter::Config::load(dir, p)?,
             wrappers,
         }))
     }
@@ -184,6 +188,20 @@ enum Command {
     Disconnect {
         id: String,
         revision: i64,
+    },
+    Refresh {
+        id: String,
+        revision: i64,
+    },
+    Catalog {
+        id: String,
+        revision: i64,
+    },
+    CheckRoute {
+        id: String,
+        revision: i64,
+        digest: String,
+        model: String,
     },
     Begin {},
     Finish {},
@@ -398,6 +416,11 @@ async fn handle(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) ->
         }
         | Command::Disable { ref id, revision }
         | Command::Disconnect { ref id, revision }
+        | Command::Refresh { ref id, revision }
+        | Command::Catalog { ref id, revision }
+        | Command::CheckRoute {
+            ref id, revision, ..
+        }
         | Command::Verify { ref id, revision } => {
             let sqlx::types::Json(mut row) =
                 sqlx::query_scalar::<_, sqlx::types::Json<Connection>>(
@@ -417,6 +440,12 @@ async fn handle(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) ->
                 .ok_or(S::NOT_FOUND)?;
             if row.revision != revision {
                 return Err(S::CONFLICT);
+            }
+            if matches!(
+                cmd,
+                Command::Refresh { .. } | Command::Catalog { .. } | Command::CheckRoute { .. }
+            ) {
+                return openrouter::handle(&app, e, tx, &actor, row, cmd, generation).await;
             }
             let mut value = row.public();
             let event = if matches!(cmd, Command::Verify { .. }) {
