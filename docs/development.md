@@ -75,6 +75,7 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Offline module tools, browser isolation and leases | `python3 -B tools/agent_flow.py --case isolated_tools --browser --faults` with the pinned product images |
 | Advisory routing, overrides, model eligibility and held charges | `python3 -B tools/agent_flow.py --case route_limits --browser --faults` |
 | Metered advisory turns, recovery and prompt controls | `python3 -B tools/agent_flow.py --case metered_turn --browser --faults` with local Temporal |
+| [Desktop sign-in isolation](ai.md#desktop-sign-in-and-billing) and rejected client submissions | `python3 -B tools/provider_flow.py --case handoff --faults` |
 | [Route comparisons](ai.md#compare-routes-locally), reservation races, restart, settlement and timing | `python3 -B tools/provider_flow.py --case routing --browser --faults` |
 | [AI settings](ai.md#navigate-ai-settings), setup, accessible navigation and stale edits | `python3 -B tools/provider_flow.py --case settings --browser --faults` |
 | [Connection API](ai.md#manage-saved-connections), credential recovery and loopback OAuth | `python3 -B tools/provider_flow.py --case connections --browser --faults` |

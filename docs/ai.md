@@ -16,6 +16,12 @@ Keys and model choices apply to the pilot. Saving a key leaves local Ideas, Quic
 
 Each live provider request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
 
+## Desktop sign-in and billing
+
+Signing in to Factorium, GitHub, Codex or Claude Code does not connect a model account to Factorium. A ChatGPT or Claude subscription does not provide a Factorium spending allowance. The pilot supports direct API keys for reviewed requests. It does not launch desktop clients, import their login sessions or retry through another account if a key is missing. Never paste session tokens into a key field.
+
+Files created in an external editor or coding client still need review and independent verification. A client transcript or a successful local command cannot serve as a Factorium provider receipt.
+
 ## Navigate AI settings
 
 Open **Settings** in the pilot as a project administrator with recent MFA. Use the five links to jump between sections. Saving direct settings closes pending reviews. Reconnect after a competing edit and check the saved values before making changes again.
