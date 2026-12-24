@@ -231,3 +231,12 @@ CREATE TABLE IF NOT EXISTS pilot_provider_receipts(
 );
 REVOKE ALL ON pilot_provider_receipts FROM PUBLIC,pilot_api;
 GRANT INSERT ON pilot_provider_receipts TO pilot_api;
+
+-- Reserve one fixed capability check before sending. Count interrupted attempts.
+CREATE TABLE IF NOT EXISTS pilot_endpoint_checks(
+ endpoint text NOT NULL, day bigint NOT NULL, digest text NOT NULL, feature text NOT NULL,
+ checked timestamptz NOT NULL DEFAULT clock_timestamp(), result jsonb,
+ PRIMARY KEY(endpoint,day,digest,feature)
+);
+REVOKE ALL ON pilot_endpoint_checks FROM PUBLIC,pilot_api;
+GRANT SELECT,INSERT,UPDATE(result) ON pilot_endpoint_checks TO pilot_api;

@@ -181,10 +181,45 @@ def render(stage, image, host):
     return dict(apiVersion="v1", kind="List", items=docs)
 
 
+def inference_isolation():
+    """Separate guardrails for an operator-managed local runtime. No workloads."""
+    name = "factorium-local-inference"
+    meta = dict(name=name, namespace="factorium")
+    return dict(
+        apiVersion="v1",
+        kind="List",
+        items=[
+            dict(
+                apiVersion="cilium.io/v2",
+                kind="CiliumNetworkPolicy",
+                metadata=meta,
+                spec=dict(
+                    endpointSelector=dict(matchLabels=dict(app=name)),
+                    egressDeny=[dict(toEntities=["all"])],
+                ),
+            ),
+            dict(
+                apiVersion="v1",
+                kind="ConfigMap",
+                metadata=meta,
+                data={"OLLAMA_NO_CLOUD": "1"},
+            ),
+        ],
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["migrate", "serve"])
-    parser.add_argument("image")
-    parser.add_argument("host")
+    parser.add_argument("stage", choices=["migrate", "serve", "inference-isolation"])
+    parser.add_argument("image", nargs="?")
+    parser.add_argument("host", nargs="?")
     args = parser.parse_args()
-    print(json.dumps(render(**vars(args)), indent=2))
+    if args.stage == "inference-isolation":
+        if args.image or args.host:
+            parser.error("isolation requires no workload arguments")
+        result = inference_isolation()
+    else:
+        if not args.image or not args.host:
+            parser.error("provide the workload image and database host")
+        result = render(**vars(args))
+    print(json.dumps(result, indent=2))

@@ -12,6 +12,8 @@ use settings::{Sealed, Vault};
 use std::{env, fs, path::Path};
 use zeroize::Zeroizing;
 
+#[path = "endpoints.rs"]
+mod endpoints;
 #[path = "oauth.rs"]
 mod oauth;
 #[path = "openrouter.rs"]
@@ -26,6 +28,7 @@ pub fn routes() -> Router<Arc<App>> {
 pub struct Enrollment {
     origin: String,
     router: Option<openrouter::Config>,
+    endpoints: Vec<endpoints::Endpoint>,
     version: i32,
     wrappers: BTreeMap<i32, (Vault, String)>,
 }
@@ -74,6 +77,7 @@ impl Enrollment {
             version,
             origin,
             router: openrouter::Config::load(dir, p)?,
+            endpoints: endpoints::load(dir)?,
             wrappers,
         }))
     }
@@ -202,6 +206,12 @@ enum Command {
         revision: i64,
         digest: String,
         model: String,
+    },
+    Endpoints {},
+    CheckEndpoint {
+        id: String,
+        digest: String,
+        feature: endpoints::Feature,
     },
     Begin {},
     Finish {},
@@ -371,6 +381,12 @@ async fn handle(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) ->
         )
     {
         return Err(S::CONFLICT);
+    }
+    if matches!(cmd, Command::Endpoints {} | Command::CheckEndpoint { .. }) {
+        if role != "admin" {
+            return Err(S::FORBIDDEN);
+        }
+        return endpoints::handle(&app, e, tx, &actor, cmd, generation).await;
     }
     let result = match cmd {
         Command::List {} => {

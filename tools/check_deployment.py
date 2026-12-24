@@ -74,4 +74,15 @@ for mode, kind in [("serve", "Deployment"), ("migrate", "Job")]:
         assert "pilot-owner" in sources and "pilot-runtime" not in sources
         assert "api.github.com" not in policy and "Service" not in docs
         assert not docs["Job"]["spec"]["backoffLimit"]
+isolation = json.loads(
+    subprocess.check_output([sys.executable, "deploy/render.py", "inference-isolation"])
+)
+policy, settings = isolation["items"]
+assert policy["kind"] == "CiliumNetworkPolicy" and policy["spec"]["egressDeny"] == [
+    {"toEntities": ["all"]}
+]
+assert policy["spec"]["endpointSelector"]["matchLabels"] == {
+    "app": "factorium-local-inference"
+}
+assert settings["kind"] == "ConfigMap" and settings["data"] == {"OLLAMA_NO_CLOUD": "1"}
 print("PASS isolated migration, runtime, image, network and pod controls")

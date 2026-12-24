@@ -487,9 +487,11 @@ def main():
         else CASES[: int(args.through[1:]) if args.through else len(CASES)]
     )
     import provider_router
+    import provider_endpoints
 
     cases = {
         "gateway": gateway,
+        "endpoints": lambda f: provider_endpoints.exercise(service, PATH, f),
         "openrouter": lambda f: provider_router.exercise(
             Exchange, service, oauth, PATH, f
         ),

@@ -74,3 +74,11 @@ WHERE a.subject = $1 ORDER BY a.seq;
 ```
 
 Confirm the independent audit copy, resolve provider discrepancies and record the incident before **Resume**. Only successful transitions are in the database journal. Authentication failures and request denials need the gateway's protected logs. The database owner remains a trust boundary. Independent archive validation, live identity mapping, infrastructure policy enforcement, key rotation, provider billing and restore drills are launch gates.
+
+## Local inference controls
+
+Run `python3 deploy/render.py inference-isolation` to inspect separate guardrails for an operator-managed inference workload. This prints a Cilium deny policy and a ConfigMap. The command creates no workload, opens no pilot egress and applies nothing to a cluster.
+
+The policy selects pods in the `factorium` namespace labeled `app=factorium-local-inference`. It denies outbound connections, including downloads. Use a Cilium deployment that enforces deny policies. For Ollama, inject the generated `factorium-local-inference` ConfigMap into the container environment so that `OLLAMA_NO_CLOUD=1` takes effect. Provision reviewed models offline. Verify the effective label, environment and blocked outbound connectivity independently before declaring isolation. Keep inbound access restricted separately.
+
+The pilot only exercises [loopback fixtures](ai.md#inspect-compatible-endpoints). Adding a private endpoint to inventory does not authorize traffic to it.

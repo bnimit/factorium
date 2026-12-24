@@ -82,6 +82,21 @@ Use the [connection commands](#connection-commands) with the connection’s `id`
 
 The exercise rejects unpinned processors, aliases, ambiguous endpoint matches, unsupported fees and missing usage. Treat provider retention and region settings as declarations requiring independent verification. Never use the exercise as evidence of live processing location or actual billing.
 
+### Inspect compatible endpoints
+
+Use `python3 -B tools/provider_flow.py --case endpoints --faults` with a debug build to check the Chat Completions subset against a simulated service. It covers `compatible`, `ollama` and `vllm` profiles. No model installation, downloads or cloud account are required. These checks use fixed requests, never project prompts or API keys. They cannot establish live server compatibility.
+
+The operator can mount a JSON array as `endpoints.json` in `PILOT_DIR` when the [connection API](#enable-the-vault) is enabled. Use the [fixture profiles](../tools/provider_endpoints.py) for the full format. Reload all replicas together after changing the file. Each entry needs a unique ID, server kind, exact model identifier, a canonical base ending in `/v1`, one IPv4 pin, network profile, declared features, UTC expiry in Unix seconds, daily call and timeout limits, isolation attestations and billing policy.
+
+- The `fixture` profile is the only executable check. It requires a debug build, `127.0.0.1` and the exact loopback test port. HTTP proxies, redirects, custom prompt fields, endpoint discovery and fallback are disabled.
+- The `private` and `public` profiles support inventory only. They require an HTTPS DNS name, the standard TLS roots and an explicit address matching the network class. Only generic compatible profiles can declare a public destination. No checks or model calls go to those destinations.
+- Set `isolated` and `cloud_disabled` only after checking the deployment. An unmetered profile reports unknown infrastructure cost. A metered profile needs trusted accounting and reviewed positive input and output rates in micro-USD per million tokens. Computed amounts are synthetic checks of those rates.
+- Declare `text` and any of `structured`, `stream` and `tools` individually. The tools check validates a single harmless call proposal and never runs a tool. A text check cannot verify tool support.
+
+Administrators send `endpoints` to [the connection API](#connection-commands) to inspect declared features, current checks, expiry and remaining attempts. Send `check_endpoint` with the chosen `id`, `digest` and `feature` to exercise that specific capability. Each check has a 32-token output maximum, a 16 KiB response limit and a configured timeout of 100–10,000 ms. The daily limit is 1–24 calls per endpoint. A feature can be checked once per digest. A timeout, interrupted check or invalid response consumes the attempt. The count survives restarts and resets at midnight UTC. An expired profile or a stale digest requires a fresh review.
+
+For deployment isolation see [local inference controls](operations.md#local-inference-controls).
+
 ## Enable real provider credentials
 
 - Use the release pilot and identity gateway described in [pilot operations](operations.md). Set `FACTORIUM_PILOT_ORIGIN` to its HTTPS origin without a path when launching the orchestration server. Its Settings link opens the pilot's own `/settings` page. The pilot also has a direct admin link in its review queue. The simulation login cannot grant pilot access. Exclude request bodies, cookies and authorization headers from gateway, tracing and database logs.
