@@ -10,7 +10,7 @@ pub(super) struct Entry {
     rights: String,
     budget: Option<usize>,
 }
-fn data(s: &str) -> bool {
+pub(super) fn data(s: &str) -> bool {
     let lower = s.to_lowercase();
     text(s, 256)
         && discovery::permitted(s)

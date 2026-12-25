@@ -1,0 +1,679 @@
+//! Separate one-module evaluation CLI. No server endpoints or ambient pilot settings.
+//! Read a pinned scope from disk and signed decisions from stdin. Keep prompts,
+//! responses and module source out of the accounting database.
+use super::{candidate, memory};
+use crate::{Provider, Tariff, now};
+use anyhow::{Context, Result, ensure};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use factorium_domain::{
+    agent::TurnRequestV1,
+    catalog::hash,
+    discovery::{text, uuid},
+};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, crypto};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    io::Read,
+    path::PathBuf,
+};
+
+const PROMPT: &str = include_str!("../../../../config/module-prompt.json");
+const ROLES: [&str; 9] = [
+    "custodian",
+    "isolation",
+    "operator",
+    "reviewer",
+    "gateway",
+    "usage",
+    "builder",
+    "verifier",
+    "reproducer",
+];
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recipe {
+    role: String,
+    starter: String,
+    instruction: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Scope {
+    schema: String,
+    trial: String,
+    assignment: String,
+    origin: String,
+    endpoint: String,
+    region: String,
+    binding: String,
+    tariff: Tariff,
+    brief: String,
+    starter: String,
+    suites: [String; 2],
+    terms: String,
+    isolation: String,
+    retention: String,
+    stop_owner: String,
+    issued: u64,
+    expires: u64,
+    calls: u8,
+    limit: i64,
+    identities: BTreeMap<String, String>,
+    prompt: String,
+    recipe: String,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    brief: String,
+    prior: String,
+    change: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Signed {
+    payload: Value,
+    signature: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", deny_unknown_fields, rename_all = "snake_case")]
+enum Command {
+    Preview {
+        role: String,
+        access: Signed,
+        input: Input,
+    },
+    Reserve {
+        input: Input,
+        operator: Signed,
+        reviewer: Signed,
+        baseline: Signed,
+    },
+    Dispatch {
+        input: Input,
+        lease: String,
+    },
+    Settle {
+        usage: Signed,
+    },
+    Withdraw {
+        decision: Signed,
+    },
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Usage {
+    schema: String,
+    scope: String,
+    lease: String,
+    request: String,
+    message_id: String,
+    input_tokens: u64,
+    output_tokens: u64,
+    micros: i64,
+}
+fn digest(v: &Value) -> String {
+    hash(v.to_string())
+}
+fn parse(raw: &[u8]) -> Result<Value> {
+    ensure!(raw.len() <= 32768);
+    let v: Value = serde_json::from_slice(raw)?;
+    // Only exact canonical bytes are signed. Reject duplicate keys and alternate encodings.
+    ensure!(v.to_string().as_bytes() == raw);
+    Ok(v)
+}
+struct Gate {
+    root: PathBuf,
+    scope: Scope,
+    recipe: Recipe,
+    pin: String,
+    keys: BTreeMap<String, DecodingKey>,
+    signer: Option<EncodingKey>,
+}
+impl Gate {
+    fn check(&self, role: &str, s: &Signed, expected: &Value) -> Result<()> {
+        ensure!(&s.payload == expected);
+        let sig = URL_SAFE_NO_PAD.encode(STANDARD.decode(&s.signature)?);
+        let valid = crypto::verify(
+            &sig,
+            expected.to_string().as_bytes(),
+            self.keys.get(role).context("role")?,
+            Algorithm::RS256,
+        )?;
+        ensure!(valid);
+        Ok(())
+    }
+    fn sign(&self, payload: Value) -> Result<Value> {
+        let sig = crypto::sign(
+            payload.to_string().as_bytes(),
+            self.signer
+                .as_ref()
+                .context("no gateway signing authority")?,
+            Algorithm::RS256,
+        )?;
+        let record = Signed {
+            payload: payload.clone(),
+            signature: STANDARD.encode(URL_SAFE_NO_PAD.decode(sig)?),
+        };
+        self.check("gateway", &record, &payload)?;
+        Ok(json!(record))
+    }
+    fn active(&self) -> Result<()> {
+        ensure!(
+            !self.root.join("STOP").try_exists()?
+                && fs::read_to_string(self.root.join("active"))? == self.pin
+        );
+        ensure!(self.scope.issued <= now() && now() < self.scope.expires);
+        Ok(())
+    }
+    fn open(root: PathBuf) -> Result<Self> {
+        let grant = parse(&fs::read(root.join("scope.json"))?)?;
+        ensure!(grant.as_object().is_some_and(|g| g.len() == 2));
+        let value = &grant["custodian"]["payload"];
+        let scope: Scope = serde_json::from_value(value.clone())?;
+        let pin = digest(value);
+        let recipe: Recipe = serde_json::from_str(PROMPT)?;
+        ensure!(
+            scope.schema == "module.scope.v1"
+                && uuid(&scope.trial)
+                && uuid(&scope.assignment)
+                && uuid(&scope.binding)
+                && scope.issued < scope.expires
+                && scope.expires - scope.issued <= 86400
+                && scope.calls == 2
+                && scope.identities.len() == ROLES.len()
+                && scope.trial != scope.assignment
+                && scope.limit >= scope.tariff.maximum()?.checked_mul(2).context("maximum")?
+        );
+        ensure!(
+            recipe.role == "frontend"
+                && scope.starter == hash(&recipe.starter)
+                && scope.prompt == hash(PROMPT)
+                && text(&scope.region, 64)
+                && text(&scope.stop_owner, 96)
+                && scope.suites[0] != scope.suites[1]
+                && [
+                    &scope.brief,
+                    &scope.terms,
+                    &scope.retention,
+                    &scope.isolation,
+                    &scope.recipe,
+                    &scope.suites[0],
+                    &scope.suites[1]
+                ]
+                .iter()
+                .all(|s| candidate::digest(s))
+        );
+        #[cfg(debug_assertions)]
+        {
+            let port = scope
+                .endpoint
+                .strip_prefix("http://127.0.0.1:")
+                .and_then(|s| s.strip_suffix("/v1/responses"))
+                .context("loopback")?
+                .parse::<u16>()?;
+            ensure!(
+                port > 0
+                    && scope.origin == "loopback"
+                    && scope.tariff.provider == "openai"
+                    && scope.tariff.model == "gpt-test"
+            );
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            ensure!(
+                scope.origin == "live"
+                    && !scope.tariff.model.contains("test")
+                    && scope.region != "test"
+            );
+            let endpoint = match scope.tariff.provider.as_str() {
+                "openai" => "https://api.openai.com/v1/responses",
+                "anthropic" => "https://api.anthropic.com/v1/messages",
+                _ => anyhow::bail!("route"),
+            };
+            ensure!(scope.endpoint == endpoint);
+        }
+        let mut keys = BTreeMap::new();
+        let mut distinct = BTreeSet::new();
+        for role in ROLES {
+            let raw = fs::read(root.join(format!("{role}.pub")))?;
+            ensure!(scope.identities.get(role) == Some(&hash(&raw)));
+            let pem = std::str::from_utf8(&raw)?;
+            let data = pem
+                .trim()
+                .strip_prefix("-----BEGIN PUBLIC KEY-----")
+                .and_then(|s| s.strip_suffix("-----END PUBLIC KEY-----"))
+                .context("SPKI")?;
+            ensure!(distinct.insert(STANDARD.decode(data.split_whitespace().collect::<String>())?));
+            keys.insert(role.to_owned(), DecodingKey::from_rsa_pem(&raw)?);
+        }
+        let signer = if cfg!(debug_assertions) {
+            Some(EncodingKey::from_rsa_pem(&fs::read(
+                root.join("gateway.pem"),
+            )?)?)
+        } else {
+            None
+        };
+        let gate = Self {
+            root,
+            recipe,
+            scope,
+            pin,
+            keys,
+            signer,
+        };
+        for role in ["custodian", "isolation"] {
+            gate.check(role, &serde_json::from_value(grant[role].clone())?, value)?;
+        }
+        if gate.signer.is_some() {
+            gate.sign(json!(["check", gate.pin]))?;
+        }
+        Ok(gate)
+    }
+    fn provider(&self) -> Result<Provider> {
+        #[cfg(debug_assertions)]
+        {
+            let s = &self.scope;
+            let port = s
+                .endpoint
+                .strip_prefix("http://127.0.0.1:")
+                .and_then(|v| v.strip_suffix("/v1/responses"))
+                .context("port")?
+                .parse()?;
+            Provider::loopback(s.tariff.clone(), port)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            anyhow::bail!("no live module transport")
+        }
+    }
+    fn preview(&self, input: &Input) -> Result<(Value, Value)> {
+        let s = &self.scope;
+        ensure!(memory::data(&input.brief) && hash(&input.brief) == s.brief);
+        let changed = !input.change.is_empty();
+        ensure!(if changed {
+            memory::data(&input.change) && text(&input.prior, 1024)
+        } else {
+            input.prior.is_empty()
+        });
+        let base = if changed {
+            &input.prior
+        } else {
+            &self.recipe.starter
+        };
+        let body = s.tariff.turn_body(&TurnRequestV1 {
+            agent: self.recipe.role.clone(),
+            instruction: self.recipe.instruction.clone(),
+            goal: input.brief.clone(),
+            excluded: "No imports, network, tools or new files".into(),
+            previous: None,
+            module: Some(json!({"schema":"module.v1","source":base,"change":input.change})),
+        })?;
+        let quote = json!({
+            "schema":"module.quote.v1", "scope":self.pin, "assignment":s.assignment,
+            "origin":s.origin, "endpoint":s.endpoint, "region":s.region, "model":s.tariff.model,
+            "purpose":"app.mjs", "stage":u8::from(changed), "request":digest(&body),
+            "input":digest(&json!(input)), "base":hash(base),
+            "estimate":s.tariff.turn_estimate(body.to_string().len()),
+            "maximum":s.tariff.maximum()?, "expires":s.expires
+        });
+        Ok((body, quote))
+    }
+}
+
+async fn audit(db: &mut PgConnection, event: &str, subject: &Value) -> Result<()> {
+    sqlx::query("INSERT INTO module_audit(event,digest) VALUES($1,$2)")
+        .bind(event)
+        .bind(digest(subject))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+impl Gate {
+    async fn settle(&self, db: &mut PgConnection, usage: &Signed) -> Result<Value> {
+        self.check("usage", usage, &usage.payload)?;
+        let u: Usage = serde_json::from_value(usage.payload.clone())?;
+        ensure!(
+            u.schema == "module.usage.v1"
+                && u.scope == self.pin
+                && text(&u.message_id, 192)
+                && u.input_tokens > 0
+                && u.micros == self.scope.tariff.charge(u.input_tokens, u.output_tokens)?
+        );
+        type LedgerRow = (String, Value, Option<String>, Option<Value>);
+        let (state, quote, prior, receipt): LedgerRow = sqlx::query_as(
+            "SELECT state,quote,usage_digest,settlement FROM module_attempt
+             WHERE lease=$1 AND scope=$2",
+        )
+        .bind(&u.lease)
+        .bind(&self.pin)
+        .fetch_one(&mut *db)
+        .await?;
+        let fp = digest(&usage.payload);
+        ensure!(quote["request"] == u.request && prior.as_ref().is_none_or(|p| p == &fp));
+        if state == "settled" {
+            return receipt.context("missing settlement");
+        }
+        ensure!(state == "held");
+        let settled = self.sign(json!({
+            "schema":"module.settlement.v1","scope":self.pin,
+            "lease":u.lease,"usage":fp,"micros":u.micros
+        }))?;
+        sqlx::query(
+            "UPDATE module_attempt SET state='settled',provider_id=$1,settled=$2,settlement=$3,usage_digest=$4
+             WHERE lease=$5",
+        )
+        .bind(u.message_id)
+        .bind(u.micros)
+        .bind(&settled)
+        .bind(fp)
+        .bind(&u.lease)
+        .execute(&mut *db).await?;
+        audit(db, "settled", &settled).await?;
+
+        Ok(settled)
+    }
+
+    async fn reserve(
+        &self,
+        db: &mut PgConnection,
+        quote: &Value,
+        operator: &Signed,
+        reviewer: &Signed,
+        baseline: &Signed,
+    ) -> Result<Value> {
+        let stage = i16::try_from(quote["stage"].as_i64().context("missing stage")?)?;
+        let lease = digest(quote);
+        let expected = json!({
+            "schema":"module.baseline.v1","scope":self.pin,"stage":stage,
+            "base":quote["base"],"suite":self.scope.suites[0],"passed":stage==1
+        });
+        self.check("verifier", baseline, &expected)?;
+        self.check(
+            "operator",
+            operator,
+            &json!({"action":"send","role":"operator","quote":quote}),
+        )?;
+        self.check(
+            "reviewer",
+            reviewer,
+            &json!({"action":"send","role":"reviewer","quote":quote}),
+        )?;
+        for event in ["preview.operator", "preview.reviewer"] {
+            let seen: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM module_audit WHERE event=$1 AND digest=$2)",
+            )
+            .bind(event)
+            .bind(&lease)
+            .fetch_one(&mut *db)
+            .await?;
+            ensure!(seen);
+        }
+        let max = self.scope.tariff.maximum()?;
+        let inserted = sqlx::query(
+            "INSERT INTO module_attempt(stage,scope,lease,quote,reserved,state)
+             VALUES ($1,$2,$3,$4,$5,'reserved') ON CONFLICT DO NOTHING",
+        )
+        .bind(stage)
+        .bind(&self.pin)
+        .bind(&lease)
+        .bind(quote)
+        .bind(max)
+        .execute(&mut *db)
+        .await?;
+        if inserted.rows_affected() == 0 {
+            let same: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM module_attempt
+             WHERE stage=$1 AND lease=$2 AND state='reserved')",
+            )
+            .bind(stage)
+            .bind(&lease)
+            .fetch_one(&mut *db)
+            .await?;
+            ensure!(same);
+        } else {
+            audit(db, "reserved", quote).await?;
+        }
+
+        Ok(json!({"lease":lease,"reserved":max}))
+    }
+
+    async fn handle(&self, mut db: PgConnection, cmd: Command) -> Result<Value> {
+        let mut tx = db.begin().await?;
+        let withdrawn: bool =
+            sqlx::query_scalar("SELECT withdrawn FROM module_assignment WHERE pin=$1 FOR UPDATE")
+                .bind(&self.pin)
+                .fetch_one(&mut *tx)
+                .await?;
+        // Keep reconciliation possible after withdrawal. It has no send authority.
+        if let Command::Settle { usage } = cmd {
+            let settled = self.settle(&mut tx, &usage).await?;
+            tx.commit().await?;
+            return Ok(settled);
+        }
+        if let Command::Withdraw { decision } = cmd {
+            self.check("operator", &decision, &json!(["withdraw", self.pin]))?;
+            // This marker also revokes the separate verifier. Persist before
+            // committing withdrawal so an interrupted write fails closed.
+            if !self.root.join("STOP").try_exists()? {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(self.root.join("STOP"))?
+                    .sync_all()?;
+            }
+            sqlx::query("UPDATE module_assignment SET withdrawn=true")
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE module_attempt SET state='cancelled' WHERE state='reserved'")
+                .execute(&mut *tx)
+                .await?;
+            audit(&mut tx, "withdrawn", &decision.payload).await?;
+            tx.commit().await?;
+            return Ok(json!({"state":"withdrawn"}));
+        }
+        ensure!(!withdrawn);
+        self.active()?;
+        let input = match &cmd {
+            Command::Preview { input, .. }
+            | Command::Reserve { input, .. }
+            | Command::Dispatch { input, .. } => input,
+            _ => anyhow::bail!("unexpected command"),
+        };
+        let (body, quote) = self.preview(input)?;
+        let stage = i16::from(!input.change.is_empty());
+        if stage == 1 {
+            let prior: String = sqlx::query_scalar(
+                "SELECT source_digest FROM module_attempt
+             WHERE stage=0 AND scope=$1 AND state='settled' AND source_digest IS NOT NULL",
+            )
+            .bind(&self.pin)
+            .fetch_one(&mut *tx)
+            .await?;
+            ensure!(prior == hash(&input.prior));
+        }
+        let lease = digest(&quote);
+        if let Command::Preview {
+            ref role,
+            ref access,
+            ..
+        } = cmd
+        {
+            ensure!(matches!(role.as_str(), "operator" | "reviewer"));
+            self.check(
+                role,
+                access,
+                &json!(["preview", self.pin, role, quote["input"]]),
+            )?;
+            audit(&mut tx, &format!("preview.{role}"), &quote).await?;
+            tx.commit().await?;
+            return Ok(json!({"quote":quote,"input":input,"body":body}));
+        }
+        // No release binary may reserve or send a module request in this revision.
+        ensure!(
+            cfg!(debug_assertions) && self.scope.origin == "loopback",
+            "live execution closed"
+        );
+        if let Command::Reserve {
+            ref operator,
+            ref reviewer,
+            ref baseline,
+            ..
+        } = cmd
+        {
+            let reserved = self
+                .reserve(&mut tx, &quote, operator, reviewer, baseline)
+                .await?;
+            tx.commit().await?;
+            return Ok(reserved);
+        }
+        let Command::Dispatch {
+            lease: ref claimed, ..
+        } = cmd
+        else {
+            anyhow::bail!("dispatch")
+        };
+        ensure!(claimed == &lease);
+        let provider = self.provider()?;
+        // Commit the worst-case exposure BEFORE I/O. A crash at either boundary
+        // leaves a hold. A second process cannot win this transition.
+        let claimed = sqlx::query(
+            "UPDATE module_attempt SET state='held',sent_at=clock_timestamp()
+             WHERE stage=$1 AND lease=$2 AND quote=$3 AND state='reserved'",
+        )
+        .bind(stage)
+        .bind(&lease)
+        .bind(&quote)
+        .execute(&mut *tx)
+        .await?;
+        ensure!(claimed.rows_affected() == 1);
+        audit(&mut tx, "held", &quote).await?;
+        tx.commit().await?;
+        self.send_held(db, provider, input, body, quote).await
+    }
+
+    async fn send_held(
+        &self,
+        mut db: PgConnection,
+        provider: Provider,
+        input: &Input,
+        body: Value,
+        quote: Value,
+    ) -> Result<Value> {
+        let lease = digest(&quote);
+        let max = self.scope.tariff.maximum()?;
+        // Serialize withdrawal against the final dispatch check without rolling back the hold.
+        let mut tx = db.begin().await?;
+        let on: bool = sqlx::query_scalar(
+            "SELECT NOT withdrawn FROM module_assignment WHERE pin=$1 FOR UPDATE",
+        )
+        .bind(&self.pin)
+        .fetch_one(&mut *tx)
+        .await?;
+        ensure!(on);
+        // Settlement could win the assignment lock between the hold and send.
+        let outstanding: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM module_attempt
+             WHERE lease=$1 AND state='held' AND usage_digest IS NULL)",
+        )
+        .bind(&lease)
+        .fetch_one(&mut *tx)
+        .await?;
+        ensure!(outstanding);
+        self.active()?;
+        let (sender, _) = tokio::sync::mpsc::channel(1);
+        let Ok(response) = provider.turn(body, sender).await else {
+            return Ok(json!({"state":"held","held":max}));
+        };
+        self.active()?;
+        let source = response.answer["next"].as_str().context("module")?;
+        ensure!(
+            response.answer["kind"] == "proposal"
+                && source != input.prior
+                && source != self.recipe.starter
+                && text(source, 1024)
+        );
+        let tree = candidate::distribution(&json!({"source":source}));
+        let usage = Usage {
+            schema: "module.usage.v1".into(),
+            scope: self.pin.clone(),
+            lease: lease.clone(),
+            request: quote["request"].as_str().context("request")?.into(),
+            message_id: response.message_id.clone(),
+            input_tokens: response.input_tokens,
+            output_tokens: response.output_tokens,
+            micros: response.micros,
+        };
+        let fp = digest(&json!(usage));
+        let response_hash = digest(&json!(response));
+        let evidence = self.sign(json!({
+            "schema":"module.gateway.v1","scope":self.pin,"origin":self.scope.origin,
+            "quote":quote,"lease":lease,"usage":fp,"response":response_hash,
+            "source":hash(source),"tree":tree,"at":now()
+        }))?;
+        sqlx::query(
+            "UPDATE module_attempt SET provider_id=$1,usage_digest=$2,response_digest=$3,source_digest=$4,tree_digest=$5
+             WHERE lease=$6",
+        )
+        .bind(&response.message_id)
+        .bind(fp)
+        .bind(response_hash)
+        .bind(hash(source))
+        .bind(tree)
+        .bind(lease)
+      .execute(&mut *tx).await?;
+        audit(&mut tx, "received", &evidence).await?;
+        tx.commit().await?;
+        Ok(json!({"state":"held","gateway":evidence,"response":response}))
+    }
+}
+
+pub(crate) async fn run(command: &str) -> Result<()> {
+    ensure!(env::vars_os().all(|(k, _)| matches!(
+        k.to_str(),
+        Some("PATH" | "LANG" | "LC_CTYPE" | "__CF_USER_TEXT_ENCODING")
+    )));
+    let mut args = env::args_os().skip(2);
+    let (root, socket, database) = if cfg!(debug_assertions) {
+        ensure!(command == "module-rehearsal");
+        let dir = PathBuf::from(args.next().context("root")?);
+        (dir.clone(), dir, "postgres")
+    } else {
+        ensure!(command == "module-evaluate");
+        (
+            PathBuf::from("/etc/factorium/module-evaluation"),
+            PathBuf::from("/run/factorium-module"),
+            "factorium_module",
+        )
+    };
+    ensure!(args.next().is_none());
+    let mut raw = Vec::new();
+    std::io::stdin().take(32769).read_to_end(&mut raw)?;
+    let cmd: Command = serde_json::from_value(parse(&raw)?)?;
+    ensure!(
+        cfg!(debug_assertions) || matches!(cmd, Command::Preview { .. }),
+        "release preview only"
+    );
+    let gate = Gate::open(root)?;
+    let db = PgConnection::connect_with(
+        &PgConnectOptions::new()
+            .socket(socket)
+            .port(5432)
+            .database(database)
+            .username("module_gateway"),
+    )
+    .await?;
+    println!("{}", gate.handle(db, cmd).await?);
+    Ok(())
+}

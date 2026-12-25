@@ -16,6 +16,8 @@ mod creation;
 pub(in crate::pilot) mod definition;
 #[path = "products/delivery.rs"]
 pub(crate) mod delivery;
+#[path = "products/experiment.rs"]
+pub(crate) mod experiment;
 #[path = "products/export.rs"]
 mod export;
 #[path = "products/memory.rs"]

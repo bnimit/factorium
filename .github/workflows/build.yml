@@ -47,6 +47,8 @@ jobs:
           python3 -B tools/provider_flow.py --all --browser --faults
           python3 -B tools/creation_flow.py --case stale_quote --browser --faults
           python3 -B tools/creation_flow.py --case isolated_build --browser --faults
+          python3 -B -m unittest discover -s tools -p test_creation_evidence.py
+          python3 -B tools/creation_flow.py --case lost_reply --browser --faults
           python3 -B tools/agent_flow.py --case metered_turn --browser --faults
           python3 -B tools/agent_flow.py --case route_limits --browser --faults
           python3 -B tools/agent_flow.py --case isolated_tools --browser --faults

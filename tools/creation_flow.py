@@ -302,6 +302,20 @@ def stale_quote(t):
 
 
 def main():
+    if any(
+        os.environ.get(name)
+        for name in (
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENROUTER_API_KEY",
+            "PILOT_EVALUATION",
+            "PILOT_DIR",
+            "DATABASE_URL",
+        )
+    ):
+        raise SystemExit(
+            "Use an offline environment without provider or pilot credentials"
+        )
     if not __debug__:
         raise SystemExit("Enable assertions")
     parser = argparse.ArgumentParser()
@@ -330,6 +344,14 @@ def main():
             from test_creation_worker import exercise
 
             exercise(args)
+        elif case == "lost_reply":
+            from test_creation_evidence import failures, journey, crash_boundaries
+
+            failures()
+            if args.faults:
+                crash_boundaries()
+            if args.browser:
+                journey()
         else:
             pending = True
             print("PENDING", case)

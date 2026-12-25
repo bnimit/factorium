@@ -133,6 +133,30 @@ Each role uses its own private working directory. A `STOP` file suspends new wor
 
 This is a single-host offline exercise. Docker shares the host kernel. The separate processes and test signatures demonstrate the handoff on that machine only. Use fictional inputs, keep credentials out of the test environment and leave live evaluation disabled.
 
+### Rehearse a module change and a lost reply
+
+Use the [isolated worker prerequisites](#check-isolated-module-execution), a non-root account, PostgreSQL 17 tools and the debug workspace build. The optional release build below lets the tests check that binary too. Run from the repository root in a shell without model keys, pilot configuration or a database URL.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target"
+cargo build --locked -p factorium-pilot --release
+python3 -B -m unittest discover -s tools -p test_creation_evidence.py
+python3 -B tools/creation_flow.py --case lost_reply --browser --faults
+```
+
+The browser check uses a local HTTP simulator to propose a small counter and then add a second action. It checks the empty starter, saves state across reloads, repeats the original interaction, verifies the change and rebuilds the signed export in a separate disposable worker. The harness creates and discards a local database and signing keys. The rebuild shares the Docker host. The test cannot certify an external service or independent operator.
+
+The debug `module-rehearsal` command accepts only the loopback fixture. The separate release `module-evaluate` command is restricted to authenticated previews against a dedicated signed assignment. It accepts no directory argument or pilot credentials and has no live dispatch or provider key support. Normal pilot sessions and the offline module lab cannot start an evaluation.
+
+| Observed state | Meaning |
+|---|---|
+| Reserved | Both reviewers saw the exact request and approved its ceiling. No request has left the worker. |
+| Held | Dispatch may have started. Keep the maximum reserved. A retry cannot send it again. |
+| Settled | The signed usage receipt matches the request, provider ID and price. Settlement alone cannot establish that any source was received. |
+| Withdrawn | Stop future previews, sends and proof acceptance. Unresolved accounting can still be reconciled. Previously copied files cannot be recalled. |
+
+If a test fails, check the local database and Docker prerequisites first. A replay, expired lease, changed review subject, mismatched usage or missing cleanup receipt invalidates the affected evidence. Run a fresh fictional exercise to create a new assignment. Never relabel loopback evidence as a live result.
+
 ### Comparing first actions
 
 For fictional inputs, set `FACTORIUM_CAPTURE` to a JSON array file of objects with unique `id` and `note` strings and `FACTORIUM_CAPTURE_OUT` to an unused local output path during the private draft browser test. Keep both files outside the checkout. The capture substitutes the note in a saved draft response and records the first rendered Studio panel. Check for missing panels before comparing.

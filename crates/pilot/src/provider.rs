@@ -43,7 +43,7 @@ impl Tariff {
         );
         self.charge(MAX_INPUT, MAX_OUTPUT)
     }
-    fn charge(&self, input: u64, output: u64) -> Result<i64> {
+    pub fn charge(&self, input: u64, output: u64) -> Result<i64> {
         ensure!(input <= MAX_INPUT && output <= MAX_OUTPUT);
         accounting::Extras::default().total(
             (input, self.input_micros_per_million),

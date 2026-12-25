@@ -339,7 +339,12 @@ async fn migrate(
     Ok(())
 }
 async fn start() -> Result<()> {
-    // The deployed pilot has no evaluation mode or credential binding.
+    // A separate command has no access to pilot sessions, keys or routes.
+    if let Some(command) = env::args().nth(1)
+        && matches!(command.as_str(), "module-rehearsal" | "module-evaluate")
+    {
+        return pilot::products::experiment::run(&command).await;
+    }
     ensure!(
         env::var_os("PILOT_EVALUATION").is_none(),
         "unsupported evaluation mode"

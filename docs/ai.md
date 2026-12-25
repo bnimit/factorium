@@ -54,6 +54,8 @@ Look for `offline_only`, `negative`, `rebuild` and `removed`. The trace identifi
 
 For a separate test of signed builder and verifier receipts, follow [Check isolated module execution](development.md#check-isolated-module-execution). It uses a fixed fictional module and makes no provider requests.
 
+To see what happens when a response is lost, [rehearse a module change and a lost reply](development.md#rehearse-a-module-change-and-a-lost-reply). The simulator makes two separate proposals for one module. The test checks the exact source against signed request, usage, browser and rebuild receipts. All charges in this exercise are fictional.
+
 ## Score agent outcomes offline
 
 Use the [Python scorer](../tools/evaluate_agents.py) to summarize an independently reviewed evaluation. It reads two private JSON files and prints aggregate JSON. It has no provider, database or GitHub connection. It checks consistency and integrity against the digests you supply. The reviewer must check the underlying receipts, provenance and approvals independently.

@@ -283,6 +283,51 @@ find dist -type f -exec sha256sum {} \; | LC_ALL=C sort | sha256sum | cut -d' ' 
     )
 
 
+def trial_export(scope, origin, files, event):
+    """A single-file proposal in the exact fixed shell. No archive extraction."""
+    import agent_runner
+    from product_runner import canonical
+
+    require(
+        origin in ("loopback", "live")
+        and event["origin"] == origin
+        and event["scope"] == scope
+    )
+    require(
+        files == agent_runner.assets(files["app.mjs"])
+        and sha(canonical(files)) == event["tree"]
+    )
+    require(sha(files["app.mjs"].encode()) == event["source"])
+    ledger = {
+        name: dict(
+            sha256=sha(content.encode()),
+            bytes=len(content.encode()),
+            origin=("model" if origin == "live" else "fixture")
+            if name == "app.mjs"
+            else "platform",
+        )
+        for name, content in files.items()
+    }
+    return dict(
+        schema="module.export.v1",
+        scope=scope,
+        origin=origin,
+        files=files,
+        inventory=ledger,
+        tree=event["tree"],
+        lease=event["lease"],
+        response=event["response"],
+    )
+
+
+def verify_trial_export(bundle, scope, origin, files, event):
+    from product_runner import canonical
+
+    expected = trial_export(scope, origin, files, event)
+    require(canonical(bundle) == canonical(expected))
+    return expected
+
+
 def verify_module(raw, receipt, rebuild=False, *, report=None):
     # Check the external receipt first. Never trust file paths or commands
     # supplied by an archive, even when its own hashes agree.
