@@ -254,3 +254,119 @@ mod tests {
         assert!(compile(&d, &hash("seed"), 100).is_none());
     }
 }
+
+/// A proposed work breakdown. Only the host can attach routes, input digests
+/// and cost ceilings. Names and objectives never select a file.
+#[derive(serde::Deserialize, serde::Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct WorkTask {
+    pub id: String,
+    pub role: String,
+    pub objective: String,
+    pub after: Vec<String>,
+    pub write: Vec<String>,
+    pub checks: Vec<String>,
+    pub tool: String,
+    pub complexity: String,
+}
+pub const OWNERS: [(&str, &[&str]); 3] = [
+    (
+        "backend",
+        &["src/domain.mjs", "src/storage.mjs", "src/domain.test.mjs"],
+    ),
+    ("frontend", &["src/View.tsx", "src/style.css"]),
+    ("integration", &["src/main.tsx"]),
+];
+
+pub fn order(tasks: &[WorkTask]) -> Option<Vec<&WorkTask>> {
+    let mut pending = BTreeMap::new();
+    let mut owned = BTreeSet::new();
+    if !(3..=LIMIT).contains(&tasks.len()) {
+        return None;
+    }
+    for t in tasks {
+        let (_, files) = OWNERS.iter().find(|(r, _)| *r == t.role)?;
+        let (tool, prior) = if t.role == "integration" {
+            ("sandbox.assemble", json!(["backend", "frontend"]))
+        } else {
+            ("sandbox.patch", json!(["G2"]))
+        };
+        let step = GRAPH["steps"]
+            .as_array()?
+            .iter()
+            .find(|v| v["agent"] == t.role)?;
+        let tools = role(&t.role).ok()?["tools"].as_array()?;
+        if step["after"] != prior
+            || t.tool != tool
+            || !["repo.read", tool, "sandbox.test"]
+                .iter()
+                .all(|s| tools.contains(&json!(s)))
+            || t.id.is_empty()
+            || t.id.len() > 16
+            || !t
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            || pending.insert(t.id.as_str(), t).is_some()
+            || ![&t.objective, &t.complexity]
+                .iter()
+                .all(|v| crate::discovery::text(v, 120))
+            || t.checks != ["AC1"]
+            || t.write.is_empty()
+            || !t
+                .write
+                .iter()
+                .all(|p| files.contains(&p.as_str()) && owned.insert(p))
+            || t.after.iter().collect::<BTreeSet<_>>().len() != t.after.len()
+        {
+            return None;
+        }
+    }
+    if owned.len() != OWNERS.iter().map(|(_, f)| f.len()).sum::<usize>() {
+        return None;
+    }
+    let mut done = BTreeSet::new();
+    let mut result = vec![];
+    while !pending.is_empty() {
+        let (&key, &task) = pending
+            .iter()
+            .find(|(_, t)| t.after.iter().all(|dep| done.contains(dep.as_str())))?;
+        if task.role == "integration" && task.after.len() + 1 != tasks.len() {
+            return None;
+        }
+        result.push(task);
+        pending.remove(key);
+        done.insert(key);
+    }
+    Some(result)
+}
+
+/// Price both passes, two critiques, two diagnosis/patch pairs per pass,
+/// one revision plan and one documentation request. Any author could repair.
+pub fn exposure(tasks: &[WorkTask], rates: &BTreeMap<String, i64>) -> Option<Value> {
+    let rate = |k: &str| rates.get(k).copied().filter(|v| *v > 0);
+    let mut author = 0i64;
+    let mut repair = 0;
+    let mut roles = BTreeMap::new();
+    for t in tasks {
+        let v = rate(&t.role)?;
+        repair = repair.max(v);
+        author = author.checked_add(v)?;
+        *roles.entry(t.role.as_str()).or_insert(0i64) += 1;
+    }
+    for (name, n) in &mut roles {
+        *n = rate(name)?.checked_mul(*n * 2 + 4)?;
+    }
+    for (role, count) in [("review", 6), ("lead", 1), ("docs", 1)] {
+        roles.insert(role, rate(role)?.checked_mul(count)?);
+    }
+    let build = author
+        .checked_add(rate("review")?.checked_mul(3)?)?
+        .checked_add(repair.checked_mul(2)?)?;
+    let change = build
+        .checked_add(rate("lead")?)?
+        .checked_add(rate("docs")?)?;
+    let total = build.checked_add(change)?;
+    let calls = tasks.len() * 2 + 12;
+    (calls<=24).then(||json!({"initial":build,"revision":change,"maximum":total,"calls":calls,"roles":roles,"actual":0}))
+}

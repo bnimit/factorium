@@ -567,3 +567,149 @@ pub(super) async fn apply(
         s.finish(json!({"command_id":a.command_id})).await?,
     ))
 }
+
+use task_graph::WorkTask;
+
+pub(super) fn plan_input(d: &Value) -> Value {
+    let c = &d["creator"];
+    let w = &c["walkthrough"];
+    json!({"schema":"work-request.v1","requirement":w["subject"]["requirement"],"plan":w["plan"],
+        "excluded":c["intent"]["exclusions"],"deferred":c["release"]["scope"]["deferred"],
+        "owners":task_graph::OWNERS,"inputs":[w["digest"],w["subject"]["starter"],w["subject"]["release"]]})
+}
+
+async fn compile_work(
+    s: &mut Session<'_>,
+    d: &Value,
+    tasks: &[WorkTask],
+    version: i64,
+    source: &str,
+) -> Api<Value> {
+    let w = &d["creator"]["walkthrough"];
+    check(creator::simulated(s.app) && w["state"] == "approved" && architecture::current(s, d))?;
+    let sorted = task_graph::order(tasks).ok_or(BAD)?;
+    if !tasks
+        .iter()
+        .all(|t| creator::safe(&t.objective) && creator::safe(&t.complexity))
+    {
+        return Err(BAD);
+    }
+    let settings = Settings::load(&mut s.tx).await?;
+    let mut routes = json!({});
+    let mut rates = BTreeMap::new();
+    let mut limits = BTreeMap::new();
+    let mut blocked = vec![];
+    let input = plan_input(d);
+    for role in [
+        "lead",
+        "backend",
+        "frontend",
+        "integration",
+        "review",
+        "docs",
+    ] {
+        let left = agents::remaining(s, &settings, role).await?;
+        limits.insert(role, left);
+        let goal = sorted
+            .iter()
+            .filter(|t| t.role == role)
+            .map(|t| t.complexity.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let Some(mut route) = routing::recommendation(s.app, &settings, role, left, &goal) else {
+            blocked.push(format!("{role} needs an eligible priced model and budget"));
+            continue;
+        };
+        route["prompt"] = json!(prompts::turn(s, role, true).await?.0);
+        rates.insert(role.to_string(), route["maximum"].as_i64().ok_or(BAD)?);
+        routes[role] = route;
+    }
+    let cost = task_graph::exposure(tasks, &rates);
+    if let Some(cost) = &cost {
+        let current = agents::remaining(s, &settings, "").await?;
+        if cost["maximum"].as_i64().ok_or(BAD)? > current {
+            blocked.push("Insufficient budget for the build and required revision".into())
+        }
+        for (role, limit) in limits {
+            if cost["roles"][role].as_i64().ok_or(BAD)? > limit {
+                blocked.push(format!("{role} exceeds the remaining limit"))
+            }
+        }
+    } else {
+        blocked.push("Incomplete prices or too many calls".into())
+    }
+    let mut nodes = vec![];
+    for task in sorted {
+        nodes.push(
+            json!({"task":task,"inputs":input["inputs"],"maximum":routes[&task.role]["maximum"]}),
+        );
+    }
+    let subject = json!({"schema":"work.v1","review":w["review"],"revision":version,"origin":source,"routes":routes,"nodes":nodes,
+        "cost":cost,"generation":s.generation,"policy":s.app.pin,"until":w["subject"]["until"]});
+    let digest = hash(subject.to_string());
+    Ok(
+        json!({"subject":subject,"digest":digest,"state":if blocked.is_empty(){"planned"}else{"blocked"},
+        "blocked":blocked,"skipped":["Hosting and external delivery are outside this local design"],"at":version}),
+    )
+}
+pub(super) async fn plan(
+    s: &mut Session<'_>,
+    d: &mut Value,
+    tasks: Vec<WorkTask>,
+    source: &str,
+) -> Api<()> {
+    let version = d["revision"].as_i64().ok_or(BAD)? + 1;
+    let proposed = compile_work(s, d, &tasks, version, source).await?;
+    d["creator"]["work"] = proposed;
+    Ok(())
+}
+pub(super) async fn refresh_plan(s: &mut Session<'_>, d: &mut Value) -> Api<()> {
+    let work = &d["creator"]["work"];
+    if !work.is_object() {
+        return Ok(());
+    }
+    if d["creator"]["walkthrough"]["state"] != "approved" {
+        d["creator"]["work"] = Value::Null;
+        return Ok(());
+    }
+    let sub = &work["subject"];
+    let tasks: Vec<WorkTask> = sub["nodes"]
+        .as_array()
+        .ok_or(BAD)?
+        .iter()
+        .map(|n| serde_json::from_value(n["task"].clone()).map_err(|_| BAD))
+        .collect::<Api<_>>()?;
+    let check = compile_work(
+        s,
+        d,
+        &tasks,
+        sub["revision"].as_i64().ok_or(BAD)?,
+        field(sub, "origin")?,
+    )
+    .await?;
+    if check["digest"] != work["digest"] || check["blocked"] != work["blocked"] {
+        let w = &mut d["creator"]["work"];
+        w["state"] = json!("blocked");
+        w["blocked"] = json!(["Prompts, routes or budget changed. Review a new plan."]);
+        w["approved_by"] = Value::Null;
+    }
+    Ok(())
+}
+pub(super) fn approve_work(
+    s: &Session<'_>,
+    d: &mut Value,
+    digest: &str,
+    confirmed: bool,
+) -> Api<()> {
+    let work = &mut d["creator"]["work"];
+    check(
+        confirmed
+            && work["state"] == "planned"
+            && work["digest"] == digest
+            && work["blocked"] == json!([]),
+    )?;
+    work["state"] = json!("approved");
+    work["approved_by"] = json!(s.app.policy.operator);
+    work["at"] = json!(work["at"].as_i64().ok_or(BAD)? + 1);
+    Ok(())
+}

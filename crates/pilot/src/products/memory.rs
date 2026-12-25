@@ -100,6 +100,9 @@ pub(super) async fn withdraw(s: &mut Session<'_>, id: &str) -> Api<()> {
 pub(super) fn creator_context(d: &Value, agent: &str) -> Api<String> {
     let c = &d["creator"];
     check(c["expired_evidence"] != true && c["stale_advice"] != true)?;
+    if agent == "lead" && c["walkthrough"]["state"] == "approved" {
+        return Ok("Plan the approved local design using the supplied public contract.".into());
+    }
     let mut reviewed = json!({});
     if matches!(agent, "design" | "lead" | "qa") {
         let r = &c["release"];

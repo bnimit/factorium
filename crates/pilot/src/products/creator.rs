@@ -91,6 +91,13 @@ struct Suggestion {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
+    PlanWork {
+        tasks: Vec<factorium_domain::task_graph::WorkTask>,
+    },
+    ApproveWork {
+        digest: String,
+        confirmed: bool,
+    },
     Design {
         plan: Box<factorium_domain::product_design::WalkthroughV1>,
     },
@@ -162,7 +169,7 @@ pub(super) async fn refresh(s: &mut Session<'_>, d: &mut Value) -> Api<()> {
     } else if c["walkthrough"].is_object() && !architecture::current(s, d) {
         d["creator"]["walkthrough"]["state"] = json!("stale");
     }
-    Ok(())
+    tasks::refresh_plan(s, d).await
 }
 
 async fn apply_turn(s: &mut Session<'_>, d: &mut Value, run: &str) -> Api<()> {
@@ -177,6 +184,10 @@ async fn apply_turn(s: &mut Session<'_>, d: &mut Value, run: &str) -> Api<()> {
     memory::creator_context(d, &r.grant.agent)?;
     let answer = agents::artifact(s, &r).await?;
     let raw = field(&answer, "next")?;
+    if r.grant.agent == "lead" && d["creator"]["walkthrough"]["state"] == "approved" {
+        let nodes = serde_json::from_str(raw).map_err(|_| BAD)?;
+        return tasks::plan(s, d, nodes, run).await;
+    }
     if matches!(r.grant.agent.as_str(), "design" | "lead" | "qa") {
         definition::design_release(d, s.generation)?;
         architecture::propose(&mut d["creator"], &r.grant.agent, raw)?;
@@ -231,6 +242,16 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
             .map_err(offline)?;
         return Ok(json!({"id":id,"revision":d["revision"].as_i64().ok_or(BAD)?+1}));
     }
+    if matches!(
+        edit,
+        Edit::Withdraw {}
+            | Edit::Release { .. }
+            | Edit::Intent { .. }
+            | Edit::Design { .. }
+            | Edit::Supply { .. }
+    ) {
+        d["creator"]["work"] = Value::Null;
+    }
     if matches!(edit, Edit::Withdraw {}) {
         let c = &mut d["creator"];
         check(c["evidence"].is_object() || c["expired_evidence"] == true)?;
@@ -258,6 +279,10 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
         c["walkthrough"] = Value::Null;
     }
     match edit {
+        Edit::PlanWork { tasks } => tasks::plan(s, &mut d, tasks, "manual").await?,
+        Edit::ApproveWork { digest, confirmed } => {
+            tasks::approve_work(s, &mut d, &digest, confirmed)?
+        }
         Edit::Design { plan } => architecture::draft(s, &mut d, *plan)?,
         Edit::ChooseDesign { digest, confirmed } => {
             architecture::choose(s, &mut d, &digest, confirmed)?

@@ -35,6 +35,14 @@ After **Approve scope**, choose **Draft design** if the whole requirement is to 
 
 The review costs $0 and ends at a design decision. It grants no permission to generate code, spend money or publish. Editing the design clears its review. Review expires within an hour or sooner if the evidence expires. If checks stall, verify Chrome and the console dependencies, rebuild the debug pilot and save a new design. Stopping the demo erases the private examples.
 
+### Review engineering work
+
+A workspace with simulated agent turns can plan work after independent design approval. Open **Engineering work** and preview the technical lead request. An independent reviewer must allow the request. After a worker replies, inspect and accept the proposal and add it to the draft. The ordinary manual demo stops when no simulated agent worker is configured.
+
+Compare **Planned**, **Skipped** and **Blocked**. Expand a task to inspect file ownership and the complexity rationale. The lead proposes dependencies and objectives. Factorium checks the allowed tools, file boundaries, coverage of the public acceptance check and order of integration. A new plan replaces the previous approval.
+
+The maximum includes two passes, review, bounded repairs, revision planning and documentation. These are simulated model prices. **Approve work plan** records the exact task list and routes. It sends no request and spends $0. Recheck a blocked plan after updating limits, prompts or model choices. If the underlying design is stale, renew its approval first.
+
 ## Clarify a note
 
 1. In **Clarify your idea**, answer one question at a time. Choose **I’m unsure** or **Skip** to leave something open. After three unanswered questions, pause or review a provisional brief. **Pause** leaves the saved draft available under **Saved ideas**.

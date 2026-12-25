@@ -191,3 +191,71 @@ pub(super) fn quote(
         body: best.body,
     })
 }
+
+/// Preview one eligible route. This does not create a grant or open a transport.
+pub(crate) fn recommendation(
+    app: &App,
+    settings: &Settings,
+    agent: &str,
+    ceiling: i64,
+    goal: &str,
+) -> Option<Value> {
+    let p = app.policy.products.as_ref()?;
+    let policy = p.agents.as_ref()?;
+    let choice = settings.agents.get(agent);
+    let pin = p.work_model.clone().or_else(|| {
+        (policy.models.len() == 1).then(|| policy.models.keys().next().unwrap().clone())
+    });
+    let wanted = pin
+        .as_ref()
+        .or_else(|| choice.and_then(|c| c.model.as_ref()));
+    let provider = if let Some(model) = wanted {
+        app.policy
+            .tariffs
+            .iter()
+            .find(|t| t.model == *model)?
+            .provider
+            .clone()
+    } else {
+        choice
+            .and_then(|c| c.provider.clone())
+            .unwrap_or_else(|| "openai".into())
+    };
+    let route = RouteV1 {
+        agent: agent.into(),
+        provider,
+        model: pin.clone(),
+        source_task: None,
+        module: None,
+        expected_revision: 0,
+        parent: None,
+    };
+    let request = TurnRequestV1 {
+        module: None,
+        agent: agent.into(),
+        goal: goal.into(),
+        excluded: String::new(),
+        instruction: String::new(),
+        previous: None,
+    };
+    let mut v = choose(app, policy, settings, &route, &request, ceiling)
+        .ok()?
+        .selection;
+    if pin.is_some() {
+        v["reason"] = json!("Pinned trial model");
+    }
+    let mut summary = json!({});
+    for key in [
+        "model",
+        "provider",
+        "reason",
+        "class",
+        "maximum",
+        "valid_until",
+        "mode",
+        "target",
+    ] {
+        summary[key] = v[key].clone();
+    }
+    Some(summary)
+}

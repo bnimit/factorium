@@ -132,4 +132,5 @@ function render(agent, data) {
   }
 }
 window.addEventListener("pagehide", () => reset("Refresh to reconnect."));
-load("intake");
+const selected = new URLSearchParams(location.search).get("agent") || "";
+load(/^[a-z]{1,32}$/.test(selected) ? selected : "intake");

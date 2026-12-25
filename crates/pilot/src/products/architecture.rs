@@ -180,7 +180,13 @@ pub(super) fn current(s: &Session<'_>, d: &Value) -> bool {
         && d["expired"] != true
         && serde_json::from_value::<WalkthroughV1>(w["plan"].clone())
             .is_ok_and(|plan| plan.valid(&c["release"]))
-        && d["revision"] == revision + delta
+        && (d["revision"] == revision + delta
+            || (w["state"] == "approved"
+                && c["work"]["subject"]["review"] == w["review"]
+                && c["work"]["at"] == d["revision"]
+                && c["work"]["subject"]["revision"]
+                    .as_i64()
+                    .is_some_and(|v| v > revision + delta)))
         && definition::design_release(d, s.generation).is_ok()
         && subject(s.app, c, &d["id"], &w["plan"], revision, until)
             .is_ok_and(|v| v == *sub && w["digest"] == hash(v.to_string()))

@@ -355,7 +355,17 @@ impl Settings {
             .as_array()
             .unwrap()
             .iter()
-            .map(|a| json!({"id":a["id"],"name":a["name"],"team":a["team"]}))
+            .map(|a| {
+                let id = a["id"].as_str().expect("catalog role");
+                let route = crate::pilot::products::routing::recommendation(
+                    app,
+                    self,
+                    id,
+                    self.remaining(&app.policy, spent, id),
+                    "",
+                );
+                json!({"id":id,"name":a["name"],"team":a["team"],"recommendation":route})
+            })
             .collect();
         let models: Vec<_> = app
             .policy

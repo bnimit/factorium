@@ -185,6 +185,23 @@ function render(data) {
       row.dataset.agent = agent.id;
       const title = add(row, "div");
       add(title, "b", agent.name);
+      if (data.turns) {
+        const route = agent.recommendation;
+        add(
+          title,
+          "small",
+          route
+            ? route.model +
+                " · " +
+                route.reason +
+                " · " +
+                money(route.maximum) +
+                " max"
+            : "No eligible route for this preference",
+        );
+        add(title, "a", "Prompt versions").href =
+          "/prompts?agent=" + encodeURIComponent(agent.id);
+      }
       const used = data.spent[agent.id] || 0;
       if (used) add(title, "small", money(used) + " committed");
       const select = add(row, "select");

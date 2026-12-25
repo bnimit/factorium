@@ -326,7 +326,11 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     } else {
         (1, None)
     };
-    let module = if let Some(task) = &a.source_task {
+    let planning =
+        creating && d["creator"]["walkthrough"]["state"] == "approved" && a.agent == "lead";
+    let module = if planning {
+        Some(tasks::plan_input(d))
+    } else if let Some(task) = &a.source_task {
         check(
             cfg!(debug_assertions)
                 && !policy(s.app)?.live
@@ -362,7 +366,19 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     if let Some(previous) = &request.previous {
         check(discovery::permitted(&previous.summary) && discovery::permitted(&previous.next))?;
     }
-    let mut offer = routing::choose(s.app, policy(s.app)?, &settings, a, &request, left);
+    let mut routed = a.clone();
+    if planning
+        && let Some(id) = s
+            .app
+            .policy
+            .products
+            .as_ref()
+            .and_then(|p| p.work_model.as_ref())
+    {
+        check(a.model.as_ref().is_none_or(|v| v == id))?;
+        routed.model = Some(id.clone());
+    }
+    let mut offer = routing::choose(s.app, policy(s.app)?, &settings, &routed, &request, left);
     if let Ok(o) = &mut offer {
         if let Some(ctx) = &a.module {
             o.selection["module"] = json!(ctx);

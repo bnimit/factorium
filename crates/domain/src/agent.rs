@@ -48,7 +48,7 @@ pub struct RequestV1 {
     #[serde(flatten)]
     pub route: RouteV1,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteV1 {
     #[serde(skip_serializing_if = "Option::is_none")]

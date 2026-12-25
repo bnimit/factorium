@@ -33,7 +33,7 @@ mod prompts;
 #[path = "products/research.rs"]
 mod research;
 #[path = "products/routing.rs"]
-mod routing;
+pub(crate) mod routing;
 #[path = "products/tasks.rs"]
 mod tasks;
 #[path = "products/tools.rs"]
@@ -58,6 +58,8 @@ pub struct Policy {
     pub creator: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub design_evaluator: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creation: Option<factorium_domain::creation::TrialV1>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -329,6 +331,20 @@ async fn read(
                 .is_some_and(|p| p.design_evaluator.is_some())
         );
         if creator::simulated(&app) {
+            if let Some(pin) = app
+                .policy
+                .products
+                .as_ref()
+                .and_then(|p| p.work_model.as_ref())
+            {
+                d["creator"]["work_provider"] = json!(
+                    app.policy
+                        .tariffs
+                        .iter()
+                        .find(|t| t.model == *pin)
+                        .map(|t| &t.provider)
+                );
+            }
             let runs:Value=sqlx::query_scalar("SELECT coalesce(jsonb_object_agg(agent,run),'{}'::jsonb) FROM (
                 SELECT DISTINCT ON(snapshot->'grant'->>'agent') snapshot->'grant'->>'agent' AS agent,run FROM agent_runs
                 WHERE product=$1 AND revision=$2 AND snapshot->'grant'->>'scope'='creator.v1'

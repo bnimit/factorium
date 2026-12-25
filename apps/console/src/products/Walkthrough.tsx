@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { WorkPlan, type Work } from "./WorkPlan";
 import type { Product } from "./Workspace";
 import {
   Acceptance,
@@ -8,6 +9,8 @@ import {
 import { ReviewedTurn, type Commit } from "./Conversation";
 
 export type CreatorDesignData = {
+  work?: Work;
+  work_provider?: string;
   design_review: boolean;
   components?: {
     design?: { proposal: WalkthroughPlan["sketch"] };
@@ -327,7 +330,10 @@ export function CreatorDesign({
                 </p>
               )}
               {state === "approved" && (
-                <p>Design approved. No build has started.</p>
+                <>
+                  <p>Design approved. No build has started.</p>
+                  <WorkPlan doc={doc} commit={commit} />
+                </>
               )}
             </>
           )}

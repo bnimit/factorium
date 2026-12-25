@@ -651,7 +651,14 @@ export function ReviewedTurn({
     [error, fail] = useState(""),
     [busy, lock] = useState(false);
   const base = "/" + doc.id,
-    route = { agent, provider: "openai", expected_revision: doc.revision },
+    route = {
+      agent,
+      provider:
+        doc.creator?.walkthrough?.state === "approved"
+          ? doc.creator.work_provider || "openai"
+          : "openai",
+      expected_revision: doc.revision,
+    },
     path = base + "/agent-runs";
   const pending = doc.creator?.runs?.[agent];
   useEffect(() => {

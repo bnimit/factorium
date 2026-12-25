@@ -141,6 +141,7 @@ The disposable product demo enables manual creator entry. The two checks below a
 python3 -B tools/creation_flow.py --case voice_control --browser --faults
 python3 -B tools/creation_flow.py --case grounded_scope --browser --faults
 python3 -B tools/creation_flow.py --case design_contract --browser --faults
+python3 -B tools/creation_flow.py --case planned_work --browser --faults
 ```
 
 The tests check exact quoted text, a stale browser tab, refusal to disclose, unsupported capabilities, changes to reviewer subjects and source withdrawal. Quote ranges count Unicode code points from zero and exclude the end position. Simulated advice demonstrates request handling and validation. It cannot measure how a real model interprets the note.
@@ -148,6 +149,10 @@ The tests check exact quoted text, a stale browser tab, refusal to disclose, uns
 The design check requires local Chrome and the locked console dependencies. Rebuild the debug workspace after changing the evaluator, browser controls or console lockfile. The product demo starts its own observer. Its temporary private cases stay outside the checkout. Run on a disposable development machine. The test identities share a host and are intended only for simulation.
 
 With creator drafts enabled, use the creator command payloads `design` with a [walkthrough](../crates/domain/src/product_design.rs) in `plan` and `choose_design` with the returned `digest` and `confirmed`. The dedicated design evaluator posts `next` and `commit` to `/v1/products/design-evaluation`. Only the engineering lead may post `next` and `decide` to `/v1/products/design-review`. Decisions use the current review digest, which includes the evaluator receipt. Supply a fresh command UUID and expected revision for each write. Replay identical requests with the original UUID after a lost response. See the [request fields](../crates/pilot/src/products/contract.rs).
+
+For [engineering work](products.md#review-engineering-work), a debug workspace needs creator reviews and simulated agents. Set optional `products.work_model` to an enabled model ID to pin the work routes. A conflicting role override blocks the plan. In Settings inspect the suggested model, reason and maximum and open **Prompt versions** for the selected role. Previews use saved preferences. Exact eligibility is checked again for each request.
+
+A reviewed lead suggestion or creator `plan_work` edit supplies an array of [tasks](../crates/domain/src/task_graph.rs) in `tasks`. Inspect `creator.work` before submitting `approve_work` with its `digest` and `confirmed`. The server attaches the approved inputs and full cost estimate. Unknown prices block approval.
 
 ### Rehearse a module change and a lost reply
 

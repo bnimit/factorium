@@ -94,6 +94,15 @@ impl Policy {
         if let Some(p) = &self.products {
             ensure!(self.discovery.is_some());
             p.validate()?;
+            if let Some(id) = &p.work_model {
+                ensure!(
+                    cfg!(debug_assertions)
+                        && p.creator
+                        && p.agents
+                            .as_ref()
+                            .is_some_and(|a| !a.live && a.models.contains_key(id))
+                );
+            }
             if let Some(qa) = &p.design_evaluator {
                 ensure!(
                     cfg!(debug_assertions)
