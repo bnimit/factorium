@@ -512,16 +512,25 @@ def perform(call, run, observed=None):
     return call("complete", **attempt, **result)["state"]
 
 
-def once(call, port, binary, observed=None, stop=None, *, agent=False):
-    workflow = "agent" if agent else "product"
+def once(call, port, binary, observed=None, stop=None, *, agent=False, creation=False):
+    require(not (creation and agent))
+    workflow = "creation" if creation else "agent" if agent else "product"
     next_job = call("next")
     if "workflow" in next_job:
-        require(not agent and next_job["workflow"] == "graph-v1")
+        require(not (agent or creation) and next_job["workflow"] == "graph-v1")
         workflow = "graph"
     run = next_job["run"]
     if not run:
         return "idle"
     require(str(UUID(run)) == run)
+    if creation:
+        # A fenced lease must not close the next worker's workflow. Keep the
+        # lease itself out of history and deduplicate within one lease.
+        require(
+            set(next_job) == {"run", "lease"}
+            and str(UUID(next_job["lease"])) == next_job["lease"]
+        )
+        run = str(UUID(sha(canonical([run, next_job["lease"]]))[:32]))
     env = dict(ENV, FACTORIUM_TEMPORAL_PORT=str(port))
     # Private directory and a single-use socket bind a worker to this outbox ID.
     with tempfile.TemporaryDirectory(dir="/tmp") as folder, socket.socket(
@@ -563,7 +572,9 @@ def once(call, port, binary, observed=None, stop=None, *, agent=False):
                                 observed(child, name)
 
                         state = (
-                            call("dispatch", run=run)["state"]
+                            call("dispatch", **next_job)["state"]
+                            if creation
+                            else call("dispatch", run=run)["state"]
                             if agent
                             else perform(call, run, monitor)
                         )

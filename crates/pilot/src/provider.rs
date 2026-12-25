@@ -3,7 +3,8 @@ pub mod accounting;
 pub mod catalog;
 mod gateway;
 use catalog::Adapter;
-pub use gateway::Provider;
+pub use gateway::{Provider, review_trial};
+pub use turn::offline_dispatch;
 #[path = "provider/turn.rs"]
 mod turn;
 use anyhow::{Context, Result, ensure};

@@ -130,6 +130,45 @@ impl Provider {
     }
 }
 
+/// Separate approval authority for the offline trial. This path owns no HTTP client.
+pub fn review_trial(
+    identity: &jsonwebtoken::DecodingKey,
+    pem: &str,
+    proof: &str,
+    trial: &str,
+    subject: &str,
+    now: u64,
+) -> Result<u64> {
+    use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Review {
+        iss: String,
+        aud: String,
+        trial: String,
+        subject: String,
+        iat: u64,
+        exp: u64,
+    }
+    let mut v = Validation::new(Algorithm::RS256);
+    v.leeway = 0;
+    v.set_issuer(&["creation-review"]);
+    v.set_audience(&["offline"]);
+    // Reject the assertion signer even if its PEM uses another encoding.
+    ensure!(decode::<Review>(proof, identity, &v).is_err());
+    let r = decode::<Review>(proof, &DecodingKey::from_rsa_pem(pem.as_bytes())?, &v)?.claims;
+    ensure!(
+        r.iss == "creation-review"
+            && r.aud == "offline"
+            && r.trial == trial
+            && r.subject == subject
+            && r.iat <= now
+            && now < r.exp
+            && r.exp - r.iat <= 300
+    );
+    Ok(r.exp)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

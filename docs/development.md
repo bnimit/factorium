@@ -117,6 +117,12 @@ Run the tests that cover the behavior you changed. Use a disposable environment 
 | Private browser starter | [Prepare the cache](products.md#try-it-on-localhost), then run `python3 -B tools/product_flow.py --case clean_build --browser` with Docker, Temporal and the Node image. The combined product suite needs the same prerequisites. |
 | Local pilot read and save timings | `python3 -B tools/discovery_pilot.py --load` |
 
+### Check offline creation approvals
+
+Run `python3 -B tools/creation_flow.py --case stale_quote --browser --faults` after building the debug workspace. The test creates a temporary signing key, database, Temporal server and fictional product. It checks approval expiry, competing reservations, audit rollback, worker lease recovery and reconciliation. Use the local services listed above. No provider key is needed.
+
+Creation rehearsals are disabled by default and unavailable in release builds and role-switching demos. The test uses an offline quote for the current goal and exclusions. A reviewer must approve that exact request with a separate signing key. A valid worker attempt ends in `blocked` and releases the reservation. A stale approval ends in `cancelled`. A simulated uncertain outcome keeps its full hold until signed reconciliation. These rehearsal amounts have no effect on provider billing.
+
 ### Comparing first actions
 
 For fictional inputs, set `FACTORIUM_CAPTURE` to a JSON array file of objects with unique `id` and `note` strings and `FACTORIUM_CAPTURE_OUT` to an unused local output path during the private draft browser test. Keep both files outside the checkout. The capture substitutes the note in a saved draft response and records the first rendered Studio panel. Check for missing panels before comparing.

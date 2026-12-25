@@ -280,3 +280,11 @@ impl Provider {
         stream.finish(&self.tariff)
     }
 }
+
+/// The rehearsal transport has no sender or provider credentials.
+pub fn offline_dispatch(
+    balance: &mut accounting::TrialBalance,
+) -> factorium_domain::creation::StateV1 {
+    balance.stop();
+    factorium_domain::creation::StateV1::Blocked
+}

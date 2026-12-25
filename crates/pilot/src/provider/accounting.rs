@@ -43,6 +43,51 @@ impl Extras {
     }
 }
 
+/// A single offline reservation. Held units still count against the original limit.
+#[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TrialBalance {
+    pub reserved: i64,
+    pub held: i64,
+    pub settled: i64,
+}
+impl TrialBalance {
+    pub fn reserve(used: i64, amount: i64, limit: i64) -> Result<Self> {
+        ensure!(used >= 0 && amount > 0 && used.checked_add(amount).is_some_and(|n| n <= limit));
+        Ok(Self {
+            reserved: amount,
+            ..Self::default()
+        })
+    }
+    pub fn stop(&mut self) {
+        self.reserved = 0;
+    }
+    pub fn hold(&mut self) -> Result<()> {
+        ensure!(self.reserved > 0 && self.held == 0);
+        self.held = std::mem::take(&mut self.reserved);
+        Ok(())
+    }
+    pub fn settle(&mut self, verified: i64) -> Result<()> {
+        ensure!(self.held > 0 && (0..=self.held).contains(&verified));
+        self.settled = verified;
+        self.held = 0;
+        Ok(())
+    }
+}
+
+#[test]
+fn stop_preserves_unknown_charge() {
+    assert!(TrialBalance::reserve(i64::MAX, 1, i64::MAX).is_err());
+    let mut b = TrialBalance::reserve(3, 7, 10).unwrap();
+    b.hold().unwrap();
+    b.stop();
+    assert!(b.settle(8).is_err());
+    assert_eq!(b.held, 7);
+    b.settle(4).unwrap();
+    assert!(b.settle(0).is_err());
+    assert_eq!(b.settled, 4);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

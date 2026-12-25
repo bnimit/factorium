@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod catalog;
 pub mod changeset;
+pub mod creation;
 pub mod discovery;
 pub mod product;
 pub mod product_design;

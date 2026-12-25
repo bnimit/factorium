@@ -10,6 +10,8 @@ pub(super) mod architecture;
 pub(in crate::pilot) mod build;
 #[path = "products/candidate.rs"]
 mod candidate;
+#[path = "products/creation.rs"]
+mod creation;
 #[path = "products/definition.rs"]
 pub(in crate::pilot) mod definition;
 #[path = "products/delivery.rs"]
@@ -47,6 +49,8 @@ use serde::Serialize;
 pub struct Policy {
     pub workspace: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub creation: Option<factorium_domain::creation::TrialV1>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub agents: Option<agents::Policy>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub generation: bool,
@@ -78,6 +82,7 @@ impl Policy {
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .merge(agents::routes())
+        .merge(creation::routes())
         .route("/v1/products/{id}/iteration", get(tasks::iteration::view))
         .route(
             "/v1/products/{id}/source-render",

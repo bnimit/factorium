@@ -86,6 +86,22 @@ pub(super) fn choose(
     request: &TurnRequestV1,
     ceiling: i64,
 ) -> Result<Offer, &'static str> {
+    let offer = quote(app, policy, settings, route, request, ceiling)?;
+    settings
+        .transport(app, &offer.tariff)
+        .map_err(|_| "missing_key")?;
+    Ok(offer)
+}
+
+// A quote has no send authority. The offline rehearsal never opens a connection.
+pub(super) fn quote(
+    app: &App,
+    policy: &agents::Policy,
+    settings: &Settings,
+    route: &RouteV1,
+    request: &TurnRequestV1,
+    ceiling: i64,
+) -> Result<Offer, &'static str> {
     let choice = settings.agents.get(&route.agent);
     let pinned = choice.and_then(|c| c.model.as_deref());
     if choice
@@ -152,10 +168,6 @@ pub(super) fn choose(
         .map(|c| json!({"model":c.tariff.model,"class":c.class,"maximum":c.maximum}))
         .collect();
     let best = candidates.remove(0);
-    // One credential per provider. Validate it locally, never probe the vendor.
-    settings
-        .transport(app, best.tariff)
-        .map_err(|_| "missing_key")?;
     let reason = if pinned.is_some() {
         "Agent model override"
     } else if selected.is_some() {

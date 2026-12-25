@@ -94,6 +94,20 @@ impl Policy {
         if let Some(p) = &self.products {
             ensure!(self.discovery.is_some());
             p.validate()?;
+            if let Some(c) = &p.creation {
+                ensure!(
+                    cfg!(debug_assertions)
+                        && p.agents
+                            .as_ref()
+                            .is_some_and(|a| !a.live && c.valid(a.evaluation))
+                        && p.workspace
+                        && self
+                            .discovery
+                            .as_ref()
+                            .is_some_and(|d| !d.sessions && !d.live)
+                );
+                DecodingKey::from_rsa_pem(c.review_key.as_bytes())?;
+            }
             if let Some(a) = &p.agents {
                 ensure!(
                     a.models
@@ -353,6 +367,14 @@ async fn start() -> Result<()> {
     policy.validate()?;
     let public = fs::read(dir.join("identity.pub"))?;
     let identity = DecodingKey::from_rsa_pem(&public)?;
+    if let Some(c) = policy.products.as_ref().and_then(|p| p.creation.as_ref()) {
+        ensure!(
+            c.review_key.split_whitespace().collect::<String>()
+                != std::str::from_utf8(&public)?
+                    .split_whitespace()
+                    .collect::<String>()
+        );
+    }
     let approval = hash([raw, public.clone()].concat());
     let pin = hash([serde_json::to_vec(&policy)?, public].concat());
     let runtime = runtime::Runtime::open(&dir, is_migration, &approval)?;

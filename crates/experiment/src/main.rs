@@ -70,7 +70,9 @@ async fn main() -> Result<()> {
     #[cfg(unix)]
     if matches!(
         command,
-        "graph-worker"
+        "creation-start"
+            | "creation-worker"
+            | "graph-worker"
             | "graph-start"
             | "product-worker"
             | "product-start"

@@ -261,7 +261,7 @@ async fn payload(s: &mut Session<'_>, r: &RunV1) -> Api<Value> {
     Ok(body)
 }
 
-async fn remaining(s: &mut Session<'_>, settings: &Settings, agent: &str) -> Api<i64> {
+pub(super) async fn remaining(s: &mut Session<'_>, settings: &Settings, agent: &str) -> Api<i64> {
     let p = policy(s.app)?;
     let spent = settings::spend(&mut s.tx).await?;
     let (today,all):(i64,i64)=sqlx::query_as("SELECT coalesce(sum(coalesce(charged,maximum)) FILTER(WHERE created>=date_trunc('day',now(),'UTC')),0)::bigint,coalesce(sum(coalesce(charged,maximum)),0)::bigint FROM pilot_jobs WHERE kind='agent' AND state IN ('sending','uncertain','complete')")

@@ -24,6 +24,17 @@ try {
       .press("Enter");
     await preview.getByText("2", { exact: true }).waitFor();
   } else await page.goto(origin + "/settings");
+  if (stage === "creation") {
+    const status = await page.evaluate(async () => {
+      const result = await fetch("/v1/products/creation-worker", {
+        method: "POST",
+        headers: { "X-Factorium": "pilot", "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "next" }),
+      });
+      return result.status;
+    });
+    assert.equal(status, 403);
+  }
   if (stage === "routing") {
     const policy = page.getByLabel("Advisory model preference");
     await policy.selectOption("quality");

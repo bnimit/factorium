@@ -183,10 +183,57 @@ CREATE TABLE IF NOT EXISTS agent_labs(
  revision bigint NOT NULL, generation bigint NOT NULL, sealed jsonb, deadline timestamptz,
  PRIMARY KEY(tenant,project,owner,product)
 );
+
+-- Creation rehearsals have no provider job or billable effect.
+CREATE TABLE IF NOT EXISTS creation_runs (
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL,
+ product text NOT NULL, run uuid NOT NULL, revision bigint NOT NULL,
+ snapshot jsonb NOT NULL, PRIMARY KEY(tenant,project,owner,product,run)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS creation_writer ON creation_runs(tenant,project,owner,product,revision)
+ WHERE snapshot->>'state' IN ('waiting','ready','held');
+CREATE TABLE IF NOT EXISTS creation_steps (
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ run uuid NOT NULL, trial uuid NOT NULL, effect uuid NOT NULL, approval text NOT NULL,
+ expires bigint NOT NULL, balance jsonb NOT NULL, recorded timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant,project,owner,product,run),
+ UNIQUE(tenant,project,owner,effect),
+ FOREIGN KEY(tenant,project,owner,product,run) REFERENCES creation_runs
+);
+CREATE TABLE IF NOT EXISTS creation_outbox (
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ run uuid NOT NULL, lease uuid, deadline timestamptz, result text,
+ PRIMARY KEY(tenant,project,owner,product,run),
+ FOREIGN KEY(tenant,project,owner,product,run) REFERENCES creation_steps
+);
+CREATE TABLE IF NOT EXISTS creation_commands (
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ run uuid NOT NULL, command uuid NOT NULL, fingerprint text NOT NULL, receipt jsonb NOT NULL,
+ PRIMARY KEY(tenant,project,owner,command),
+ FOREIGN KEY(tenant,project,owner,product,run) REFERENCES creation_runs
+);
+CREATE TABLE IF NOT EXISTS creation_events (
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ run uuid NOT NULL, seq bigint NOT NULL, event jsonb NOT NULL,
+ PRIMARY KEY(tenant,project,owner,product,run,seq),
+ FOREIGN KEY(tenant,project,owner,product,run) REFERENCES creation_runs
+);
+CREATE TABLE IF NOT EXISTS creation_artifacts (
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ run uuid NOT NULL, digest text NOT NULL, kind text NOT NULL, dependencies text[] NOT NULL,
+ PRIMARY KEY(tenant,project,owner,product,run,digest),
+ FOREIGN KEY(tenant,project,owner,product,run) REFERENCES creation_runs
+);
+CREATE TABLE IF NOT EXISTS creation_versions (
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ run uuid NOT NULL, tree text NOT NULL, parent_tree text, verification text NOT NULL,
+ PRIMARY KEY(tenant,project,owner,product,run,tree),
+ FOREIGN KEY(tenant,project,owner,product,run,tree) REFERENCES creation_artifacts
+);
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['agent_runs','agent_events','source_events','agent_commands','agent_prompts','agent_labs'] LOOP
+ FOREACH tab IN ARRAY ARRAY['creation_runs','creation_commands','creation_events','creation_steps','creation_outbox','creation_artifacts','creation_versions','agent_runs','agent_events','source_events','agent_commands','agent_prompts','agent_labs'] LOOP
   EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
   EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
   EXECUTE format('DROP POLICY IF EXISTS agent_scope ON %I',tab);
@@ -198,6 +245,9 @@ BEGIN
   EXECUTE format('GRANT SELECT,INSERT ON %I TO pilot_api',tab);
  END LOOP;
 END $$;
+GRANT UPDATE(snapshot) ON creation_runs TO pilot_api;
+GRANT UPDATE(balance) ON creation_steps TO pilot_api;
+GRANT UPDATE(lease,deadline,result) ON creation_outbox TO pilot_api;
 GRANT UPDATE(snapshot,payload,result,sent) ON agent_runs TO pilot_api;
 GRANT UPDATE(sealed) ON agent_prompts TO pilot_api;
 GRANT UPDATE(revision,generation,sealed,deadline) ON agent_labs TO pilot_api;
