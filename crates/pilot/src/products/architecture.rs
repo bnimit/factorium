@@ -1,4 +1,5 @@
 use super::*;
+use factorium_domain::product_design::{AcceptanceV1, InterfaceV1, SketchV1, WalkthroughV1};
 use factorium_domain::profiles::fit;
 
 pub(in crate::pilot) fn approved(d: &Value) -> bool {
@@ -69,4 +70,136 @@ pub(super) async fn select(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<
     admission::reset(&mut d);
     d["architecture"] = record;
     book::save_definition(s.app, &mut s.tx, d).await
+}
+
+// Only the selected, inert components are carried into the design contract.
+pub(super) fn propose(c: &mut Value, role: &str, raw: &str) -> Api<()> {
+    let r = &c["release"];
+    let proposal = match role {
+        "design" => {
+            let sketch: SketchV1 = serde_json::from_str(raw).map_err(|_| BAD)?;
+            if !sketch.valid(r) {
+                return Err(BAD);
+            }
+            json!(sketch)
+        }
+        "lead" => {
+            let model: InterfaceV1 = serde_json::from_str(raw).map_err(|_| BAD)?;
+            if !model.valid(r) {
+                return Err(BAD);
+            }
+            json!(model)
+        }
+        "qa" => {
+            let criteria: Vec<AcceptanceV1> = serde_json::from_str(raw).map_err(|_| BAD)?;
+            let plan = WalkthroughV1 {
+                sketch: serde_json::from_value(c["components"]["design"]["proposal"].clone())
+                    .map_err(|_| BAD)?,
+                model: serde_json::from_value(c["components"]["lead"]["proposal"].clone())
+                    .map_err(|_| BAD)?,
+                criteria,
+            };
+            if !plan.valid(r) {
+                return Err(BAD);
+            }
+            json!(plan.criteria)
+        }
+        _ => return Err(BAD),
+    };
+    if !definition::safe_strings(&proposal) {
+        return Err(BAD);
+    }
+    c["components"][role] = json!({"proposal":proposal,"origin":"simulated_model"});
+    c["walkthrough"] = Value::Null;
+    Ok(())
+}
+
+fn subject(
+    app: &App,
+    c: &Value,
+    id: &Value,
+    plan: &Value,
+    revision: i64,
+    until: u64,
+) -> Api<Value> {
+    let r = &c["release"];
+    let profile = c["fit"]["eligible"]
+        .as_array()
+        .and_then(|v| v.iter().find(|p| p["id"] == r["profile"]))
+        .ok_or(S::CONFLICT)?;
+    let policy = app.policy.products.as_ref().ok_or(BAD)?;
+    check(
+        profile["planning_only"].is_null()
+            && matches!(r["profile"].as_str(), Some("compact" | "workspace")),
+    )?;
+    Ok(
+        json!({"schema":"design.review.v1","product":id,"revision":revision,
+        "release":r["subject"],"runtime":"browser-local-v1","profile":r["profile"],"catalog":r["catalog"],
+        "starter":hash(include_bytes!("../../../../config/product-starters.json")),
+        "harness":contract::harness(),"requirement":{"id":"R1","text":r["scope"]["requirement"]},
+        "design":hash(plan.to_string()),"advice":hash(c["components"].to_string()),
+        "cost_micros":{"min":0,"max":0},"generation":r["generation"],"policy":app.pin,"until":until,
+        "owner":app.policy.operator,"reviewer":policy.engineering_lead,"evaluator":policy.design_evaluator}),
+    )
+}
+pub(super) fn draft(s: &Session<'_>, d: &mut Value, plan: WalkthroughV1) -> Api<()> {
+    definition::design_release(d, s.generation)?;
+    let c = &d["creator"];
+    if !plan.valid(&c["release"]) || !definition::safe_strings(&json!(plan)) {
+        return Err(BAD);
+    }
+    let plan = json!(plan);
+    let until = (now() + 3600).min(c["evidence"]["expires"].as_u64().unwrap_or(u64::MAX));
+    let basis = subject(
+        s.app,
+        c,
+        &d["id"],
+        &plan,
+        d["revision"].as_i64().ok_or(BAD)? + 1,
+        until,
+    )?;
+    d["creator"]["walkthrough"] =
+        json!({"state":"draft","plan":plan,"subject":basis,"digest":hash(basis.to_string())});
+    Ok(())
+}
+pub(super) fn current(s: &Session<'_>, d: &Value) -> bool {
+    let c = &d["creator"];
+    let w = &c["walkthrough"];
+    let sub = &w["subject"];
+    let (Some(revision), Some(until)) = (sub["revision"].as_i64(), sub["until"].as_u64()) else {
+        return false;
+    };
+    let delta = match w["state"].as_str() {
+        Some("draft") => 0,
+        Some("checking") => 1,
+        Some("pending") => 2,
+        Some("approved" | "declined") => 3,
+        _ => return false,
+    };
+    until > now()
+        && d["expired"] != true
+        && serde_json::from_value::<WalkthroughV1>(w["plan"].clone())
+            .is_ok_and(|plan| plan.valid(&c["release"]))
+        && d["revision"] == revision + delta
+        && definition::design_release(d, s.generation).is_ok()
+        && subject(s.app, c, &d["id"], &w["plan"], revision, until)
+            .is_ok_and(|v| v == *sub && w["digest"] == hash(v.to_string()))
+        && (delta < 1 || w["chosen_by"] == s.app.policy.operator)
+        && (delta < 2 || w["review"] == contract::review_digest(w))
+        && (delta < 3 || w["reviewer"] == sub["reviewer"])
+}
+pub(super) fn choose(s: &Session<'_>, d: &mut Value, digest: &str, confirmed: bool) -> Api<()> {
+    let p = s.app.policy.products.as_ref().ok_or(BAD)?;
+    check(
+        confirmed
+            && p.design_evaluator.is_some()
+            && p.engineering_lead.is_some()
+            && p.trial_build_cap_micros == Some(0)
+            && current(s, d),
+    )?;
+    let w = &mut d["creator"]["walkthrough"];
+    check(w["state"] == "draft" && w["digest"] == digest)?;
+    w["state"] = json!("checking");
+    w["chosen_by"] = json!(s.app.policy.operator);
+    Ok(())
 }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Guidance, discover, ReviewedTurn, type Commit } from "./Conversation";
+import { CreatorDesign } from "./Walkthrough";
 import { SuppliedExcerpt } from "./Evidence";
 import type { Product } from "./Workspace";
 import type { Command } from "./Evidence";
@@ -1118,6 +1119,9 @@ export function ReleaseChoice({
             </>
           )}
         </section>
+      )}
+      {mode === "review" && r?.decision === "approved" && (
+        <CreatorDesign doc={doc} mark={mark} commit={commit} />
       )}
     </>
   );

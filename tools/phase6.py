@@ -613,6 +613,7 @@ def fixture(demo=False, remote=Remote, engineering=None):
                 profile["products"] = dict(
                     workspace=True,
                     creator=True,
+                    design_evaluator="case-worker",
                     engineering_lead="engineer",
                     trial_build_cap_micros=0,
                 )
@@ -655,6 +656,11 @@ def preview(engineering=False, temporal_port=None):
 
         if engineering:
             stack.enter_context(verifier(folder, pg))
+
+        if os.environ.get("FACTORIUM_PRODUCTS") == PROJECT:
+            import design_evaluator
+
+            design_evaluator.start(stack, port_number, lambda: token(folder, "case-worker"))
 
         class Gateway(BaseHTTPRequestHandler):
             def log_message(self, *args):

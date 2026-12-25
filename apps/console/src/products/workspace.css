@@ -434,3 +434,24 @@ main.engineering {
 .guidance summary {
   font-weight: 600;
 }
+
+.walkthrough {
+  margin: 24px 0;
+  border-top: 4px solid #2054ef;
+  padding: 20px;
+  background: #f3f6ff;
+}
+.walkthrough strong {
+  color: #153cb8;
+  font-size: 14px;
+}
+.walkthrough [aria-pressed="true"] {
+  background: #153cb8;
+  border-color: #153cb8;
+  color: white;
+}
+.walkthrough button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

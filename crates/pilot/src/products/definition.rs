@@ -385,3 +385,17 @@ pub(super) fn decide(
     r["acknowledged"] = json!(acknowledge);
     Ok(())
 }
+
+/// Verify the complete approved proposal before accepting any design.
+pub(super) fn design_release(d: &Value, generation: i64) -> Api<()> {
+    let release = &d["creator"]["release"];
+    check(release["decision"] == "approved" && release["acknowledged"] == true)?;
+    let scope = serde_json::from_value(release["scope"].clone()).map_err(|_| BAD)?;
+    let current = release_proposal(
+        d,
+        scope,
+        generation,
+        release["revision"].as_i64().ok_or(BAD)?,
+    )?;
+    check(release["subject"] == hash(json!(current).to_string()))
+}

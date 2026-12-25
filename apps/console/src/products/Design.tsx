@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Advisor, Rationale, type Job } from "./Advisor";
 import type { Command } from "./Evidence";
 import type { Product, request } from "./Workspace";
+import type { Contract } from "./Architecture";
+import { Walkthrough } from "./Walkthrough";
 import { Build } from "./Build";
 
 type Options = {
@@ -66,7 +68,21 @@ type Item = Review & {
   spec: unknown;
   architecture: unknown;
 };
-type Inbox = { items: Item[]; valid_for: number; simulation: boolean };
+type PendingDesign = {
+  id: string;
+  revision: number;
+  until: number;
+  walkthrough: Contract;
+  scope: Record<string, string>;
+  exclusions: string;
+  uncertainties: string;
+};
+type Inbox = {
+  designs?: PendingDesign[];
+  items: Item[];
+  valid_for: number;
+  simulation: boolean;
+};
 
 const messages: Record<string, string> = {
   ready: "Try a fictional entry",
@@ -662,6 +678,7 @@ export function EngineeringReview() {
       clear,
       Math.min(
         data.valid_for,
+        ...(data.designs || []).map((i) => i.until - Date.now() / 1000),
         ...data.items.map((i) => i.subject.until - Date.now() / 1000),
       ) * 1000,
     );
@@ -685,7 +702,16 @@ export function EngineeringReview() {
             {data.simulation ? "Simulation" : "Pilot"} · Independent review · no
             execution
           </p>
-          {!data.items.length && <p role="status">No pending designs</p>}
+          {data.designs?.map((item) => (
+            <ReviewDesign
+              item={item}
+              key={item.walkthrough.review}
+              refresh={() => reload((v) => v + 1)}
+            />
+          ))}
+          {!data.items.length && !data.designs?.length && (
+            <p role="status">No pending designs</p>
+          )}
           {data.items.map((item) => (
             <Decision
               key={item.digest}
@@ -696,5 +722,87 @@ export function EngineeringReview() {
         </>
       )}
     </main>
+  );
+}
+
+function ReviewDesign({
+  item,
+  refresh,
+}: {
+  item: PendingDesign;
+  refresh: () => void;
+}) {
+  const [reason, set] = useState(""),
+    [busy, lock] = useState(false),
+    [ack, confirm] = useState(false);
+  const w = item.walkthrough;
+  async function decide(approve: boolean) {
+    lock(true);
+    try {
+      const result = await fetch("/v1/products/design-review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Factorium": "pilot" },
+        body: JSON.stringify({
+          action: "decide",
+          id: item.id,
+          expected_revision: item.revision,
+          command_id: crypto.randomUUID(),
+          review: w.review,
+          reason,
+          approve,
+        }),
+      });
+      if (!result.ok) throw Error();
+    } catch {
+      window.dispatchEvent(new Event("review-failed"));
+    } finally {
+      refresh();
+      lock(false);
+    }
+  }
+  return (
+    <article>
+      <h2>{item.scope.requirement}</h2>
+      <p>Example · {item.scope.example}</p>
+      <p>Success · {item.scope.success}</p>
+      <p>Storage · {item.scope.lifecycle}</p>
+      <p>
+        Excluded · {item.exclusions} · Deferred · {item.scope.deferred}
+      </p>
+      <p>
+        Risk · {item.scope.risk} · Unresolved ·{" "}
+        {item.uncertainties || "None recorded"}
+      </p>
+      <Walkthrough w={w} />
+      <label>
+        Design review reason
+        <textarea
+          maxLength={350}
+          value={reason}
+          onChange={(e) => set(e.target.value)}
+        />
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={ack}
+          onChange={(e) => confirm(e.target.checked)}
+        />{" "}
+        I verified that the checks cover the entire requirement, including
+        exclusions and storage.
+      </label>
+      <button
+        disabled={busy || !reason.trim() || !ack}
+        onClick={() => void decide(true)}
+      >
+        Approve design
+      </button>
+      <button
+        disabled={busy || !reason.trim()}
+        onClick={() => void decide(false)}
+      >
+        Decline design
+      </button>
+    </article>
   );
 }

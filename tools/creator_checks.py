@@ -62,7 +62,7 @@ def turn(t, agent, proposal, status=200):
     Stream.proposal = json.dumps(proposal, ensure_ascii=False)
     t.send()
     assert Stream.calls[-1] == preview["body"]
-    if agent != "intake":
+    if agent in ("market", "research", "feasibility", "product"):
         assert "Garden tally" not in Stream.calls[-1]["input"]
         assert "five packets." not in Stream.calls[-1]["input"]
         assert "We counted" in Stream.calls[-1]["input"]
@@ -211,7 +211,11 @@ def exercise(case, args):
         t = Trial(*f)
         t.args = args
         try:
-            {"voice_control": voice_control, "grounded_scope": grounded_scope}[case](t)
+            {
+                "voice_control": voice_control,
+                "grounded_scope": grounded_scope,
+                "design_contract": design_contract,
+            }[case](t)
         finally:
             t.close()
 
@@ -367,3 +371,281 @@ def grounded_scope(t):
     print(
         "PASS exact evidence, ordered reviewed proposals, conflicts, hypothesis acknowledgement, G1, revocation and no build"
     )
+
+
+def design_contract(t):
+    t.policy["products"].update(
+        creator=True,
+        engineering_lead="engineer",
+        design_evaluator="case-worker",
+        trial_build_cap_micros=0,
+    )
+    t.prepare()
+    d = create(t, "Remember the name of each plant in a private garden log.")
+    intent = d["creator"]["intent"] | dict(
+        audience="Gardener",
+        job="Record a plant",
+        outcome="See the name after reload",
+        devices="Laptop",
+        platform="Browser",
+        data="Names",
+        exclusions="Upload",
+    )
+    change(t, "intent", intent=intent, confirm=True, resolve=False)
+    scope = dict(
+        requirement="Save a plant name",
+        example="Save Iris and reload to see Iris",
+        success="Name survives reload",
+        lifecycle="Browser storage, clear to erase",
+        deferred="Pictures",
+        alternative="Paper",
+        validation="Can you recall the last plant?",
+        risk="Local data loss",
+    )
+    proposal = change(t, "release", scope=scope)
+    c = change(
+        t,
+        "decide",
+        choice="approve",
+        subject=proposal["release"]["subject"],
+        acknowledge=True,
+    )
+    sketch = dict(
+        title="Garden notebook",
+        navigation="tabs",
+        field="Plant name",
+        action="Add plant",
+        records="My garden",
+        empty="No plants yet",
+        error="Enter a plant name",
+    )
+    model = dict(
+        entity="Plant",
+        property="name",
+        format="text",
+        storage="indexeddb",
+        write="add",
+        read="list",
+    )
+    criterion = dict(
+        id="AC1",
+        requirement="R1",
+        method="save_reload",
+        severity="critical",
+        owner="qa",
+        input="Iris",
+        expected="Iris",
+        boundary="A",
+        negative="",
+        error=sketch["error"],
+    )
+    plan = dict(sketch=sketch, model=model, criteria=[criterion])
+
+    def design(status=200, **edits):
+        return change(t, "design", status, plan=plan | edits)
+
+    design(422, criteria=[])
+    design(422, sketch=sketch | dict(title="<script>bad</script>"))
+    design(422, sketch=sketch | dict(action="Upload"))
+    design(422, sketch=sketch | dict(action="Upload file"))
+    design(422, sketch=sketch | dict(records="Pictures"))
+    design(422, sketch=sketch | dict(field=" "))
+    design(422, sketch=sketch | dict(action="alert(1)"))
+    design(422, sketch=sketch | dict(navigation="javascript:go"))
+    design(422, model=model | dict(property="constructor"))
+    design(422, criteria=[criterion | dict(error="wrong")])
+    design(422, model=model | dict(storage="remote"))
+    design(422, criteria=[criterion | dict(method="manual")])
+    design(422, criteria=[criterion | dict(requirement="R2")])
+    design(422, criteria=[criterion | dict(expected="different")])
+    design(422, criteria=[criterion, criterion])
+    for role in ("lead", "qa"):
+        t.api(
+            t.root + "/agent-route",
+            dict(agent=role, provider="openai", expected_revision=t.revision),
+            status=409,
+        )
+    turn(t, "design", sketch)
+    turn(t, "lead", model)
+    c = turn(t, "qa", [criterion])
+    assert c["components"]["qa"]["proposal"] == [criterion]
+    c = design()
+    assert c["walkthrough"]["state"] == "draft"
+    import tempfile
+    from pathlib import Path
+    from design_evaluator import observe
+
+    evaluation = BASE + "/design-evaluation"
+    review = BASE + "/design-review"
+    worker = "case-worker"
+    lead = "engineer"
+
+    def queue(path, actor):
+        return t.api(path, dict(action="next"), actor)["items"]
+
+    def current():
+        data = t.api(t.root)
+        t.revision = data["revision"]
+        assert not data["confirmed"]
+        return data["creator"]["walkthrough"]
+
+    def post(path, actor, cmd):
+        saved = t.api(path, cmd, actor)
+        assert saved == t.api(path, cmd, actor)
+        return current()
+
+    for endpoint, other in [(evaluation, lead), (review, worker)]:
+        for role in ["operator", "reviewer", other]:
+            t.api(endpoint, dict(action="next"), role, 403)
+    digest = c["walkthrough"]["digest"]
+    change(t, "choose_design", 409, confirmed=False, digest=digest)
+    change(t, "choose_design", 409, confirmed=True, digest="0" * 64)
+    assert not queue(evaluation, worker)
+    change(t, "choose_design", confirmed=True, digest=digest)
+    t.restart()
+    assert not queue(review, lead)
+    (job,) = queue(evaluation, worker)
+    assert "Garden notebook" not in json.dumps(job)
+    with tempfile.TemporaryDirectory() as private:
+        receipt = observe(job, private)
+        opening = json.loads(next(Path(private).iterdir()).read_bytes())
+    controls = receipt["controls"]
+    from product_runner import sha, canonical
+
+    assert controls["cases"] == [
+        sha(canonical([opening["salt"], job["digest"], "AC1", i, value]))
+        for i, value in enumerate(opening["inputs"])
+    ]
+    for patch in [
+        dict(starter="a" * 64),
+        dict(subject="0" * 64),
+        dict(harness="b" * 64),
+        dict(cases=["a" * 64] * 3),
+        dict(mutant="passed"),
+        dict(blank="passed"),
+        dict(reference="failed"),
+    ]:
+        t.api(evaluation, receipt | dict(controls=controls | patch), worker, 409)
+    t.api(evaluation, receipt, "operator", 403)
+    w = post(evaluation, worker, receipt)
+    assert w["state"] == "pending" and not queue(evaluation, worker)
+    inbox = queue(review, lead)
+    assert inbox[0]["walkthrough"] == w
+    visible = json.dumps([t.api(t.root), inbox, Stream.calls])
+    assert opening["salt"] not in visible and opening["inputs"][0] not in visible
+    decision = dict(
+        action="decide",
+        id=job["id"],
+        command_id=uid(),
+        expected_revision=t.revision,
+        review=w["review"],
+        approve=True,
+        reason="Local input and reload cover this release",
+    )
+    t.api(review, decision, "operator", 403)
+    t.api(review, decision | dict(review=digest), lead, 409)
+    assert post(review, lead, decision)["state"] == "approved"
+    t.restart()
+    assert current()["state"] == "approved"
+    t.api(review, decision | dict(approve=False), lead, 409)
+    assert not queue(review, lead)
+    assert not queue(evaluation, worker)
+    edited = design(sketch=sketch | dict(field="Flower name"))["walkthrough"]
+    assert (
+        edited["state"] == "draft"
+        and edited["digest"] != digest
+        and not edited.get("controls")
+    )
+    t.api(
+        review,
+        decision | dict(command_id=uid(), expected_revision=t.revision),
+        lead,
+        409,
+    )
+    change(t, "choose_design", confirmed=True, digest=edited["digest"])
+    t.api(
+        evaluation,
+        receipt | dict(command_id=uid(), expected_revision=t.revision),
+        worker,
+        409,
+    )
+    assert not queue(review, lead)
+    (new_job,) = queue(evaluation, worker)
+    with tempfile.TemporaryDirectory() as private:
+        second = observe(new_job, private)
+    pending = post(evaluation, worker, second)
+    t.api(
+        review,
+        decision | dict(command_id=uid(), expected_revision=t.revision),
+        lead,
+        409,
+    )
+    declined = post(
+        review,
+        lead,
+        decision
+        | dict(
+            command_id=uid(),
+            expected_revision=t.revision,
+            review=pending["review"],
+            approve=False,
+            reason="Narrow this further",
+        ),
+    )
+    assert declined["state"] == "declined"
+    change(t, "pause")
+    resumed = change(t, "resume")
+    assert resumed["walkthrough"]["state"] == "stale"
+    assert not sql(t.pg, "SELECT digest FROM pilot_jobs WHERE kind!='agent'")
+    print(
+        "PASS bounded design, reviewed components, protected controls, independent approval and stale decisions"
+    )
+    if t.args.browser:
+        from contextlib import ExitStack
+        from design_evaluator import start
+
+        d = create(t, "Remember one count after I reload.")
+        intent = (
+            d["creator"]["intent"]
+            | intent
+            | dict(
+                job="Record a count",
+                outcome="See the count after reload",
+                data="Counts",
+                quotes=d["creator"]["intent"]["quotes"],
+            )
+        )
+        change(t, "intent", intent=intent, confirm=True, resolve=False)
+        proposed = change(
+            t,
+            "release",
+            scope=scope
+            | dict(
+                requirement="Save one plant count",
+                example="Save twelve and see twelve after reload",
+                success="Count survives reload",
+            ),
+        )
+        change(
+            t,
+            "decide",
+            choice="approve",
+            subject=proposed["release"]["subject"],
+            acknowledge=True,
+        )
+        with ExitStack() as stack:
+            start(stack, t.port, lambda: token(t.tmp, worker))
+            subprocess.run(
+                ["node", "apps/console/design-test.mjs"],
+                input=json.dumps(
+                    dict(
+                        origin=f"http://127.0.0.1:{t.port}",
+                        owner=token(t.tmp, "operator"),
+                        lead=token(t.tmp, lead),
+                        id=d["id"],
+                    )
+                ).encode(),
+                check=True,
+            )
+        assert current()["state"] == "approved"
+        assert not sql(t.pg, "SELECT digest FROM pilot_jobs WHERE kind!='agent'")

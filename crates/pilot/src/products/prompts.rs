@@ -143,6 +143,15 @@ pub(super) async fn turn(
 
 fn creator(agent: &str) -> Api<&'static str> {
     match agent {
+        "design" => Ok(
+            "Propose an inert single-record design respecting exclusions. In next return JSON encoded strings title, navigation (tabs or steps), field, action, records, empty and error. Distinct accessible labels, no code or links.",
+        ),
+        "lead" => Ok(
+            "In next return an encoded JSON object of strings entity and property (identifiers), format (text or count), storage (indexeddb), write (add), read (list). No other operations.",
+        ),
+        "qa" => Ok(
+            "In next return a JSON-encoded array of one object of strings id AC1, requirement R1, method save_reload, severity critical, owner qa, input, expected equal to input, error matching design, boundary (one character for text or zero for count), negative (empty for text or -1 for count). Only public examples. Refuse unverifiable behavior.",
+        ),
         "market" => Ok(
             "Suggest one alternative to building. No invented demand or sources. In next return encoded JSON with proposal (string), uncertainty (string), quote (copy supplied quote exactly, otherwise null).",
         ),

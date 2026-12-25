@@ -24,6 +24,17 @@ Choose **Review release** to save your proposal. An explicit overlap between a r
 
 **Revise brief** reopens the inputs. Saving changes clears previous advice and decisions. **Withdraw evidence** removes the source, dependent suggestions and release decision, and retires earlier draft content. Save a fresh proposal to proceed. Clear expired evidence before continuing.
 
+### Review a local record design
+
+After **Approve scope**, choose **Draft design** if the whole requirement is to save one text value or whole number in this browser and see it again after reload. For example, save “Iris” as a plant name. The walkthrough uses sample data in memory. The proposed app would keep the record on this device in IndexedDB until site data is cleared. Use fictional data only. If you need more behavior, narrow the release or stay in planning.
+
+1. Choose two views or a step-by-step flow. Name the field, action and list. Describe the empty state and how to correct invalid input. Add an example. **Data names** lets you customize the record and property. In a workspace with simulated agents, you can first review separate design, technical lead and QA suggestions in order.
+2. Choose **Save design**. Try an invalid entry and the example. Inspect **How we’ll check success** and **Technical contract** for the required behavior, edge cases, runtime and review identifiers. Check for conflicts in meaning with the release and exclusions yourself.
+3. Confirm the check covers the whole requirement and choose **Request design review**. The local worker opens headless Chrome and checks the blank starter, an example that loses data and a working reference. Only commitments to private examples and control outcomes return. A passing control check tells you the evaluator can distinguish these examples.
+4. Open the separate **engineer** link printed by the demo. Inspect the scope, exclusions, walkthrough and tests. Record a reason. Decline incomplete coverage or confirm coverage and choose **Approve design**. Reload the creator page to see the decision.
+
+The review costs $0 and ends at a design decision. It grants no permission to generate code, spend money or publish. Editing the design clears its review. Review expires within an hour or sooner if the evidence expires. If checks stall, verify Chrome and the console dependencies, rebuild the debug pilot and save a new design. Stopping the demo erases the private examples.
+
 ## Clarify a note
 
 1. In **Clarify your idea**, answer one question at a time. Choose **I’m unsure** or **Skip** to leave something open. After three unanswered questions, pause or review a provisional brief. **Pause** leaves the saved draft available under **Saved ideas**.

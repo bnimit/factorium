@@ -10,6 +10,8 @@ pub(super) mod architecture;
 pub(in crate::pilot) mod build;
 #[path = "products/candidate.rs"]
 mod candidate;
+#[path = "products/contract.rs"]
+mod contract;
 #[path = "products/creation.rs"]
 mod creation;
 #[path = "products/creator.rs"]
@@ -55,6 +57,8 @@ pub struct Policy {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub creator: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub design_evaluator: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub creation: Option<factorium_domain::creation::TrialV1>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agents: Option<agents::Policy>,
@@ -89,6 +93,7 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .merge(agents::routes())
         .merge(creation::routes())
+        .merge(contract::routes())
         .route("/v1/products/{id}/iteration", get(tasks::iteration::view))
         .route(
             "/v1/products/{id}/source-render",
@@ -162,6 +167,8 @@ enum Access {
     Evaluator,
     Maintainer,
     Courier,
+    DesignLead,
+    DesignEvaluator,
 }
 struct Session<'a> {
     app: &'a App,
@@ -193,7 +200,12 @@ impl<'a> Session<'a> {
         let actor = app.assertion(h)?;
         let broker = matches!(
             access,
-            Access::Builder | Access::Evaluator | Access::Maintainer | Access::Courier
+            Access::Builder
+                | Access::Evaluator
+                | Access::Maintainer
+                | Access::Courier
+                | Access::DesignLead
+                | Access::DesignEvaluator
         );
         let expected = if matches!(access, Access::Maintainer | Access::Courier) {
             let target = app
@@ -207,6 +219,14 @@ impl<'a> Session<'a> {
             } else {
                 &target.broker
             }
+        } else if matches!(access, Access::DesignEvaluator | Access::DesignLead) {
+            let p = app.policy.products.as_ref().ok_or(S::FORBIDDEN)?;
+            if matches!(access, Access::DesignLead) {
+                p.engineering_lead.as_ref()
+            } else {
+                p.design_evaluator.as_ref()
+            }
+            .ok_or(S::FORBIDDEN)?
         } else if matches!(access, Access::Evaluator) {
             app.policy
                 .products
@@ -302,6 +322,12 @@ async fn read(
     if d["creator"].is_object() {
         check(creator::enabled(&app))?;
         d["creator"]["simulation"] = json!(creator::simulated(&app));
+        d["creator"]["design_review"] = json!(
+            app.policy
+                .products
+                .as_ref()
+                .is_some_and(|p| p.design_evaluator.is_some())
+        );
         if creator::simulated(&app) {
             let runs:Value=sqlx::query_scalar("SELECT coalesce(jsonb_object_agg(agent,run),'{}'::jsonb) FROM (
                 SELECT DISTINCT ON(snapshot->'grant'->>'agent') snapshot->'grant'->>'agent' AS agent,run FROM agent_runs

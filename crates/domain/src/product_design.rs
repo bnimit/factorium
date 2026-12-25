@@ -1,5 +1,6 @@
 //! A closed set of native controls. No scripts, arbitrary styling, links or assets.
 use crate::{catalog::hash, discovery::text};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub const STATES: [&str; 6] = [
     "ready",
@@ -93,6 +94,157 @@ pub fn compose(doc: &Value, a: &Value) -> Option<Value> {
     result["digest"] = json!(hash(result.to_string()));
     Some(result)
 }
+/// One required initial feature. Navigation and form labels are data only.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SketchV1 {
+    pub title: String,
+    pub navigation: String,
+    pub field: String,
+    pub action: String,
+    pub records: String,
+    pub empty: String,
+    pub error: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterfaceV1 {
+    pub entity: String,
+    pub property: String,
+    pub format: String,
+    pub storage: String,
+    pub write: String,
+    pub read: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptanceV1 {
+    pub id: String,
+    pub requirement: String,
+    pub method: String,
+    pub severity: String,
+    pub owner: String,
+    pub input: String,
+    pub expected: String,
+    pub boundary: String,
+    pub negative: String,
+    pub error: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WalkthroughV1 {
+    pub sketch: SketchV1,
+    pub model: InterfaceV1,
+    pub criteria: Vec<AcceptanceV1>,
+}
+fn permitted_label(value: &str, release: &Value) -> bool {
+    let normalize = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let name = normalize(value);
+    label(value)
+        && value.chars().any(char::is_alphanumeric)
+        && !["alert(", "eval(", "function(", "=>"]
+            .iter()
+            .any(|pattern| name.contains(pattern))
+        && !value.contains(['\n', '\r', '\t'])
+        && value.trim() == value
+        && [
+            &release["intent"]["exclusions"],
+            &release["scope"]["deferred"],
+        ]
+        .iter()
+        .all(|v| {
+            v.as_str().is_some_and(|s| {
+                s.split(['\n', ',', ';']).all(|line| {
+                    let item = normalize(line);
+                    let item = item.strip_prefix("no ").unwrap_or(&item);
+                    item.is_empty() || !format!(" {name} ").contains(&format!(" {item} "))
+                })
+            })
+        })
+}
+impl SketchV1 {
+    pub fn valid(&self, r: &Value) -> bool {
+        matches!(self.navigation.as_str(), "tabs" | "steps")
+            && !self.field.eq_ignore_ascii_case(&self.action)
+            && !self.action.eq_ignore_ascii_case(&self.records)
+            && !self.field.eq_ignore_ascii_case(&self.records)
+            && !self.records.eq_ignore_ascii_case("New entry")
+            && [
+                &self.title,
+                &self.field,
+                &self.action,
+                &self.records,
+                &self.empty,
+                &self.error,
+            ]
+            .iter()
+            .all(|s| permitted_label(s, r))
+    }
+}
+impl InterfaceV1 {
+    pub fn valid(&self, r: &Value) -> bool {
+        self.storage == "indexeddb"
+            && self.write == "add"
+            && self.read == "list"
+            && matches!(self.format.as_str(), "text" | "count")
+            && [
+                "local storage",
+                "indexeddb",
+                "browser storage",
+                "save",
+                "reload",
+            ]
+            .iter()
+            .all(|s| permitted_label(s, r))
+            && [&self.entity, &self.property].iter().all(|s| {
+                !matches!(s.to_ascii_lowercase().as_str(), "constructor" | "prototype")
+                    && permitted_label(s, r)
+                    && s.len() <= 40
+                    && s.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+    }
+    pub fn accepts(&self, input: &str) -> bool {
+        match self.format.as_str() {
+            "text" => label(input) && input.trim() == input && !input.contains(['\n', '\r', '\t']),
+            "count" => input
+                .parse::<u32>()
+                .is_ok_and(|n| n <= 999999 && n.to_string() == input),
+            _ => false,
+        }
+    }
+}
+impl WalkthroughV1 {
+    pub fn valid(&self, r: &Value) -> bool {
+        let [test] = self.criteria.as_slice() else {
+            return false;
+        };
+        self.sketch.valid(r)
+            && self.model.valid(r)
+            && test.id == "AC1"
+            && test.requirement == "R1"
+            && test.method == "save_reload"
+            && test.severity == "critical"
+            && test.owner == "qa"
+            && test.expected == test.input
+            && test.input != test.boundary
+            && self.model.accepts(&test.input)
+            && self.model.accepts(&test.boundary)
+            && !self.model.accepts(&test.negative)
+            && test.error == self.sketch.error
+            && if self.model.format == "text" {
+                test.boundary.chars().count() == 1 && test.negative.is_empty()
+            } else {
+                test.boundary == "0" && test.negative == "-1"
+            }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +261,22 @@ mod tests {
             json!({"breakpoint":null}),
         ] {
             assert!(compose(&d, &invalid).is_none())
+        }
+    }
+
+    #[test]
+    fn design_excludes_incompatible_storage_and_deferred_actions() {
+        let release = json!({"intent":{"exclusions":"No upload, local storage"},"scope":{"deferred":"Photos"}});
+        let model:InterfaceV1=serde_json::from_value(json!({"entity":"Entry","property":"count","format":"count","storage":"indexeddb","write":"add","read":"list"})).unwrap();
+        assert!(!model.valid(&release));
+        assert!(permitted_label("Enter a count", &release));
+        assert!(!permitted_label("Upload file", &release));
+        assert!(!permitted_label("Add photos", &release));
+        for s in ["0", "1", "999999"] {
+            assert!(model.accepts(s));
+        }
+        for s in ["", "01", "+1", "-1", "1.2", "1000000"] {
+            assert!(!model.accepts(s));
         }
     }
 }

@@ -347,15 +347,22 @@ pub(super) async fn change(
 pub(super) async fn queue(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json<Value>> {
     let mut s = Session::start(&app, &h, true).await?;
     let mut items = vec![];
+    let mut designs = vec![];
     for row in s.book(json!({"op":"index"})).await?.as_array().ok_or(BAD)? {
         let d = s.snapshot(field(row, "id")?).await?;
+        if creator::enabled(&app)
+            && d["creator"]["walkthrough"]["state"] == "pending"
+            && architecture::current(&s, &d)
+        {
+            designs.push(contract::review_item(&d));
+        }
         let r = &d["admission"];
         if r["state"] == "pending" {
             items.push(json!({"id":d["id"],"revision":d["revision"],"digest":r["digest"],"subject":r["subject"],"checks":r["checks"],"design":d["design"],"spec":d["definition"]["spec"],"architecture":d["architecture"]}));
         }
     }
     let valid_for = s.until.saturating_sub(now());
-    s.finish(json!({"items":items,"valid_for":valid_for,"simulation":cfg!(debug_assertions)}))
+    s.finish(json!({"items":items,"designs":designs,"valid_for":valid_for,"simulation":cfg!(debug_assertions)}))
         .await
 }
 

@@ -344,7 +344,7 @@ def main():
             from test_creation_worker import exercise
 
             exercise(args)
-        elif case in ("voice_control", "grounded_scope"):
+        elif case in ("voice_control", "grounded_scope", "design_contract"):
             from creator_checks import exercise
 
             exercise(case, args)

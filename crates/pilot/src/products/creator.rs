@@ -91,6 +91,13 @@ struct Suggestion {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
+    Design {
+        plan: Box<factorium_domain::product_design::WalkthroughV1>,
+    },
+    ChooseDesign {
+        digest: String,
+        confirmed: bool,
+    },
     Supply {
         evidence: Box<research::Excerpt>,
     },
@@ -138,6 +145,23 @@ pub(super) async fn refresh(s: &mut Session<'_>, d: &mut Value) -> Api<()> {
             }
         }
     }
+    if let Some(parts) = c["components"].as_object() {
+        for (role, entry) in parts {
+            if entry["generation"] != s.generation
+                || entry["prompt"] != prompts::turn(s, role, true).await?.0
+            {
+                c["components"] = Value::Null;
+                c["walkthrough"] = Value::Null;
+                break;
+            }
+        }
+    }
+    if c["release"]["decision"] != "approved" {
+        c["components"] = Value::Null;
+        c["walkthrough"] = Value::Null;
+    } else if c["walkthrough"].is_object() && !architecture::current(s, d) {
+        d["creator"]["walkthrough"]["state"] = json!("stale");
+    }
     Ok(())
 }
 
@@ -153,6 +177,15 @@ async fn apply_turn(s: &mut Session<'_>, d: &mut Value, run: &str) -> Api<()> {
     memory::creator_context(d, &r.grant.agent)?;
     let answer = agents::artifact(s, &r).await?;
     let raw = field(&answer, "next")?;
+    if matches!(r.grant.agent.as_str(), "design" | "lead" | "qa") {
+        definition::design_release(d, s.generation)?;
+        architecture::propose(&mut d["creator"], &r.grant.agent, raw)?;
+        let part = &mut d["creator"]["components"][&r.grant.agent];
+        part["run"] = json!(run);
+        part["prompt"] = json!(r.grant.prompt);
+        part["generation"] = json!(s.generation);
+        return Ok(());
+    }
     if r.grant.agent != "intake" {
         research::advise(&mut d["creator"], &r.grant.agent, run, raw)?;
         d["creator"]["advice"][&r.grant.agent]["prompt"] = json!(r.grant.prompt);
@@ -207,6 +240,8 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
         c["stale_advice"] = Value::Null;
         c["advice"] = Value::Null;
         c["release"] = Value::Null;
+        c["components"] = Value::Null;
+        c["walkthrough"] = Value::Null;
         return book::replace_research(s.app, &mut s.tx, d, "withdraw_sources").await;
     }
     check(d["revision"].as_u64().is_some_and(|v| v < 100))?;
@@ -215,7 +250,18 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
         c["expired_evidence"] != true
             && (c["phase"] != "paused" || matches!(edit, Edit::Resume {})),
     )?;
+    if matches!(
+        edit,
+        Edit::Supply { .. } | Edit::Release { .. } | Edit::Intent { .. }
+    ) {
+        c["components"] = Value::Null;
+        c["walkthrough"] = Value::Null;
+    }
     match edit {
+        Edit::Design { plan } => architecture::draft(s, &mut d, *plan)?,
+        Edit::ChooseDesign { digest, confirmed } => {
+            architecture::choose(s, &mut d, &digest, confirmed)?
+        }
         Edit::Supply { evidence } => {
             check(c["phase"] == "confirmed")?;
             research::supply(c, *evidence)?;

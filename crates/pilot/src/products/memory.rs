@@ -101,6 +101,25 @@ pub(super) fn creator_context(d: &Value, agent: &str) -> Api<String> {
     let c = &d["creator"];
     check(c["expired_evidence"] != true && c["stale_advice"] != true)?;
     let mut reviewed = json!({});
+    if matches!(agent, "design" | "lead" | "qa") {
+        let r = &c["release"];
+        check(
+            c["phase"] == "confirmed"
+                && r["decision"] == "approved"
+                && c["components"][agent].is_null()
+                && c["walkthrough"].is_null(),
+        )?;
+        for prev in ["design", "lead", "qa"] {
+            if prev == agent {
+                break;
+            }
+            check(c["components"][prev].is_object())?;
+            reviewed[prev] = c["components"][prev]["proposal"].clone();
+        }
+        let context=json!({"scope":r["scope"],"excluded":r["intent"]["exclusions"],"platform":r["intent"]["platform"],"reviewed":reviewed}).to_string();
+        check(discovery::permitted(&context))?;
+        return Ok(context);
+    }
     if agent == "intake" {
         check(c["phase"] == "draft" && c["suggestion"].is_null())?;
     } else {

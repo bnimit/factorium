@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { request, send, type Product } from "./Workspace";
 import type { Command, CreatorEvidence } from "./Evidence";
+import type { CreatorDesignData } from "./Walkthrough";
 import { ReleaseChoice, type ReleasePlan } from "./Definition";
 
 type Question = {
@@ -514,23 +515,24 @@ type Suggestion = {
   conflict: string;
   quotes: { text: string }[];
 };
-export type Plan = ReleasePlan & {
-  evidence?: CreatorEvidence;
-  expired_evidence?: boolean;
-  stale_advice?: boolean;
-  runs?: Record<string, string>;
-  phase: string;
-  intent: Intent;
-  answers: (Suggestion & { answer: string })[];
-  suggestion?: Suggestion;
-  conflict?: string;
-  origin: string;
-  simulation: boolean;
-  fit?: {
-    rejected: { reasons: string[] }[];
-    eligible: { planning_only?: string }[];
+export type Plan = ReleasePlan &
+  CreatorDesignData & {
+    evidence?: CreatorEvidence;
+    expired_evidence?: boolean;
+    stale_advice?: boolean;
+    runs?: Record<string, string>;
+    phase: string;
+    intent: Intent;
+    answers: (Suggestion & { answer: string })[];
+    suggestion?: Suggestion;
+    conflict?: string;
+    origin: string;
+    simulation: boolean;
+    fit?: {
+      rejected: { reasons: string[] }[];
+      eligible: { planning_only?: string }[];
+    };
   };
-};
 export type Commit = (op: string, fields?: object) => void;
 
 function StartProduct() {

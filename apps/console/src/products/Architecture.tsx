@@ -144,3 +144,105 @@ export function Architecture({ doc, save }: { doc: Product; save: Command }) {
     </section>
   );
 }
+
+export type WalkthroughPlan = {
+  sketch: {
+    navigation: string;
+    title: string;
+    field: string;
+    action: string;
+    records: string;
+    empty: string;
+    error: string;
+  };
+  model: {
+    entity: string;
+    property: string;
+    format: string;
+    storage: string;
+    write: string;
+    read: string;
+  };
+  criteria: {
+    id: string;
+    requirement: string;
+    method: string;
+    severity: string;
+    owner: string;
+    input: string;
+    expected: string;
+    boundary: string;
+    negative: string;
+    error: string;
+  }[];
+};
+export type Contract = {
+  plan: WalkthroughPlan;
+  digest: string;
+  state: string;
+  subject: {
+    profile: string;
+    runtime: string;
+    until: number;
+    requirement: { text: string };
+    starter: string;
+    release: string;
+  };
+  controls?: { cases: string[] };
+  review?: string;
+  reason?: string;
+};
+export function Acceptance({ w }: { w: Contract }) {
+  const {
+    model,
+    criteria: [test],
+  } = w.plan;
+  return (
+    <>
+      <h3>How we’ll check success</h3>
+      <p>
+        Save “{test.input}”. Reload and look for “{test.expected}”. Repeat with
+        “{test.boundary}”. Reject {test.negative || "an empty entry"} with “
+        {test.error}” and keep the saved record.
+      </p>
+      <p>
+        One{" "}
+        {model.format === "count" ? "whole number (0–999999)" : "text value"} in
+        this browser on this device. Clearing site data erases it. Review costs
+        $0. Building needs a separate decision.
+      </p>
+      {w.controls && (
+        <p>
+          Independent controls · Blank starter lacks a form. The faulty example
+          loses data on reload. The reference passes. These checks test the
+          evaluator only.
+        </p>
+      )}
+      <details>
+        <summary>
+          Technical contract · {test.requirement} → {test.id}
+        </summary>
+        <p>
+          {w.subject.profile} · {w.subject.runtime} · IndexedDB
+        </p>
+        <p>
+          {model.entity}.{model.property} · {model.format} · {model.write} /{" "}
+          {model.read}
+        </p>
+        <p>
+          {test.severity} · {test.method} · {test.owner.toUpperCase()}
+        </p>
+        <p>Release · {w.subject.release}</p>
+        <p>Starter · {w.subject.starter}</p>
+        <p>Design · {w.digest}</p>
+        {w.review && (
+          <p>
+            Review · {w.review} · {w.controls?.cases.length} protected cases
+            committed
+          </p>
+        )}
+      </details>
+      <p>Valid until {new Date(w.subject.until * 1000).toLocaleString()}</p>
+    </>
+  );
+}

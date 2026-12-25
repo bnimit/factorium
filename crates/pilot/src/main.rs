@@ -94,6 +94,37 @@ impl Policy {
         if let Some(p) = &self.products {
             ensure!(self.discovery.is_some());
             p.validate()?;
+            if let Some(qa) = &p.design_evaluator {
+                ensure!(
+                    cfg!(debug_assertions)
+                        && p.creator
+                        && p.workspace
+                        && segment(qa)
+                        && p.engineering_lead.is_some()
+                        && p.trial_build_cap_micros == Some(0)
+                        && ![
+                            Some(&self.operator),
+                            Some(&self.admin),
+                            Some(&self.reviewer),
+                            self.studio_operator.as_ref(),
+                            p.engineering_lead.as_ref(),
+                            p.build_broker.as_ref(),
+                            p.evaluator.as_ref(),
+                            p.agents.as_ref().map(|a| &a.worker),
+                            p.agents
+                                .as_ref()
+                                .and_then(|a| a.lab.as_ref())
+                                .map(|l| &l.worker),
+                            p.agents
+                                .as_ref()
+                                .and_then(|a| a.lab.as_ref())
+                                .map(|l| &l.verifier),
+                            p.delivery.as_ref().map(|d| &d.maintainer),
+                            p.delivery.as_ref().map(|d| &d.broker)
+                        ]
+                        .contains(&Some(qa))
+                );
+            }
             if let Some(c) = &p.creation {
                 ensure!(
                     cfg!(debug_assertions)
