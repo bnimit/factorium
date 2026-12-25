@@ -43,6 +43,15 @@ Compare **Planned**, **Skipped** and **Blocked**. Expand a task to inspect file 
 
 The maximum includes two passes, review, bounded repairs, revision planning and documentation. These are simulated model prices. **Approve work plan** records the exact task list and routes. It sends no request and spends $0. Recheck a blocked plan after updating limits, prompts or model choices. If the underlying design is stale, renew its approval first.
 
+### Build the reviewed local source
+
+For a creator workspace with simulated agent turns, local generation and a dedicated build broker, **Local source** appears after work plan approval. The default manual demo stops earlier. Start with fictional data. You can run the [offline example](development.md#rehearse-creator-source) without provider credentials.
+
+1. Preview the request for the next task. Check the visible criteria, file list, dependencies and simulated maximum. An independent reviewer approves the request before dispatch. Each simulated author receives only its assignment and the public inputs, including source from its declared dependencies.
+2. Inspect the proposed files. Accept and add them to the draft. Repeat for the remaining tasks. Each accepted task changes the input tree. If another edit wins or a proposal conflicts, review a fresh plan. Replacing the plan discards dependent source and approvals.
+3. Expand **Source inventory** to see the tree, checksums and origins. Supplied files come from a pinned blank React shell. The simulated authors write validation, local persistence, a component, styles, an entry point and author tests.
+4. Confirm and select **Request local build**. The build broker runs the author tests separately from the locked TypeScript and Vite build. Reload for status. An interrupted build needs a fresh work plan. A failed author check permits one manual correction through the API and requires fresh build consent. An **unverified** build has passed author checks only. It has no permission for preview, export, repository writes or deployment.
+
 ## Clarify a note
 
 1. In **Clarify your idea**, answer one question at a time. Choose **I’m unsure** or **Skip** to leave something open. After three unanswered questions, pause or review a provisional brief. **Pause** leaves the saved draft available under **Saved ideas**.

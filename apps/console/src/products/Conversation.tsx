@@ -635,10 +635,12 @@ export function ReviewedTurn({
   doc,
   agent,
   commit,
+  task,
 }: {
   doc: Product;
   agent: string;
   commit: Commit;
+  task?: string;
 }) {
   const [preview, show] = useState<{
       body: object;
@@ -653,8 +655,10 @@ export function ReviewedTurn({
   const base = "/" + doc.id,
     route = {
       agent,
-      provider:
-        doc.creator?.walkthrough?.state === "approved"
+      source_task: task,
+      provider: task
+        ? doc.creator?.work?.subject.routes[agent]?.provider
+        : doc.creator?.walkthrough?.state === "approved"
           ? doc.creator.work_provider || "openai"
           : "openai",
       expected_revision: doc.revision,

@@ -80,9 +80,31 @@ def packages(source):
         )
 
 
+def browser_starter(root=ROOT):
+    prefix = "browser-local-v1"
+    folder = root / prefix
+    require(not folder.is_symlink() and not root.is_symlink())
+    files = {}
+    entries = list(folder.rglob("*"))
+    require(not any(p.is_symlink() for p in entries))
+    names = {p.relative_to(folder).as_posix() for p in entries if p.is_file()}
+    require(names == set(POLICY[prefix]))
+    for name, digest in POLICY[prefix].items():
+        path = folder / name
+        require(path.resolve() == folder.resolve() / name and path.is_file())
+        data = path.read_bytes()
+        require(sha(data) == digest)
+        files[name] = data
+    return files
+
+
 def prepare():
     # Only explicit dependency preparation may contact the registry.
-    source = files("compact")
+    for source in (files("compact"), browser_starter()):
+        prepare_cache(source)
+
+
+def prepare_cache(source):
     with tempfile.TemporaryDirectory() as tmp:
         for name in ("package.json", "package-lock.json"):
             (Path(tmp) / name).write_bytes(source[name])
@@ -104,7 +126,7 @@ def prepare():
             cwd=tmp,
             check=True,
         )
-    cache(files("compact"))
+    cache(source)
     print("Verified locked Linux package cache")
 
 

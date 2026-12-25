@@ -626,12 +626,31 @@ async fn compile_work(
     }
     let cost = task_graph::exposure(tasks, &rates);
     if let Some(cost) = &cost {
-        let current = agents::remaining(s, &settings, "").await?;
+        // A sent author request already occupies a slot in this manifest
+        // and is charged or held by the ledger. Never count it twice.
+        let work = &d["creator"]["work"];
+        let mut consumed = BTreeMap::new();
+        if work["state"] == "approved" && work["subject"]["revision"] == version {
+            let rows:Vec<(String,i64)>=sqlx::query_as(
+                "SELECT snapshot#>>'{grant,agent}',(snapshot#>>'{grant,maximum}')::bigint
+                 FROM agent_runs WHERE product=$1 AND snapshot#>>'{grant,selection,manifest}'=$2 AND sent IS NOT NULL")
+                .bind(field(d,"id")?).bind(field(work,"digest")?).fetch_all(&mut *s.tx).await.map_err(offline)?;
+            check(rows.len() <= tasks.len())?;
+            for (role, amount) in rows {
+                check(rates.get(&role) == Some(&amount))?;
+                *consumed.entry(role).or_insert(0i64) += amount;
+            }
+        }
+        let current = agents::remaining(s, &settings, "")
+            .await?
+            .saturating_add(consumed.values().sum());
         if cost["maximum"].as_i64().ok_or(BAD)? > current {
             blocked.push("Insufficient budget for the build and required revision".into())
         }
         for (role, limit) in limits {
-            if cost["roles"][role].as_i64().ok_or(BAD)? > limit {
+            let remaining =
+                cost["roles"][role].as_i64().ok_or(BAD)? - consumed.get(role).copied().unwrap_or(0);
+            if remaining > limit {
                 blocked.push(format!("{role} exceeds the remaining limit"))
             }
         }

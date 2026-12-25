@@ -1,0 +1,21 @@
+{
+  "name": "private-product",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test src/domain.test.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.4",
+    "vite": "7.3.8",
+    "typescript": "5.9.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0"
+  }
+}

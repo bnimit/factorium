@@ -208,6 +208,7 @@ def voice_control(t):
 
 def exercise(case, args):
     from work_checks import planned_work
+    from author_checks import original_app
 
     with fixture(remote=Stream) as f:
         t = Trial(*f)
@@ -218,6 +219,7 @@ def exercise(case, args):
                 "grounded_scope": grounded_scope,
                 "design_contract": design_contract,
                 "planned_work": planned_work,
+                "original_app": original_app,
             }[case](t)
         finally:
             t.close()

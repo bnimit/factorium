@@ -227,3 +227,41 @@ impl ScopeV1 {
                 .any(|s| norm(s) == required)
     }
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatchV1 {
+    pub task: String,
+    pub input_tree: String,
+    pub path: String,
+    pub operation: String,
+    pub base_hash: String,
+    pub content: String,
+    pub output_hash: String,
+    pub criteria: Vec<String>,
+}
+impl PatchV1 {
+    pub fn valid(
+        &self,
+        task: &crate::task_graph::WorkTask,
+        tree: &str,
+        base: Option<&str>,
+    ) -> bool {
+        let owned = crate::task_graph::OWNERS
+            .iter()
+            .any(|(role, paths)| *role == task.role && paths.contains(&self.path.as_str()));
+        owned
+            && self.task == task.id
+            && self.input_tree == tree
+            && task.write.contains(&self.path)
+            && self.operation == if base.is_some() { "replace" } else { "create" }
+            && self.base_hash == base.map(str::to_owned).unwrap_or_else(|| hash([]))
+            && self.output_hash != self.base_hash
+            && self.output_hash == hash(self.content.as_bytes())
+            && self.criteria == task.checks
+            && self.criteria == ["AC1"]
+            && !self.content.trim().is_empty()
+            && self.content.len() <= 8192
+            && !self.content.contains('\0')
+    }
+}

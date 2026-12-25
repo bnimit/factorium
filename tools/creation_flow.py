@@ -349,6 +349,7 @@ def main():
             "grounded_scope",
             "design_contract",
             "planned_work",
+            "original_app",
         ):
             from creator_checks import exercise
 

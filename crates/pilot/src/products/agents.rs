@@ -230,6 +230,12 @@ pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
     {
         return Ok(false);
     }
+    if r.grant.scope == "creator.v1"
+        && r.grant.selection["source_task"].is_string()
+        && !authoring::matches(s.app, &d, r)
+    {
+        return Ok(false);
+    }
     if r.grant.scope == "offline-source.v1" {
         return match tasks::Review::load(s, &d).await {
             Ok(review) => source_current(s, r, &d, &review).await,
@@ -293,13 +299,12 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     let context;
     let creating = d["creator"].is_object();
     let goal = if creating {
-        check(
-            creator::simulated(s.app)
-                && a.parent.is_none()
-                && a.module.is_none()
-                && a.source_task.is_none(),
-        )?;
-        context = memory::creator_context(d, &a.agent)?;
+        check(creator::simulated(s.app) && a.parent.is_none() && a.module.is_none())?;
+        context = if a.source_task.is_some() {
+            "Write the approved task only.".to_string()
+        } else {
+            memory::creator_context(d, &a.agent)?
+        };
         context.as_str()
     } else {
         field(d, "goal")?
@@ -328,7 +333,14 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     };
     let planning =
         creating && d["creator"]["walkthrough"]["state"] == "approved" && a.agent == "lead";
-    let module = if planning {
+    let writing = creating && a.source_task.is_some();
+    let module = if creating && let Some(task) = &a.source_task {
+        let manifest = field(&d["creator"]["work"], "digest").map_err(|_| S::CONFLICT)?;
+        let prior:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE product=$1 AND snapshot#>>'{grant,selection,manifest}'=$2 AND snapshot#>>'{grant,selection,source_task}'=$3 AND (sent IS NOT NULL OR snapshot->>'state'='accepted'))")
+            .bind(id).bind(manifest).bind(task).fetch_one(&mut *s.tx).await.map_err(offline)?;
+        check(!prior)?;
+        Some(authoring::context(s.app, d, task, &a.agent)?)
+    } else if planning {
         Some(tasks::plan_input(d))
     } else if let Some(task) = &a.source_task {
         check(
@@ -367,6 +379,16 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
         check(discovery::permitted(&previous.summary) && discovery::permitted(&previous.next))?;
     }
     let mut routed = a.clone();
+    if writing {
+        let route = &d["creator"]["work"]["subject"]["routes"][&a.agent];
+        let model = field(route, "model")?;
+        check(
+            route["provider"] == a.provider
+                && route["prompt"] == prompt
+                && a.model.as_ref().is_none_or(|v| v == model),
+        )?;
+        routed.model = Some(model.into());
+    }
     if planning
         && let Some(id) = s
             .app
@@ -380,6 +402,11 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     }
     let mut offer = routing::choose(s.app, policy(s.app)?, &settings, &routed, &request, left);
     if let Ok(o) = &mut offer {
+        if writing {
+            let work = &d["creator"]["work"];
+            check(o.selection["maximum"] == work["subject"]["routes"][&a.agent]["maximum"])?;
+            o.selection["manifest"] = work["digest"].clone();
+        }
         if let Some(ctx) = &a.module {
             o.selection["module"] = json!(ctx);
         }

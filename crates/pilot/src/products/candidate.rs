@@ -131,3 +131,37 @@ pub(super) async fn source(
         "origin":r.origin,"request":r.grant.request,"preimages":context["preimages"],"files":files,"context":r.grant.selection["source_context"]}),
     )
 }
+
+/// Seal the complete source inventory, including unchanged starter paths.
+/// Origin belongs to the trusted producer, never to an agent-supplied field.
+pub(super) fn creator_tree(work: &Value) -> Api<Value> {
+    let mut files = build::shell()?;
+    let mut origins = json!({});
+    for path in files.as_object().ok_or(BAD)?.keys() {
+        origins[path] = json!({"kind":"supplied"});
+    }
+    if let Some(patches) = work["patches"].as_object() {
+        for (path, entry) in patches {
+            files[path] = entry["patch"]["output_hash"].clone();
+            origins[path] = entry["origin"].clone();
+        }
+    }
+    if let Some(edits) = work["edits"].as_array() {
+        for entry in edits {
+            let p = &entry["patch"];
+            let path = field(p, "path")?;
+            check(
+                p["input_tree"] == hash(files.to_string())
+                    && p["base_hash"] == files[path]
+                    && entry["origin"]["before"] == origins[path]
+                    && entry["origin"]["patch"] == hash(p.to_string()),
+            )?;
+            files[path] = p["output_hash"].clone();
+            origins[path] = entry["origin"].clone();
+        }
+    }
+    let tree = hash(files.to_string());
+    let mut seal = json!({"schema":"source.inventory.v1","runtime":build::RUNTIME,"manifest":work["digest"],"image":build::shell_image(),"starter":hash(PINS),"files":files,"origins":origins,"tree":tree});
+    seal["digest"] = json!(hash(seal.to_string()));
+    Ok(seal)
+}

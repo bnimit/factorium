@@ -14,14 +14,11 @@ const pins = JSON.parse(manifest);
 assert(["compact", "workspace"].includes(job.profile));
 assert(["text", "count"].includes(job.format));
 const files = new Map();
-for (const folder of ["web", job.profile]) {
-  for (const [file, pin] of Object.entries(pins[folder])) {
-    const data = readFileSync(
-      "fixtures/product-starters/" + folder + "/" + file,
-    );
-    assert.equal(sha(data), pin);
-    files.set(file, data);
-  }
+const folder = "browser-local-v1";
+for (const [file, pin] of Object.entries(pins[folder])) {
+  const data = readFileSync("fixtures/product-starters/" + folder + "/" + file);
+  assert.equal(sha(data), pin);
+  files.set(file, data);
 }
 const bundle = await build({
   stdin: {
@@ -32,39 +29,6 @@ const bundle = await build({
   write: false,
   bundle: true,
   logLevel: "silent",
-  plugins: [
-    {
-      name: "pinned",
-      setup(b) {
-        b.onResolve({ filter: /^\./ }, (args) => {
-          if (args.importer !== "<stdin>") return;
-          const path = {
-            "./Layout": "src/Layout.tsx",
-            "../migrations/001.mjs": "migrations/001.mjs",
-            "./project.json": "project",
-          }[args.path];
-          assert(path);
-          return { path, namespace: "blank" };
-        });
-        b.onLoad({ filter: /.*/, namespace: "blank" }, ({ path }) =>
-          path === "project"
-            ? {
-                contents: JSON.stringify({
-                  title: "Blank",
-                  screens: [],
-                  store: "blank",
-                }),
-                loader: "json",
-              }
-            : {
-                contents: files.get(path),
-                loader: path.endsWith("tsx") ? "tsx" : "js",
-                resolveDir: resolve("apps/console"),
-              },
-        );
-      },
-    },
-  ],
 });
 const control = `<!doctype html><label>Entry<input></label><button>Save</button><output></output><p role="alert"></p>
 <script>
@@ -91,9 +55,8 @@ db.onsuccess=()=>{
 // inconclusive and must never count as detection of a broken implementation.
 async function measure(page) {
   if ((await page.locator("input,button,textarea,form").count()) === 0) {
-    await page
-      .getByText("Project scaffold · features pending", { exact: true })
-      .waitFor();
+    await page.waitForSelector("body[data-ready]", { state: "attached" });
+    assert.equal(await page.locator("#app").innerHTML(), "");
     assert.equal(await page.locator("input,button,textarea,form").count(), 0);
     return "missing_form";
   }

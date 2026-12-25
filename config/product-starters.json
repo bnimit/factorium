@@ -23,5 +23,14 @@
   },
   "workspace": {
     "src/Layout.tsx": "43aedc9b9e0dd77f9ee4aed996b6a09ab38652728d7e201ebcc2203d9c0b09f5"
+  },
+  "browser-local-v1": {
+    "ci.sh": "2c8036bf4ae95b7f79552fdf552b03e159302d70d12cf5b6b76b442b58ab75fc",
+    "imports.mjs": "dbf93728da00fd5a04630b351ddf455fb5f987c83becd46e7087ba569d9e5007",
+    "index.html": "227d24b173759d7cc14969c69ad6387ea4be47199c9c1e1f7299ac54b0e79ff0",
+    "package-lock.json": "1bb4bad829a954b8d19928f15541ff7295feb865de664c8dadd82b6762a99033",
+    "package.json": "ed54b09dd23c8f4bf553cfd7509838b6271a5707467a2f70f12c5b02b3a7c5a4",
+    "src/main.tsx": "1cfbc050ccff7c23656c80b50b13adada8dfa501e3daa69ae1b4d1f5a4e27ef6",
+    "tsconfig.json": "fd2a934f83ccc08f3b03c127a34c16e5b56187e7dbf82256e6c03eda08acf34d"
   }
 }

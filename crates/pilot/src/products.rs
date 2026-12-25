@@ -6,6 +6,8 @@ pub(super) mod admission;
 pub(crate) mod agents;
 #[path = "products/architecture.rs"]
 pub(super) mod architecture;
+#[path = "products/authoring.rs"]
+mod authoring;
 #[path = "products/build.rs"]
 pub(in crate::pilot) mod build;
 #[path = "products/candidate.rs"]
@@ -96,6 +98,7 @@ pub fn routes() -> Router<Arc<App>> {
         .merge(agents::routes())
         .merge(creation::routes())
         .merge(contract::routes())
+        .merge(authoring::routes())
         .route("/v1/products/{id}/iteration", get(tasks::iteration::view))
         .route(
             "/v1/products/{id}/source-render",
@@ -324,6 +327,12 @@ async fn read(
     if d["creator"].is_object() {
         check(creator::enabled(&app))?;
         d["creator"]["simulation"] = json!(creator::simulated(&app));
+        d["creator"]["local_builder"] = json!(
+            app.policy
+                .products
+                .as_ref()
+                .is_some_and(|p| p.generation && p.build_broker.is_some())
+        );
         d["creator"]["design_review"] = json!(
             app.policy
                 .products

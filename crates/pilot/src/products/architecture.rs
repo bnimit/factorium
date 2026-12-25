@@ -122,6 +122,7 @@ fn subject(
     revision: i64,
     until: u64,
 ) -> Api<Value> {
+    build::shell()?;
     let r = &c["release"];
     let profile = c["fit"]["eligible"]
         .as_array()

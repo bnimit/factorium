@@ -381,3 +381,18 @@ pub(super) async fn broker(
 pub(super) fn main_digest() -> Value {
     CATALOG["web"]["src/main.tsx"].clone()
 }
+
+pub(super) const RUNTIME: &str = "browser-local-v1";
+pub(super) fn shell() -> Api<Value> {
+    let profiles: Value =
+        serde_json::from_str(factorium_domain::profiles::CATALOG).map_err(offline)?;
+    check(
+        profiles["creator_runtime"]["id"] == RUNTIME
+            && profiles["creator_runtime"]["starter"] == hash(PINS)
+            && CATALOG[RUNTIME].is_object(),
+    )?;
+    Ok(CATALOG[RUNTIME].clone())
+}
+pub(super) fn shell_image() -> Value {
+    CATALOG["image"].clone()
+}

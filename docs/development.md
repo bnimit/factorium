@@ -154,6 +154,20 @@ For [engineering work](products.md#review-engineering-work), a debug workspace n
 
 A reviewed lead suggestion or creator `plan_work` edit supplies an array of [tasks](../crates/domain/src/task_graph.rs) in `tasks`. Inspect `creator.work` before submitting `approve_work` with its `digest` and `confirmed`. The server attaches the approved inputs and full cost estimate. Unknown prices block approval.
 
+### Rehearse creator source
+
+Prepare the [local worker images](#worker-images), Chrome, the console dependencies and the debug workspace. Run `python3 -B tools/product_runner.py prepare` to audit the lockfiles and populate the local package cache for both browser starters. This preparation uses the package registry. Keep the starter directories clean. Run the following offline check from the repository root.
+
+```sh
+python3 -B tools/creation_flow.py --case original_app --browser --faults
+```
+
+This runs two fictional [creator builds](products.md#build-the-reviewed-local-source) with scripted provider replies, PostgreSQL and disposable containers. The authoring path is debug-only and requires creator review, simulated agents, generation, a separate build broker and a zero trial cap. An agent request specifies the approved `source_task` and role. Each response supplies a JSON array of path and source pairs inside `next` within the 1,024-byte turn limit. The pilot constructs the patch and records its input tree and origin. Build scripts, dependencies, imports policy and lockfile are immutable.
+
+After all tasks merge, the owner may submit one manual replacement before building. The creator command `adjust_source` takes `confirmed`, the exact inventory `digest` and a [PatchV1](../crates/domain/src/creation.rs) under `patch`. It must name an assigned source path and the current input tree, base and output hashes. Use SHA-256 of the UTF-8 file content. Author tests stay protected. A failed author build permits one manual repair. Both operations preserve prior origins and invalidate the previous build subject.
+
+Use the creator command `build_work` with `confirmed` and the current inventory digest. For a separately configured local pilot, run `python3 -B tools/author_worker.py` with `PILOT_PORT` and a short-lived `BROKER_ASSERTION_FILE` outside the checkout. This processes the current queue once over loopback. A worker must finish on the same lease and inventory within three minutes. A lost or expired lease cannot promote a result.
+
 ### Rehearse a module change and a lost reply
 
 Use the [isolated worker prerequisites](#check-isolated-module-execution), a non-root account, PostgreSQL 17 tools and the debug workspace build. The optional release build below lets the tests check that binary too. Run from the repository root in a shell without model keys, pilot configuration or a database URL.

@@ -171,5 +171,14 @@
         ]
       ]
     }
-  ]
+  ],
+  "creator_runtime": {
+    "id": "browser-local-v1",
+    "starter": "26ee72ab3021fadb05df2e798c0f6c122e63a50599f69b82d51622f5b1922a66",
+    "profiles": [
+      "compact",
+      "workspace"
+    ],
+    "network": "none"
+  }
 }

@@ -5,6 +5,14 @@ import type { Product } from "./Workspace";
 export type Work = {
   state: string;
   digest: string;
+  completed?: Record<string, { paths: string[] }>;
+  inventory?: {
+    digest: string;
+    tree: string;
+    files: Record<string, string>;
+    origins: Record<string, { kind: string }>;
+  };
+  build?: { state: string; distribution?: string; until?: number };
   blocked: string[];
   skipped: string[];
   subject: {
@@ -49,7 +57,14 @@ export function WorkPlan({ doc, commit }: { doc: Product; commit: Commit }) {
       {!c.simulation ? (
         <p>Blocked · This workspace has no simulated agent worker.</p>
       ) : (
-        <ReviewedTurn doc={doc} agent="lead" commit={commit} />
+        <>
+          <ReviewedTurn doc={doc} agent="lead" commit={commit} />
+          {w && (
+            <small>
+              Adding a new plan clears any drafted files, build and approval.
+            </small>
+          )}
+        </>
       )}
       {w && (
         <>
@@ -103,6 +118,9 @@ export function WorkPlan({ doc, commit }: { doc: Product; commit: Commit }) {
             <p>{w.digest}</p>
           </details>
           <p role="status">Work plan · {w.state}</p>
+          {w.state === "approved" && (
+            <AuthorWork doc={doc} work={w} commit={commit} />
+          )}
           {w.state === "planned" && (
             <>
               <label>
@@ -123,6 +141,105 @@ export function WorkPlan({ doc, commit }: { doc: Product; commit: Commit }) {
                 Approve work plan
               </button>
             </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function AuthorWork({
+  doc,
+  work,
+  commit,
+}: {
+  doc: Product;
+  work: Work;
+  commit: Commit;
+}) {
+  const [ready, set] = useState(false);
+  if (!doc.creator?.local_builder)
+    return <p>Local generation requires a configured offline build worker.</p>;
+  const next = work.subject.nodes.find(
+    (n) => !work.completed?.[n.task.id],
+  )?.task;
+  const inv = work.inventory,
+    b = work.build;
+  return (
+    <section>
+      <h3>Local source · simulated authors</h3>
+      <p>
+        {Object.keys(work.completed || {}).length} of{" "}
+        {work.subject.nodes.length} tasks integrated
+      </p>
+      {next && (
+        <>
+          <p>Next · {next.objective}</p>
+          <ReviewedTurn
+            task={next.id}
+            agent={next.role}
+            doc={doc}
+            commit={commit}
+          />
+          <p>
+            Review each proposed file before adding it. For a conflict, request
+            a fresh plan against the current design.
+          </p>
+        </>
+      )}
+      {inv && (
+        <details>
+          <summary>
+            Source inventory · {Object.keys(inv.files).length} files
+          </summary>
+          <p>Tree · {inv.tree}</p>
+          {Object.entries(inv.files).map(([path, hash]) => (
+            <p key={path}>
+              <strong>{path}</strong> · {inv.origins[path].kind}
+              <br />
+              {hash}
+            </p>
+          ))}
+        </details>
+      )}
+      {!next && inv && !b && (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              checked={ready}
+              onChange={(e) => set(e.target.checked)}
+            />{" "}
+            Run the locked type check, build and author tests in disposable
+            local workers for $0.
+          </label>
+          <button
+            className="primary"
+            disabled={!ready}
+            onClick={() =>
+              commit("build_work", { digest: inv.digest, confirmed: true })
+            }
+          >
+            Request local build
+          </button>
+        </>
+      )}
+      {b && (
+        <>
+          <p role="status">Local build · {b.state}</p>
+          {b.state === "unverified" ? (
+            <p>
+              Author checks passed. Independent verification is still required.
+              Preview and export are unavailable.
+            </p>
+          ) : b.state === "failed" ||
+            (b.until && b.until * 1000 <= Date.now()) ? (
+            <p>Review a fresh work plan before trying again.</p>
+          ) : (
+            <p>
+              Reload to check progress. If the worker stops, check its
+              configuration before requesting a new plan.
+            </p>
           )}
         </>
       )}

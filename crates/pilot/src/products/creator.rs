@@ -91,6 +91,15 @@ struct Suggestion {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
+    AdjustSource {
+        digest: String,
+        confirmed: bool,
+        patch: Box<factorium_domain::creation::PatchV1>,
+    },
+    BuildWork {
+        digest: String,
+        confirmed: bool,
+    },
     PlanWork {
         tasks: Vec<factorium_domain::task_graph::WorkTask>,
     },
@@ -181,6 +190,10 @@ async fn apply_turn(s: &mut Session<'_>, d: &mut Value, run: &str) -> Api<()> {
             && r.grant.scope == "creator.v1"
             && agents::current(s, &r).await?,
     )?;
+    if r.grant.selection["source_task"].is_string() {
+        let answer = agents::artifact(s, &r).await?;
+        return authoring::adopt(s.app, d, &r, field(&answer, "next")?);
+    }
     memory::creator_context(d, &r.grant.agent)?;
     let answer = agents::artifact(s, &r).await?;
     let raw = field(&answer, "next")?;
@@ -279,6 +292,14 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
         c["walkthrough"] = Value::Null;
     }
     match edit {
+        Edit::AdjustSource {
+            digest,
+            confirmed,
+            patch,
+        } => authoring::adjust(s.app, &mut d, &digest, confirmed, *patch)?,
+        Edit::BuildWork { digest, confirmed } => {
+            authoring::submit(s.app, &mut d, &digest, confirmed)?
+        }
         Edit::PlanWork { tasks } => tasks::plan(s, &mut d, tasks, "manual").await?,
         Edit::ApproveWork { digest, confirmed } => {
             tasks::approve_work(s, &mut d, &digest, confirmed)?
