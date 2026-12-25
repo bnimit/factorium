@@ -1,6 +1,14 @@
 // The simulation never handles live credentials or forwards its session.
-async fn products() -> impl IntoResponse {
-    pilot_link("FACTORIUM_PRODUCTS_ORIGIN", "/products")
+async fn products(axum::extract::RawQuery(query): axum::extract::RawQuery) -> impl IntoResponse {
+    let mut response = pilot_link("FACTORIUM_PRODUCTS_ORIGIN", "/products");
+    if query.as_deref() == Some("create")
+        && let Some(location) = response.headers_mut().get_mut("location")
+        && let Ok(url) = location.to_str()
+        && let Ok(dest) = format!("{url}?create").parse()
+    {
+        *location = dest;
+    }
+    response
 }
 async fn pilot_settings() -> impl IntoResponse {
     pilot_link("FACTORIUM_PILOT_ORIGIN", "/settings")

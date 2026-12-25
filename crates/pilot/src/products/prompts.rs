@@ -126,3 +126,12 @@ pub(super) async fn edit(
     .await?;
     s.finish(v).await
 }
+
+pub(super) fn creator(agent: &str) -> Api<&'static str> {
+    match agent {
+        "intake" => Ok(
+            "Interpret the original note and answers. Preserve explicit edits, negatives, devices and privacy. Ask only the single most consequential unresolved question. In next return encoded JSON with summary, question, why, conflict (empty if none) and quotes (1 to 4 objects with start, end and text from the note, zero-based Unicode scalar offsets, exclusive end). Never invent facts or offer unrelated example tasks.",
+        ),
+        _ => Err(BAD),
+    }
+}

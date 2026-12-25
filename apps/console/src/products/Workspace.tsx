@@ -9,7 +9,7 @@ import { Architecture, type ArchitectureData } from "./Architecture";
 import { Definition, type DefinitionData } from "./Definition";
 import { Evidence, type Research } from "./Evidence";
 
-import { Conversation, type ConversationData } from "./Conversation";
+import { Conversation, Creator, type ConversationData } from "./Conversation";
 type Draft = { note: string; goal: string; excluded: string };
 type Row = { id: string; revision: number; saved: string };
 export type Product = Draft &
@@ -34,6 +34,7 @@ export type Product = Draft &
     review?: { decision: string; until: number };
   };
 type Index = {
+  creator: boolean;
   sessions: boolean;
   build_review: boolean;
   sources: string[];
@@ -280,6 +281,21 @@ function Workspace() {
       write(false);
     }
   };
+  if (
+    current?.creator ||
+    (!current &&
+      index.creator &&
+      new URLSearchParams(location.search).has("create"))
+  )
+    return (
+      <Creator
+        key={current?.id + "-" + current?.revision}
+        doc={current}
+        save={change}
+        disabled={writing || changed}
+        changed={changed}
+      />
+    );
   const discovery = "/discovery" + (id ? href(id) : "");
   const activity = current?.activity;
   return (
@@ -297,7 +313,12 @@ function Workspace() {
       </header>
       <main>
         <aside>
-          <a className="new" href="/products">
+          {index.creator && (
+            <a className="new" href="/products?create">
+              Create a product
+            </a>
+          )}
+          <a className={index.creator ? "" : "new"} href="/products">
             ＋ New idea
           </a>
           <h2>Saved ideas</h2>
@@ -334,6 +355,11 @@ function Workspace() {
             </span>
           </div>
           <h1>What would you like to make?</h1>
+          {index.creator && ready && !current.expired && (
+            <a href={"/products?create&from=" + current.id}>
+              Review this note for a new product →
+            </a>
+          )}
           <p>
             Use fictional details only. This server saves your edits for 30 days
             after each save. Nothing goes to a model while you type.

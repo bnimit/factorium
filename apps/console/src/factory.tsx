@@ -173,8 +173,8 @@ export function Factory() {
             ))}
         </nav>
         {data?.products && (
-          <a href="/products" target="_blank" rel="noreferrer">
-            Product workspace ↗
+          <a href="/products?create" target="_blank" rel="noreferrer">
+            Create a product ↗
           </a>
         )}
         <a href="/?demo=1">Replay</a>

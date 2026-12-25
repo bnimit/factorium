@@ -12,6 +12,8 @@ pub(in crate::pilot) mod build;
 mod candidate;
 #[path = "products/creation.rs"]
 mod creation;
+#[path = "products/creator.rs"]
+mod creator;
 #[path = "products/definition.rs"]
 pub(in crate::pilot) mod definition;
 #[path = "products/delivery.rs"]
@@ -50,6 +52,8 @@ use serde::Serialize;
 #[derive(Default)]
 pub struct Policy {
     pub workspace: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub creator: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creation: Option<factorium_domain::creation::TrialV1>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -281,7 +285,7 @@ impl<'a> Session<'a> {
 async fn index(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
     let items = s.book(json!({"op":"index"})).await?;
-    let out = json!({"sessions":cfg!(debug_assertions) && app.policy.discovery.as_ref().is_some_and(|d|d.sessions),"items":items,"build_review":app.policy.products.as_ref().is_some_and(|p|p.engineering_lead.is_some()&&p.trial_build_cap_micros==Some(0)),"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
+    let out = json!({"creator":creator::enabled(&app),"sessions":cfg!(debug_assertions) && app.policy.discovery.as_ref().is_some_and(|d|d.sessions),"items":items,"build_review":app.policy.products.as_ref().is_some_and(|p|p.engineering_lead.is_some()&&p.trial_build_cap_micros==Some(0)),"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
     s.finish(out).await
 }
 async fn read(
@@ -291,6 +295,20 @@ async fn read(
 ) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
     let mut d = s.snapshot(&id).await?;
+    if d["creator"].is_object() {
+        check(creator::enabled(&app))?;
+        d["creator"]["simulation"] = json!(creator::simulated(&app));
+        if creator::simulated(&app) {
+            let runs:Value=sqlx::query_scalar("SELECT coalesce(jsonb_object_agg(agent,run),'{}'::jsonb) FROM (
+                SELECT DISTINCT ON(snapshot->'grant'->>'agent') snapshot->'grant'->>'agent' AS agent,run FROM agent_runs
+                WHERE product=$1 AND revision=$2 AND snapshot->'grant'->>'scope'='creator.v1'
+                AND snapshot->>'state' IN ('review','ready','running','complete','accepted')
+                ORDER BY snapshot->'grant'->>'agent',sent DESC NULLS FIRST,expires DESC,run DESC) AS recent")
+                .bind(&id).bind(d["revision"].as_i64().ok_or(BAD)?).fetch_one(&mut *s.tx).await.map_err(offline)?;
+            d["creator"]["runs"] = runs;
+        }
+        return s.finish(d).await;
+    }
     if d["expired"] != true {
         if d["definition"].is_object() {
             d["fit"] = factorium_domain::profiles::fit(&d["definition"]);
@@ -398,10 +416,11 @@ async fn apply(
         || (engineering != matches!(op, "grant" | "decline"))
         || !matches!(
             (target, op),
-            (None, "create")
+            (None, "create" | "start_product")
                 | (
                     Some(_),
-                    "define"
+                    "creator"
+                        | "define"
                         | "apply_change"
                         | "design"
                         | "accept_design"
@@ -424,6 +443,12 @@ async fn apply(
     {
         return Err(BAD);
     }
+    if matches!(op, "creator" | "start_product") {
+        if !creator::enabled(app) {
+            return Err(S::NOT_FOUND);
+        }
+        creator::validate(&raw, op)?;
+    }
     let fingerprint = hash(json!([target, a]).to_string());
     let seen: Option<(String, String, i32)> = sqlx::query_as(
         "SELECT fingerprint,product,revision FROM product_commands WHERE command_id=$1::uuid",
@@ -434,18 +459,26 @@ async fn apply(
     .map_err(offline)?;
     if let Some((prior, id, n)) = seen {
         check(prior == fingerprint)?;
-        s.snapshot(&id).await?;
+        if op != "creator" || a["payload"]["op"] != "delete" {
+            s.snapshot(&id).await?;
+        }
         return s.finish(json!({"id":id,"revision":n})).await;
     }
     let current = if let Some(id) = target {
         let d = s.snapshot(id).await?;
-        check(d["revision"] == version && d["expired"] != true)?;
+        check(
+            d["revision"] == version
+                && d["expired"] != true
+                && d["creator"].is_object() == (op == "creator"),
+        )?;
         d
     } else {
         check(version == 0)?;
         Value::Null
     };
     let doc = match op {
+        "start_product" => creator::start(&mut s, &a).await?,
+        "creator" => creator::edit(&mut s, current, &a).await?,
         "design" | "accept_design" | "grant" | "decline" => {
             admission::change(&mut s, current, &a, actor).await?
         }

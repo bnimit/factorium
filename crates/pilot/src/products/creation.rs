@@ -90,7 +90,7 @@ async fn quote(s: &mut Session<'_>, r: &Run) -> Api<(String, i64)> {
         parent: None,
     };
     let p = &s.app.policy;
-    check(d["revision"] == r.revision && d["expired"] != true)?;
+    check(d["creator"].is_null() && d["revision"] == r.revision && d["expired"] != true)?;
     let (prompt, instruction) = prompts::active(s, "intake").await?;
     let request = factorium_domain::agent::TurnRequestV1 {
         module: None,

@@ -434,6 +434,38 @@ async fn request(
     audit(c, &app.policy.operator, "guided.consent", digest).await?;
     Ok(json!({"digest":digest}))
 }
+pub(in crate::pilot) async fn create_draft(
+    app: &App,
+    c: &mut PgConnection,
+    a: &Value,
+    creator: Option<Value>,
+) -> Api<Value> {
+    let owner = &app.policy.operator;
+    let total:i64=sqlx::query_scalar("SELECT count(DISTINCT id) FROM discovery_versions WHERE owner=$1 AND content IS NOT NULL AND saved>now()-interval '30 days'").bind(owner).fetch_one(&mut *c).await.map_err(offline)?;
+    if total >= 100 {
+        return Err(S::INSUFFICIENT_STORAGE);
+    }
+    let note = field(a, "note")?;
+    if !safe(note, 4096) {
+        return Err(BAD);
+    }
+    let mut excluded = "";
+    if let Some(v) = a.get("excluded") {
+        excluded = v.as_str().ok_or(BAD)?;
+        check(excluded.is_empty() || safe(excluded, 800))?;
+    }
+    let goal = a["goal"].as_str().unwrap_or("");
+    check(goal.is_empty() || safe(goal, 1000))?;
+    let id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(&mut *c)
+        .await
+        .map_err(offline)?;
+    let mut d = json!({"id":id,"revision":0,"note":note,"goal":goal,"excluded":excluded,"answers":{},"round":0,"grant":"","confirmed":false});
+    if let Some(plan) = creator {
+        d["creator"] = plan;
+    }
+    save(app, c, d).await
+}
 pub(in crate::pilot) async fn handle(
     app: &App,
     c: &mut PgConnection,
@@ -456,29 +488,13 @@ pub(in crate::pilot) async fn handle(
         return Ok(json!(rows));
     }
     if op == "create" {
-        let total:i64=sqlx::query_scalar("SELECT count(DISTINCT id) FROM discovery_versions WHERE owner=$1 AND content IS NOT NULL AND saved>now()-interval '30 days'").bind(owner).fetch_one(&mut *c).await.map_err(offline)?;
-        if total >= 100 {
-            return Err(S::INSUFFICIENT_STORAGE);
-        }
-        let note = field(a, "note")?;
-        if !safe(note, 4096) {
-            return Err(BAD);
-        }
-        let mut excluded = "";
-        if let Some(v) = a.get("excluded") {
-            excluded = v.as_str().ok_or(BAD)?;
-            check(excluded.is_empty() || safe(excluded, 800))?;
-        }
-        let goal = a["goal"].as_str().unwrap_or("");
-        check(goal.is_empty() || safe(goal, 1000))?;
-        let id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
-            .fetch_one(&mut *c)
-            .await
-            .map_err(offline)?;
-        return save(app,c,json!({"id":id,"revision":0,"note":note,"goal":goal,"excluded":excluded,"answers":{},"round":0,"grant":"","confirmed":false})).await;
+        return create_draft(app, c, a, None).await;
     }
     let id = field(a, "id")?;
     let mut d = read(app, c, id).await?;
+    if d["creator"].is_object() && op != "read" {
+        return Err(S::CONFLICT);
+    }
     if !evidence::current(&d) && !matches!(op, "sources" | "delete") {
         if op == "read" {
             return Ok(

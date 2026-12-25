@@ -2,6 +2,16 @@
 
 Open **Product workspace** on the pilot home page as the operator. Start with a single note in **Idea**. Wait for **Saved** before leaving. You can also enter a goal and exclusions directly and select **Confirm goal**. Manual planning needs no model key or repository.
 
+## Create a product from a note
+
+In the [local product demo](../README.md#quick-start), choose **Create a product** in the factory or Product workspace. Describe one fictional idea. **Save my idea** starts a private draft without calling a model or creating a build. For an existing workspace idea, choose **Review this note for a new product**, check the exact text and permit the copy. Only the note is copied. Legacy Ideas and the orchestration replay stay separate.
+
+Use **Save brief** for partial answers. Keep the original note visible as you correct the brief. Choose a target such as Browser or Android and mark required capabilities explicitly. **Confirm brief** checks available profiles. Native apps, microphone capture, automatic audio classification and shared services stay in planning. For example, preserve a voice-only journal as a native Android requirement. Changing it to a web form requires your own decision.
+
+**Pause saved draft** keeps saved answers. Reopen it from **Saved ideas** to resume or delete it. If another tab saves first, compare its version before retrying. The local demo loses its database when stopped.
+
+The standard demo uses manual entry. Debug workspaces with both the creator and simulated agent policies can preview an exact intake request, keep it private or request independent review. A separate test reviewer and worker must process that request. Refresh it, inspect the reply, accept it and choose **Add to draft**. Answer, skip or mark one question unsure at a time. Three skips or unsure answers leave a provisional brief. Resolve conflicts before confirming. The simulator cannot make paid requests.
+
 ## Clarify a note
 
 1. In **Clarify your idea**, answer one question at a time. Choose **I’m unsure** or **Skip** to leave something open. After three unanswered questions, pause or review a provisional brief. **Pause** leaves the saved draft available under **Saved ideas**.

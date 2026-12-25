@@ -3,7 +3,7 @@ use crate::catalog::hash;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub const CATALOG: &str = include_str!("../../../config/product-profiles.json");
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Needs {
     pub shared: bool,

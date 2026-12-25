@@ -612,6 +612,7 @@ def fixture(demo=False, remote=Remote, engineering=None):
                 )
                 profile["products"] = dict(
                     workspace=True,
+                    creator=True,
                     engineering_lead="engineer",
                     trial_build_cap_micros=0,
                 )

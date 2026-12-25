@@ -110,3 +110,67 @@ mod tests {
         assert_eq!(before, s.digest());
     }
 }
+
+/// Half-open Unicode scalar offsets into the unmodified note.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuoteV1 {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+}
+impl QuoteV1 {
+    pub fn matches(&self, note: &str) -> bool {
+        self.start < self.end
+            && self.end <= note.chars().count()
+            && !self.text.trim().is_empty()
+            && note
+                .chars()
+                .skip(self.start)
+                .take(self.end - self.start)
+                .eq(self.text.chars())
+    }
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntentV1 {
+    pub audience: String,
+    pub job: String,
+    pub outcome: String,
+    pub devices: String,
+    pub data: String,
+    pub exclusions: String,
+    pub uncertainties: String,
+    pub quotes: Vec<QuoteV1>,
+    pub platform: String,
+    pub needs: crate::profiles::Needs,
+}
+impl IntentV1 {
+    pub fn draft(note: &str) -> Self {
+        Self {
+            quotes: vec![QuoteV1 {
+                start: 0,
+                end: note.chars().count(),
+                text: note.into(),
+            }],
+            ..Default::default()
+        }
+    }
+    pub fn fields(&self) -> [&str; 8] {
+        [
+            &self.audience,
+            &self.job,
+            &self.outcome,
+            &self.devices,
+            &self.data,
+            &self.platform,
+            &self.exclusions,
+            &self.uncertainties,
+        ]
+    }
+    pub fn fit(&self) -> serde_json::Value {
+        crate::profiles::fit(
+            &serde_json::json!({"spec":{"platform":self.platform,"needs":self.needs},"source":{"excluded":self.exclusions}}),
+        )
+    }
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Product } from "./Workspace";
+import { request, send, type Product } from "./Workspace";
 import type { Command } from "./Evidence";
 
 type Question = {
@@ -14,6 +14,7 @@ type Brief = Record<
   string
 >;
 export type ConversationData = {
+  creator?: Plan;
   intent?: Brief;
   grant?: string;
   round: number;
@@ -481,5 +482,546 @@ export function Conversation({
       )}
       {error && <p role="alert">{error}</p>}
     </fieldset>
+  );
+}
+
+const fields = {
+  audience: "Who is this for?",
+  job: "What do they need to do?",
+  outcome: "What should change for them?",
+  devices: "Which devices will they use?",
+  data: "What information will they keep?",
+  platform: "Where must it run?",
+  exclusions: "What must it leave out?",
+  uncertainties: "What is still uncertain?",
+};
+const needs = {
+  native: "Native app or device integration",
+  microphone: "Microphone capture",
+  transcription: "Automatic transcription or audio classification",
+  shared: "Shared records or accounts",
+  external: "External services",
+  offline: "Work offline",
+};
+type Intent = Record<keyof typeof fields, string> & {
+  needs: Record<keyof typeof needs, boolean>;
+};
+type Suggestion = {
+  summary: string;
+  question: string;
+  why: string;
+  conflict: string;
+  quotes: { text: string }[];
+};
+export type Plan = {
+  runs?: Record<string, string>;
+  phase: string;
+  intent: Intent;
+  answers: (Suggestion & { answer: string })[];
+  suggestion?: Suggestion;
+  conflict?: string;
+  origin: string;
+  simulation: boolean;
+  fit?: {
+    rejected: { reasons: string[] }[];
+    eligible: { planning_only?: string }[];
+  };
+};
+export type Commit = (op: string, fields?: object) => void;
+
+function StartProduct() {
+  const from = new URLSearchParams(location.search).get("from");
+  const [source, show] = useState<Product>(),
+    [note, edit] = useState(""),
+    [permission, allow] = useState(false),
+    [error, fail] = useState(""),
+    [busy, lock] = useState(false);
+  const [key, rekey] = useState(() => crypto.randomUUID());
+  useEffect(() => {
+    if (!from) return;
+    if (!/^[a-f0-9-]{36}$/.test(from)) {
+      fail("Invalid note reference.");
+      return;
+    }
+    request<Product>("/" + from)
+      .then((d) => {
+        if (d.creator || d.expired)
+          throw Error("Choose a current workspace note.");
+        show(d);
+        edit(d.note);
+      })
+      .catch((e) => fail(e.message));
+  }, [from]);
+  async function start() {
+    lock(true);
+    try {
+      const receipt = await request<{ id: string }>("", {
+        action: "start_product",
+        command_id: key,
+        expected_revision: 0,
+        note,
+        ...(source
+          ? { source: { id: source.id, revision: source.revision, permission } }
+          : {}),
+      });
+      location.assign("/products?product=" + receipt.id);
+    } catch (e) {
+      fail((e as Error).message);
+      lock(false);
+    }
+  }
+  return (
+    <>
+      <h1>What would you like to make?</h1>
+      <p>
+        Start with one sentence. Use fictional details only. You can write the
+        brief yourself without an API key.
+      </p>
+      <fieldset disabled={busy}>
+        {from ? (
+          <>
+            <blockquote>{note}</blockquote>
+            <label>
+              <input
+                type="checkbox"
+                checked={permission}
+                onChange={(e) => allow(e.target.checked)}
+              />{" "}
+              Copy just this note into a separate private draft
+            </label>
+          </>
+        ) : (
+          <label>
+            Your idea
+            <textarea
+              rows={5}
+              maxLength={4096}
+              value={note}
+              onChange={(e) => {
+                edit(e.target.value);
+                rekey(crypto.randomUUID());
+              }}
+            />
+          </label>
+        )}
+        <button
+          className="primary"
+          disabled={!note.trim() || (!!from && !permission)}
+          onClick={start}
+        >
+          {from ? "Import note" : "Save my idea"}
+        </button>
+        {from && <a href="/products">Cancel import</a>}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+type Turn = {
+  state: string;
+  run: string;
+  sequence: number;
+  subject: string;
+  proposal?: object;
+};
+export function ReviewedTurn({
+  doc,
+  agent,
+  commit,
+}: {
+  doc: Product;
+  agent: string;
+  commit: Commit;
+}) {
+  const [preview, show] = useState<{
+      body: object;
+      quote: string;
+      model: string;
+      estimate: number;
+      maximum: number;
+    }>(),
+    [run, set] = useState<Turn>(),
+    [error, fail] = useState(""),
+    [busy, lock] = useState(false);
+  const base = "/" + doc.id,
+    route = { agent, provider: "openai", expected_revision: doc.revision },
+    path = base + "/agent-runs";
+  const pending = doc.creator?.runs?.[agent];
+  useEffect(() => {
+    if (!pending) return;
+    let current = true;
+    request<Turn>(path + "/" + pending)
+      .then((r) => {
+        if (current) set(r);
+      })
+      .catch(() => {
+        if (current) fail("Check the saved request before continuing.");
+      });
+    return () => {
+      current = false;
+    };
+  }, [pending, path]);
+  async function perform(op: string) {
+    lock(true);
+    fail("");
+    try {
+      if (op === "preview") {
+        const p = await request<NonNullable<typeof preview>>(
+          base + "/agent-route",
+          route,
+        );
+        if (!p.body)
+          throw Error("No eligible simulated route. Continue manually.");
+        show(p);
+      } else if (op === "request" && preview) {
+        set(
+          await request<Turn>(path, {
+            ...route,
+            consent: true,
+            command_id: crypto.randomUUID(),
+            quote: preview.quote,
+          }),
+        );
+        show(undefined);
+      } else if (run) {
+        if (op === "refresh") set(await request<Turn>(path + "/" + run.run));
+        else if (op === "use") commit("use_turn", { run: run.run });
+        else
+          set(
+            await request<Turn>(path + "/" + run.run + "/commands", {
+              action: op,
+              command_id: crypto.randomUUID(),
+              expected_revision: doc.revision,
+              sequence: run.sequence,
+              subject: run.subject,
+            }),
+          );
+      }
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <details>
+      <summary>Simulate a reviewed {agent} request</summary>
+      <fieldset disabled={busy}>
+        <p>
+          Local test provider · $0 actual spend. An independent reviewer must
+          approve this exact request before a worker can respond.
+        </p>
+        {!run && !preview && (
+          <button onClick={() => perform("preview")}>Preview disclosure</button>
+        )}
+        {preview && (
+          <>
+            <p>
+              {preview.model} · simulated estimate {money(preview.estimate)} ·
+              maximum {money(preview.maximum)}
+            </p>
+            <pre>{JSON.stringify(preview.body, null, 2)}</pre>
+            <button onClick={() => show(undefined)}>Keep private</button>
+            <button onClick={() => perform("request")}>Request review</button>
+          </>
+        )}
+        {run && (
+          <>
+            <p role="status">
+              {run.state} · {run.run}
+            </p>
+            <button onClick={() => perform("refresh")}>Refresh request</button>
+            {run.proposal && <pre>{JSON.stringify(run.proposal, null, 2)}</pre>}
+            {run.state === "complete" && run.proposal && (
+              <button onClick={() => perform("accept")}>
+                Accept suggestion
+              </button>
+            )}
+            {run.state === "accepted" && (
+              <button onClick={() => perform("use")}>Add to draft</button>
+            )}
+            {["accepted", "cancelled", "declined", "blocked", "stale"].includes(
+              run.state,
+            ) && <button onClick={() => set(undefined)}>Set aside</button>}
+            {["review", "ready", "complete"].includes(run.state) && (
+              <button onClick={() => perform("cancel")}>Cancel request</button>
+            )}
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </fieldset>
+    </details>
+  );
+}
+function Clarify({
+  doc,
+  commit,
+  mark,
+}: {
+  doc: Product;
+  commit: Commit;
+  mark: (v: boolean) => void;
+}) {
+  const c = doc.creator!,
+    q = c.suggestion;
+  const [intent, edit] = useState(c.intent),
+    [answer, type] = useState(""),
+    [resolve, ack] = useState(false);
+  const dirty = JSON.stringify(intent) !== JSON.stringify(c.intent);
+  useEffect(() => mark(dirty || !!answer), [mark, dirty, answer]);
+  const ready = Object.keys(fields)
+    .slice(0, 6)
+    .every((k) => intent[k as keyof typeof fields].trim());
+  const respond = (answer: string) => commit("respond", { answer });
+  const submit = (confirm: boolean) =>
+    commit("intent", { intent, confirm, resolve });
+  return (
+    <>
+      {c.answers.map((a) => (
+        <p key={a.question}>
+          {a.question} <strong>{a.answer}</strong>
+        </p>
+      ))}
+      {c.phase === "provisional" && (
+        <p role="status">
+          Provisional brief · Fill in the essential decisions when you’re ready.
+        </p>
+      )}
+      {c.conflict && (
+        <p role="alert">Conflicting requirements · {c.conflict}</p>
+      )}
+      {q ? (
+        <section>
+          <span className="tag">Simulated intake</span>
+          <p>{q.summary}</p>
+          {q.quotes.map((s, i) => (
+            <blockquote key={i}>{s.text}</blockquote>
+          ))}
+          <label>
+            {q.question}
+            <textarea value={answer} onChange={(e) => type(e.target.value)} />
+          </label>
+          <p>{q.why}</p>
+          <button
+            className="primary"
+            disabled={!answer.trim()}
+            onClick={() => respond(answer)}
+          >
+            Save answer
+          </button>
+          <button onClick={() => respond("unsure")}>I’m unsure</button>
+          <button onClick={() => respond("skip")}>Skip</button>
+        </section>
+      ) : (
+        <>
+          {c.simulation && c.phase === "draft" && !dirty && (
+            <ReviewedTurn doc={doc} agent="intake" commit={commit} />
+          )}
+          <h2>Describe the first outcome</h2>
+          <p>
+            Manual brief · Your words stay editable. Save partial answers or
+            complete the first six fields to check what can run.
+          </p>
+          {(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
+            <label key={k}>
+              {fields[k]}
+              <input
+                value={intent[k]}
+                maxLength={512}
+                placeholder={
+                  k === "platform"
+                    ? "For example, Browser or Android"
+                    : undefined
+                }
+                onChange={(e) => edit({ ...intent, [k]: e.target.value })}
+              />
+            </label>
+          ))}
+          <fieldset>
+            <legend>Which capabilities are essential?</legend>
+            {(Object.keys(needs) as (keyof typeof needs)[]).map((k) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  checked={intent.needs[k]}
+                  onChange={(e) =>
+                    edit({
+                      ...intent,
+                      needs: { ...intent.needs, [k]: e.target.checked },
+                    })
+                  }
+                />
+                {needs[k]}
+              </label>
+            ))}
+          </fieldset>
+          {c.conflict && (
+            <label>
+              <input
+                type="checkbox"
+                checked={resolve}
+                onChange={(e) => ack(e.target.checked)}
+              />{" "}
+              I resolved the conflict in this brief
+            </label>
+          )}
+          <button onClick={() => submit(false)}>Save brief</button>
+          <button
+            className="primary"
+            disabled={!ready || (!!c.conflict && !resolve)}
+            onClick={() => submit(true)}
+          >
+            Confirm brief
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+export function Creator({
+  doc,
+  save,
+  disabled,
+  changed,
+}: {
+  doc?: Product;
+  save: (a: string, f: object) => Promise<void>;
+  disabled: boolean;
+  changed: boolean;
+}) {
+  const [error, fail] = useState(""),
+    [busy, lock] = useState(false);
+  const c = doc?.creator;
+  const [dirty, mark] = useState(false);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  const commit: Commit = async (op, fields = {}) => {
+    if (!doc || disabled || busy) return;
+    lock(true);
+    fail("");
+    try {
+      if (op === "delete") {
+        if (
+          window.confirm("Delete this product draft and its saved answers?")
+        ) {
+          await send(doc, "creator", { payload: { op } });
+          mark(false);
+          location.assign("/products");
+        }
+      } else await save("creator", { payload: { op, ...fields } });
+    } catch (e) {
+      fail((e as Error).message || "Compare the latest draft before saving.");
+    } finally {
+      lock(false);
+    }
+  };
+  const blocked = c?.phase === "planning_only";
+  return (
+    <>
+      <header>
+        <a href="/products" className="brand">
+          <i aria-hidden />
+          Factorium
+        </a>
+        <span>Create a product</span>
+        <span className="tag">Local · $0</span>
+        <a href="/products">Saved ideas</a>
+      </header>
+      <main>
+        <aside>
+          <a className="new" href="/products?create">
+            New product
+          </a>
+          <a href="/products">Product workspace</a>
+          <a href="/">Pilot home</a>
+        </aside>
+        <article>
+          {!c || !doc ? (
+            <StartProduct />
+          ) : (
+            <>
+              <div className="line">
+                <strong>
+                  {c.origin === "import" ? "Imported note" : "Your note"}
+                </strong>
+                <span role="status">
+                  {dirty ? "Unsaved changes" : "Saved · v" + doc.revision}
+                </span>
+              </div>
+              <blockquote>{doc.note}</blockquote>
+              {changed && (
+                <p role="alert">
+                  Newer version available.{" "}
+                  <a href={location.href} target="_blank" rel="noreferrer">
+                    Compare saved version
+                  </a>
+                </p>
+              )}
+              {error && <p role="alert">{error}</p>}
+              <fieldset disabled={busy || disabled}>
+                {c.phase === "paused" ? (
+                  <>
+                    <h2>Draft paused</h2>
+                    <button onClick={() => commit("resume")}>
+                      Resume draft
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {blocked && (
+                      <section>
+                        <h2>Planning only</h2>
+                        <p>
+                          Your requirements are saved. No build has started.
+                        </p>
+                        {[
+                          ...new Set([
+                            ...(c.fit?.rejected.flatMap((p) => p.reasons) ||
+                              []),
+                            ...(c.fit?.eligible.map((p) => p.planning_only) ||
+                              []),
+                          ]),
+                        ].map((r) => r && <p key={r}>{r}</p>)}
+                      </section>
+                    )}
+                    {c.phase === "confirmed" && <h2>Brief confirmed</h2>}
+                    <Clarify doc={doc} commit={commit} mark={mark} />
+                  </>
+                )}
+                <section>
+                  {c.phase !== "paused" && (
+                    <button disabled={dirty} onClick={() => commit("pause")}>
+                      Pause saved draft
+                    </button>
+                  )}
+                  <button onClick={() => commit("delete")}>Delete draft</button>
+                </section>
+              </fieldset>
+            </>
+          )}
+        </article>
+        <aside>
+          <strong>Draft privacy</strong>
+          <p>
+            Saved for 30 days after each save. This local workspace uses
+            fictional data only.
+          </p>
+          <p>
+            {c?.simulation
+              ? "Optional reviewed simulations are available."
+              : "Manual entry · No model requests."}
+          </p>
+          <p>No build or publication.</p>
+        </aside>
+      </main>
+    </>
   );
 }

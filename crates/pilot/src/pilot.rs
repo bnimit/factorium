@@ -586,7 +586,7 @@ pub async fn handle(
             Ok(Json(json!({
             "simulation":cfg!(debug_assertions),
             "valid_for":actor.exp.min(actor.auth_time+300).saturating_sub(now()),
-            "products":p.products.as_ref().is_some_and(|p|p.workspace)&&role=="operator","discovery":p.discovery.is_some(),"studio":p.studio_operator.as_ref()==Some(&p.operator), "enabled":enabled, "generation":generation, "actor":who, "role":role,
+            "creator":cfg!(debug_assertions)&&p.products.as_ref().is_some_and(|p|p.creator)&&role=="operator","products":p.products.as_ref().is_some_and(|p|p.workspace)&&role=="operator","discovery":p.discovery.is_some(),"studio":p.studio_operator.as_ref()==Some(&p.operator), "enabled":enabled, "generation":generation, "actor":who, "role":role,
             "project":p.project, "repository":p.name, "issue":p.issue,
             "publishing":p.engineering.as_ref().is_some_and(|s|s.delivery.is_some()),"engineering":p.engineering.is_some(),"share_body":p.share_body, "cap":settings.cap(p), "committed":spent.values().sum::<i64>(), "routing":routing,
             "providers":p.tariffs, "jobs":jobs

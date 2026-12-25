@@ -222,6 +222,9 @@ pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
         Err(S::NOT_FOUND | S::CONFLICT) => return Ok(false),
         Err(e) => return Err(e),
     };
+    if r.grant.scope == "creator.v1" && (!creator::simulated(s.app) || d["creator"].is_null()) {
+        return Ok(false);
+    }
     if r.grant.scope == "offline-source.v1" {
         return match tasks::Review::load(s, &d).await {
             Ok(review) => source_current(s, r, &d, &review).await,
@@ -279,10 +282,27 @@ struct Prepared {
 }
 async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<Prepared> {
     check(d["revision"] == a.expected_revision && d["expired"] != true)?;
-    let goal = field(d, "goal")?;
+    let context;
+    let creating = d["creator"].is_object();
+    let goal = if creating {
+        check(
+            creator::simulated(s.app)
+                && a.parent.is_none()
+                && a.module.is_none()
+                && a.source_task.is_none(),
+        )?;
+        context = memory::creator_context(d, &a.agent)?;
+        context.as_str()
+    } else {
+        field(d, "goal")?
+    };
     let excluded = field(d, "excluded")?;
     check(discovery::permitted(goal) && (excluded.is_empty() || discovery::permitted(excluded)))?;
-    let (prompt, instruction) = prompts::active(s, &a.agent).await?;
+    let (prompt, mut instruction) = prompts::active(s, &a.agent).await?;
+    if creating {
+        instruction.push(' ');
+        instruction.push_str(prompts::creator(&a.agent)?);
+    }
     let (turn, previous) = if let Some(parent) = &a.parent {
         let prior = load(s, id, parent).await?;
         check(
@@ -380,6 +400,9 @@ async fn preview(
                     o.selection["comparison"] = report;
                 }
             }
+            if d["creator"].is_object() {
+                o.selection["body"] = o.body;
+            }
             o.selection
         }
         Err(code) => json!({"blocked":code}),
@@ -399,7 +422,14 @@ async fn create(
         return s.finish(out).await;
     }
 
-    check(a.consent)?;
+    check(a.consent && (d["creator"].is_null() || a.quote.is_some()))?;
+    if d["creator"].is_object() {
+        let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE product=$1 AND revision=$2
+          AND snapshot->'grant'->>'scope'='creator.v1' AND snapshot->'grant'->>'agent'=$3
+          AND snapshot->>'state' IN ('review','ready','running','paused','complete') AND expires>clock_timestamp())")
+          .bind(&id).bind(a.route.expected_revision).bind(&a.route.agent).fetch_one(&mut *s.tx).await.map_err(offline)?;
+        check(!pending)?;
+    }
     let Prepared {
         turn,
         prompt,
@@ -425,7 +455,9 @@ async fn create(
         policy: app.pin.clone(),
         until: s.until,
         tools: vec![],
-        scope: if a.route.source_task.is_some() {
+        scope: if d["creator"].is_object() {
+            "creator.v1"
+        } else if a.route.source_task.is_some() {
             "offline-source.v1"
         } else if a.route.module.is_some() {
             "offline-module.v1"

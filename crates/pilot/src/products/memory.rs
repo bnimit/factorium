@@ -96,3 +96,19 @@ pub(super) async fn withdraw(s: &mut Session<'_>, id: &str) -> Api<()> {
         .bind(id).execute(&mut *s.tx).await.map_err(offline)?;
     Ok(())
 }
+
+pub(super) fn creator_context(d: &Value, agent: &str) -> Api<String> {
+    let c = &d["creator"];
+    check(agent == "intake" && c["phase"] == "draft" && c["suggestion"].is_null())?;
+    let mut fields = c["intent"].clone();
+    fields.as_object_mut().ok_or(BAD)?.remove("quotes");
+    let answers: Vec<_> = c["answers"]
+        .as_array()
+        .ok_or(BAD)?
+        .iter()
+        .map(|v| json!({"question":v["question"],"answer":v["answer"]}))
+        .collect();
+    let context = json!({"note":d["note"],"owner_fields":fields,"answers":answers}).to_string();
+    check(discovery::permitted(&context))?;
+    Ok(context)
+}
