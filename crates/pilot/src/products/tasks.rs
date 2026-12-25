@@ -635,7 +635,8 @@ async fn compile_work(
                 "SELECT snapshot#>>'{grant,agent}',(snapshot#>>'{grant,maximum}')::bigint
                  FROM agent_runs WHERE product=$1 AND snapshot#>>'{grant,selection,manifest}'=$2 AND sent IS NOT NULL")
                 .bind(field(d,"id")?).bind(field(work,"digest")?).fetch_all(&mut *s.tx).await.map_err(offline)?;
-            check(rows.len() <= tasks.len())?;
+            // One critique per candidate, plus at most two scoped repairs.
+            check(rows.len() <= tasks.len() + 5)?;
             for (role, amount) in rows {
                 check(rates.get(&role) == Some(&amount))?;
                 *consumed.entry(role).or_insert(0i64) += amount;
@@ -663,7 +664,7 @@ async fn compile_work(
             json!({"task":task,"inputs":input["inputs"],"maximum":routes[&task.role]["maximum"]}),
         );
     }
-    let subject = json!({"schema":"work.v1","review":w["review"],"revision":version,"origin":source,"routes":routes,"nodes":nodes,
+    let subject = json!({"schema":"work.v1","grader":verification::harness(),"review":w["review"],"revision":version,"origin":source,"routes":routes,"nodes":nodes,
         "cost":cost,"generation":s.generation,"policy":s.app.pin,"until":w["subject"]["until"]});
     let digest = hash(subject.to_string());
     Ok(
@@ -711,6 +712,7 @@ pub(super) async fn refresh_plan(s: &mut Session<'_>, d: &mut Value) -> Api<()> 
         w["state"] = json!("blocked");
         w["blocked"] = json!(["Prompts, routes or budget changed. Review a new plan."]);
         w["approved_by"] = Value::Null;
+        w["evaluation"] = Value::Null;
     }
     Ok(())
 }

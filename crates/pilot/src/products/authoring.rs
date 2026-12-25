@@ -7,9 +7,10 @@ use factorium_domain::{agent::RunV1, creation::PatchV1, task_graph::WorkTask};
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/products/source-builder", post(worker))
+        .route("/v1/products/source-evaluation", post(verification::worker))
         .layer(axum::extract::DefaultBodyLimit::max(4096))
 }
-fn approved<'a>(app: &App, d: &'a Value) -> Api<&'a Value> {
+pub(super) fn approved<'a>(app: &App, d: &'a Value) -> Api<&'a Value> {
     let c = &d["creator"];
     let w = &c["work"];
     check(
@@ -30,6 +31,9 @@ fn approved<'a>(app: &App, d: &'a Value) -> Api<&'a Value> {
 
 pub(super) fn context(app: &App, d: &Value, id: &str, agent: &str) -> Api<Value> {
     let w = approved(app, d)?;
+    if id.starts_with(':') {
+        return verification::context(app, d, id, agent);
+    }
     check(w["build"].is_null() && w["completed"][id].is_null())?;
     let nodes = w["subject"]["nodes"].as_array().ok_or(BAD)?;
     let task = &nodes
@@ -81,6 +85,9 @@ pub(super) fn adopt(app: &App, d: &mut Value, r: &RunV1, raw: &str) -> Api<()> {
     check(matches(app, d, r) && r.origin == "simulated_model" && r.receipt.is_some())?;
     let task_id = field(&r.grant.selection, "source_task")?;
     let context = context(app, d, task_id, &r.grant.agent)?;
+    if task_id.starts_with(':') {
+        return verification::adopt(d, r, raw, &context);
+    }
     let task: WorkTask = serde_json::from_value(context["task"].clone()).map_err(|_| BAD)?;
     let files: Vec<File> = serde_json::from_str(raw).map_err(|_| BAD)?;
     check(files.len() == task.write.len())?;
@@ -125,6 +132,7 @@ pub(super) fn adjust(
             && inv["digest"] == digest
             && inv == &candidate::creator_tree(work)?
             && nodes.len() == work["completed"].as_object().ok_or(BAD)?.len()
+            && work["attempts"].is_null()
             && (failed || work["build"].is_null())
             && patch.path != "src/domain.test.mjs",
     )?;

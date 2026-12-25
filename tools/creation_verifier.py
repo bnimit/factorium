@@ -1,5 +1,10 @@
 """Check a sealed offline module in a separate host process. No expected answers enter Chromium."""
+import base64
+import hashlib
+import hmac
 import json
+import os
+import secrets
 from pathlib import Path
 import sys
 
@@ -97,7 +102,51 @@ def accept(grant, trust, sealed, result, steps):
     return frames
 
 
+def claim_source(call, item):
+    key = secrets.token_bytes(32)
+    job = call("claim", commitment=sha(key), **item)
+    require(
+        job["target"]["candidate"] == item["candidate"]
+        and job["target"]["id"] == item["id"]
+        and job["revision"] == item["revision"] + 1
+    )
+    return job, key
+
+
+def submission(job, key, report):
+    signed = canonical(report)
+    return dict(
+        action="finish",
+        id=job["target"]["id"],
+        revision=job["revision"],
+        candidate=job["target"]["candidate"],
+        key=base64.b64encode(key).decode(),
+        tag=base64.b64encode(hmac.digest(key, signed, hashlib.sha256)).decode(),
+        report=json.loads(signed),
+    )
+
+
+def verify_sources(call, private):
+    from protected_checks import source_report
+
+    for item in call("next")["items"]:
+        job, key = claim_source(call, item)
+        call(**submission(job, key, source_report(job, private)))
+
+
 def main():
+    if sys.argv[1:] == ["source-once"]:
+        from product_runner import connect
+        from design_evaluator import case_directory
+
+        path = Path(os.environ["EVALUATOR_ASSERTION_FILE"])
+        call = connect(
+            int(os.environ["PILOT_PORT"]),
+            lambda: path.read_text().strip(),
+            "/v1/products/source-evaluation",
+        )
+        verify_sources(call, case_directory())
+        return
     root, key, *public = sys.argv[1:]
     host = worker.Host(
         root, "verifier", key, dict(zip(worker.ROLES, public, strict=True))

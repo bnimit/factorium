@@ -184,6 +184,24 @@ struct Observation {
     repeated: String,
 }
 
+/// The independent evaluator commits a fresh secret when claiming a job.
+/// Neither the secret nor the authenticated report enters the owner projection.
+pub(in crate::pilot::products) fn authenticate_report(
+    commitment: &Value,
+    key: &str,
+    tag: &str,
+    report: &Value,
+) -> Api<()> {
+    let bytes = STANDARD.decode(key).map_err(|_| BAD)?;
+    check(bytes.len() == 32 && *commitment == hash(&bytes))?;
+    hmac::verify(
+        &hmac::Key::new(hmac::HMAC_SHA256, &bytes),
+        report.to_string().as_bytes(),
+        &STANDARD.decode(tag).map_err(|_| BAD)?,
+    )
+    .map_err(|_| S::CONFLICT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

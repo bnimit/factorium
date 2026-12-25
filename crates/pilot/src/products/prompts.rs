@@ -144,11 +144,12 @@ pub(super) async fn turn(
 fn creator(agent: &str) -> Api<&'static str> {
     match agent {
         "backend" | "frontend" | "integration" => Ok(
-            "For a reviewed work task produce only the assigned offline files. Never change dependencies, tests owned by the evaluator or build plumbing.",
+            "For a reviewed work task produce only the assigned offline files. For source-repair.v1 return a single JSON object in next with the same path and corrected source. Never change dependencies, tests owned by the evaluator or build plumbing.",
         ),
-        "review" | "docs" => {
-            Ok("Use only the public acceptance contract. No execution or external tools.")
-        }
+        "review" => Ok(
+            "Independently critique source against the public contract, including exclusions and safety. No tools. In next return a JSON object with a short reason and finding equal to clear, concern or critical. Never certify a build.",
+        ),
+        "docs" => Ok("Use only the public acceptance contract. No execution or external tools."),
         "design" => Ok(
             "Propose an inert single-record design respecting exclusions. In next return JSON encoded strings title, navigation (tabs or steps), field, action, records, empty and error. Distinct accessible labels, no code or links.",
         ),

@@ -10,9 +10,20 @@ export type Work = {
     digest: string;
     tree: string;
     files: Record<string, string>;
-    origins: Record<string, { kind: string }>;
+    origins: Record<string, { kind: string; agent?: string }>;
   };
   build?: { state: string; distribution?: string; until?: number };
+  evaluation?: {
+    state: string;
+    verified: boolean;
+    path?: string;
+    checks?: Record<string, string>;
+    until?: number;
+    issue?: { pause: string };
+    receipt?: string;
+    critique: { finding: string; reason: string };
+  };
+  attempts?: unknown[];
   blocked: string[];
   skipped: string[];
   subject: {
@@ -119,7 +130,12 @@ export function WorkPlan({ doc, commit }: { doc: Product; commit: Commit }) {
           </details>
           <p role="status">Work plan · {w.state}</p>
           {w.state === "approved" && (
-            <AuthorWork doc={doc} work={w} commit={commit} />
+            <AuthorWork
+              key={w.inventory?.digest ?? w.digest}
+              doc={doc}
+              work={w}
+              commit={commit}
+            />
           )}
           {w.state === "planned" && (
             <>
@@ -226,12 +242,12 @@ function AuthorWork({
       )}
       {b && (
         <>
-          <p role="status">Local build · {b.state}</p>
+          <p role="status">
+            Local build ·{" "}
+            {work.evaluation?.verified ? "verified locally" : b.state}
+          </p>
           {b.state === "unverified" ? (
-            <p>
-              Author checks passed. Independent verification is still required.
-              Preview and export are unavailable.
-            </p>
+            <IndependentChecks doc={doc} work={work} commit={commit} />
           ) : b.state === "failed" ||
             (b.until && b.until * 1000 <= Date.now()) ? (
             <p>Review a fresh work plan before trying again.</p>
@@ -242,6 +258,100 @@ function AuthorWork({
             </p>
           )}
         </>
+      )}
+    </section>
+  );
+}
+
+function IndependentChecks({
+  doc,
+  work,
+  commit,
+}: {
+  doc: Product;
+  work: Work;
+  commit: Commit;
+}) {
+  const ev = work.evaluation;
+  const attempts = work.attempts?.length ?? 0;
+  const agent = ev?.path && work.inventory?.origins[ev.path]?.agent;
+  if (!doc.creator?.local_evaluator)
+    return (
+      <p>
+        Author checks passed. Configure a separate evaluator to verify the app.
+        Preview and export are unavailable.
+      </p>
+    );
+  return (
+    <section>
+      <h3>Independent verification</h3>
+      <p role="status">
+        Independent checks · {ev?.state ?? "awaiting critique"}
+      </p>
+      <p>
+        Local simulation · {attempts} of 2 repairs used. Preview and export are
+        unavailable.
+      </p>
+      {!ev && (
+        <>
+          <p>
+            Review the source separately. A critical finding stops the build.
+            Otherwise, adding the critique queues an offline rebuild and browser
+            checks.
+          </p>
+          <ReviewedTurn
+            doc={doc}
+            commit={commit}
+            task={":critique" + attempts}
+            agent="review"
+          />
+        </>
+      )}
+      {ev && (
+        <p>
+          Source critique · {ev.critique.finding} — {ev.critique.reason}
+        </p>
+      )}
+      {ev?.checks && (
+        <details>
+          <summary>Check results · AC1</summary>
+          {Object.entries(ev.checks).map(([name, state]) => (
+            <p key={name}>
+              {name} · {state}
+            </p>
+          ))}
+          <p>Receipt · {ev.receipt}</p>
+        </details>
+      )}
+      {ev?.state === "repair" && agent && (
+        <>
+          <p>
+            Review a replacement for {ev.path}. A new build, critique and full
+            check are required.
+          </p>
+          <ReviewedTurn
+            doc={doc}
+            commit={commit}
+            task={":repair" + (attempts + 1)}
+            agent={agent}
+          />
+        </>
+      )}
+      {ev?.state === "escalated" && (
+        <p role="alert">
+          Stopped · {ev.issue?.pause}. Review the findings before proposing a
+          new plan.
+        </p>
+      )}
+      {(ev?.state === "queued" || ev?.state === "checking") && (
+        <p>
+          {ev.until && ev.until * 1000 <= Date.now()
+            ? "The evaluator lease expired. Check the worker and request a fresh plan."
+            : "Waiting for the independent evaluator. Reload to check progress."}
+        </p>
+      )}
+      {ev?.verified && (
+        <p>This version passed the approved local record checks.</p>
       )}
     </section>
   );

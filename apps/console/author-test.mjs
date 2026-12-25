@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-const { origin, token, id } = JSON.parse(readFileSync(0, "utf8"));
+const { origin, token, id, evaluation } = JSON.parse(readFileSync(0, "utf8"));
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -23,14 +23,44 @@ try {
   assert(
     await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   );
-  const b = p.getByRole("button", { name: "Request local build" });
-  assert(await b.isDisabled());
-  await p.getByLabel(/Run the locked type check/).check();
-  await b.press("Enter");
-  await p.getByText("Local build · queued").waitFor();
-  console.log(
-    "PASS source inventory, mobile approval and explicit local build",
-  );
+  if (evaluation) {
+    await p.getByText("Independent checks · " + evaluation).waitFor();
+    await p.getByText("Check results · AC1").click();
+    await p
+      .getByText(
+        "persistence · " + (evaluation === "repair" ? "failed" : "pass"),
+      )
+      .waitFor();
+    assert.equal(
+      await p
+        .getByRole("button", { name: /preview app|export source/i })
+        .count(),
+      0,
+    );
+    if (evaluation === "repair") {
+      await p.getByText("Simulate a reviewed frontend request").click();
+      await p
+        .getByRole("button", { name: "Preview disclosure" })
+        .last()
+        .click();
+      await p.getByText(/source-repair.v1/).waitFor();
+    }
+    assert(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    console.log("PASS mobile independent checks", evaluation);
+  } else {
+    const b = p.getByRole("button", { name: "Request local build" });
+    assert(await b.isDisabled());
+    await p.getByLabel(/Run the locked type check/).check();
+    await b.press("Enter");
+    await p.getByText("Local build · queued").waitFor();
+    console.log(
+      "PASS source inventory, mobile approval and explicit local build",
+    );
+  }
 } finally {
   await browser.close();
 }

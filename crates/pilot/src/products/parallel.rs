@@ -1,7 +1,7 @@
 //! Task workers get immutable inputs. Only the locked review may integrate a result.
 use super::*;
 #[path = "protected.rs"]
-mod protected;
+pub(in crate::pilot::products) mod protected;
 
 #[derive(Serialize, Deserialize)]
 struct Job {

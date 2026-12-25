@@ -65,12 +65,24 @@ def request(t, task, files, apply=True):
     preview = t.api(t.root + "/agent-route", args | dict(expected_revision=t.revision))
     assert preview["model"] == "gpt-test"
     context = json.loads(preview["body"]["input"])["module"]
+    if task["id"].startswith(":"):
+        assert "cases" not in json.dumps(context) and "controls" not in context
+        assert "observations" not in context and "suite" not in context
+    else:
+        check_assignment(context, task)
+    return dispatch(t, args, preview, files, apply)
+
+
+def check_assignment(context, task):
     assert context["task"] == task and "cases" not in json.dumps(context)
     assert set(context["base"]) == set(task["write"])
     if task["after"]:
         assert context["read"]
     else:
         assert not context["read"]
+
+
+def dispatch(t, args, preview, files, apply):
     r = t.propose(**args, quote=preview["quote"])
     t.command(r, "approve", "reviewer")
     Stream.proposal = json.dumps(files, separators=(",", ":"))

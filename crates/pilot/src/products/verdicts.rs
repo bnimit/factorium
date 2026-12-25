@@ -331,3 +331,115 @@ mod source_tests {
         );
     }
 }
+
+const SOURCE_CHECKS: [&str; 13] = [
+    "rebuild",
+    "dependencies",
+    "behavior",
+    "negative",
+    "persistence",
+    "storage",
+    "accessibility",
+    "privacy",
+    "console",
+    "performance",
+    "regression",
+    "imports",
+    "exclusions",
+];
+
+pub(super) fn source_result(report: &Value, finding: &str, history: &[Value]) -> Api<Value> {
+    let checks = report["checks"].as_object().ok_or(BAD)?;
+    check(checks.len() == SOURCE_CHECKS.len() && history.len() <= 2)?;
+    let mut failures = vec![];
+    let mut unknown = false;
+    let mut critical = finding == "critical";
+    for name in SOURCE_CHECKS {
+        match checks.get(name).and_then(Value::as_str) {
+            Some("pass") => continue,
+            Some("failed") => {
+                critical |= matches!(
+                    name,
+                    "privacy" | "exclusions" | "rebuild" | "dependencies" | "imports"
+                )
+            }
+            Some("unknown") => unknown = true,
+            _ => return Err(S::CONFLICT),
+        }
+        failures.push(name);
+    }
+    if finding == "concern" {
+        failures.push("review");
+    }
+    let (outcome, signal) = if critical {
+        ("unsafe", String::new())
+    } else if unknown || (finding == "concern" && failures.len() == 1) {
+        ("inconclusive", String::new())
+    } else if failures.is_empty() {
+        ("pass", String::new())
+    } else {
+        ("logic", hash(json!(failures).to_string()))
+    };
+    let target = &report["target"];
+    let issue = diagnosis(
+        outcome,
+        field(target, "id")?,
+        field(target, "tree")?,
+        &signal,
+        history,
+    )?;
+    let state = if outcome == "pass" {
+        "verified"
+    } else if issue["can_repair"] == true {
+        "repair"
+    } else {
+        "escalated"
+    };
+    let path = if failures.contains(&"negative") {
+        "src/domain.mjs"
+    } else if failures.contains(&"storage") && !failures.contains(&"persistence") {
+        "src/storage.mjs"
+    } else {
+        "src/View.tsx"
+    };
+    Ok(
+        json!({"state":state,"verified":state=="verified","target":target,"criterion":"AC1","checks":checks,"issue":issue,
+        "categories":failures,"path":(state=="repair").then_some(path)}),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn source_requires_complete_checks_and_stops_on_risk_or_repeat() {
+    let mut report = json!({"target":{"id":"app","tree":"tree"},"checks":{}});
+    for name in SOURCE_CHECKS {
+        report["checks"][name] = json!("pass");
+    }
+    let result = |r: &Value, h: &[Value]| source_result(r, "clear", h).unwrap();
+    assert_eq!(result(&report, &[])["verified"], true);
+    assert_eq!(
+        source_result(&report, "critical", &[]).unwrap()["state"],
+        "escalated"
+    );
+    for name in SOURCE_CHECKS {
+        let mut r = report.clone();
+        r["checks"][name] = json!("unknown");
+        assert_eq!(result(&r, &[])["state"], "escalated");
+        r["checks"].as_object_mut().unwrap().remove(name);
+        assert!(source_result(&r, "clear", &[]).is_err());
+    }
+    report["checks"]["persistence"] = json!("failed");
+    let first = result(&report, &[]);
+    assert_eq!(first["state"], "repair");
+    assert_eq!(
+        result(&report, std::slice::from_ref(&first))["issue"]["pause"],
+        "repeated failure"
+    );
+    report["checks"]["negative"] = json!("failed");
+    assert_eq!(
+        result(&report, &[first.clone(), first])["issue"]["pause"],
+        "repair limit reached"
+    );
+    report["checks"]["privacy"] = json!("failed");
+    assert_eq!(result(&report, &[])["state"], "escalated");
+}

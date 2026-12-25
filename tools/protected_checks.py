@@ -197,3 +197,157 @@ def evaluate(claim, suite):
         elapsed_ms=max(1, int((time.monotonic() - start) * 1000)),
     )
     return dict(report=report, tag=sign(job["key"], report))
+
+
+SOURCE_CHECKS = (
+    "rebuild dependencies behavior negative persistence storage accessibility "
+    "privacy console performance regression imports exclusions"
+).split()
+
+
+def source_harness():
+    return sha(
+        b"".join(
+            Path(name).read_bytes()
+            for name in (
+                "apps/console/source-observer.mjs",
+                "apps/console/package-lock.json",
+                "tools/creation_verifier.py",
+                "tools/protected_checks.py",
+                "tools/product_checks.py",
+                "tools/product_runner.py",
+                "tools/author_worker.py",
+            )
+        )
+    )
+
+
+def source_inputs(job, private):
+    controls = job["controls"]
+    (test,) = job["plan"]["criteria"]
+    require(
+        test["id"] == "AC1"
+        and test["severity"] == "critical"
+        and test["method"] == "save_reload"
+        and test["expected"] == test["input"]
+    )
+    for path in Path(private).iterdir():
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
+            continue
+        opening = json.loads(path.read_bytes())
+        if opening["subject"] != controls["subject"]:
+            continue
+        values = opening["inputs"]
+        require(
+            len(values) == 3
+            and controls["cases"]
+            == [
+                sha(canonical([opening["salt"], controls["subject"], "AC1", i, v]))
+                for i, v in enumerate(values)
+            ]
+        )
+        extra = (
+            ["", "12.34", "01", "1000000"]
+            if job["plan"]["model"]["format"] == "count"
+            else [" "]
+        )
+        return [[test["input"], test["boundary"], test["negative"], *extra], values]
+    raise ValueError("Private examples unavailable")
+
+
+def browser_results(job, assets, probes):
+    sketch = job["plan"]["sketch"]
+    rows = qa.browser_script(
+        "source-observer.mjs",
+        dict(
+            assets=assets, field=sketch["field"], action=sketch["action"], sets=probes
+        ),
+    )
+    require(len(rows) == 2)
+    expected = [v for sample, boundary, *_ in probes for v in [boundary, sample]]
+    negatives = [
+        dict(message=sketch["error"], unchanged=True)
+        for _, _, *invalid in probes
+        for _ in invalid
+    ]
+    results = {}
+
+    def record(name, predicate):
+        states = [predicate(row) for row in rows]
+        results[name] = (
+            "pass" if all(states) else "unknown" if any(states) else "failed"
+        )
+
+    record("privacy", lambda r: r["privacy"])
+    record("console", lambda r: r["console"])
+    record("exclusions", lambda r: r["exclusions"])
+    record("behavior", lambda r: r["values"] == expected)
+    record("negative", lambda r: r["negative"] == negatives)
+    record(
+        "persistence",
+        lambda r: r["restored"] == expected
+        and r.get("database")
+        and r.get("restart") == expected[-1],
+    )
+    record(
+        "storage",
+        lambda r: r.get("storage") == dict(message=sketch["error"], output=""),
+    )
+    record("accessibility", lambda r: r["accessible"] and not r.get("incomplete"))
+    record("performance", lambda r: 0 < r["ms"] <= 2000)
+    record(
+        "regression",
+        lambda r: r["values"][:2] == expected[:2]
+        and r["restored"][:2] == expected[:2]
+        and not r.get("incomplete"),
+    )
+    return results
+
+
+def source_report(job, private):
+    import author_worker
+
+    checks = dict.fromkeys(SOURCE_CHECKS, "unknown")
+    target = job["target"]
+    try:
+        inv = job["inventory"]
+        env = dict(
+            image=runner.POLICY["image"],
+            browser=qa.BROWSER,
+            starter=sha(runner.PINS),
+            harness=source_harness(),
+            seconds=180,
+            action_ms=2000,
+        )
+        require(
+            job["harness"] == env["harness"]
+            and job["browser"] == qa.BROWSER
+            and target["environment"] == sha(canonical(env))
+            and target["criterion"] == "AC1"
+            and target["candidate"] == inv["digest"]
+            and target["tree"] == inv["tree"]
+            and target["image"] == env["image"]
+            and target["suite"]
+            == sha(canonical([job["review"], job["controls"], job["plan"], env]))
+        )
+        probes = source_inputs(job, private)
+        source = author_worker.materialize(job)
+        # Fresh containers and integrity-checked offline dependencies. No use
+        # of author output, logs, caches from a build or reported test counts.
+        dist, assets = author_worker.run_source(source)
+        checks.update(dependencies="pass", imports="pass")
+        checks["rebuild"] = "failed"
+        require(dist == target["distribution"])
+        checks["rebuild"] = "pass"
+        checks.update(browser_results(job, assets, probes))
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        RuntimeError,
+        OSError,
+        subprocess.SubprocessError,
+    ):
+        # No raw application or private case data in reports or worker logs.
+        pass
+    return dict(target=target, checks=checks)

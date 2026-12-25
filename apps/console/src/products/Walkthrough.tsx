@@ -10,6 +10,7 @@ import { ReviewedTurn, type Commit } from "./Conversation";
 
 export type CreatorDesignData = {
   local_builder?: boolean;
+  local_evaluator?: boolean;
   work?: Work;
   work_provider?: string;
   design_review: boolean;

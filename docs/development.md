@@ -168,6 +168,23 @@ After all tasks merge, the owner may submit one manual replacement before buildi
 
 Use the creator command `build_work` with `confirmed` and the current inventory digest. For a separately configured local pilot, run `python3 -B tools/author_worker.py` with `PILOT_PORT` and a short-lived `BROKER_ASSERTION_FILE` outside the checkout. This processes the current queue once over loopback. A worker must finish on the same lease and inventory within three minutes. A lost or expired lease cannot promote a result.
 
+### Check a creator build independently
+
+Use the [creator source prerequisites](#rehearse-creator-source). The following offline exercise runs the design and build evaluators as separate local processes with fictional inputs and temporary credentials.
+
+```sh
+python3 -B tools/creation_flow.py --case false_green --browser --faults
+```
+
+For a configured debug pilot, set separate identities for `products.design_evaluator`, `products.build_broker` and `products.evaluator`. Run the following commands at the indicated steps. Both evaluators use `PILOT_PORT` and a dedicated `DESIGN_CASE_DIR` outside the checkout owned by the worker account with mode `0700`. Set `EVALUATOR_ASSERTION_FILE` to the corresponding short-lived identity file outside that directory for each command. Use fictional examples on a trusted local machine.
+
+- After choosing the design, run `python3 -B tools/design_evaluator.py source-once` as the design evaluator. Keep the private cases available to the build evaluator for the entire review, including repairs. The ordinary demo uses temporary cases.
+- After a successful author build, request a separate reviewed `review` turn for `source_task` `:critique0`. The JSON in `next` contains a short `reason` and a `finding` of `clear`, `concern` or `critical`. Applying a critical finding stops work immediately. Other accepted critiques queue evaluation.
+- Run `python3 -B tools/creation_verifier.py source-once` as the evaluator. The worker claims the exact inventory for three minutes, validates the private examples, rebuilds from locked inputs and runs offline Chromium at 320 and 1280 pixels. The authenticated result binds the source, distribution, criterion, environment, evaluator code and suite. A missing case or worker failure blocks verification.
+- For a repair, request `:repair1` or `:repair2` from the owner of the assigned path. Return the same `path` and revised `source` as one JSON object in `next`. Rebuild and repeat with `:critique1` or `:critique2`. After a repair the manual edit route stays closed. Remove the private case directory after the review ends.
+
+The checks cover one local record with a named input, a Save action, an alert for errors and an output for the saved value. They cannot evaluate arbitrary prose requirements or establish production isolation. Keep the evaluator inputs, credentials and private case directory away from authors and generated programs.
+
 ### Rehearse a module change and a lost reply
 
 Use the [isolated worker prerequisites](#check-isolated-module-execution), a non-root account, PostgreSQL 17 tools and the debug workspace build. The optional release build below lets the tests check that binary too. Run from the repository root in a shell without model keys, pilot configuration or a database URL.

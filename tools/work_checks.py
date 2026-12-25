@@ -1,5 +1,7 @@
 """Offline reviewed work plans for fictional one-record products."""
 import json
+import os
+from pathlib import Path
 import subprocess
 import tempfile
 from agent_flow import Stream, uid
@@ -22,7 +24,7 @@ def configure(t):
     t.restart()
 
 
-def approved(t, note, label="Plant", sample="Iris"):
+def approved(t, note, label="Plant", sample="Iris", private=None):
     d = create(t, note)
     job = "Save a " + label.lower()
     intent = d["creator"]["intent"] | dict(
@@ -87,9 +89,15 @@ def approved(t, note, label="Plant", sample="Iris"):
     change(t, "choose_design", digest=c["walkthrough"]["digest"], confirmed=True)
     path = BASE + "/design-evaluation"
     (job,) = t.api(path, dict(action="next"), "case-worker")["items"]
-    with tempfile.TemporaryDirectory() as tmp:
-        receipt = observe(job, tmp)
-    t.revision = t.api(path, receipt, "case-worker")["revision"]
+    if private:
+        run_evaluator(t, private, "case-worker", "design_evaluator.py")
+        loaded = t.api(t.root)
+        assert loaded["creator"]["walkthrough"]["state"] == "pending"
+        t.revision = loaded["revision"]
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = observe(job, tmp)
+        t.revision = t.api(path, receipt, "case-worker")["revision"]
     w = t.api(t.root)["creator"]["walkthrough"]
     t.revision = t.api(
         BASE + "/design-review",
@@ -105,6 +113,23 @@ def approved(t, note, label="Plant", sample="Iris"):
         "engineer",
     )["revision"]
     return d["id"]
+
+
+def run_evaluator(t, private, actor, script):
+    with tempfile.TemporaryDirectory() as tmp:
+        assertion = Path(tmp) / "assertion"
+        assertion.write_text(token(t.tmp, actor))
+        subprocess.run(
+            ["python3", "-B", "tools/" + script, "source-once"],
+            env=dict(
+                PILOT_PORT=str(t.port),
+                DESIGN_CASE_DIR=private,
+                EVALUATOR_ASSERTION_FILE=str(assertion),
+                PATH=os.environ["PATH"],
+                HOME=os.environ["HOME"],
+            ),
+            check=True,
+        )
 
 
 def proposal(label="Plant"):

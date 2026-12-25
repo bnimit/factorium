@@ -42,6 +42,8 @@ mod tasks;
 pub(crate) mod tools;
 #[path = "products/verdicts.rs"]
 mod verdicts;
+#[path = "products/verification.rs"]
+mod verification;
 use axum::{
     Router,
     extract::{Path, RawQuery},
@@ -332,6 +334,12 @@ async fn read(
                 .products
                 .as_ref()
                 .is_some_and(|p| p.generation && p.build_broker.is_some())
+        );
+        d["creator"]["local_evaluator"] = json!(
+            app.policy
+                .products
+                .as_ref()
+                .is_some_and(|p| p.evaluator.is_some())
         );
         d["creator"]["design_review"] = json!(
             app.policy

@@ -66,9 +66,18 @@ def materialize(job):
         patch, author = entry["patch"], entry["origin"]
         path = patch["path"]
         kind = author["kind"]
-        require(kind in ("manual", "manual_repair") and kind not in seen)
-        require(kind != "manual" or not seen)
-        require(kind != "manual_repair" or author["failed_build"])
+        if kind == "agent_repair":
+            require(author["receipt"] and author["verdict"] and author["run"])
+            require(len([x for x in seen if x.startswith("repair:")]) < 2)
+            kind = "repair:" + author["verdict"]
+        else:
+            require(
+                kind in ("manual", "manual_repair")
+                and not any(x.startswith("repair:") for x in seen)
+            )
+            require(kind != "manual" or not seen)
+            require(kind != "manual_repair" or author["failed_build"])
+        require(kind not in seen)
         seen.add(kind)
         require(
             path in PATHS.get(author["agent"], set()) and path != "src/domain.test.mjs"
@@ -96,7 +105,10 @@ def materialize(job):
 
 
 def execute(job):
-    source = materialize(job)
+    return run_source(materialize(job))
+
+
+def run_source(source):
     # Run author tests separately. A test cannot modify the subsequent build.
     entries = {"app/" + k: v for k, v in source.items()}
     entries.update(runner.cache(source))

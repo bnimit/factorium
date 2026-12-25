@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sys
 import subprocess
 import tempfile
 import threading
@@ -77,6 +78,17 @@ def observe(job, private):
     )
 
 
+def case_directory():
+    private = Path(os.environ["DESIGN_CASE_DIR"]).resolve(strict=True)
+    require(
+        private.is_dir()
+        and not private.is_relative_to(Path.cwd().resolve())
+        and private.stat().st_mode & 0o077 == 0
+        and private.stat().st_uid == os.getuid()
+    )
+    return private
+
+
 def serve(port, read_token, stop):
     call = connect(port, read_token, "/v1/products/design-evaluation")
     with tempfile.TemporaryDirectory(prefix="factorium-protected-") as private:
@@ -113,3 +125,17 @@ def start(stack, port, read_token):
     worker.start()
     stack.callback(worker.join, 50)
     stack.callback(stop.set)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["source-once"]:
+        raise SystemExit("Expected source-once")
+    directory = case_directory()
+    assertion = Path(os.environ["EVALUATOR_ASSERTION_FILE"])
+    worker = connect(
+        int(os.environ["PILOT_PORT"]),
+        lambda: assertion.read_text().strip(),
+        "/v1/products/design-evaluation",
+    )
+    for item in worker("next")["items"]:
+        worker(**observe(item, directory))

@@ -350,6 +350,7 @@ def main():
             "design_contract",
             "planned_work",
             "original_app",
+            "false_green",
         ):
             from creator_checks import exercise
 

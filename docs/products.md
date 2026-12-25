@@ -52,6 +52,17 @@ For a creator workspace with simulated agent turns, local generation and a dedic
 3. Expand **Source inventory** to see the tree, checksums and origins. Supplied files come from a pinned blank React shell. The simulated authors write validation, local persistence, a component, styles, an entry point and author tests.
 4. Confirm and select **Request local build**. The build broker runs the author tests separately from the locked TypeScript and Vite build. Reload for status. An interrupted build needs a fresh work plan. A failed author check permits one manual correction through the API and requires fresh build consent. An **unverified** build has passed author checks only. It has no permission for preview, export, repository writes or deployment.
 
+### Verify a local build
+
+After **Request local build**, open **Independent verification**. This option requires [a separate local evaluator](development.md#check-a-creator-build-independently). The default demo stops before this step.
+
+1. Preview the reviewer's request. It contains the public acceptance rule and source. Review the proposed critique. A critical finding stops the process immediately. Otherwise, adding it to the draft queues a fresh build and offline checks. The simulated reviewer's opinion alone cannot verify an app.
+2. Reload to see **Check results · AC1**. The evaluator compares the rebuilt files with the submitted build and tries saving one text value or whole number. It checks public and private examples, invalid inputs, keyboard operation, denied storage, restart and unexpected browser activity at narrow and wide screen sizes.
+3. If you see **repair**, inspect the proposed replacement for the listed file. Only that file can change. After applying the repair, confirm a new build and repeat the critique and checks. Results from the previous build no longer apply.
+4. **Escalated** requires human review. Check the worker configuration for unavailable results. Revisit the plan for critical findings, repeated failures or an exhausted two-repair allowance. A stopped worker cannot approve a version after its lease expires.
+
+**Verified locally** covers the single approved record task and the exact version shown. It does not authorize preview, export, repository access or deployment. A new plan retains the previous successful revision in history and starts without a verdict.
+
 ## Clarify a note
 
 1. In **Clarify your idea**, answer one question at a time. Choose **I’m unsure** or **Skip** to leave something open. After three unanswered questions, pause or review a provisional brief. **Pause** leaves the saved draft available under **Saved ideas**.
