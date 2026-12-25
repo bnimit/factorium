@@ -434,6 +434,36 @@ async fn request(
     audit(c, &app.policy.operator, "guided.consent", digest).await?;
     Ok(json!({"digest":digest}))
 }
+fn refresh_plan(c: &mut Value, generation: i64, at: u64) {
+    if c["evidence"].is_object() && c["evidence"]["expires"].as_u64().is_none_or(|t| t <= at) {
+        c["evidence"] = Value::Null;
+        c["advice"] = Value::Null;
+        c["release"] = Value::Null;
+        c["expired_evidence"] = json!(true);
+    }
+    if c["release"].is_object()
+        && (c["release"]["generation"] != generation
+            || c["release"]["catalog"] != hash(factorium_domain::profiles::CATALOG))
+    {
+        c["release"]["decision"] = json!("stale");
+    }
+}
+#[cfg(test)]
+#[test]
+fn source_deadline_retires_approval() {
+    let mut c = json!({"evidence":{"expires":50},"advice":{"market":{}},"release":{"generation":3,"catalog":hash(factorium_domain::profiles::CATALOG),"decision":"approved"}});
+    refresh_plan(&mut c, 3, 49);
+    assert_eq!(c["release"]["decision"], "approved");
+    refresh_plan(&mut c, 4, 49);
+    assert_eq!(c["release"]["decision"], "stale");
+    refresh_plan(&mut c, 4, 50);
+    assert!(
+        c["expired_evidence"] == true
+            && c["advice"].is_null()
+            && c["release"].is_null()
+            && c["evidence"].is_null()
+    );
+}
 pub(in crate::pilot) async fn create_draft(
     app: &App,
     c: &mut PgConnection,
@@ -492,8 +522,11 @@ pub(in crate::pilot) async fn handle(
     }
     let id = field(a, "id")?;
     let mut d = read(app, c, id).await?;
-    if d["creator"].is_object() && op != "read" {
-        return Err(S::CONFLICT);
+    if d["creator"].is_object() {
+        check(op == "read")?;
+        let c = &mut d["creator"];
+        refresh_plan(c, generation, now());
+        return Ok(d);
     }
     if !evidence::current(&d) && !matches!(op, "sources" | "delete") {
         if op == "read" {

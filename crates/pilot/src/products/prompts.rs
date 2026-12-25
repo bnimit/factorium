@@ -127,8 +127,34 @@ pub(super) async fn edit(
     s.finish(v).await
 }
 
-pub(super) fn creator(agent: &str) -> Api<&'static str> {
+pub(super) async fn turn(
+    s: &mut Session<'_>,
+    agent: &str,
+    creating: bool,
+) -> Api<(String, String)> {
+    let (base, instruction) = active(s, agent).await?;
+    if !creating {
+        return Ok((base, instruction));
+    }
+    let instruction = format!("{instruction} {}", creator(agent)?);
+    let digest = hash(json!(["creator.v1", base, instruction]).to_string());
+    Ok((digest, instruction))
+}
+
+fn creator(agent: &str) -> Api<&'static str> {
     match agent {
+        "market" => Ok(
+            "Suggest one alternative to building. No invented demand or sources. In next return encoded JSON with proposal (string), uncertainty (string), quote (copy supplied quote exactly, otherwise null).",
+        ),
+        "research" => Ok(
+            "Suggest a non-leading user validation question. Do not claim users were interviewed. In next return encoded JSON with proposal (string), uncertainty (string), quote (copy supplied quote exactly, otherwise null).",
+        ),
+        "feasibility" => Ok(
+            "Identify one unresolved risk for the proposed single-device browser app. In next return encoded JSON with proposal (string), uncertainty (string), quote (copy supplied quote exactly, otherwise null).",
+        ),
+        "product" => Ok(
+            "Suggest the smallest useful release consistent with reviewed input. Respect exclusions. No demand claims. In next return encoded JSON with proposal (object of strings requirement, example, success, lifecycle, deferred), uncertainty (string), quote (copy supplied quote exactly, otherwise null).",
+        ),
         "intake" => Ok(
             "Interpret the original note and answers. Preserve explicit edits, negatives, devices and privacy. Ask only the single most consequential unresolved question. In next return encoded JSON with summary, question, why, conflict (empty if none) and quotes (1 to 4 objects with start, end and text from the note, zero-based Unicode scalar offsets, exclusive end). Never invent facts or offer unrelated example tasks.",
         ),

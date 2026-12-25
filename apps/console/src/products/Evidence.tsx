@@ -383,3 +383,141 @@ export function Evidence({
     </section>
   );
 }
+
+export type CreatorEvidence = {
+  source: string;
+  excerpt: string;
+  quote: { start: number; end: number; text: string };
+  uncertainty: string;
+  permission: boolean;
+  retrieved: number;
+  expires: number;
+};
+export function SuppliedExcerpt({
+  evidence,
+  commit,
+  open,
+  close,
+}: {
+  evidence?: CreatorEvidence;
+  commit: import("./Conversation").Commit;
+  open: boolean;
+  close: () => void;
+}) {
+  const [source, name] = useState(""),
+    [excerpt, write] = useState(""),
+    [quote, select] = useState(""),
+    [uncertainty, edit] = useState(""),
+    [permission, allow] = useState(false);
+  if (evidence)
+    return (
+      <section>
+        <h2>Supplied evidence</h2>
+        <blockquote>{evidence.quote.text}</blockquote>
+        <p>
+          {evidence.source} · Supplied{" "}
+          {new Date(evidence.retrieved * 1000).toLocaleDateString()} ·
+          Permission until{" "}
+          {new Date(evidence.expires * 1000).toLocaleDateString()}
+        </p>
+        <p>Uncertainty · {evidence.uncertainty}</p>
+        <details>
+          <summary>Check against original excerpt</summary>
+          <p>{evidence.excerpt}</p>
+        </details>
+        <button
+          onClick={() => {
+            if (
+              window.confirm(
+                "Remove this excerpt, related suggestions and the current release decision?",
+              )
+            )
+              commit("withdraw");
+          }}
+        >
+          Withdraw evidence
+        </button>
+      </section>
+    );
+  if (!open)
+    return <p className="tag">Unvalidated hypothesis · No evidence supplied</p>;
+  const offset = excerpt.indexOf(quote);
+  const start = Array.from(excerpt.slice(0, offset)).length;
+  const unique =
+    offset >= 0 && excerpt.lastIndexOf(quote) === offset && !!quote.trim();
+  return (
+    <section>
+      <h2>Add a source</h2>
+      <p>
+        Use a fictional excerpt you may share. Saving it replaces any release
+        decision. No public search runs here.
+      </p>
+      <label>
+        Source name
+        <input
+          maxLength={120}
+          value={source}
+          onChange={(e) => name(e.target.value)}
+        />
+      </label>
+      <label>
+        Supplied excerpt
+        <textarea
+          maxLength={600}
+          value={excerpt}
+          onChange={(e) => write(e.target.value)}
+        />
+      </label>
+      <label>
+        Exact supporting words
+        <input value={quote} onChange={(e) => select(e.target.value)} />
+      </label>
+      {quote && !unique && (
+        <p role="alert">
+          Copy a passage that occurs exactly once in the excerpt.
+        </p>
+      )}
+      <label>
+        What remains uncertain?
+        <input
+          value={uncertainty}
+          maxLength={300}
+          onChange={(e) => edit(e.target.value)}
+        />
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={permission}
+          onChange={(e) => allow(e.target.checked)}
+        />{" "}
+        I have permission to use this excerpt for 30 days in this workspace and
+        to include the selected words in reviewed simulations.
+      </label>
+      <button
+        className="primary"
+        disabled={
+          !permission || !source.trim() || !uncertainty.trim() || !unique
+        }
+        onClick={() =>
+          commit("supply", {
+            evidence: {
+              source,
+              excerpt,
+              quote: {
+                text: quote,
+                start,
+                end: start + Array.from(quote).length,
+              },
+              uncertainty,
+              permission,
+            },
+          })
+        }
+      >
+        Save evidence
+      </button>
+      <button onClick={close}>Cancel</button>
+    </section>
+  );
+}

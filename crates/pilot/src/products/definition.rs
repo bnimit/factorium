@@ -298,3 +298,90 @@ fn differences(old: &Value, new: &Value) -> Value {
     }
     json!(delta)
 }
+
+use factorium_domain::creation::{IntentV1, ReleaseV1, ScopeV1};
+
+fn release_proposal(d: &Value, scope: ScopeV1, generation: i64, revision: i64) -> Api<ReleaseV1> {
+    let c = &d["creator"];
+    check(
+        c["phase"] == "confirmed"
+            && c["conflict"].is_null()
+            && c["expired_evidence"] != true
+            && c["stale_advice"] != true,
+    )?;
+    let intent: IntentV1 = serde_json::from_value(c["intent"].clone()).map_err(|_| BAD)?;
+    let fit = intent.fit();
+    check(fit == c["fit"] && scope.consistent(&intent))?;
+    let profile = fit["eligible"]
+        .as_array()
+        .and_then(|ps| ps.iter().find(|p| p["planning_only"].is_null()))
+        .ok_or(S::CONFLICT)?;
+    if !json!(scope).as_object().ok_or(BAD)?.values().all(|v| {
+        v.as_str()
+            .is_some_and(|s| text(s, 350) && discovery::permitted(s))
+    }) {
+        return Err(BAD);
+    }
+    let evidence = &c["evidence"];
+    let supplied = !evidence.is_null();
+    check(
+        !supplied
+            || (evidence["permission"] == true
+                && evidence["expires"].as_u64().is_some_and(|v| v > now())),
+    )?;
+    Ok(ReleaseV1 {
+        schema: "release.v1".into(),
+        product: field(d, "id")?.into(),
+        revision,
+        generation,
+        intent,
+        scope,
+        profile: field(profile, "id")?.into(),
+        catalog: field(&fit, "catalog")?.into(),
+        basis: if supplied { "excerpt" } else { "hypothesis" }.into(),
+        evidence: supplied.then(|| hash(evidence.to_string())),
+        advice: hash(c["advice"].to_string()),
+    })
+}
+
+pub(super) fn draft_release(d: &mut Value, scope: ScopeV1, generation: i64) -> Api<()> {
+    let mut release = json!(release_proposal(
+        d,
+        scope,
+        generation,
+        d["revision"].as_i64().ok_or(BAD)? + 1
+    )?);
+    release["subject"] = json!(hash(release.to_string()));
+    release["decision"] = json!("proposed");
+    d["creator"]["release"] = release;
+    Ok(())
+}
+pub(super) fn decide(
+    d: &mut Value,
+    subject: &str,
+    choice: &str,
+    acknowledge: bool,
+    generation: i64,
+    actor: &str,
+) -> Api<()> {
+    let r = &d["creator"]["release"];
+    check(
+        r["subject"] == subject
+            && r["decision"] == "proposed"
+            && r["revision"] == d["revision"]
+            && matches!(choice, "approve" | "decline"),
+    )?;
+    let scope = serde_json::from_value(r["scope"].clone()).map_err(|_| BAD)?;
+    let release = release_proposal(d, scope, generation, d["revision"].as_i64().ok_or(BAD)?)?;
+    check(hash(json!(release).to_string()) == subject && (choice == "decline" || acknowledge))?;
+    let r = &mut d["creator"]["release"];
+    r["decision"] = json!(if choice == "approve" {
+        "approved"
+    } else {
+        "declined"
+    });
+    r["owner"] = json!(actor);
+    r["at"] = json!(now());
+    r["acknowledged"] = json!(acknowledge);
+    Ok(())
+}

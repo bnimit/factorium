@@ -272,7 +272,11 @@ impl<'a> Session<'a> {
         if !uuid(id) {
             return Err(S::NOT_FOUND);
         }
-        self.book(json!({"id":id,"op":"read"})).await
+        let mut d = self.book(json!({"id":id,"op":"read"})).await?;
+        if d["creator"].is_object() {
+            creator::refresh(self, &mut d).await?;
+        }
+        Ok(d)
     }
     async fn finish(self, out: Value) -> Api<Json<Value>> {
         if self.until <= now() {

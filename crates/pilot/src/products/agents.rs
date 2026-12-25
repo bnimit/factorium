@@ -222,7 +222,12 @@ pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
         Err(S::NOT_FOUND | S::CONFLICT) => return Ok(false),
         Err(e) => return Err(e),
     };
-    if r.grant.scope == "creator.v1" && (!creator::simulated(s.app) || d["creator"].is_null()) {
+    if r.grant.scope == "creator.v1"
+        && (!creator::simulated(s.app)
+            || d["creator"].is_null()
+            || d["creator"]["stale_advice"] == true
+            || d["creator"]["expired_evidence"] == true)
+    {
         return Ok(false);
     }
     if r.grant.scope == "offline-source.v1" {
@@ -243,7 +248,10 @@ pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
     }
     Ok(d["revision"] == r.revision
         && d["expired"] != true
-        && prompts::active(s, &r.grant.agent).await?.0 == r.grant.prompt)
+        && prompts::turn(s, &r.grant.agent, r.grant.scope == "creator.v1")
+            .await?
+            .0
+            == r.grant.prompt)
 }
 pub(super) async fn artifact(s: &mut Session<'_>, r: &RunV1) -> Api<Value> {
     let v: Option<Value> = sqlx::query_scalar("SELECT result FROM agent_runs WHERE run=$1::uuid")
@@ -298,11 +306,7 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     };
     let excluded = field(d, "excluded")?;
     check(discovery::permitted(goal) && (excluded.is_empty() || discovery::permitted(excluded)))?;
-    let (prompt, mut instruction) = prompts::active(s, &a.agent).await?;
-    if creating {
-        instruction.push(' ');
-        instruction.push_str(prompts::creator(&a.agent)?);
-    }
+    let (prompt, instruction) = prompts::turn(s, &a.agent, creating).await?;
     let (turn, previous) = if let Some(parent) = &a.parent {
         let prior = load(s, id, parent).await?;
         check(

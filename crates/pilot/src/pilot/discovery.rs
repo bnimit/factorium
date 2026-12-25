@@ -251,6 +251,9 @@ pub async fn handle(
         Action::Book { command } => {
             let mut response =
                 book::handle(&app, &mut tx, role, enabled, generation, until, &command).await?;
+            if response.get("creator").is_some() {
+                return Err(S::NOT_FOUND);
+            }
             products::admission::redact(&mut response);
             response
         }

@@ -174,3 +174,56 @@ impl IntentV1 {
         )
     }
 }
+
+/// The creator owns one testable slice. Additional features remain deferred.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeV1 {
+    pub requirement: String,
+    pub example: String,
+    pub success: String,
+    pub lifecycle: String,
+    pub deferred: String,
+    pub alternative: String,
+    pub validation: String,
+    pub risk: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseV1 {
+    pub schema: String,
+    pub product: String,
+    pub revision: i64,
+    pub generation: i64,
+    pub intent: IntentV1,
+    pub scope: ScopeV1,
+    pub profile: String,
+    pub catalog: String,
+    pub basis: String,
+    pub evidence: Option<String>,
+    pub advice: String,
+}
+
+impl ScopeV1 {
+    pub fn consistent(&self, intent: &IntentV1) -> bool {
+        // Exact contradictions are blockers. The owner reviews meaning and subtler conflicts.
+        let norm = |s: &str| {
+            s.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        let required = norm(&self.requirement);
+        let job = norm(&intent.job);
+        let excluded = intent.exclusions.split(['\n', ',', ';']).map(norm);
+        let conflicts = |v: &str| v == required || v == job;
+        !excluded
+            .into_iter()
+            .any(|v| conflicts(&v) || v.strip_prefix("no ").is_some_and(conflicts))
+            && !self
+                .deferred
+                .split(['\n', ',', ';'])
+                .any(|s| norm(s) == required)
+    }
+}

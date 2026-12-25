@@ -62,6 +62,10 @@ def turn(t, agent, proposal, status=200):
     Stream.proposal = json.dumps(proposal, ensure_ascii=False)
     t.send()
     assert Stream.calls[-1] == preview["body"]
+    if agent != "intake":
+        assert "Garden tally" not in Stream.calls[-1]["input"]
+        assert "five packets." not in Stream.calls[-1]["input"]
+        assert "We counted" in Stream.calls[-1]["input"]
     done = t.api(t.path(r))
     assert done["state"] == "complete", done["state"]
     t.command(done, "accept")
@@ -207,6 +211,159 @@ def exercise(case, args):
         t = Trial(*f)
         t.args = args
         try:
-            voice_control(t)
+            {"voice_control": voice_control, "grounded_scope": grounded_scope}[case](t)
         finally:
             t.close()
+
+
+def grounded_scope(t):
+    t.policy["products"]["creator"] = True
+    t.prepare()
+    d = create(t, "Keep a private count of seed packets in my garden shed")
+    intent = d["creator"]["intent"]
+    intent.update(
+        audience="Gardener",
+        job="Count seed packets",
+        outcome="Avoid duplicate purchases",
+        devices="One laptop",
+        platform="Browser",
+        data="Packet totals",
+        exclusions="Upload inventory",
+        uncertainties="Would anyone use it?",
+    )
+
+    def confirm(i):
+        return change(t, "intent", intent=i, confirm=True, resolve=False)
+
+    spec = dict(
+        requirement="Count packets",
+        example="Adding two to three gives five",
+        success="Five packets remain on reload",
+        lifecycle="Save on device and delete on request",
+        deferred="Charts",
+        alternative="Paper tally",
+        validation="How do you count stock?",
+        risk="Local loss",
+    )
+
+    def draft(status=200, **fields):
+        return change(t, "release", status, scope=spec | fields)
+
+    def decide(c, status=200, choice="approve", ack=True, subject=None):
+        return change(
+            t,
+            "decide",
+            status,
+            choice=choice,
+            subject=subject or c["release"]["subject"],
+            acknowledge=ack,
+        )
+
+    assert (
+        confirm(intent | dict(needs=intent["needs"] | dict(shared=True)))["phase"]
+        == "planning_only"
+    )
+    draft(409)
+    assert confirm(intent)["phase"] == "confirmed"
+    draft(409, requirement=" Upload INVENTORY ")
+    draft(409, deferred="count packets")
+    proposal = draft()
+    assert proposal["release"]["basis"] == "hypothesis"
+    decide(proposal, 409, ack=False)
+    assert decide(proposal, choice="decline")["release"]["decision"] == "declined"
+    decide(proposal, 409)
+    narrower = draft(requirement="Count one packet type")
+    decide(narrower, 409, subject=proposal["release"]["subject"])
+    assert decide(narrower)["release"]["decision"] == "approved"
+    assert not t.api(t.root)["confirmed"]
+    text = "🌱 We counted five packets."
+    span = dict(start=2, end=12, text="We counted")
+    evidence = dict(
+        source="Garden tally",
+        excerpt=text,
+        quote=span,
+        uncertainty="One synthetic example",
+        permission=True,
+    )
+    change(t, "supply", 409, evidence=evidence | dict(permission=False))
+    change(t, "supply", 422, evidence=evidence | dict(quote=span | dict(text="Fake")))
+    c = change(t, "supply", evidence=evidence)
+    assert not c.get("release") and c["evidence"]["retrieved"]
+    t.api(
+        t.root + "/agent-route",
+        dict(agent="product", provider="openai", expected_revision=t.revision),
+        status=409,
+    )
+    citation = dict(quote=span, uncertainty="Check against a real interview")
+    turn(
+        t,
+        "market",
+        citation | dict(proposal="Paper", quote=span | dict(text="Fabricated")),
+        422,
+    )
+    for role, key in (
+        ("market", "alternative"),
+        ("research", "validation"),
+        ("feasibility", "risk"),
+    ):
+        c = turn(t, role, citation | dict(proposal=spec[key]))
+        assert c["advice"][role]["proposal"] == spec[key]
+    c = turn(
+        t,
+        "product",
+        citation
+        | dict(
+            proposal={
+                k: spec[k]
+                for k in ("requirement", "example", "success", "lifecycle", "deferred")
+            }
+        ),
+    )
+    assert c["advice"]["product"]["proposal"]["requirement"] == spec["requirement"]
+    reviewed = draft()
+    assert (
+        reviewed["release"]["basis"] == "excerpt"
+        and reviewed["release"]["intent"] == intent
+    )
+    approved = decide(reviewed)
+    assert approved["release"]["decision"] == "approved"
+    # Withdraw while the release is still current, then verify old actions cannot revive it.
+    cleared = change(t, "withdraw")
+    assert not any(cleared.get(k) for k in ["release", "advice", "evidence"])
+    decide(approved, 409)
+    change(t, "supply", evidence=evidence)
+    turn(t, "market", citation | dict(proposal=spec["alternative"]))
+    approved = decide(draft())
+    prompt = "/v1/agent-prompts/market"
+    active = t.api(prompt, role="admin")
+    instruction = active["versions"][0]["text"]
+    for action in ["draft", "test", "approve", "activate"]:
+        active = t.api(
+            prompt,
+            dict(
+                action=action,
+                revision=active["revision"],
+                version=0 if action == "draft" else 1,
+                **(dict(text=instruction) if action == "draft" else {}),
+            ),
+            role="reviewer" if action == "approve" else "admin",
+        )
+    stale = t.api(t.root)["creator"]
+    assert stale["stale_advice"] and not stale["release"] and not stale["advice"]
+    draft(409)
+    cleared = change(t, "withdraw")
+    assert not any(cleared.get(k) for k in ["release", "advice", "evidence"])
+    assert text not in json.dumps(cleared, ensure_ascii=False)
+    decide(approved, 409)
+    assert not sql(
+        t.pg,
+        "SELECT run FROM agent_runs WHERE product='"
+        + t.root.split("/")[-1]
+        + "' AND (result IS NOT NULL OR payload IS NOT NULL)",
+    )
+    assert not sql(t.pg, "SELECT digest FROM pilot_jobs WHERE kind!='agent'")
+    if t.args.browser:
+        browser(t, "grounded_scope")
+    print(
+        "PASS exact evidence, ordered reviewed proposals, conflicts, hypothesis acknowledgement, G1, revocation and no build"
+    )

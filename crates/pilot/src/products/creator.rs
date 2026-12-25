@@ -91,6 +91,18 @@ struct Suggestion {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
+    Supply {
+        evidence: Box<research::Excerpt>,
+    },
+    Withdraw {},
+    Release {
+        scope: Box<factorium_domain::creation::ScopeV1>,
+    },
+    Decide {
+        subject: String,
+        choice: String,
+        acknowledge: bool,
+    },
     Pause {},
     Resume {},
     Delete {},
@@ -110,6 +122,25 @@ pub(super) fn safe(v: &str) -> bool {
     text(v, 512) && discovery::permitted(v)
 }
 
+// A prompt rollback gets a new epoch. Even an identical-looking prompt
+// cannot restore a decision made from a prior review chain.
+pub(super) async fn refresh(s: &mut Session<'_>, d: &mut Value) -> Api<()> {
+    let c = &mut d["creator"];
+    if let Some(advice) = c["advice"].as_object() {
+        for (role, entry) in advice {
+            if entry["generation"] != s.generation
+                || entry["prompt"] != prompts::turn(s, role, true).await?.0
+            {
+                c["advice"] = Value::Null;
+                c["release"] = Value::Null;
+                c["stale_advice"] = json!(true);
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn apply_turn(s: &mut Session<'_>, d: &mut Value, run: &str) -> Api<()> {
     let r = agents::load(s, field(d, "id")?, run).await?;
     check(
@@ -122,6 +153,12 @@ async fn apply_turn(s: &mut Session<'_>, d: &mut Value, run: &str) -> Api<()> {
     memory::creator_context(d, &r.grant.agent)?;
     let answer = agents::artifact(s, &r).await?;
     let raw = field(&answer, "next")?;
+    if r.grant.agent != "intake" {
+        research::advise(&mut d["creator"], &r.grant.agent, run, raw)?;
+        d["creator"]["advice"][&r.grant.agent]["prompt"] = json!(r.grant.prompt);
+        d["creator"]["advice"][&r.grant.agent]["generation"] = json!(s.generation);
+        return Ok(());
+    }
     let q: Suggestion = serde_json::from_str(raw).map_err(|_| BAD)?;
     let note = field(d, "note")?;
     if !safe(&q.summary)
@@ -161,11 +198,46 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
             .map_err(offline)?;
         return Ok(json!({"id":id,"revision":d["revision"].as_i64().ok_or(BAD)?+1}));
     }
+    if matches!(edit, Edit::Withdraw {}) {
+        let c = &mut d["creator"];
+        check(c["evidence"].is_object() || c["expired_evidence"] == true)?;
+        erase(s, &id).await?;
+        c["evidence"] = Value::Null;
+        c["expired_evidence"] = Value::Null;
+        c["stale_advice"] = Value::Null;
+        c["advice"] = Value::Null;
+        c["release"] = Value::Null;
+        return book::replace_research(s.app, &mut s.tx, d, "withdraw_sources").await;
+    }
     check(d["revision"].as_u64().is_some_and(|v| v < 100))?;
     let c = &mut d["creator"];
-    check(c["phase"] != "paused" || matches!(edit, Edit::Resume {}))?;
+    check(
+        c["expired_evidence"] != true
+            && (c["phase"] != "paused" || matches!(edit, Edit::Resume {})),
+    )?;
     match edit {
+        Edit::Supply { evidence } => {
+            check(c["phase"] == "confirmed")?;
+            research::supply(c, *evidence)?;
+        }
+        Edit::Release { scope } => definition::draft_release(&mut d, *scope, s.generation)?,
+        Edit::Decide {
+            subject,
+            choice,
+            acknowledge,
+        } => definition::decide(
+            &mut d,
+            &subject,
+            &choice,
+            acknowledge,
+            s.generation,
+            &s.app.policy.operator,
+        )?,
+        Edit::Withdraw {} => unreachable!(),
         Edit::Pause {} => {
+            if c["release"]["decision"] == "proposed" {
+                c["release"]["decision"] = json!("stale");
+            }
             c["before_pause"] = c["phase"].take();
             c["phase"] = json!("paused");
         }
@@ -230,6 +302,9 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
                 c["fit"] = Value::Null;
             }
             c["intent"] = json!(intent);
+            c["stale_advice"] = Value::Null;
+            c["advice"] = Value::Null;
+            c["release"] = Value::Null;
         }
         Edit::Delete {} => unreachable!(),
     }

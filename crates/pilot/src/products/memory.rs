@@ -99,7 +99,23 @@ pub(super) async fn withdraw(s: &mut Session<'_>, id: &str) -> Api<()> {
 
 pub(super) fn creator_context(d: &Value, agent: &str) -> Api<String> {
     let c = &d["creator"];
-    check(agent == "intake" && c["phase"] == "draft" && c["suggestion"].is_null())?;
+    check(c["expired_evidence"] != true && c["stale_advice"] != true)?;
+    let mut reviewed = json!({});
+    if agent == "intake" {
+        check(c["phase"] == "draft" && c["suggestion"].is_null())?;
+    } else {
+        check(
+            c["phase"] == "confirmed"
+                && c["advice"][agent].is_null()
+                && c["release"]["decision"] != "approved",
+        )?;
+        let roles = ["market", "research", "feasibility", "product"];
+        let position = roles.iter().position(|r| *r == agent).ok_or(BAD)?;
+        for prev in &roles[..position] {
+            check(c["advice"][*prev].is_object())?;
+            reviewed[*prev] = c["advice"][*prev]["proposal"].clone();
+        }
+    }
     let mut fields = c["intent"].clone();
     fields.as_object_mut().ok_or(BAD)?.remove("quotes");
     let answers: Vec<_> = c["answers"]
@@ -108,7 +124,17 @@ pub(super) fn creator_context(d: &Value, agent: &str) -> Api<String> {
         .iter()
         .map(|v| json!({"question":v["question"],"answer":v["answer"]}))
         .collect();
-    let context = json!({"note":d["note"],"owner_fields":fields,"answers":answers}).to_string();
+    let mut input = json!({"note":d["note"],"owner_fields":fields,"answers":answers});
+    if agent != "intake" {
+        input["reviewed"] = reviewed;
+        if c["evidence"].is_object() {
+            let e = &c["evidence"];
+            check(e["permission"] == true && e["expires"].as_u64().is_some_and(|v| v > now()))?;
+            input["quote"] = e["quote"].clone();
+            input["uncertainty"] = e["uncertainty"].clone();
+        }
+    }
+    let context = input.to_string();
     check(discovery::permitted(&context))?;
     Ok(context)
 }

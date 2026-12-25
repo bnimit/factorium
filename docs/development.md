@@ -133,6 +133,17 @@ Each role uses its own private working directory. A `STOP` file suspends new wor
 
 This is a single-host offline exercise. Docker shares the host kernel. The separate processes and test signatures demonstrate the handoff on that machine only. Use fictional inputs, keep credentials out of the test environment and leave live evaluation disabled.
 
+### Check creator planning
+
+The disposable product demo enables manual creator entry. The two checks below also exercise the opt-in debug agent policy with a local HTTP fixture, temporary signing keys and independent test identities. Use the debug workspace and console builds, PostgreSQL tools and Chrome. Leave provider credentials and pilot environment variables unset.
+
+```sh
+python3 -B tools/creation_flow.py --case voice_control --browser --faults
+python3 -B tools/creation_flow.py --case grounded_scope --browser --faults
+```
+
+The tests check exact quoted text, a stale browser tab, refusal to disclose, unsupported capabilities, changes to reviewer subjects and source withdrawal. Quote ranges count Unicode code points from zero and exclude the end position. Simulated advice demonstrates request handling and validation. It cannot measure how a real model interprets the note.
+
 ### Rehearse a module change and a lost reply
 
 Use the [isolated worker prerequisites](#check-isolated-module-execution), a non-root account, PostgreSQL 17 tools and the debug workspace build. The optional release build below lets the tests check that binary too. Run from the repository root in a shell without model keys, pilot configuration or a database URL.

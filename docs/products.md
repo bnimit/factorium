@@ -12,6 +12,18 @@ Use **Save brief** for partial answers. Keep the original note visible as you co
 
 The standard demo uses manual entry. Debug workspaces with both the creator and simulated agent policies can preview an exact intake request, keep it private or request independent review. A separate test reviewer and worker must process that request. Refresh it, inspect the reply, accept it and choose **Add to draft**. Answer, skip or mark one question unsure at a time. Three skips or unsure answers leave a provisional brief. Resolve conflicts before confirming. The simulator cannot make paid requests.
 
+### Choose the first release
+
+After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.
+
+You can start without evidence. Factorium labels the plan **Unvalidated hypothesis**. To add a source, select **Add evidence**, name a fictional source, paste one permitted excerpt and copy the exact supporting words. Include what remains uncertain. The app records when you supplied it and limits permission to 30 days. No search or source retrieval runs. A matching quote verifies the words only. Demand remains unverified.
+
+In a simulated agent workspace, you can separately preview and request market, research, feasibility and product advice in that order. Each step uses its own reviewer decision. Check the selected words, uncertainty, previous proposals and note in the preview. You can also fill in the release yourself. Reconfirm the brief if settings invalidate previous suggestions.
+
+Choose **Review release** to save your proposal. An explicit overlap between a required item and an exclusion or deferred item can block review. Check for conflicts in meaning yourself. Use **Edit or narrow release** to change it. Choose **Decline scope** or acknowledge the evidence limits and select **Approve scope**. Approval covers only this planning decision at $0. It starts no build or deployment.
+
+**Revise brief** reopens the inputs. Saving changes clears previous advice and decisions. **Withdraw evidence** removes the source, dependent suggestions and release decision, and retires earlier draft content. Save a fresh proposal to proceed. Clear expired evidence before continuing.
+
 ## Clarify a note
 
 1. In **Clarify your idea**, answer one question at a time. Choose **I’m unsure** or **Skip** to leave something open. After three unanswered questions, pause or review a provisional brief. **Pause** leaves the saved draft available under **Saved ideas**.

@@ -316,3 +316,103 @@ mod tests {
         }
     }
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Excerpt {
+    source: String,
+    excerpt: String,
+    quote: factorium_domain::creation::QuoteV1,
+    uncertainty: String,
+    permission: bool,
+}
+pub(super) fn supply(c: &mut Value, evidence: Excerpt) -> Api<()> {
+    check(evidence.permission && c["evidence"].is_null())?;
+    if !clean(&evidence.source, 120)
+        || !clean(&evidence.excerpt, 600)
+        || !clean(&evidence.uncertainty, 300)
+        || !evidence.quote.matches(&evidence.excerpt)
+    {
+        return Err(BAD);
+    }
+    let mut record = json!(evidence);
+    let retrieved = now();
+    record["retrieved"] = json!(retrieved);
+    record["expires"] = json!(retrieved + 2592000);
+    record["origin"] = json!("owner_supplied");
+    c["evidence"] = record;
+    c["advice"] = Value::Null;
+    c["release"] = Value::Null;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Finding {
+    quote: Option<factorium_domain::creation::QuoteV1>,
+    uncertainty: String,
+    proposal: Recommendation,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Recommendation {
+    Text(String),
+    Slice(Slice),
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Slice {
+    requirement: String,
+    example: String,
+    success: String,
+    lifecycle: String,
+    deferred: String,
+}
+
+pub(super) fn advise(c: &mut Value, role: &str, run: &str, raw: &str) -> Api<()> {
+    let f: Finding = serde_json::from_str(raw).map_err(|_| BAD)?;
+    let e = &c["evidence"];
+    match &f.quote {
+        Some(q)
+            if e["permission"] == true
+                && e["expires"].as_u64().is_some_and(|v| v > now())
+                && json!(q) == e["quote"]
+                && q.matches(field(e, "excerpt")?) => {}
+        None if e.is_null() => {}
+        _ => return Err(BAD),
+    }
+    if !clean(&f.uncertainty, 300) {
+        return Err(BAD);
+    }
+    let proposal = if role == "product" {
+        let Recommendation::Slice(slice) = f.proposal else {
+            return Err(BAD);
+        };
+        let value = json!(slice);
+        if !value
+            .as_object()
+            .ok_or(BAD)?
+            .values()
+            .all(|v| v.as_str().is_some_and(|s| clean(s, 350)))
+        {
+            return Err(BAD);
+        }
+        value
+    } else {
+        let Recommendation::Text(value) = f.proposal else {
+            return Err(BAD);
+        };
+        if !clean(&value, 350) {
+            return Err(BAD);
+        }
+        json!(value)
+    };
+    let source = if e.is_null() {
+        Value::Null
+    } else {
+        json!(hash(e.to_string()))
+    };
+    c["advice"][role] = json!({"run":run,"origin":"simulated_model","proposal":proposal,"quote":f.quote,"uncertainty":f.uncertainty,"source":source});
+    c["release"] = Value::Null;
+    Ok(())
+}

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Guidance, discover } from "./Conversation";
+import { Guidance, discover, ReviewedTurn, type Commit } from "./Conversation";
+import { SuppliedExcerpt } from "./Evidence";
 import type { Product } from "./Workspace";
 import type { Command } from "./Evidence";
 
@@ -879,5 +880,245 @@ export function Definition({
         </details>
       )}
     </section>
+  );
+}
+
+const smallRelease = {
+  alternative: "What could they use instead?",
+  validation: "What would you ask a potential user?",
+  risk: "What might go wrong?",
+  requirement: "Smallest useful feature",
+  example: "Example input and expected result",
+  success: "How will you know it works?",
+  lifecycle: "How will data be stored and deleted?",
+  deferred: "What can wait?",
+};
+type Slice = Record<keyof typeof smallRelease, string>;
+type Finding<T> = {
+  proposal: T;
+  uncertainty: string;
+  quote?: { text: string };
+};
+export type ReleasePlan = {
+  advice?: {
+    market?: Finding<string>;
+    research?: Finding<string>;
+    feasibility?: Finding<string>;
+    product?: Finding<
+      Pick<
+        Slice,
+        "requirement" | "example" | "success" | "lifecycle" | "deferred"
+      >
+    >;
+  };
+  release?: {
+    subject: string;
+    decision: string;
+    scope: Slice;
+    profile: string;
+    basis: string;
+    revision: number;
+  };
+};
+export function ReleaseChoice({
+  doc,
+  commit,
+  mark,
+  revise,
+}: {
+  doc: Product;
+  commit: Commit;
+  mark: (dirty: boolean) => void;
+  revise: () => void;
+}) {
+  const c = doc.creator!,
+    r = c.release,
+    a = c.advice;
+  const [mode, set] = useState<"review" | "edit" | "source">("review");
+  const [ack, agree] = useState(false);
+  const [scope, edit] = useState<Slice>(
+    r?.scope || {
+      alternative: a?.market?.proposal || "",
+      validation: a?.research?.proposal || "",
+      risk: a?.feasibility?.proposal || "",
+      requirement: c.intent.job,
+      example: "",
+      success: c.intent.outcome,
+      lifecycle: "",
+      deferred: "",
+      ...a?.product?.proposal,
+    },
+  );
+  const fields = Object.keys(smallRelease) as (keyof Slice)[];
+  const role = (["market", "research", "feasibility", "product"] as const).find(
+    (k) => !a?.[k],
+  );
+  function switchMode(m: typeof mode) {
+    mark(m !== "review");
+    set(m);
+    agree(false);
+    if (r) edit(r.scope);
+  }
+  const decide = (choice: string) =>
+    commit("decide", { subject: r?.subject, choice, acknowledge: ack });
+  const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ");
+  const conflicts =
+    c.intent.exclusions
+      .split(/[,;\n]/)
+      .some((v) =>
+        [norm(scope.requirement), norm(c.intent.job)].includes(
+          norm(v).replace(/^no /, ""),
+        ),
+      ) ||
+    scope.deferred
+      .split(/[,;\n]/)
+      .some((v) => norm(v) === norm(scope.requirement));
+  return (
+    <>
+      <h2>Brief confirmed</h2>
+      <p>
+        {c.intent.audience} · {c.intent.devices} · {c.intent.platform}
+      </p>
+      <p>
+        {c.intent.job} → {c.intent.outcome}
+      </p>
+      <p>
+        Data · {c.intent.data}
+        <br />
+        Excluded · {c.intent.exclusions || "None recorded"}
+        <br />
+        Unresolved · {c.intent.uncertainties || "None recorded"}
+      </p>
+      {mode === "review" && <button onClick={revise}>Revise brief</button>}
+      {mode !== "edit" && (
+        <SuppliedExcerpt
+          evidence={c.evidence}
+          commit={commit}
+          open={mode === "source"}
+          close={() => switchMode("review")}
+        />
+      )}
+      {mode === "review" && !c.evidence && (
+        <button onClick={() => switchMode("source")}>Add evidence</button>
+      )}
+      {mode === "review" && (
+        <>
+          {a &&
+            Object.entries(a).map(([name, f]) => (
+              <details key={name}>
+                <summary>Simulated {name} proposal</summary>
+                <pre>
+                  {typeof f.proposal === "string"
+                    ? f.proposal
+                    : JSON.stringify(f.proposal, null, 2)}
+                </pre>
+                <p>Uncertainty · {f.uncertainty}</p>
+                {f.quote ? (
+                  <blockquote>{f.quote.text}</blockquote>
+                ) : (
+                  <p>Unvalidated hypothesis</p>
+                )}
+              </details>
+            ))}
+          {c.simulation && role && r?.decision !== "approved" && (
+            <ReviewedTurn agent={role} doc={doc} commit={commit} />
+          )}
+        </>
+      )}
+      {mode !== "source" && (
+        <section>
+          <h2>First release</h2>
+          <p>
+            One private browser on one device. Clearing local data can erase
+            records. This plan has a $0 spending limit and grants no build
+            permission.
+          </p>
+          {mode === "edit" ? (
+            <>
+              {fields.map((k) => (
+                <label key={k}>
+                  {smallRelease[k]}
+                  <textarea
+                    rows={2}
+                    maxLength={350}
+                    value={scope[k]}
+                    onChange={(e) => edit({ ...scope, [k]: e.target.value })}
+                  />
+                </label>
+              ))}
+              {conflicts && scope.requirement && (
+                <p role="alert">
+                  Resolve the conflict between required, excluded and deferred
+                  work.
+                </p>
+              )}
+              <button
+                className="primary"
+                disabled={conflicts || fields.some((k) => !scope[k].trim())}
+                onClick={() => commit("release", { scope })}
+              >
+                Review release
+              </button>
+              <button onClick={() => switchMode("review")}>Cancel edits</button>
+            </>
+          ) : (
+            <>
+              {r && (
+                <>
+                  <p className="tag" role="status">
+                    Scope · {r.decision} · v{r.revision}
+                  </p>
+                  <dl>
+                    {fields.map((k) => (
+                      <div key={k}>
+                        <dt>
+                          <strong>{smallRelease[k]}</strong>
+                        </dt>
+                        <dd>{r.scope[k]}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <details>
+                    <summary>Inspect profile and review reference</summary>
+                    <p>
+                      {r.profile} · {r.subject}
+                    </p>
+                  </details>
+                  {r.decision === "proposed" && (
+                    <>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={ack}
+                          onChange={(e) => agree(e.target.checked)}
+                        />
+                        {r.basis === "hypothesis"
+                          ? " I accept this as an unvalidated hypothesis."
+                          : " I reviewed the source and its limitations."}{" "}
+                        I checked that the scope respects my exclusions. Demand
+                        remains unverified.
+                      </label>
+                      <button
+                        className="primary"
+                        disabled={!ack}
+                        onClick={() => decide("approve")}
+                      >
+                        Approve scope
+                      </button>
+                      <button onClick={() => decide("decline")}>
+                        Decline scope
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+              <button onClick={() => switchMode("edit")}>
+                {r ? "Edit or narrow release" : "Plan first release"}
+              </button>
+            </>
+          )}
+        </section>
+      )}
+    </>
   );
 }

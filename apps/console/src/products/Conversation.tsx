@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { request, send, type Product } from "./Workspace";
-import type { Command } from "./Evidence";
+import type { Command, CreatorEvidence } from "./Evidence";
+import { ReleaseChoice, type ReleasePlan } from "./Definition";
 
 type Question = {
   field: string;
@@ -513,7 +514,10 @@ type Suggestion = {
   conflict: string;
   quotes: { text: string }[];
 };
-export type Plan = {
+export type Plan = ReleasePlan & {
+  evidence?: CreatorEvidence;
+  expired_evidence?: boolean;
+  stale_advice?: boolean;
   runs?: Record<string, string>;
   phase: string;
   intent: Intent;
@@ -893,7 +897,28 @@ export function Creator({
   const [error, fail] = useState(""),
     [busy, lock] = useState(false);
   const c = doc?.creator;
+  const [revising, revise] = useState(false);
   const [dirty, mark] = useState(false);
+  const expiry = c?.evidence?.expires;
+  const [expired, expire] = useState(
+    !!c?.expired_evidence || (!!expiry && expiry * 1000 <= Date.now()),
+  );
+  useEffect(() => {
+    if (!expiry) return;
+    let timer: number;
+    function checkExpiry() {
+      clearTimeout(timer);
+      const left = expiry! * 1000 - Date.now();
+      if (left <= 0) expire(true);
+      else timer = window.setTimeout(checkExpiry, Math.min(2147483647, left));
+    }
+    checkExpiry();
+    document.addEventListener("visibilitychange", checkExpiry);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", checkExpiry);
+    };
+  }, [expiry]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -967,7 +992,17 @@ export function Creator({
               )}
               {error && <p role="alert">{error}</p>}
               <fieldset disabled={busy || disabled}>
-                {c.phase === "paused" ? (
+                {expired ? (
+                  <>
+                    <p role="alert">
+                      Evidence permission expired. Clear the source and
+                      dependent advice before continuing.
+                    </p>
+                    <button onClick={() => commit("withdraw")}>
+                      Clear expired evidence
+                    </button>
+                  </>
+                ) : c.phase === "paused" ? (
                   <>
                     <h2>Draft paused</h2>
                     <button onClick={() => commit("resume")}>
@@ -992,12 +1027,51 @@ export function Creator({
                         ].map((r) => r && <p key={r}>{r}</p>)}
                       </section>
                     )}
-                    {c.phase === "confirmed" && <h2>Brief confirmed</h2>}
-                    <Clarify doc={doc} commit={commit} mark={mark} />
+                    {c.stale_advice && (
+                      <p role="alert">
+                        Agent settings changed. Reconfirm the brief before
+                        requesting new suggestions or choosing a release.
+                      </p>
+                    )}
+                    {c.phase === "confirmed" && !revising && !c.stale_advice ? (
+                      <ReleaseChoice
+                        doc={doc}
+                        commit={commit}
+                        mark={mark}
+                        revise={() => revise(true)}
+                      />
+                    ) : (
+                      <>
+                        {revising && (
+                          <>
+                            <p>
+                              Saving the brief clears prior suggestions and
+                              release decisions.
+                            </p>
+                            <button
+                              onClick={() => {
+                                revise(false);
+                                mark(false);
+                              }}
+                            >
+                              Cancel revision
+                            </button>
+                          </>
+                        )}
+                        <Clarify doc={doc} commit={commit} mark={mark} />
+                      </>
+                    )}
                   </>
                 )}
                 <section>
-                  {c.phase !== "paused" && (
+                  {!expired &&
+                    c.evidence &&
+                    (c.phase !== "confirmed" || revising || c.stale_advice) && (
+                      <button onClick={() => commit("withdraw")}>
+                        Withdraw evidence
+                      </button>
+                    )}
+                  {c.phase !== "paused" && !expired && (
                     <button disabled={dirty} onClick={() => commit("pause")}>
                       Pause saved draft
                     </button>
