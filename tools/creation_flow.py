@@ -326,6 +326,10 @@ def main():
                     stale_quote(trial)
                 finally:
                     trial.close()
+        elif case == "isolated_build":
+            from test_creation_worker import exercise
+
+            exercise(args)
         else:
             pending = True
             print("PENDING", case)

@@ -52,6 +52,8 @@ The check first stops an approved request and confirms that nothing was sent. In
 
 Look for `offline_only`, `negative`, `rebuild` and `removed`. The trace identifies this run. The call count and `simulated_micros` describe the simulator. This check cannot certify a live model, spend provider credit, open a pull request or authorize a release. Leave `PILOT_EVALUATION` unset. The pilot rejects it at startup. If verification fails, check the local images and Docker access before rerunning in a fresh environment.
 
+For a separate test of signed builder and verifier receipts, follow [Check isolated module execution](development.md#check-isolated-module-execution). It uses a fixed fictional module and makes no provider requests.
+
 ## Score agent outcomes offline
 
 Use the [Python scorer](../tools/evaluate_agents.py) to summarize an independently reviewed evaluation. It reads two private JSON files and prints aggregate JSON. It has no provider, database or GitHub connection. It checks consistency and integrity against the digests you supply. The reviewer must check the underlying receipts, provenance and approvals independently.

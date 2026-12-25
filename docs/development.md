@@ -123,6 +123,16 @@ Run `python3 -B tools/creation_flow.py --case stale_quote --browser --faults` af
 
 Creation rehearsals are disabled by default and unavailable in release builds and role-switching demos. The test uses an offline quote for the current goal and exclusions. A reviewer must approve that exact request with a separate signing key. A valid worker attempt ends in `blocked` and releases the reservation. A stale approval ends in `cancelled`. A simulated uncertain outcome keeps its full hold until signed reconciliation. These rehearsal amounts have no effect on provider billing.
 
+### Check isolated module execution
+
+Run `python3 -B tools/creation_flow.py --case isolated_build --browser --faults` from the repository root. Use Python 3.10+, OpenSSL, the locked console dependencies and a local Linux Docker engine with cgroup v2. Prepare the [Node worker image](#worker-images) and [Chromium image](products.md#independent-record-checks) first. The harness uses the local Docker socket and never pulls an image. Run container suites sequentially on a disposable development machine.
+
+The harness creates temporary reviewer, builder and verifier keys. A signed 120-second authorization binds the source, worker recipe, images, resource limits and public key identities. The builder accepts one synthetic JavaScript module. A separate process checks the signed four-file package in a clean directory and observes a keyboard action and reload in Chromium. The expected values stay outside the disposable containers. The harness rejects archive input, changed files, reused leases, missing cleanup evidence and unsigned or mismatched observations.
+
+Each role uses its own private working directory. A `STOP` file suspends new work there. A missing destruction receipt blocks reuse until the host recovers the recorded container and checks its removal. For cleanup failures, inspect Docker availability and the exact job label before retrying. Preserve the worker directory during recovery. Never remove unrelated containers.
+
+This is a single-host offline exercise. Docker shares the host kernel. The separate processes and test signatures demonstrate the handoff on that machine only. Use fictional inputs, keep credentials out of the test environment and leave live evaluation disabled.
+
 ### Comparing first actions
 
 For fictional inputs, set `FACTORIUM_CAPTURE` to a JSON array file of objects with unique `id` and `note` strings and `FACTORIUM_CAPTURE_OUT` to an unused local output path during the private draft browser test. Keep both files outside the checkout. The capture substitutes the note in a saved draft response and records the first rendered Studio panel. Check for missing panels before comparing.

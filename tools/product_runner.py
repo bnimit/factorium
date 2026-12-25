@@ -283,14 +283,8 @@ def archive(entries):
     return buf.getvalue()
 
 
-def isolated(name, entries, image, script, *, limited=False):
-    command = DOCKER + [
-        "run",
-        "--name",
-        name,
-        "--rm",
-        "-i",
-        "--pull=never",
+def sandbox_limits():
+    return [
         "--network=none",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
@@ -303,6 +297,18 @@ def isolated(name, entries, image, script, *, limited=False):
         "--log-driver=none",
         "--tmpfs",
         "/tmp:rw,exec,nosuid,nodev,size=384m",
+    ]
+
+
+def isolated(name, entries, image, script, *, limited=False):
+    command = DOCKER + [
+        "run",
+        "--name",
+        name,
+        "--rm",
+        "-i",
+        "--pull=never",
+        *sandbox_limits(),
         "--entrypoint=/usr/bin/timeout",
         image,
         "-k",
