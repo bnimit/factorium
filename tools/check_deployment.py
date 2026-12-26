@@ -20,10 +20,38 @@ def render(image, host, stage="serve", success=True):
 
 
 dockerfile = Path("Dockerfile").read_text()
+context = set(Path(".dockerignore").read_text().splitlines())
 for asset in ("products.js", "products.css"):
     assert f"apps/console/dist/{asset}" in dockerfile
-    assert f"!apps/console/dist/{asset}" in Path(".dockerignore").read_text()
+    assert f"!apps/console/dist/{asset}" in context
 assert "/opt/factorium/" in dockerfile
+
+# The pilot embeds the portable export templates at compile time.
+builder = dockerfile.split("RUN cargo build", 1)[0].splitlines()
+for directory in ("fixtures/product-starters", "fixtures/creator-handoff"):
+    assert f"COPY {directory} {directory}" in builder, directory
+for directory, assets in {
+    "fixtures/product-starters/browser-local-v1": (
+        "ci.sh",
+        "imports.mjs",
+        "index.html",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+    ),
+    "fixtures/creator-handoff": (
+        "README.md",
+        "GUIDE.md",
+        "ARCHITECTURE.md",
+        "verify.sh",
+        "serve.mjs",
+        "replay.mjs",
+    ),
+}.items():
+    for asset in assets:
+        path = Path(directory, asset)
+        assert path.is_file() and f"!{path.as_posix()}" in context, path
+
 image = "registry.example.org/factorium@sha256:" + "d" * 64
 db = "db.example.org"
 render("registry.example.org/factorium:latest", db, success=False)

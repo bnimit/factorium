@@ -32,3 +32,15 @@ crates/**
 !fixtures/product-starters/web/src/main.tsx
 !fixtures/product-starters/compact/src/Layout.tsx
 !fixtures/product-starters/workspace/src/Layout.tsx
+!fixtures/product-starters/browser-local-v1/ci.sh
+!fixtures/product-starters/browser-local-v1/imports.mjs
+!fixtures/product-starters/browser-local-v1/index.html
+!fixtures/product-starters/browser-local-v1/package.json
+!fixtures/product-starters/browser-local-v1/package-lock.json
+!fixtures/product-starters/browser-local-v1/tsconfig.json
+!fixtures/creator-handoff/README.md
+!fixtures/creator-handoff/GUIDE.md
+!fixtures/creator-handoff/ARCHITECTURE.md
+!fixtures/creator-handoff/verify.sh
+!fixtures/creator-handoff/serve.mjs
+!fixtures/creator-handoff/replay.mjs
