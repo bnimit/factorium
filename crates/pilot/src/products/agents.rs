@@ -152,11 +152,15 @@ async fn change(s: &mut Session<'_>, r: &mut RunV1, who: &str, reason: &str) -> 
         .execute(&mut *s.tx)
         .await
         .map_err(offline)?;
-    if r.grant.scope == "offline-source.v1" {
+    if matches!(r.grant.scope.as_str(), "offline-source.v1" | "creator.v1") {
         tasks::iteration::event(
             s,
             &r.product,
-            r.revision,
+            if r.grant.scope == "creator.v1" {
+                0
+            } else {
+                r.revision
+            },
             &r.grant.agent,
             &r.state,
             r.grant.selection["source_task"].as_str(),
@@ -225,6 +229,7 @@ pub(super) async fn current(s: &mut Session<'_>, r: &RunV1) -> Api<bool> {
     if r.grant.scope == "creator.v1"
         && (!creator::simulated(s.app)
             || d["creator"].is_null()
+            || d["creator"]["phase"] == "paused"
             || d["creator"]["stale_advice"] == true
             || d["creator"]["expired_evidence"] == true)
     {
@@ -289,6 +294,11 @@ pub(super) async fn remaining(s: &mut Session<'_>, settings: &Settings, agent: &
         .min(p.evaluation - all)
         .min(settings.remaining(&s.app.policy, &spent, agent)))
 }
+async fn creator_capacity(s: &mut Session<'_>, id: &str) -> Api<bool> {
+    let n:i64=sqlx::query_scalar("SELECT count(*) FROM agent_runs WHERE product=$1 AND snapshot#>>'{grant,scope}'='creator.v1' AND sent IS NOT NULL")
+        .bind(id).fetch_one(&mut *s.tx).await.map_err(offline)?;
+    Ok(n < 24)
+}
 struct Prepared {
     turn: u8,
     prompt: String,
@@ -299,7 +309,13 @@ async fn prepare(s: &mut Session<'_>, id: &str, d: &Value, a: &RouteV1) -> Api<P
     let context;
     let creating = d["creator"].is_object();
     let goal = if creating {
-        check(creator::simulated(s.app) && a.parent.is_none() && a.module.is_none())?;
+        check(
+            creator::simulated(s.app)
+                && d["creator"]["phase"] != "paused"
+                && a.parent.is_none()
+                && a.module.is_none(),
+        )?;
+        check(creator_capacity(s, id).await?)?;
         context = if a.source_task.is_some() {
             "Write the approved task only.".to_string()
         } else {
@@ -759,8 +775,11 @@ async fn worker(
     // Never re-rank at dispatch. An unavailable key or changed tariff
     // closes this attempt so it cannot starve the queue.
     let g = &r.grant;
-    let approved =
-        current(&mut s, &r).await? && r.approved_until > now() && left >= g.maximum && active < 4;
+    let approved = current(&mut s, &r).await?
+        && r.approved_until > now()
+        && left >= g.maximum
+        && active < 4
+        && (g.scope != "creator.v1" || creator_capacity(&mut s, &r.product).await?);
     let provider = app
         .policy
         .tariffs

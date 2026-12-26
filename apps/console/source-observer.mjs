@@ -2,7 +2,7 @@
 // policy decisions and evaluator credentials stay in the host process.
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
-const { assets, field, action, sets } = JSON.parse(
+const { assets, field, action, sets, increment, saved } = JSON.parse(
   readFileSync("input.json", "utf8"),
 );
 const rows = [];
@@ -87,11 +87,40 @@ for (const [index, width] of [320, 1280].entries()) {
           "a,iframe,canvas,video,audio,input[type=file],form[action],svg,[role=img]",
         )
         .count()) === 0 &&
-      (await p.getByRole("button").count()) === 1;
+      (await p.getByRole("button").count()) === (increment ? 2 : 1);
   }
   try {
     const p = session.page;
+    if (saved) {
+      await p.route(
+        "http://localhost/",
+        (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+        { times: 1 },
+      );
+      await p.goto("http://localhost/");
+      await p.evaluate(
+        (value) =>
+          new Promise((resolve, reject) => {
+            const request = indexedDB.open("local", 1);
+            request.onupgradeneeded = () =>
+              request.result.createObjectStore("data");
+            request.onerror = reject;
+            request.onsuccess = () => {
+              const db = request.result,
+                txn = db.transaction("data", "readwrite");
+              txn.objectStore("data").put(value, 1);
+              txn.onabort = reject;
+              txn.oncomplete = () => {
+                db.close();
+                resolve();
+              };
+            };
+          }),
+        saved,
+      );
+    }
     await open(p);
+    row.initial = await output(p).textContent();
     for (const [sample, boundary, ...invalid] of sets) {
       for (const bad of invalid) {
         const before = await output(p).textContent();
@@ -129,6 +158,43 @@ for (const [index, width] of [320, 1280].entries()) {
     session = await launch();
     await open(session.page);
     row.restart = await output(session.page).textContent();
+    if (increment) {
+      const page = session.page;
+      row.increments = [];
+      for (const limit of [false, true]) {
+        if (limit) {
+          await entry(page).fill("999999");
+          await button(page).click();
+          await page.waitForTimeout(120);
+        }
+        await page
+          .getByRole("button", { name: "Add one", exact: true })
+          .press("Enter");
+        await page.waitForTimeout(120);
+        await page.reload();
+        await entry(page).waitFor();
+        await page.waitForTimeout(120);
+        row.increments.push(await output(page).textContent());
+      }
+    }
+    const current = session.page,
+      prior = await output(current).textContent();
+    await current.evaluate(() => {
+      IDBObjectStore.prototype.put = function () {
+        throw new DOMException("Full", "QuotaExceededError");
+      };
+    });
+    await entry(current).fill(sets[0][1]);
+    await button(current).click();
+    await current.waitForTimeout(120);
+    const message = await current.getByRole("alert").textContent();
+    await current.reload();
+    await entry(current).waitFor();
+    await current.waitForTimeout(120);
+    row.quota = {
+      message,
+      unchanged: prior === (await output(current).textContent()),
+    };
     await session.page.addInitScript(() => {
       Object.defineProperty(window, "indexedDB", {
         get() {

@@ -664,7 +664,7 @@ async fn compile_work(
             json!({"task":task,"inputs":input["inputs"],"maximum":routes[&task.role]["maximum"]}),
         );
     }
-    let subject = json!({"schema":"work.v1","grader":verification::harness(),"review":w["review"],"revision":version,"origin":source,"routes":routes,"nodes":nodes,
+    let subject = json!({"schema":"work.v1","change":d["creator"]["change"],"grader":verification::harness(),"review":w["review"],"revision":version,"origin":source,"routes":routes,"nodes":nodes,
         "cost":cost,"generation":s.generation,"policy":s.app.pin,"until":w["subject"]["until"]});
     let digest = hash(subject.to_string());
     Ok(
@@ -679,6 +679,7 @@ pub(super) async fn plan(
     source: &str,
 ) -> Api<()> {
     let version = d["revision"].as_i64().ok_or(BAD)? + 1;
+    check(d["creator"]["change"].is_null() || source == "revision")?;
     let proposed = compile_work(s, d, &tasks, version, source).await?;
     d["creator"]["work"] = proposed;
     Ok(())

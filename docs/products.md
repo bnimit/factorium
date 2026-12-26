@@ -61,7 +61,21 @@ After **Request local build**, open **Independent verification**. This option re
 3. If you see **repair**, inspect the proposed replacement for the listed file. Only that file can change. After applying the repair, confirm a new build and repeat the critique and checks. Results from the previous build no longer apply.
 4. **Escalated** requires human review. Check the worker configuration for unavailable results. Revisit the plan for critical findings, repeated failures or an exhausted two-repair allowance. A stopped worker cannot approve a version after its lease expires.
 
-**Verified locally** covers the single approved record task and the exact version shown. It does not authorize preview, export, repository access or deployment. A new plan retains the previous successful revision in history and starts without a verdict.
+**Verified locally** covers the approved record task and the exact version shown. A new plan retains the previous successful revision in history and starts without a verdict.
+
+## Try a creator app
+
+In a simulated creator workspace, open **Creator activity** on your saved draft. **Team** shows all 20 roles. Select a role with the mouse or keyboard to inspect recent work, the model used and simulated costs. Zoom in to follow a handoff or use **History** for a text list of recent events. During reconnect, wait for **Synced**. If another tab advanced the draft, save any unsent text elsewhere before choosing **Load latest version**.
+
+With [private preview enabled](development.md#try-a-creator-revision) and a verified build, select **Try app** and then **Open private preview**. Use fictional values only. The console shows the approved controls. A separate offline browser runs the generated app for each action. The owner and the local evaluator can access the saved value. Factorium keeps it out of agent requests.
+
+1. Save a text value or count and choose **Check saved value**. Wait for the worker after each action. The session lasts up to ten minutes. Reopen the same version after expiry to recover the value.
+2. For a count, explain why you want an **Add one** button. Leave out private information and saved values. Choose **Prepare Add one revision**. This is the only supported change. You can **Reject change** before acceptance to keep the original.
+3. In **Engineering work**, inspect and approve the revised work, review the frontend edit, rebuild and repeat independent verification. The new checks exercise the button, persistence and the upper limit of 999999.
+4. Return to **Try app**. Choose **Test a fresh copy** and compare the saved count with the copy. If the original changes, both values remain available. Test a fresh copy again before accepting. Confirm the displayed version and data, then choose **Accept this version**.
+5. Try **Add one**. To switch back, choose **Undo version change**. The worker tests the original with a copy of the latest count, including edits since acceptance. A failed check leaves the current version and saved value in place.
+
+Use **Cancel action** for a stuck worker. **Pause preview** cancels pending work and hides the value until you resume. **Revoke preview access** permanently erases the preview value and backups for this version after confirmation. Preview acceptance grants no export, repository or deployment access.
 
 ## Clarify a note
 

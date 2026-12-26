@@ -181,9 +181,23 @@ For a configured debug pilot, set separate identities for `products.design_evalu
 - After choosing the design, run `python3 -B tools/design_evaluator.py source-once` as the design evaluator. Keep the private cases available to the build evaluator for the entire review, including repairs. The ordinary demo uses temporary cases.
 - After a successful author build, request a separate reviewed `review` turn for `source_task` `:critique0`. The JSON in `next` contains a short `reason` and a `finding` of `clear`, `concern` or `critical`. Applying a critical finding stops work immediately. Other accepted critiques queue evaluation.
 - Run `python3 -B tools/creation_verifier.py source-once` as the evaluator. The worker claims the exact inventory for three minutes, validates the private examples, rebuilds from locked inputs and runs offline Chromium at 320 and 1280 pixels. The authenticated result binds the source, distribution, criterion, environment, evaluator code and suite. A missing case or worker failure blocks verification.
-- For a repair, request `:repair1` or `:repair2` from the owner of the assigned path. Return the same `path` and revised `source` as one JSON object in `next`. Rebuild and repeat with `:critique1` or `:critique2`. After a repair the manual edit route stays closed. Remove the private case directory after the review ends.
+- For a repair, request `:repair1` or `:repair2` from the owner of the assigned path. Return the same `path` and revised `source` as one JSON object in `next`. Rebuild and repeat with `:critique1` or `:critique2`. After a repair the manual edit route stays closed. Keep the private cases through any preview changes and undo. Remove the private case directory when finished.
 
 The checks cover one local record with a named input, a Save action, an alert for errors and an output for the saved value. They cannot evaluate arbitrary prose requirements or establish production isolation. Keep the evaluator inputs, credentials and private case directory away from authors and generated programs.
+
+### Try a creator revision
+
+Use the [independent check prerequisites](#check-a-creator-build-independently). This disposable exercise runs a fictional count app, a reviewed frontend edit and the [owner controls](products.md#try-a-creator-app) with simulated replies.
+
+```sh
+python3 -B tools/creation_flow.py --case stale_copy --browser --faults
+```
+
+For a configured debug pilot, apply the current schema and enable `products.preview`. The app must store one string in IndexedDB database `local` version 1, store `data`, key 1. The evaluator uses a separate page to seed and read this record on an isolated origin for each version. The operator console never loads the app bundle.
+
+- Read `GET /v1/products/{id}/iteration?after=0` as the owner. Use the returned `version` for `POST /v1/products/{id}/creator-preview` with `confirmed: true`, a fresh UUID in `command_id` and an `action`. Use `open` first. Optional `seconds` ranges from 2 to 900, defaults to 600 and cannot extend work approval. Refresh after every change. If a reply is lost, retry the same request or reload current state before making another decision.
+- For queued actions (`save` with a string `value`, `reload`, `migrate`, `promote`, `increment`, `undo`), run `python3 -B tools/product_preview.py creator-once` as the evaluator with the same `PILOT_PORT`, `EVALUATOR_ASSERTION_FILE` and `DESIGN_CASE_DIR` as source verification. Each worker claim lasts two minutes. Use `cancel` to discard an interrupted action. The immediate controls are `pause`, `resume` and permanent `revoke`.
+- For a verified count, prepare the change in the console. After work approval, the reviewed frontend task `:change` supplies one JSON object in `next` with `path` set to `src/View.tsx` and the replacement `source`. Keep the original controls and add a button named **Add one**. Rebuild, review and verify the revised tree. Migration and undo repeat the independent checks against copied data. Promotion requires explicit acceptance and a current tested copy.
 
 ### Rehearse a module change and a lost reply
 

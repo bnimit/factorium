@@ -160,15 +160,18 @@ function Workspace() {
           if (e.cursor > version.current && !pending.current) conflict(true);
         }
         setIndex(fresh);
-      } catch {
-        window.dispatchEvent(new Event("locked"));
+      } catch (e) {
+        // Temporary network loss freezes the live view. Authentication
+        // failures and the original session deadline still clear the page.
+        if (!(e instanceof TypeError && current?.creator))
+          window.dispatchEvent(new Event("locked"));
       }
     }, 12000);
     return () => {
       clearInterval(poll);
       clearTimeout(expire);
     };
-  }, [index, id, locked]);
+  }, [index, id, locked, !!current?.creator]);
   useEffect(() => {
     if (!current) return;
     const limits = (current.cards || []).map((c) => c.expires);

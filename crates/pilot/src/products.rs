@@ -18,6 +18,8 @@ mod contract;
 mod creation;
 #[path = "products/creator.rs"]
 mod creator;
+#[path = "products/creator_preview.rs"]
+mod creator_preview;
 #[path = "products/definition.rs"]
 pub(in crate::pilot) mod definition;
 #[path = "products/delivery.rs"]
@@ -101,6 +103,14 @@ pub fn routes() -> Router<Arc<App>> {
         .merge(creation::routes())
         .merge(contract::routes())
         .merge(authoring::routes())
+        .route(
+            "/v1/products/{id}/creator-preview",
+            axum::routing::post(creator_preview::command),
+        )
+        .route(
+            "/v1/products/creator-render",
+            axum::routing::post(creator_preview::render),
+        )
         .route("/v1/products/{id}/iteration", get(tasks::iteration::view))
         .route(
             "/v1/products/{id}/source-render",
@@ -328,6 +338,10 @@ async fn read(
     let mut d = s.snapshot(&id).await?;
     if d["creator"].is_object() {
         check(creator::enabled(&app))?;
+        d["creator"]
+            .as_object_mut()
+            .ok_or(BAD)?
+            .remove("predecessor");
         d["creator"]["simulation"] = json!(creator::simulated(&app));
         d["creator"]["local_builder"] = json!(
             app.policy

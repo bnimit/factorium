@@ -351,6 +351,7 @@ def main():
             "planned_work",
             "original_app",
             "false_green",
+            "stale_copy",
         ):
             from creator_checks import exercise
 

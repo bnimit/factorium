@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { request, send, type Product } from "./Workspace";
 import type { Command, CreatorEvidence } from "./Evidence";
+import { CreatorIteration } from "./Iteration";
 import type { CreatorDesignData } from "./Walkthrough";
 import { ReleaseChoice, type ReleasePlan } from "./Definition";
 
@@ -995,6 +996,13 @@ export function Creator({
                 </span>
               </div>
               <blockquote>{doc.note}</blockquote>
+              {c.simulation && !expired && c.phase !== "paused" && (
+                <CreatorIteration
+                  doc={doc}
+                  commit={commit}
+                  disabled={disabled || busy || dirty}
+                />
+              )}
               {changed && (
                 <p role="alert">
                   Newer version available.{" "}
@@ -1106,7 +1114,11 @@ export function Creator({
               ? "Optional reviewed simulations are available."
               : "Manual entry · No model requests."}
           </p>
-          <p>No build or publication.</p>
+          <p>
+            {c?.local_builder
+              ? "Local builds only. No publication."
+              : "No build or publication."}
+          </p>
         </aside>
       </main>
     </>

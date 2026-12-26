@@ -254,6 +254,7 @@ type Frame = {
   task?: string;
 };
 type Cursor = {
+  creator?: boolean;
   id: string;
   revision: number;
   cursor: number;
@@ -278,7 +279,9 @@ export function useIteration<T extends Cursor>(
       events: Frame[] = [];
     let timer: ReturnType<typeof setTimeout>,
       expire: ReturnType<typeof setTimeout>;
+    let epoch = 0;
     const offline = () => {
+      epoch++;
       freeze(true);
       set(undefined);
     };
@@ -296,12 +299,16 @@ export function useIteration<T extends Cursor>(
       }, 5000);
       let received = false;
       try {
+        const started = epoch;
         const next = await call<T>("/" + id + "/iteration?after=" + cursor);
         if (closed) return;
+        if (started !== epoch || !navigator.onLine) throw Error();
         received = true;
         if (
           next.id !== id ||
-          next.revision !== revision ||
+          (next.creator
+            ? next.revision < revision
+            : next.revision !== revision) ||
           next.cursor < cursor ||
           (!cursor && !next.reset)
         )

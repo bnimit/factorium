@@ -10,6 +10,8 @@ pub(super) fn harness() -> String {
         hash(
             [
                 include_bytes!("../../../../apps/console/source-observer.mjs").as_slice(),
+                include_bytes!("../../../../apps/console/creator-preview.mjs").as_slice(),
+                include_bytes!("../../../../tools/product_preview.py").as_slice(),
                 include_bytes!("../../../../apps/console/package-lock.json").as_slice(),
                 include_bytes!("../../../../tools/creation_verifier.py").as_slice(),
                 include_bytes!("../../../../tools/protected_checks.py").as_slice(),
@@ -40,6 +42,22 @@ pub(super) fn context(app: &App, d: &Value, id: &str, agent: &str) -> Api<Value>
     let c = &d["creator"];
     let w = &c["work"];
     let inv = &w["inventory"];
+    if id == ":change" {
+        let path = "src/View.tsx";
+        let delta = &w["subject"]["change"];
+        check(
+            agent == "frontend"
+                && delta.is_object()
+                && w["changed"].is_null()
+                && w["build"].is_null()
+                && inv["tree"] == delta["tree"]
+                && delta["parent"] == c["predecessor"]["evaluation"]["receipt"],
+        )?;
+        return Ok(
+            json!({"schema":"source-change.v1","path":path,"source":source(w,path)?,"base":inv["files"][path],"tree":inv["tree"],
+            "contract":c["walkthrough"]["plan"],"change":delta}),
+        );
+    }
     let evaluation = &w["evaluation"];
     let n = w["attempts"].as_array().map_or(0, Vec::len);
     check(
@@ -54,6 +72,9 @@ pub(super) fn context(app: &App, d: &Value, id: &str, agent: &str) -> Api<Value>
     )?;
     let mut out = json!({"tree":inv["tree"],"contract":c["walkthrough"]["plan"],"requirement":c["release"]["scope"]["requirement"],
         "excluded":c["intent"]["exclusions"]});
+    if w["subject"]["change"].is_object() {
+        out["change"] = w["subject"]["change"].clone();
+    }
     if id == format!(":critique{n}") {
         check(agent == "review" && evaluation.is_null())?;
         out["schema"] = json!("source-critique.v1");
@@ -152,10 +173,15 @@ pub(super) fn adopt(d: &mut Value, r: &RunV1, raw: &str, ctx: &Value) -> Api<()>
         let mut edits = w["edits"].as_array().cloned().unwrap_or_default();
         let mut attempts = w["attempts"].as_array().cloned().unwrap_or_default();
         let evaluation = &w["evaluation"];
-        let origin = json!({"kind":"agent_repair","agent":task.role,"run":r.run,"receipt":r.receipt,
+        let changing = ctx["schema"] == "source-change.v1";
+        let origin = json!({"kind":if changing {"agent_change"}else{"agent_repair"},"agent":task.role,"run":r.run,"receipt":r.receipt,
             "parent":inv["digest"],"before":inv["origins"][&patch.path],"patch":hash(json!(patch).to_string()),"verdict":evaluation["receipt"]});
         edits.push(json!({"origin":origin,"patch":patch}));
-        attempts.push(evaluation.clone());
+        if changing {
+            w["changed"] = json!(true);
+        } else {
+            attempts.push(evaluation.clone());
+        }
         w["attempts"] = json!(attempts);
         w["edits"] = json!(edits);
         w["inventory"] = candidate::creator_tree(w)?;
@@ -182,12 +208,20 @@ fn target(d: &Value) -> Api<Value> {
     )?;
     let env = json!({"image":inv["image"],"browser":verdicts::plan()["browser"],"starter":inv["starter"],
         "harness":w["subject"]["grader"],"seconds":180,"action_ms":2000});
-    let suite =
-        hash(json!([design["review"], design["controls"], design["plan"], env]).to_string());
+    let suite = hash(
+        json!([
+            design["review"],
+            design["controls"],
+            design["plan"],
+            w["subject"]["change"],
+            env
+        ])
+        .to_string(),
+    );
     Ok(
         json!({"id":d["id"],"tree":inv["tree"],"candidate":inv["digest"],"distribution":w["build"]["distribution"],
         "image":inv["image"],"environment":hash(env.to_string()),"suite":suite,"criterion":"AC1",
-        "critique":hash(critique.to_string())}),
+        "change":w["subject"]["change"]["kind"],"critique":hash(critique.to_string())}),
     )
 }
 
@@ -262,7 +296,7 @@ pub(super) async fn worker(
             check(ev["state"] == "queued" && candidate::digest(commitment))?;
             let design = &d["creator"]["walkthrough"];
             let out = json!({"target":subject,"revision":revision+1,"inventory":w["inventory"],"patches":w["patches"],"edits":w["edits"],
-                "plan":design["plan"],"controls":design["controls"],"review":design["review"],"harness":w["subject"]["grader"],"browser":verdicts::plan()["browser"]});
+                "plan":design["plan"],"change":w["subject"]["change"],"controls":design["controls"],"review":design["review"],"harness":w["subject"]["grader"],"browser":verdicts::plan()["browser"]});
             let e = &mut d["creator"]["work"]["evaluation"];
             e["state"] = json!("checking");
             e["commitment"] = json!(commitment);
@@ -298,6 +332,7 @@ pub(super) async fn worker(
     };
     d["creator"]["work"]["at"] = json!(revision + 1);
     book::save_definition(&app, &mut s.tx, d).await?;
+    tasks::iteration::event(&mut s, id, 0, "automation", event, None).await?;
     audit(&mut s.tx, &actor, event, &fp).await?;
     s.finish(out).await
 }

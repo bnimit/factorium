@@ -2,7 +2,10 @@ import { useState } from "react";
 import { geometry, ids, labels } from "../geometry";
 import vivid from "../../../../design/vivid.json";
 import { useIteration } from "../live";
-import type { Product, request } from "./Workspace";
+import { type Product, request } from "./Workspace";
+import { CreatorPreview, type Trial } from "./Preview";
+import { CreatorHistory } from "./Health";
+import type { Commit } from "./Conversation";
 import { Handoff } from "./Handoff";
 import "./iteration.css";
 
@@ -33,6 +36,10 @@ type Frame = {
   at: number;
 };
 type Projection = {
+  creator?: boolean;
+  plan?: string;
+  design?: string;
+  verification?: string;
   id: string;
   revision: number;
   cursor: number;
@@ -87,7 +94,15 @@ const tabs = ["Orchestration", "Conversation", "Preview", "Changes", "Health"];
 const money = (v: number) => "$" + (v / 1e6).toFixed(v ? 6 : 0);
 
 function responsibility(d: Projection, key: string) {
-  if (["G0", "G1", "G2"].includes(key)) return "Granted";
+  if (d.creator) {
+    if (key === "G0") return "Saved";
+    if (key === "G1") return d.design ?? "Pending";
+    if (key === "G2") return d.plan ?? "Pending";
+    if (key === "automation" && d.verification) return d.verification;
+    if (key === "uat" && d.preview.state !== "unavailable")
+      return d.preview.state;
+    if (key === "integration" && d.build) return d.build;
+  } else if (["G0", "G1", "G2"].includes(key)) return "Granted";
   if (key === "G3" && d.delivery?.state) return "Local · " + d.delivery.state;
   if (key === "draft_pr_receipt" && d.delivery?.draft)
     return "Local draft #" + d.delivery.draft;
@@ -116,6 +131,27 @@ function responsibility(d: Projection, key: string) {
   );
 }
 
+function transfer(a: { x: number; y: number }, b: { x: number; y: number }) {
+  const sign = b.y >= a.y ? 1 : -1;
+  return (
+    "M" +
+    a.x +
+    " " +
+    (a.y + 22 * sign) +
+    " C" +
+    a.x +
+    " " +
+    (a.y + 53 * sign) +
+    " " +
+    b.x +
+    " " +
+    (b.y - 53 * sign) +
+    " " +
+    b.x +
+    " " +
+    (b.y - 25 * sign)
+  );
+}
 function Canvas({
   d,
   selected,
@@ -135,6 +171,13 @@ function Canvas({
     .slice()
     .reverse()
     .find((e) => ids.includes(e.role));
+  const prior =
+    d.creator &&
+    active &&
+    d.events
+      .slice()
+      .reverse()
+      .find((e) => ids.includes(e.role) && e.role !== active.role);
   const links = [
     ...lines,
     {
@@ -191,13 +234,32 @@ function Canvas({
                   <path d="M0 0 L8 4 L0 8 Z" fill="#65758b" />
                 </marker>
               </defs>
+              {prior && active && (
+                <path
+                  className={
+                    Date.now() / 1000 - active.at < 15
+                      ? "moving"
+                      : "last-transfer"
+                  }
+                  key={active.seq}
+                  d={transfer(positions(prior.role), positions(active.role))}
+                  markerEnd="url(#point)"
+                  fill="none"
+                />
+              )}
               {links.map((l, i) => (
                 <path
                   key={i}
                   d={l.d}
                   className={
+                    !d.creator &&
                     l.to === active?.role &&
                     [
+                      "source.claim",
+                      "source.evaluation_claim",
+                      "queued",
+                      "sending",
+                      "ready",
                       "working",
                       "building",
                       "running",
@@ -225,6 +287,7 @@ function Canvas({
                 <button
                   key={key}
                   data-step={key}
+                  data-role={team ? key : undefined}
                   aria-pressed={key === selected}
                   className="handoff-node"
                   style={{
@@ -530,6 +593,114 @@ export function Iteration({
           </>
         )}
       </fieldset>
+    </section>
+  );
+}
+
+export function CreatorIteration({
+  doc,
+  commit,
+  disabled,
+}: {
+  doc: Product;
+  commit: Commit;
+  disabled: boolean;
+}) {
+  const {
+    data: d,
+    stale,
+    refresh,
+  } = useIteration<Projection & { preview: Trial }>(
+    doc.id,
+    doc.revision,
+    request,
+  );
+  const [tab, show] = useState("Team"),
+    [key, pick] = useState("intake");
+  const turns = d?.turns.filter((t) => t.role === key) ?? [];
+  const recent = turns.at(-1);
+  return (
+    <section
+      className="iteration creator-activity"
+      aria-label="Creator activity"
+    >
+      <div className="iteration-top">
+        <h4>Creator activity</h4>
+        <small role="status">
+          {stale || !d ? "Reconnecting…" : "Synced · " + d.cursor}
+        </small>
+      </div>
+      <nav aria-label="Creator views">
+        {["Team", "Try app", "History"].map((t) => (
+          <button key={t} aria-pressed={tab === t} onClick={() => show(t)}>
+            {t}
+          </button>
+        ))}
+      </nav>
+      {!d ? (
+        <p>
+          Checking for changes. <a href={location.href}>Reload saved version</a>
+        </p>
+      ) : (
+        <>
+          {d.revision !== doc.revision && (
+            <p role="status">
+              Work advanced to revision {d.revision}.{" "}
+              <a href={location.href}>Load latest version</a>
+            </p>
+          )}
+          {tab === "Team" && (
+            <>
+              <div className="iteration-metrics">
+                <span>
+                  Simulated · {money(d.turns.reduce((v, t) => v + t.spent, 0))}
+                </span>
+                <span>
+                  Held · {money(d.turns.reduce((v, t) => v + t.held, 0))}
+                </span>
+                <span>Actual · $0</span>
+              </div>
+              <Canvas d={d} selected={key} pick={pick} />
+              <div className="focus-role" aria-live="polite">
+                <strong>
+                  {d.roles.find((r) => r.id === key)?.name ?? key}
+                </strong>{" "}
+                · {responsibility(d, key)}
+                {recent && (
+                  <p>
+                    {recent.model} · {recent.provider} · {turns.length} requests
+                    · {money(turns.reduce((v, t) => v + t.spent, 0))} simulated
+                  </p>
+                )}
+                {d.events
+                  .filter((e) => e.role === key)
+                  .slice(-3)
+                  .map((e) => (
+                    <div key={e.seq}>
+                      #{e.seq} · {e.status} {e.task}
+                    </div>
+                  ))}
+              </div>
+            </>
+          )}
+          {tab === "History" && <CreatorHistory events={d.events} />}
+          {tab === "Try app" && (
+            <fieldset
+              disabled={disabled || stale || d.revision !== doc.revision}
+            >
+              <CreatorPreview
+                doc={doc}
+                call={request}
+                commit={commit}
+                preview={d.preview}
+                version={d.version}
+                refresh={refresh}
+                key={d.version}
+              />
+            </fieldset>
+          )}
+        </>
+      )}
     </section>
   );
 }

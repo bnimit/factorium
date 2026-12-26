@@ -91,6 +91,14 @@ struct Suggestion {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
+    ProposeChange {
+        parent: String,
+        note: String,
+        confirmed: bool,
+    },
+    RejectChange {
+        parent: String,
+    },
     AdjustSource {
         digest: String,
         confirmed: bool,
@@ -148,6 +156,9 @@ pub(super) fn safe(v: &str) -> bool {
 // A prompt rollback gets a new epoch. Even an identical-looking prompt
 // cannot restore a decision made from a prior review chain.
 pub(super) async fn refresh(s: &mut Session<'_>, d: &mut Value) -> Api<()> {
+    if d["creator"]["phase"] == "paused" {
+        return Ok(());
+    }
     let c = &mut d["creator"];
     if let Some(advice) = c["advice"].as_object() {
         for (role, entry) in advice {
@@ -245,6 +256,9 @@ async fn apply_turn(s: &mut Session<'_>, d: &mut Value, run: &str) -> Api<()> {
 pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Value> {
     let id = field(&d, "id")?.to_owned();
     let edit: Edit = serde_json::from_value(a["payload"].clone()).map_err(|_| BAD)?;
+    if matches!(edit, Edit::Delete {} | Edit::Withdraw {}) {
+        creator_preview::erase(s, &id).await?;
+    }
     if matches!(edit, Edit::Delete {}) {
         erase(s, &id).await?;
         sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2")
@@ -264,6 +278,8 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
             | Edit::Supply { .. }
     ) {
         d["creator"]["work"] = Value::Null;
+        d["creator"]["predecessor"] = Value::Null;
+        d["creator"]["change"] = Value::Null;
     }
     if matches!(edit, Edit::Withdraw {}) {
         let c = &mut d["creator"];
@@ -291,7 +307,32 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
         c["components"] = Value::Null;
         c["walkthrough"] = Value::Null;
     }
+    if matches!(edit, Edit::Pause {} | Edit::Resume {}) && c["work"].is_object() {
+        c["work"]["at"] = json!(a["expected_revision"].as_i64().ok_or(BAD)? + 1);
+        // An interrupted local lease cannot finish on a new draft revision.
+        // Requeue only disposable local checks under fresh leases on resume.
+        if matches!(edit, Edit::Pause {}) {
+            let w = &mut c["work"];
+            if w["build"]["state"] == "building" {
+                w["build"] = json!({"state":"queued","digest":w["inventory"]["digest"]});
+            }
+            if w["evaluation"]["state"] == "checking" {
+                w["evaluation"] = json!({"state":"queued","verified":false,"critique":w["evaluation"]["critique"]});
+            }
+        }
+        creator_preview::suspend(s, &id).await?;
+    }
+    let event = field(&a["payload"], "op")?.to_owned();
     match edit {
+        Edit::ProposeChange {
+            parent,
+            note,
+            confirmed,
+        } => {
+            check(confirmed)?;
+            creator_preview::branch(s, &mut d, &parent, &note).await?;
+        }
+        Edit::RejectChange { parent } => creator_preview::reject(s, &mut d, &parent).await?,
         Edit::AdjustSource {
             digest,
             confirmed,
@@ -399,6 +440,16 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
             c["release"] = Value::Null;
         }
         Edit::Delete {} => unreachable!(),
+    }
+    if event != "use_turn" {
+        let role = match event.as_str() {
+            "plan_work" | "approve_work" => "lead",
+            "propose_change" | "reject_change" => "uat",
+            "design" | "choose_design" => "design",
+            "build_work" => "integration",
+            _ => "product",
+        };
+        tasks::iteration::event(s, &id, 0, role, &event, None).await?;
     }
     book::save_definition(s.app, &mut s.tx, d).await
 }

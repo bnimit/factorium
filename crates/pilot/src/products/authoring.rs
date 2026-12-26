@@ -15,6 +15,7 @@ pub(super) fn approved<'a>(app: &App, d: &'a Value) -> Api<&'a Value> {
     let w = &c["work"];
     check(
         creator::simulated(app)
+            && c["phase"] == "confirmed"
             && app.policy.products.as_ref().is_some_and(|p| {
                 p.generation && p.build_broker.is_some() && p.trial_build_cap_micros == Some(0)
             })
@@ -133,6 +134,7 @@ pub(super) fn adjust(
             && inv == &candidate::creator_tree(work)?
             && nodes.len() == work["completed"].as_object().ok_or(BAD)?.len()
             && work["attempts"].is_null()
+            && work["subject"]["change"].is_null()
             && (failed || work["build"].is_null())
             && patch.path != "src/domain.test.mjs",
     )?;
@@ -165,6 +167,7 @@ pub(super) fn submit(app: &App, d: &mut Value, digest: &str, confirmed: bool) ->
     check(
         confirmed
             && work["build"].is_null()
+            && (work["subject"]["change"].is_null() || work["changed"] == true)
             && work["inventory"]["digest"] == digest
             && candidate::creator_tree(work)? == work["inventory"]
             && nodes.iter().all(|n| {
@@ -286,6 +289,7 @@ async fn worker(
     };
     d["creator"]["work"]["at"] = json!(revision + 1);
     book::save_definition(&app, &mut s.tx, d).await?;
+    tasks::iteration::event(&mut s, id, 0, "integration", event, None).await?;
     audit(&mut s.tx, &actor, event, &fp).await?;
     s.finish(out).await
 }

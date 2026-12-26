@@ -66,7 +66,12 @@ def materialize(job):
         patch, author = entry["patch"], entry["origin"]
         path = patch["path"]
         kind = author["kind"]
-        if kind == "agent_repair":
+        if kind == "agent_change":
+            require(author["receipt"] and author["run"] and path == "src/View.tsx")
+            require("agent_change" not in seen)
+            seen = {"agent_change"}
+            kind = "change"
+        elif kind == "agent_repair":
             require(author["receipt"] and author["verdict"] and author["run"])
             require(len([x for x in seen if x.startswith("repair:")]) < 2)
             kind = "repair:" + author["verdict"]

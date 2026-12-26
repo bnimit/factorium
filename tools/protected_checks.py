@@ -211,6 +211,8 @@ def source_harness():
             Path(name).read_bytes()
             for name in (
                 "apps/console/source-observer.mjs",
+                "apps/console/creator-preview.mjs",
+                "tools/product_preview.py",
                 "apps/console/package-lock.json",
                 "tools/creation_verifier.py",
                 "tools/protected_checks.py",
@@ -260,7 +262,12 @@ def browser_results(job, assets, probes):
     rows = qa.browser_script(
         "source-observer.mjs",
         dict(
-            assets=assets, field=sketch["field"], action=sketch["action"], sets=probes
+            assets=assets,
+            field=sketch["field"],
+            action=sketch["action"],
+            sets=probes,
+            increment=bool(job.get("change")),
+            saved=job.get("saved"),
         ),
     )
     require(len(rows) == 2)
@@ -278,6 +285,12 @@ def browser_results(job, assets, probes):
             "pass" if all(states) else "unknown" if any(states) else "failed"
         )
 
+    if job.get("change"):
+        record(
+            "increment",
+            lambda r: r.get("increments")
+            == [str(min(999999, int(expected[-1]) + 1)), "999999"],
+        )
     record("privacy", lambda r: r["privacy"])
     record("console", lambda r: r["console"])
     record("exclusions", lambda r: r["exclusions"])
@@ -291,13 +304,15 @@ def browser_results(job, assets, probes):
     )
     record(
         "storage",
-        lambda r: r.get("storage") == dict(message=sketch["error"], output=""),
+        lambda r: r.get("storage") == dict(message=sketch["error"], output="")
+        and r.get("quota") == dict(message=sketch["error"], unchanged=True),
     )
     record("accessibility", lambda r: r["accessible"] and not r.get("incomplete"))
     record("performance", lambda r: 0 < r["ms"] <= 2000)
     record(
         "regression",
-        lambda r: r["values"][:2] == expected[:2]
+        lambda r: (not job.get("saved") or r.get("initial") == job["saved"])
+        and r["values"][:2] == expected[:2]
         and r["restored"][:2] == expected[:2]
         and not r.get("incomplete"),
     )
@@ -308,6 +323,8 @@ def source_report(job, private):
     import author_worker
 
     checks = dict.fromkeys(SOURCE_CHECKS, "unknown")
+    if job.get("change"):
+        checks["increment"] = "unknown"
     target = job["target"]
     try:
         inv = job["inventory"]
@@ -328,7 +345,11 @@ def source_report(job, private):
             and target["tree"] == inv["tree"]
             and target["image"] == env["image"]
             and target["suite"]
-            == sha(canonical([job["review"], job["controls"], job["plan"], env]))
+            == sha(
+                canonical(
+                    [job["review"], job["controls"], job["plan"], job["change"], env]
+                )
+            )
         )
         probes = source_inputs(job, private)
         source = author_worker.materialize(job)

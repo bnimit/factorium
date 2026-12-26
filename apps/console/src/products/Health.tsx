@@ -105,3 +105,32 @@ export function Flow({ v }: { v: Snapshot }) {
     </section>
   );
 }
+
+export function CreatorHistory({
+  events,
+}: {
+  events: {
+    seq: number;
+    role: string;
+    at: number;
+    status: string;
+    task?: string;
+  }[];
+}) {
+  return (
+    <>
+      <h4>Latest activity</h4>
+      <ol className="creator-events">
+        {[...events].reverse().map((e) => (
+          <li key={e.seq}>
+            <span>
+              #{e.seq} · {e.role} · {e.status.replaceAll("_", " ")} {e.task}
+            </span>
+            <time>{new Date(e.at * 1000).toLocaleTimeString()}</time>
+          </li>
+        ))}
+      </ol>
+      {!events.length && <p>No agent activity yet.</p>}
+    </>
+  );
+}

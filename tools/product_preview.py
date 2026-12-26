@@ -115,7 +115,68 @@ def source_once(call, job):
     return call("complete", **args, **result)["state"]
 
 
+def creator_once(call, private=None):
+    import author_worker
+
+    items = call("next")["items"]
+    if not items:
+        return "idle"
+    job = call("claim", **items[0])
+    args = {name: job[name] for name in ("id", "token", "job")}
+    try:
+        import protected_checks
+
+        runner.require(job["harness"] == protected_checks.source_harness())
+        report = None
+        if job["action"] in ("migrate", "undo"):
+            if private is None:
+                from design_evaluator import case_directory
+
+                private = case_directory()
+            report = protected_checks.source_report(job, private)
+            runner.require(all(v == "pass" for v in report["checks"].values()))
+            report["base"] = job["base"]
+        digest, assets, _ = qa.build(author_worker.materialize(job))
+        runner.require(digest == job["distribution"])
+        sketch = job["plan"]["sketch"]
+        result = qa.browser_script(
+            "creator-preview.mjs",
+            dict(
+                assets=assets,
+                field=sketch["field"],
+                button=sketch["action"],
+                origin="http://" + job["origin"][:36] + ".localhost",
+                saved=job["saved"],
+                action=job["action"],
+                value=job["input"],
+            ),
+        )
+        runner.require(result["ok"] and len(result["value"].encode()) <= 512)
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        TypeError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ):
+        return call("fail", **args)["state"]
+    return call("complete", **args, value=result["value"], report=report)["state"]
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["creator-once"]:
+        key = Path(os.environ["EVALUATOR_ASSERTION_FILE"])
+        print(
+            creator_once(
+                runner.connect(
+                    int(os.environ["PILOT_PORT"]),
+                    lambda: key.read_text().strip(),
+                    "/v1/products/creator-render",
+                )
+            )
+        )
+        sys.exit(0)
     if sys.argv[1:] == ["service"]:
         import service_trial
 

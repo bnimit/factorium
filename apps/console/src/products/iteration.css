@@ -155,3 +155,45 @@
   background: #4125bf;
   color: white;
 }
+
+.creator-activity .creator-events {
+  max-height: 340px;
+  overflow: auto;
+  padding: 0;
+  font-size: 14px;
+}
+.creator-events li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid #dfe3eb;
+}
+.creator-events time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.creator-screen {
+  background: #fff;
+  border: 1px solid #dfe3eb;
+  border-top: 4px solid #7541f6;
+  padding: 16px;
+}
+.creator-screen output {
+  display: block;
+  font-size: 28px;
+  letter-spacing: -0.03em;
+  margin: 8px 0;
+}
+.creator-activity .map-window {
+  max-width: 100%;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+.creator-activity .map-plane .moving {
+  animation-iteration-count: 3;
+}
+.last-transfer {
+  stroke: #563ac8;
+  stroke-width: 2;
+}

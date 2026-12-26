@@ -350,11 +350,15 @@ const SOURCE_CHECKS: [&str; 13] = [
 
 pub(super) fn source_result(report: &Value, finding: &str, history: &[Value]) -> Api<Value> {
     let checks = report["checks"].as_object().ok_or(BAD)?;
-    check(checks.len() == SOURCE_CHECKS.len() && history.len() <= 2)?;
+    let extra = report["target"]["change"] == "increment";
+    check(checks.len() == SOURCE_CHECKS.len() + usize::from(extra) && history.len() <= 2)?;
     let mut failures = vec![];
     let mut unknown = false;
     let mut critical = finding == "critical";
-    for name in SOURCE_CHECKS {
+    for name in SOURCE_CHECKS
+        .into_iter()
+        .chain(extra.then_some("increment"))
+    {
         match checks.get(name).and_then(Value::as_str) {
             Some("pass") => continue,
             Some("failed") => {
@@ -403,7 +407,7 @@ pub(super) fn source_result(report: &Value, finding: &str, history: &[Value]) ->
         "src/View.tsx"
     };
     Ok(
-        json!({"state":state,"verified":state=="verified","target":target,"criterion":"AC1","checks":checks,"issue":issue,
+        json!({"state":state,"verified":state=="verified","target":target,"criterion":if extra {"AC1 + AC2"}else{"AC1"},"checks":checks,"issue":issue,
         "categories":failures,"path":(state=="repair").then_some(path)}),
     )
 }

@@ -223,8 +223,12 @@ pub(in crate::pilot::products) async fn view(
             .ok_or(BAD)?,
     };
     let d = s.snapshot(&id).await?;
-    let r = Review::load(&mut s, &d).await?;
-    let rev = d["revision"].as_i64().ok_or(BAD)?;
+    let creator = d["creator"].is_object();
+    let rev = if creator {
+        0
+    } else {
+        d["revision"].as_i64().ok_or(BAD)?
+    };
     let cursor: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(seq),0) FROM source_events WHERE product=$1 AND revision=$2",
     )
@@ -240,7 +244,8 @@ pub(in crate::pilot::products) async fn view(
       'role',snapshot#>>'{grant,agent}','state',snapshot->>'state','model',snapshot#>>'{grant,model}','provider',snapshot#>>'{grant,provider}',
       'origin',snapshot->>'origin','spent',snapshot->'spent','held',snapshot->'held','started',snapshot->'started',
       'elapsed_ms',(SELECT event->'elapsed_ms' FROM agent_events e WHERE e.run=a.run ORDER BY seq DESC LIMIT 1))
-      FROM agent_runs a WHERE product=$1 AND revision=$2 AND snapshot#>>'{grant,scope}'='offline-source.v1' ORDER BY (snapshot->>'started')::bigint,run")
+      FROM agent_runs a WHERE product=$1 AND (($2=0 AND snapshot#>>'{grant,scope}'='creator.v1') OR
+      (revision=$2 AND snapshot#>>'{grant,scope}'='offline-source.v1')) ORDER BY (snapshot->>'started')::bigint,run")
         .bind(&id).bind(rev).fetch_all(&mut *s.tx).await.map_err(offline)?;
     let roles = CATALOG["agents"]
         .as_array()
@@ -248,6 +253,16 @@ pub(in crate::pilot::products) async fn view(
         .iter()
         .map(|n| json!({"id":n["id"],"team":n["team"],"name":n["name"]}))
         .collect::<Vec<_>>();
+    if creator {
+        check(creator::enabled(&app))?;
+        let (version, preview) = creator_preview::projection(&mut s, &d).await?;
+        let w = &d["creator"]["work"];
+        return s.finish(json!({"creator":true,"id":id,"revision":d["revision"],"cursor":cursor,"events":events,
+            "reset":reset,"roles":roles,"steps":GRAPH["steps"],"turns":turns,"version":version,"preview":preview,
+            "design":d["creator"]["walkthrough"]["state"],"plan":w["state"],"build":w["build"]["state"],
+            "verification":w["evaluation"]["state"]})).await;
+    }
+    let r = Review::load(&mut s, &d).await?;
     let files: Vec<_> = r
         .log
         .generated

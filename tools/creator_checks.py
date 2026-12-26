@@ -210,6 +210,7 @@ def exercise(case, args):
     from work_checks import planned_work
     from author_checks import original_app
     from verification_checks import false_green
+    from iteration_checks import stale_copy
 
     with fixture(remote=Stream) as f:
         t = Trial(*f)
@@ -222,6 +223,7 @@ def exercise(case, args):
                 "planned_work": planned_work,
                 "original_app": original_app,
                 "false_green": false_green,
+                "stale_copy": stale_copy,
             }[case](t)
         finally:
             t.close()

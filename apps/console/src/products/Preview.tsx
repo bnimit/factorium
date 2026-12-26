@@ -523,3 +523,224 @@ export function ModulePreview({
     </section>
   );
 }
+
+export type Trial = {
+  state: string;
+  root?: string;
+  until?: number;
+  branch?: string;
+  child?: boolean;
+  copy?: string;
+  value?: string;
+  revision?: number;
+  conflict?: boolean;
+  failure?: string;
+  job?: string;
+  accepted?: boolean;
+};
+export function CreatorPreview({
+  doc,
+  call,
+  commit,
+  preview: p,
+  version,
+  refresh,
+}: {
+  doc: Product;
+  call: typeof request;
+  commit: import("./Conversation").Commit;
+  preview: Trial;
+  version: string;
+  refresh: () => void;
+}) {
+  const [entry, input] = useState(""),
+    [feedback, edit] = useState(""),
+    [confirm, agree] = useState(false),
+    [busy, lock] = useState(false),
+    [error, fail] = useState("");
+  const plan = doc.creator?.walkthrough?.plan,
+    change = doc.creator?.work?.subject.change;
+  if (!p.root || p.state === "unavailable")
+    return (
+      <p>
+        Complete independent verification with the local preview worker enabled.
+      </p>
+    );
+  if (p.state === "revoked")
+    return <p>Access revoked. This version cannot reopen.</p>;
+  const changed = p.branch === "changed",
+    ready = p.state === "ready";
+  async function perform(action: string) {
+    if (
+      action === "revoke" &&
+      !window.confirm(
+        "Revoke access and erase this preview’s saved value and backups? This version cannot reopen.",
+      )
+    )
+      return;
+    lock(true);
+    try {
+      await call("/" + doc.id + "/creator-preview", {
+        action,
+        confirmed: true,
+        version,
+        command_id: crypto.randomUUID(),
+        ...(action === "save" ? { value: entry } : {}),
+      });
+      refresh();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  const control = (action: string, label: string, block = false) => (
+    <button disabled={block || busy} onClick={() => perform(action)}>
+      {label}
+    </button>
+  );
+  return (
+    <>
+      <h4>Private preview · {p.state}</h4>
+      {error && (
+        <p role="alert">
+          {error} <button onClick={refresh}>Refresh preview</button>
+        </p>
+      )}
+      {p.failure && <p role="alert">{p.failure}</p>}
+      {!p.until ? (
+        <>
+          <p>
+            Use fictional values only. The isolated worker runs each action
+            offline. The session lasts up to ten minutes.
+          </p>
+          {control("open", "Open private preview")}
+        </>
+      ) : (
+        <>
+          <p>
+            {changed ? "Updated version" : "Original version"} · Data revision{" "}
+            {p.revision} · Expires{" "}
+            {new Date(p.until * 1000).toLocaleTimeString()}
+          </p>
+          {ready && (
+            <>
+              <div className="creator-screen">
+                <strong>{plan?.sketch.title}</strong>
+                <output>{p.value || plan?.sketch.empty}</output>
+                <label>
+                  {plan?.sketch.field}
+                  <input
+                    value={entry}
+                    onChange={(e) => input(e.target.value)}
+                    maxLength={120}
+                  />
+                </label>
+                {control("save", plan?.sketch.action ?? "Save", !entry.trim())}
+                {changed &&
+                  control("increment", "Add one", p.value === "999999")}
+                {control("reload", "Check saved value")}
+              </div>
+              {changed ? (
+                <>
+                  <p>
+                    Undo tests the original version against a copy of the latest
+                    value before switching back.
+                  </p>
+                  {control("undo", "Undo version change")}
+                </>
+              ) : change ? (
+                <>
+                  <p>
+                    {change.note} ·{" "}
+                    {p.child
+                      ? "Independent checks passed"
+                      : "Complete the revision below"}
+                  </p>
+                  {p.child && (
+                    <>
+                      {p.conflict && (
+                        <p role="alert">
+                          Data changed. Both values are preserved. Test a fresh
+                          copy before accepting.
+                        </p>
+                      )}
+                      {p.copy && (
+                        <p>Copy · {p.copy} · Added control · Add one</p>
+                      )}
+                      {control("migrate", "Test a fresh copy", !p.value)}
+                      {p.copy && !p.conflict && (
+                        <>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={confirm}
+                              onChange={(e) => agree(e.target.checked)}
+                            />{" "}
+                            Use this exact version with the displayed data.
+                          </label>
+                          {control("promote", "Accept this version", !confirm)}
+                        </>
+                      )}
+                    </>
+                  )}
+                  {!p.accepted && (
+                    <button
+                      onClick={() =>
+                        commit("reject_change", { parent: p.root })
+                      }
+                    >
+                      Reject change
+                    </button>
+                  )}
+                </>
+              ) : (
+                plan?.model.format === "count" && (
+                  <>
+                    <h4>Request a functional change</h4>
+                    <p>
+                      Support an Add one button for the saved count. Only the
+                      feedback and approved contract go to the change agent with
+                      the view source.
+                    </p>
+                    <label>
+                      Why add this control? Leave out saved values and sensitive
+                      details.
+                      <textarea
+                        maxLength={240}
+                        value={feedback}
+                        onChange={(e) => edit(e.target.value)}
+                      />
+                    </label>
+                    <button
+                      disabled={feedback.trim().length < 8}
+                      onClick={() =>
+                        commit("propose_change", {
+                          note: feedback.trim(),
+                          parent: p.root,
+                          confirmed: true,
+                        })
+                      }
+                    >
+                      Prepare Add one revision
+                    </button>
+                  </>
+                )
+              )}
+            </>
+          )}
+          {p.job && (
+            <>
+              <p role="status">Worker · {p.job}</p>
+              {control("cancel", "Cancel action")}
+            </>
+          )}
+          {p.state === "paused"
+            ? control("resume", "Resume preview")
+            : control("pause", "Pause preview")}
+          {control("revoke", "Revoke preview access")}
+        </>
+      )}
+    </>
+  );
+}

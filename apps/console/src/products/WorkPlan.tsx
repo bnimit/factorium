@@ -5,6 +5,7 @@ import type { Product } from "./Workspace";
 export type Work = {
   state: string;
   digest: string;
+  changed?: boolean;
   completed?: Record<string, { paths: string[] }>;
   inventory?: {
     digest: string;
@@ -27,6 +28,12 @@ export type Work = {
   blocked: string[];
   skipped: string[];
   subject: {
+    change?: {
+      parent: string;
+      tree: string;
+      note: string;
+      requirement: string;
+    };
     origin: string;
     cost?: {
       initial: number;
@@ -65,7 +72,15 @@ export function WorkPlan({ doc, commit }: { doc: Product; commit: Commit }) {
         Simulation · $0 charged. Approving a plan allows separately reviewed
         local work only.
       </p>
-      {!c.simulation ? (
+      {w?.subject.change ? (
+        <p>
+          Requested change · {w.subject.change.note}
+          <br />
+          {w.subject.change.requirement}
+          <br />
+          Parent tree · {w.subject.change.tree}
+        </p>
+      ) : !c.simulation ? (
         <p>Blocked · This workspace has no simulated agent worker.</p>
       ) : (
         <>
@@ -83,7 +98,9 @@ export function WorkPlan({ doc, commit }: { doc: Product; commit: Commit }) {
           <p>
             {w.subject.origin === "manual"
               ? "Manual plan"
-              : "Simulated lead proposal"}
+              : w.subject.change
+                ? "Reused approved assignments · frontend revision"
+                : "Simulated lead proposal"}
           </p>
           <ol>
             {w.subject.nodes.map(({ task: t, maximum }) => (
@@ -218,27 +235,41 @@ function AuthorWork({
           ))}
         </details>
       )}
-      {!next && inv && !b && (
+      {work.subject.change && !work.changed ? (
         <>
-          <label>
-            <input
-              type="checkbox"
-              checked={ready}
-              onChange={(e) => set(e.target.checked)}
-            />{" "}
-            Run the locked type check, build and author tests in disposable
-            local workers for $0.
-          </label>
-          <button
-            className="primary"
-            disabled={!ready}
-            onClick={() =>
-              commit("build_work", { digest: inv.digest, confirmed: true })
-            }
-          >
-            Request local build
-          </button>
+          <h4>Revise the view</h4>
+          <ReviewedTurn
+            task=":change"
+            agent="frontend"
+            doc={doc}
+            commit={commit}
+          />
         </>
+      ) : (
+        !next &&
+        inv &&
+        !b && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={ready}
+                onChange={(e) => set(e.target.checked)}
+              />{" "}
+              Run the locked type check, build and author tests in disposable
+              local workers for $0.
+            </label>
+            <button
+              className="primary"
+              disabled={!ready}
+              onClick={() =>
+                commit("build_work", { digest: inv.digest, confirmed: true })
+              }
+            >
+              Request local build
+            </button>
+          </>
+        )
       )}
       {b && (
         <>
@@ -289,8 +320,7 @@ function IndependentChecks({
         Independent checks · {ev?.state ?? "awaiting critique"}
       </p>
       <p>
-        Local simulation · {attempts} of 2 repairs used. Preview and export are
-        unavailable.
+        Local simulation · {attempts} of 2 repairs used. Export is unavailable.
       </p>
       {!ev && (
         <>
@@ -314,7 +344,9 @@ function IndependentChecks({
       )}
       {ev?.checks && (
         <details>
-          <summary>Check results · AC1</summary>
+          <summary>
+            Check results · {work.subject.change ? "AC1 + AC2" : "AC1"}
+          </summary>
           {Object.entries(ev.checks).map(([name, state]) => (
             <p key={name}>
               {name} · {state}
@@ -351,7 +383,10 @@ function IndependentChecks({
         </p>
       )}
       {ev?.verified && (
-        <p>This version passed the approved local record checks.</p>
+        <p>
+          This version passed the approved local record checks. Open Try app in
+          Creator activity if previews are enabled.
+        </p>
       )}
     </section>
   );

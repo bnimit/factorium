@@ -160,6 +160,10 @@ CREATE TABLE IF NOT EXISTS agent_runs(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agent_dispatch ON agent_runs((snapshot->>'dispatch'));
 CREATE INDEX IF NOT EXISTS agent_ready ON agent_runs((snapshot->>'state'),expires);
+CREATE TABLE IF NOT EXISTS creator_previews(
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ sealed jsonb, PRIMARY KEY(tenant,project,owner,product)
+);
 CREATE TABLE IF NOT EXISTS source_events(
  tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
  revision integer NOT NULL, seq bigint NOT NULL, event jsonb NOT NULL,
@@ -233,7 +237,7 @@ CREATE TABLE IF NOT EXISTS creation_versions (
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['creation_runs','creation_commands','creation_events','creation_steps','creation_outbox','creation_artifacts','creation_versions','agent_runs','agent_events','source_events','agent_commands','agent_prompts','agent_labs'] LOOP
+ FOREACH tab IN ARRAY ARRAY['creation_runs','creation_commands','creation_events','creation_steps','creation_outbox','creation_artifacts','creation_versions','agent_runs','agent_events','source_events','agent_commands','agent_prompts','agent_labs','creator_previews'] LOOP
   EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
   EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
   EXECUTE format('DROP POLICY IF EXISTS agent_scope ON %I',tab);
@@ -249,7 +253,7 @@ GRANT UPDATE(snapshot) ON creation_runs TO pilot_api;
 GRANT UPDATE(balance) ON creation_steps TO pilot_api;
 GRANT UPDATE(lease,deadline,result) ON creation_outbox TO pilot_api;
 GRANT UPDATE(snapshot,payload,result,sent) ON agent_runs TO pilot_api;
-GRANT UPDATE(sealed) ON agent_prompts TO pilot_api;
+GRANT UPDATE(sealed) ON agent_prompts,creator_previews TO pilot_api;
 GRANT UPDATE(revision,generation,sealed,deadline) ON agent_labs TO pilot_api;
 
 -- Enrollment is independent of the active direct menu and its approval generation.
