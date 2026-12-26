@@ -21,6 +21,10 @@ jobs:
     needs: documentation
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [provider-product, creator-build, creator-delivery, agent-build, agent-delivery]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,41 +45,62 @@ jobs:
           python3 -B tools/product_runner.py prepare
           npm --prefix apps/console ci
           npm --prefix apps/console run build
-      - name: Check the local product journey
+      - name: Check ${{ matrix.suite }}
+        shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
-          export PATH="$(pg_config --bindir):$PATH"
-          python3 -B tools/provider_flow.py --all --browser --faults
-          python3 -B tools/creation_flow.py --case stale_quote --browser --faults
-          python3 -B tools/creation_flow.py --case isolated_build --browser --faults
-          python3 -B -m unittest discover -s tools -p test_creation_evidence.py
-          python3 -B tools/creation_flow.py --case lost_reply --browser --faults
-          python3 -B tools/creation_flow.py --case voice_control --browser --faults
-          python3 -B tools/creation_flow.py --case grounded_scope --browser --faults
-          python3 -B tools/creation_flow.py --case design_contract --browser --faults
-          python3 -B tools/creation_flow.py --case planned_work --browser --faults
-          python3 -B tools/creation_flow.py --case original_app --browser --faults
-          python3 -B tools/creation_flow.py --case false_green --browser --faults
-          python3 -B tools/creation_flow.py --case stale_copy --browser --faults
-          python3 -B tools/creation_flow.py --case portable_build --browser --faults
-          python3 -B tools/creation_flow.py --case evidence_chain --browser --faults
-          python3 -B tools/agent_flow.py --case metered_turn --browser --faults
-          python3 -B tools/agent_flow.py --case route_limits --browser --faults
-          python3 -B tools/agent_flow.py --case isolated_tools --browser --faults
-          python3 -B tools/agent_flow.py --case original_slice --browser --faults
-          python3 -B tools/agent_flow.py --case note_to_intent --browser --faults
-          python3 -B tools/agent_flow.py --case research_rights --browser --faults
-          python3 -B tools/agent_flow.py --case brief_trace --browser --faults
-          python3 -B tools/agent_flow.py --case design_fit --browser --faults
-          python3 -B tools/agent_flow.py --case task_graph --browser --faults
-          python3 -B tools/agent_flow.py --case source_generation --runtime browser --browser --faults
-          python3 -B tools/agent_flow.py --case source_generation --runtime service --faults
-          python3 -B tools/agent_flow.py --case parallel_merge --browser --faults
-          python3 -B tools/agent_flow.py --case repair_bounds --browser --faults
-          python3 -B tools/agent_flow.py --case protected_verdict --browser --faults
-          python3 -B tools/agent_flow.py --case visible_iteration --browser --faults
-          python3 -B tools/agent_flow.py --case portable_delivery --browser --faults
-          python3 -B tools/agent_flow.py --case evaluation_integrity --faults
-          python3 -B tools/product_flow.py --all --browser
+          pg_bin="$(pg_config --bindir)"
+          export PATH="$pg_bin:$PATH"
+          set -x
+          case "$SUITE" in
+            provider-product)
+              python3 -B tools/provider_flow.py --all --browser --faults
+              python3 -B tools/product_flow.py --all --browser
+              ;;
+            creator-build)
+              python3 -B tools/creation_flow.py --case stale_quote --browser --faults
+              python3 -B tools/creation_flow.py --case isolated_build --browser --faults
+              python3 -B -m unittest discover -s tools -p test_creation_evidence.py
+              python3 -B tools/creation_flow.py --case lost_reply --browser --faults
+              python3 -B tools/creation_flow.py --case voice_control --browser --faults
+              python3 -B tools/creation_flow.py --case grounded_scope --browser --faults
+              python3 -B tools/creation_flow.py --case design_contract --browser --faults
+              python3 -B tools/creation_flow.py --case planned_work --browser --faults
+              python3 -B tools/creation_flow.py --case original_app --browser --faults
+              python3 -B tools/creation_flow.py --case false_green --browser --faults
+              ;;
+            creator-delivery)
+              python3 -B tools/creation_flow.py --case stale_copy --browser --faults
+              python3 -B tools/creation_flow.py --case portable_build --browser --faults
+              python3 -B tools/creation_flow.py --case evidence_chain --browser --faults
+              ;;
+            agent-build)
+              python3 -B tools/agent_flow.py --case metered_turn --browser --faults
+              python3 -B tools/agent_flow.py --case route_limits --browser --faults
+              python3 -B tools/agent_flow.py --case isolated_tools --browser --faults
+              python3 -B tools/agent_flow.py --case original_slice --browser --faults
+              python3 -B tools/agent_flow.py --case note_to_intent --browser --faults
+              python3 -B tools/agent_flow.py --case research_rights --browser --faults
+              python3 -B tools/agent_flow.py --case brief_trace --browser --faults
+              python3 -B tools/agent_flow.py --case design_fit --browser --faults
+              python3 -B tools/agent_flow.py --case task_graph --browser --faults
+              python3 -B tools/agent_flow.py --case source_generation --runtime browser --browser --faults
+              python3 -B tools/agent_flow.py --case source_generation --runtime service --faults
+              python3 -B tools/agent_flow.py --case parallel_merge --browser --faults
+              python3 -B tools/agent_flow.py --case repair_bounds --browser --faults
+              ;;
+            agent-delivery)
+              python3 -B tools/agent_flow.py --case protected_verdict --browser --faults
+              python3 -B tools/agent_flow.py --case visible_iteration --browser --faults
+              python3 -B tools/agent_flow.py --case portable_delivery --browser --faults
+              python3 -B tools/agent_flow.py --case evaluation_integrity --faults
+              ;;
+            *)
+              echo "Unknown workspace suite: $SUITE" >&2
+              exit 1
+              ;;
+          esac
   pilot:
     needs: documentation
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'

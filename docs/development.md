@@ -62,6 +62,8 @@ mkdir -p .factorium/bin
 ln -s "$(command -v temporal)" .factorium/bin/temporal
 ```
 
+The [GitHub Actions build](../.github/workflows/build.yml) runs five workspace jobs in parallel after the documentation checks. Each job has its own runner. If a job fails, open its **Check** step to find the commands for that suite. The other jobs continue so you can see all failures in one run.
+
 Run the tests that cover the behavior you changed. Use a disposable environment without real credentials. These scripts start local services.
 
 | Area | Command |
