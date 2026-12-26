@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useProductStream } from "../live";
-import { Handoff } from "./Handoff";
+import { CreatorHandoff, Handoff } from "./Handoff";
 import { Health, Flow } from "./Health";
 import type { View } from "./Changes";
 import type { Product, request } from "./Workspace";
@@ -537,6 +537,7 @@ export type Trial = {
   failure?: string;
   job?: string;
   accepted?: boolean;
+  portable?: boolean;
 };
 export function CreatorPreview({
   doc,
@@ -648,6 +649,9 @@ export function CreatorPreview({
                     value before switching back.
                   </p>
                   {control("undo", "Undo version change")}
+                  {p.accepted && p.portable && (
+                    <CreatorHandoff call={call} doc={doc} version={version} />
+                  )}
                 </>
               ) : change ? (
                 <>

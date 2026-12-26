@@ -197,3 +197,11 @@
   stroke: #563ac8;
   stroke-width: 2;
 }
+.creator-handoff {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.creator-handoff code {
+  white-space: normal;
+  font-size: 0.85em;
+}

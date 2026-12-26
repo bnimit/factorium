@@ -108,6 +108,26 @@ fn matched(d: &Value, p: &Value) -> bool {
         && p["copy"]["base"] == p["main"]["digest"]
         && p["copy"]["receipt"] == d["creator"]["work"]["evaluation"]["receipt"]
 }
+pub(super) async fn accepted(s: &mut Session<'_>, d: &Value) -> Api<(String, Value)> {
+    let w = parent(s.app, d)?;
+    let p = load(s, field(d, "id")?).await?;
+    check(
+        live(&p)
+            && p["state"] == "ready"
+            && p["root"] == w["evaluation"]["receipt"]
+            && p["branch"] == "changed"
+            && child(d)
+            && p["accepted"] == d["creator"]["work"]["evaluation"]["receipt"]
+            && p["main"]
+                == snapshot(
+                    d,
+                    p["main"]["revision"].as_u64().ok_or(BAD)?,
+                    field(&p["main"], "value")?,
+                ),
+    )?;
+    Ok((version(d, &p), p["main"].clone()))
+}
+
 pub(super) async fn projection(s: &mut Session<'_>, d: &Value) -> Api<(String, Value)> {
     let Ok(w) = parent(s.app, d) else {
         return Ok((String::new(), json!({"state":"unavailable"})));
@@ -129,7 +149,7 @@ pub(super) async fn projection(s: &mut Session<'_>, d: &Value) -> Api<(String, V
     Ok((
         version,
         json!({"state":p["state"],"root":root,"until":p["until"],"job":p["job"]["kind"],
-        "branch":p["branch"],"accepted":p["accepted"].is_string(),"checked_copy":matched(d,&p),"revision":p["main"]["revision"],"failure":p["failure"],"child":child(d),
+        "branch":p["branch"],"accepted":p["accepted"].is_string(),"portable":s.app.vault.creator_signer.is_some(),"checked_copy":matched(d,&p),"revision":p["main"]["revision"],"failure":p["failure"],"child":child(d),
         "value":ready.then_some(&p["main"]["value"]),"copy":ready.then_some(&p["copy"]["value"]),
         "conflict":p["copy"].is_object()&&!matched(d,&p),"backup":p["backup"].is_object()}),
     ))

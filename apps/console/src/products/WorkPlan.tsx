@@ -319,9 +319,7 @@ function IndependentChecks({
       <p role="status">
         Independent checks · {ev?.state ?? "awaiting critique"}
       </p>
-      <p>
-        Local simulation · {attempts} of 2 repairs used. Export is unavailable.
-      </p>
+      <p>Local simulation · {attempts} of 2 repairs used.</p>
       {!ev && (
         <>
           <p>

@@ -344,6 +344,158 @@ pub(super) async fn download(
         .await
 }
 
+// The creator package has a distinct format and no repository delivery route.
+// Reconstruct the final files only. Never serialize drafts, runs or cases.
+fn creator_source(w: &Value) -> Api<Files> {
+    let inv = candidate::creator_tree(w)?;
+    check(inv == w["inventory"] && inv["runtime"] == build::RUNTIME)?;
+    let mut src = Files::new();
+    macro_rules! fixed {
+        ($($path:literal),*) => {$(src.insert($path.into(),include_str!(concat!(
+            "../../../../fixtures/product-starters/browser-local-v1/",$path)).into());)*}
+    }
+    fixed!(
+        "ci.sh",
+        "imports.mjs",
+        "index.html",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json"
+    );
+    let patches = w["patches"].as_object().ok_or(BAD)?;
+    let edits = w["edits"].as_array().ok_or(BAD)?;
+    let paths = [
+        "src/domain.mjs",
+        "src/storage.mjs",
+        "src/domain.test.mjs",
+        "src/main.tsx",
+        "src/View.tsx",
+        "src/style.css",
+    ];
+    check(patches.len() == paths.len())?;
+    for path in paths {
+        let patch = edits
+            .iter()
+            .rev()
+            .find(|e| e["patch"]["path"] == path)
+            .unwrap_or(&w["patches"][path]);
+        let value = field(&patch["patch"], "content")?;
+        // Separate numeric ranges in validation expressions before applying
+        // the record scanner, while retaining contiguous phone and key markers.
+        check(shareable(&value.replace(['[', '{', '|'], " ")) && patch["patch"]["path"] == path)?;
+        src.insert(path.into(), value.into());
+    }
+    check(json!(digests(&src)) == inv["files"])?;
+    Ok(src)
+}
+
+fn creator_package(app: &App, w: &Value) -> Api<Package> {
+    use ring::signature::KeyPair;
+    let signer = app.vault.creator_signer.as_ref().ok_or(S::CONFLICT)?;
+    let mut files = base_files(creator_source(w)?)?;
+    macro_rules! guides {
+        ($($path:literal),*) => {$(files.insert($path.into(),include_str!(concat!(
+            "../../../../fixtures/creator-handoff/",$path)).into());)*}
+    }
+    guides!(
+        "README.md",
+        "GUIDE.md",
+        "ARCHITECTURE.md",
+        "verify.sh",
+        "serve.mjs",
+        "replay.mjs"
+    );
+    files.insert("LICENSE".into(), LICENSE.into());
+    let inv = &w["inventory"];
+    let receipt = field(&w["evaluation"], "receipt")?;
+    let tree = field(inv, "tree")?;
+    let distribution = field(&w["build"], "distribution")?;
+    let key = hash(signer.public_key().as_ref());
+    let manifest = json!({"schema":"creator-browser.v1","profile":build::RUNTIME,
+        "key":key,"image":inv["image"],"starter":inv["starter"],"tree":tree,
+        "distribution":distribution,"receipt":receipt,"parent":w["subject"]["change"]["parent"],
+        "change":"increment","files":digests(&files)});
+    let bytes = manifest.to_string();
+    files.insert(
+        "manifest.sig".into(),
+        STANDARD.encode(signer.sign(bytes.as_bytes()).as_ref()),
+    );
+    files.insert("manifest.json".into(), bytes);
+    let archive = archive(&files)?;
+    check(archive.len() <= 400000)?;
+    let statement = json!({"schema":"creator-reproduction.v1","archive":hash(&archive),
+        "manifest":hash(&files["manifest.json"]),"tree":tree,"distribution":distribution,
+        "receipt":receipt,"claim":"Independent operator on a fresh second host verified identity, installed the pinned offline cache, passed public tests, rebuilt and replayed Add one and reload without edits, external access or Factorium."}).to_string();
+    let independent = if app.vault.attested(statement.as_bytes()) {
+        "attested"
+    } else {
+        "pending"
+    };
+    let info = json!({"schema":manifest["schema"],"tree":tree,"distribution":distribution,
+        "acceptance":format!("{receipt}.{tree}.{distribution}"),"key":key,"digest":hash(&archive),
+        "bytes":archive.len(),"files":digests(&files),"independent":independent,"statement":statement});
+    Ok(Package {
+        info,
+        archive: STANDARD.encode(archive),
+    })
+}
+
+pub(super) async fn creator_info(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Api<Json<Value>> {
+    let mut s = Session::begin(&app, &h).await?;
+    let d = s.snapshot(&id).await?;
+    let (version, _) = creator_preview::accepted(&mut s, &d).await?;
+    let mut info = creator_package(&app, &d["creator"]["work"])?.info;
+    info["version"] = json!(version);
+    s.finish(info).await
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CreatorRequest {
+    action: String,
+    command_id: String,
+    expected_revision: i64,
+    version: String,
+    digest: String,
+    consent: bool,
+}
+pub(super) async fn creator_download(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(a): Json<CreatorRequest>,
+) -> Api<Json<Value>> {
+    let mut s = Session::begin(&app, &h).await?;
+    let d = s.snapshot(&id).await?;
+    let (version, record) = creator_preview::accepted(&mut s, &d).await?;
+    check(a.consent && a.version == version)?;
+    let package = creator_package(&app, &d["creator"]["work"])?;
+    check(package.info["digest"] == a.digest)?;
+    let data = match a.action.as_str() {
+        "download" => json!({"archive":package.archive,"digest":a.digest}),
+        "backup" => {
+            json!({"schema":"counter-backup.v1","value":record["value"],"revision":record["revision"]})
+        }
+        _ => return Err(BAD),
+    };
+    if previews::reserve(&mut s, &id, &d, &json!(a), "creator-export").await? {
+        let event = format!("creator.{}", a.action);
+        audit(
+            &mut s.tx,
+            &app.policy.operator,
+            &event,
+            &hash(json!([id, a]).to_string()),
+        )
+        .await?;
+        tasks::iteration::event(&mut s, &id, 0, "docs", &event, None).await?;
+    }
+    s.finish(data).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::shareable;

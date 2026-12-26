@@ -199,6 +199,34 @@ For a configured debug pilot, apply the current schema and enable `products.prev
 - For queued actions (`save` with a string `value`, `reload`, `migrate`, `promote`, `increment`, `undo`), run `python3 -B tools/product_preview.py creator-once` as the evaluator with the same `PILOT_PORT`, `EVALUATOR_ASSERTION_FILE` and `DESIGN_CASE_DIR` as source verification. Each worker claim lasts two minutes. Use `cancel` to discard an interrupted action. The immediate controls are `pause`, `resume` and permanent `revoke`.
 - For a verified count, prepare the change in the console. After work approval, the reviewed frontend task `:change` supplies one JSON object in `next` with `path` set to `src/View.tsx` and the replacement `source`. Keep the original controls and add a button named **Add one**. Rebuild, review and verify the revised tree. Migration and undo repeat the independent checks against copied data. Promotion requires explicit acceptance and a current tested copy.
 
+### Configure and verify a creator download
+
+Use the [creator revision setup](#try-a-creator-revision). To rehearse a complete export with disposable keys, simulated replies and an offline browser, run the following command with OpenSSL 3 or newer on PATH.
+
+```sh
+python3 -B tools/creation_flow.py --case portable_build --browser --faults
+```
+
+For a configured debug pilot, provision a dedicated Ed25519 private key as PKCS#8 DER in `PILOT_DIR/creator-export.der` before startup. Keep the directory private and outside the checkout. Make only the public PEM available through a trusted channel. The key fingerprint is SHA-256 of the raw 32-byte public key. Missing signing material disables the download controls. Never reuse the identity, settings or reviewer keys.
+
+While the accepted counter is open, the owner can inspect `GET /v1/products/{id}/creator-export`. POST to the same path with the returned `digest` and `version`, the current draft `expected_revision`, a fresh UUID in `command_id`, `consent: true` and `action` set to `download` or `backup`. Each needs separate consent and a distinct UUID. An identical retry while current returns the same result. Recheck after an edit, expiry or pause.
+
+Use a trusted copy of [verify_product.py](../tools/verify_product.py) with Python 3.10+ and OpenSSL. Supply the SHA-256 and acceptance pin collected before download as `ARCHIVE_SHA` and `ACCEPTANCE`. These commands assume the archive is named `product.tar` and the independently obtained public key is `creator.pem`. The first command works with just the verifier and these inputs. Use an empty, private destination.
+
+```sh
+python3 -I -B tools/verify_product.py product.tar --sha256 "$ARCHIVE_SHA" --acceptance "$ACCEPTANCE" --creator-key creator.pem --extract snapshot
+```
+
+The `creator-browser.v1` verifier checks the signature, receipt, exact source tree, distribution pin, path and size limits, fixed launch commands, dependency lock and license inventory. Inspect the files before use. For a local rehearsal from this checkout with the approved product cache and pinned images already installed, run the following command. It tests in one disposable environment, rebuilds in a clean second one and starts the loopback server in an offline browser worker. The report is a local measurement.
+
+```sh
+python3 -B tools/verify_product.py product.tar --sha256 "$ARCHIVE_SHA" --acceptance "$ACCEPTANCE" --creator-key creator.pem --build --creator-report measurement.json
+```
+
+For independent reproduction, a different operator must start on a fresh separate host, verify the inputs there, then follow the packaged README and ARCHITECTURE guides with external networking blocked, an approved matching offline cache and no Factorium services, model access or manual edits. Run the public tests and clean build separately. Confirm the distribution digest, local save, increment and reload. Keep the replay report, host evidence and decision separately. Stop on any mismatch.
+
+Only after these checks, the independent operator and host custodian can separately sign the exact UTF-8 `statement` string returned by inspection with distinct Ed25519 keys. Compare its archive, manifest, tree, distribution and receipt to the measured results first. Sign the decoded string without an extra newline. Provision their independently trusted public keys as SubjectPublicKeyInfo DER in `creator-reproducer.pub.der` and `creator-host.pub.der` under `PILOT_DIR`. Install the corresponding raw detached signatures as `creator-reproducer.sig` and `creator-host.sig` and restart the pilot. It checks this pair against the current archive. Missing, reused or mismatched signatures leave the status pending. The attestations rely on the operator’s identity and host review process. They confer no deployment or repository permissions.
+
 ### Rehearse a module change and a lost reply
 
 Use the [isolated worker prerequisites](#check-isolated-module-execution), a non-root account, PostgreSQL 17 tools and the debug workspace build. The optional release build below lets the tests check that binary too. Run from the repository root in a shell without model keys, pilot configuration or a database URL.

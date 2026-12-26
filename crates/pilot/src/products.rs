@@ -159,6 +159,10 @@ pub fn routes() -> Router<Arc<App>> {
             axum::routing::post(previews::worker),
         )
         .route(
+            "/v1/products/{id}/creator-export",
+            get(export::creator_info).post(export::creator_download),
+        )
+        .route(
             "/v1/products/{id}/export",
             get(export::inspect).post(export::download),
         )

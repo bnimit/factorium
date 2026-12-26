@@ -18,18 +18,21 @@ ADDED = GOOD.replace(
 )
 
 
-def stale_copy(t):
+def stale_copy(t, handoff=None):
     configure(t)
     t.policy["products"].update(
         generation=True, build_broker="builder", evaluator="judge", preview=True
     )
     t.restart()
     with tempfile.TemporaryDirectory() as private:
-        exercise(t, private)
+        exercise(t, private, handoff)
 
 
-def exercise(t, private):
+def exercise(t, private, handoff=None):
     id = approved(t, "Remember a whole number of steps", "Steps", "12", private)
+
+    if handoff:
+        t.api(t.root + "/creator-export", status=409)
 
     def activity(after=0):
         return t.api(t.root + "/iteration?after=" + str(after))
@@ -99,7 +102,7 @@ def exercise(t, private):
     assert activity(99999)["reset"]
     assert not activity(activity()["cursor"])["events"]
     t.api(BASE + "/creator-render", dict(action="next"), "operator", 403)
-    if t.args.faults:
+    if t.args.faults and not handoff:
         op("open", seconds=3)
         op("save", value="8")
         early = render("claim", **render("next")["items"][0])
@@ -172,7 +175,7 @@ def exercise(t, private):
     assert '"47831"' not in json.dumps(Stream.calls)
     assert '"47831"' not in json.dumps(activity()["events"])
     assert '"47831"' not in json.dumps(t.api(t.root)["creator"])
-    if t.args.faults:
+    if t.args.faults and not handoff:
         op("migrate")
         job = render("claim", **render("next")["items"][0])
         from protected_checks import browser_results, source_inputs
@@ -205,7 +208,7 @@ def exercise(t, private):
         op("cancel")
         render("complete", 409, token=task["token"], job=task["job"], id=id, value="53")
         assert preview()["branch"] == "original"
-    if t.args.browser:
+    if t.args.browser and not handoff:
         subprocess.run(
             ["node", "apps/console/creator-iteration-test.mjs"],
             input=json.dumps(
@@ -220,7 +223,11 @@ def exercise(t, private):
     assert run("promote")["branch"] == "changed"
     print("PASS copied-state regression, storage quota and approved change")
     assert run("increment")["value"] == "54"
+    if handoff:
+        handoff(t, activity, op)
     assert run("undo")["branch"] == "original"
+    if handoff:
+        t.api(t.root + "/creator-export", status=409)
     assert run("reload")["value"] == "54"
     op("increment", 409)
     op("revoke")

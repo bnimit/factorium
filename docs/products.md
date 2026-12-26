@@ -75,7 +75,18 @@ With [private preview enabled](development.md#try-a-creator-revision) and a veri
 4. Return to **Try app**. Choose **Test a fresh copy** and compare the saved count with the copy. If the original changes, both values remain available. Test a fresh copy again before accepting. Confirm the displayed version and data, then choose **Accept this version**.
 5. Try **Add one**. To switch back, choose **Undo version change**. The worker tests the original with a copy of the latest count, including edits since acceptance. A failed check leaves the current version and saved value in place.
 
-Use **Cancel action** for a stuck worker. **Pause preview** cancels pending work and hides the value until you resume. **Revoke preview access** permanently erases the preview value and backups for this version after confirmation. Preview acceptance grants no export, repository or deployment access.
+Use **Cancel action** for a stuck worker. **Pause preview** cancels pending work and hides the value until you resume. **Revoke preview access** permanently erases the preview value and backups for this version after confirmation. Downloads require separate consent. Acceptance grants no repository or deployment access.
+
+## Download an accepted counter
+
+After accepting **Add one**, open **Try app** while the updated version is active. In a workspace with [export signing configured](development.md#configure-and-verify-a-creator-download), choose **Review signed package**. The manual demo stops before this step.
+
+1. Check the files and keep the archive SHA-256, acceptance pin and signing key fingerprint separately. Obtain the trusted public key and verifier from your operator through an independent channel.
+2. Confirm the code download and choose **Download signed app**. The TAR contains source, public tests, locked dependencies, license details, guides and a local server. It excludes your saved count. Revoking a preview cannot recall downloaded files.
+3. If you also want the count, give separate consent and choose **Download count**. Protect this plain-text JSON file. Enter its `value` manually in a fresh profile to restore it. Check the number after saving and reloading.
+4. Have your operator [verify the download before extracting](development.md#configure-and-verify-a-creator-download). Follow the enclosed README on an isolated machine. Open the address printed by the server. Save a number, select **Add one** and reload. Keep using that exact address and browser profile. Moving to another origin requires a backup and import first.
+
+**Independent reproduction pending** means the app has no matching pair of trusted operator and host signatures. A local check alone leaves this pending. An attestation applies only to this exact archive. Neither status authorizes publication. If the preview expires, reopen it and review the download again. Undo or revocation stops further downloads of the updated version.
 
 ## Clarify a note
 

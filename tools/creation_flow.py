@@ -352,6 +352,7 @@ def main():
             "original_app",
             "false_green",
             "stale_copy",
+            "portable_build",
         ):
             from creator_checks import exercise
 

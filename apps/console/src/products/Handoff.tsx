@@ -20,7 +20,10 @@ type Intent = {
   live: boolean;
 };
 type Packet = { manifest: Info; intent: Intent; archive: string };
-async function save(archive: string, info: Info) {
+async function save(
+  archive: string,
+  info: Pick<Info, "bytes" | "digest" | "tree">,
+) {
   const bytes = Uint8Array.from(atob(archive), (c) => c.charCodeAt(0));
   const digest = Array.from(
     new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
@@ -425,5 +428,155 @@ export function ReleaseReview({ call, id }: Props & { id: string }) {
         </fieldset>
       )}
     </main>
+  );
+}
+
+type CreatorPackage = Pick<Info, "digest" | "tree" | "bytes" | "files"> & {
+  independent: "pending" | "attested";
+  statement: string;
+  acceptance: string;
+  key: string;
+  version: string;
+};
+
+export function CreatorHandoff({
+  call,
+  doc,
+  version,
+}: Props & { doc: Product; version: string }) {
+  const [info, set] = useState<CreatorPackage>(),
+    [source, consent] = useState(false),
+    [data, include] = useState(false),
+    [busy, lock] = useState(false),
+    [error, fail] = useState("");
+  const path = "/" + doc.id + "/creator-export";
+  async function act(action: "inspect" | "download" | "backup") {
+    lock(true);
+    fail("");
+    try {
+      if (action === "inspect") {
+        const result = await call<CreatorPackage>(path);
+        if (result.version !== version)
+          throw Error("The preview changed. Check the current version.");
+        set(result);
+        return;
+      }
+      if (!info || info.version !== version) return;
+      const payload = {
+        action,
+        consent: action === "download" ? source : data,
+        digest: info.digest,
+        version,
+        expected_revision: doc.revision,
+        command_id: crypto.randomUUID(),
+      };
+      if (action === "download") {
+        const result = await call<{ archive: string }>(path, payload);
+        await save(result.archive, info);
+        consent(false);
+      } else {
+        const record = await call<{
+          schema: string;
+          value: string;
+          revision: number;
+        }>(path, payload);
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(
+          new Blob([JSON.stringify(record)], { type: "application/json" }),
+        );
+        link.download = "private-count.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+        include(false);
+      }
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <fieldset disabled={busy} className="creator-handoff">
+      <legend>Take your app with you</legend>
+      <p>This local version has no publishing or repository access.</p>
+      {error && <p role="alert">{error}</p>}
+      {!info ? (
+        <button onClick={() => void act("inspect")}>
+          Review signed package
+        </button>
+      ) : (
+        <>
+          <p>
+            {info.independent === "attested"
+              ? "Independent reproduction attested by the operator and host."
+              : "Independent reproduction pending."}
+          </p>
+          <details>
+            <summary>Reproduction statement</summary>
+            <code>{info.statement}</code>
+          </details>
+          <p>
+            Source, tests, offline launcher, locked dependencies and guides ·{" "}
+            {Math.ceil(info.bytes / 1024)} KB. Keep these details separately.
+            Obtain the trusted public key from your operator.
+          </p>
+          <p>
+            Archive SHA-256
+            <br />
+            <code>{info.digest}</code>
+          </p>
+          <p>
+            Acceptance pin
+            <br />
+            <code>{info.acceptance}</code>
+          </p>
+          <p>
+            Signing key fingerprint
+            <br />
+            <code>{info.key}</code>
+          </p>
+          <details>
+            <summary>Files and checksums</summary>
+            {Object.entries(info.files).map(([name, hash]) => (
+              <p key={name}>
+                {name}
+                <br />
+                <code>{hash}</code>
+              </p>
+            ))}
+          </details>
+          <p>
+            Verify with verify_product.py before extracting. Follow README.md on
+            an isolated machine. Downloaded files cannot be recalled.
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={source}
+              onChange={(e) => consent(e.target.checked)}
+            />{" "}
+            Download the accepted code without saved data
+          </label>
+          <button disabled={!source} onClick={() => void act("download")}>
+            Download signed app
+          </button>
+          <p>
+            Optional backup · plain text. Keep this file private. Restore by
+            entering the saved count in a new profile.
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={data}
+              onChange={(e) => include(e.target.checked)}
+            />{" "}
+            Save a separate copy of my current count
+          </label>
+          <button disabled={!data} onClick={() => void act("backup")}>
+            Download count
+          </button>
+        </>
+      )}
+    </fieldset>
   );
 }

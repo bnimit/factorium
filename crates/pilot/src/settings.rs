@@ -19,6 +19,8 @@ const INVALID: S = S::UNPROCESSABLE_ENTITY;
 const UNAVAILABLE: S = S::SERVICE_UNAVAILABLE;
 
 pub struct Vault {
+    creator_proofs: Vec<(Vec<u8>, Vec<u8>)>,
+    pub(crate) creator_signer: Option<ring::signature::Ed25519KeyPair>,
     key: Option<LessSafeKey>,
     mounted: BTreeMap<String, Zeroizing<String>>,
     scope: String,
@@ -35,6 +37,8 @@ impl Vault {
         let key = UnboundKey::new(&AES_256_GCM, material)
             .map_err(|_| anyhow::anyhow!("invalid enrollment key"))?;
         Ok(Self {
+            creator_proofs: vec![],
+            creator_signer: None,
             key: Some(LessSafeKey::new(key)),
             mounted: BTreeMap::new(),
             scope: json!([
@@ -74,12 +78,60 @@ impl Vault {
                 }
             }
         }
+        let path = dir.join("creator-export.der");
+        let creator_signer = if cfg!(debug_assertions)
+            && p.products.as_ref().is_some_and(|p| p.creator && p.preview)
+            && path.try_exists()?
+        {
+            let bytes = Zeroizing::new(fs::read(path)?);
+            Some(
+                ring::signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(&bytes)
+                    .map_err(|_| anyhow::anyhow!("invalid creator export signing key"))?,
+            )
+        } else {
+            None
+        };
+        // Only externally provisioned public keys and detached signatures.
+        // A missing or incomplete pair leaves the export pending.
+        let mut creator_proofs = Vec::new();
+        if creator_signer.is_some() {
+            for who in ["reproducer", "host"] {
+                let public = dir.join(format!("creator-{who}.pub.der"));
+                let signature = dir.join(format!("creator-{who}.sig"));
+                if public.try_exists()? && signature.try_exists()? {
+                    creator_proofs.push((fs::read(public)?, fs::read(signature)?));
+                }
+            }
+        }
         Ok(Self {
+            creator_proofs,
+            creator_signer,
             key,
             mounted,
             scope: json!(["factorium-settings-v1", p.tenant, p.project]).to_string(),
         })
     }
+    pub(crate) fn attested(&self, statement: &[u8]) -> bool {
+        use ring::signature::{ED25519, KeyPair, UnparsedPublicKey};
+        let Some(signer) = &self.creator_signer else {
+            return false;
+        };
+        let [(operator, _), (host, _)] = self.creator_proofs.as_slice() else {
+            return false;
+        };
+        operator != host
+            && self.creator_proofs.iter().all(|(key, sig)| {
+                // SubjectPublicKeyInfo for an Ed25519 public key.
+                key.strip_prefix(b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00")
+                    .is_some_and(|raw| {
+                        raw != signer.public_key().as_ref()
+                            && UnparsedPublicKey::new(&ED25519, raw)
+                                .verify(statement, sig)
+                                .is_ok()
+                    })
+            })
+    }
+
     fn aad(&self, name: &str) -> Aad<Vec<u8>> {
         Aad::from(format!("{}/{name}", self.scope).into_bytes())
     }

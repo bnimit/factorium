@@ -9,6 +9,9 @@ import sys
 # Review new publication paths explicitly. Product planning is a user-facing feature.
 PUBLIC_DOCS = {
     "fixtures/product-starters/web/README.md",
+    "fixtures/creator-handoff/README.md",
+    "fixtures/creator-handoff/GUIDE.md",
+    "fixtures/creator-handoff/ARCHITECTURE.md",
     "AGENTS.md",
     "README.md",
     "docs/accounts.md",

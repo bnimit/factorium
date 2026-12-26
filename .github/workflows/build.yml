@@ -56,6 +56,7 @@ jobs:
           python3 -B tools/creation_flow.py --case original_app --browser --faults
           python3 -B tools/creation_flow.py --case false_green --browser --faults
           python3 -B tools/creation_flow.py --case stale_copy --browser --faults
+          python3 -B tools/creation_flow.py --case portable_build --browser --faults
           python3 -B tools/agent_flow.py --case metered_turn --browser --faults
           python3 -B tools/agent_flow.py --case route_limits --browser --faults
           python3 -B tools/agent_flow.py --case isolated_tools --browser --faults
