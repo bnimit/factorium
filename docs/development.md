@@ -251,6 +251,26 @@ The debug `module-rehearsal` command accepts only the loopback fixture. The sepa
 
 If a test fails, check the local database and Docker prerequisites first. A replay, expired lease, changed review subject, mismatched usage or missing cleanup receipt invalidates the affected evidence. Run a fresh fictional exercise to create a new assignment. Never relabel loopback evidence as a live result.
 
+### Check a signed creator trial
+
+Use Python 3.10+ and OpenSSL from the repository root. For the focused test, leave pilot configuration, provider credentials and database variables unset. It creates disposable signers, a private registration and a replay journal in a temporary directory.
+
+```sh
+python3 -B tools/creation_flow.py --case evidence_chain --browser --faults
+```
+
+The [private record verifier](../tools/creation_evidence.py) authenticates a single registered browser route. See the [operator instructions](ai.md#verify-a-signed-creator-trial) before running it on a real record. [FictionalCohort](../tools/test_creation_evidence.py) shows the exact JSON fields, role assignments, event ordering and signature inputs for a simulated trial. Keep its disposable keys separate from any operational trust directory.
+
+| Record | Validation |
+|---|---|
+| `policy`, `registration` and `scope` | Freeze the generator, role prompts, model, tariff, region, profile, starter, images, grader, limits, rubric and failure policy. Select assignments after freeze. Bind each note to a distinct protected suite and each person or interruption to a registered slot. Times are integer Unix milliseconds. |
+| `grants` and `prerequisites` | Match the custodian’s active scope, key fingerprints, authorization window and separate attestations for the prior module and product trials. Keep their assignments outside the measured set. |
+| `attempts` | Supply one history per assignment in registration order. Retain failed calls and repairs in the original history. Link each event to the previous one. Operator and reviewer approve the quote, the gateway signs the response and settlement, and a separate usage signer confirms the billable counts. |
+| Product checks | Reconstruct the file inventory from role-owned edits. Check the failed starter, build, protected behavior, requested change, retest, acceptance, documentation, export and independent rebuild. The Android voice control ends with clarification and an unsupported decision. |
+| `trials` and `close` | Check observer signatures, consent references, interruptions, creator outcomes, sign-offs, interval coverage and final accounting. Active reservations count at their maximum until settlement. A held result keeps its reservation and blocks qualification. |
+
+Use SHA-256 over compact, key-sorted UTF-8 JSON for receipt subjects. The signed envelope contains `payload` and a base64 `signature`. Signatures use the [worker convention](../tools/creation_worker.py) with OpenSSL and SHA-256. The verifier recomputes the scorer’s registration binding separately. It passes only derived observations to the [aggregate scorer](../tools/evaluate_agents.py). The checker trusts the provisioned authorities to report authentic measurements. It cannot independently observe a remote provider, inspect an external machine or confirm a person’s identity.
+
 ### Comparing first actions
 
 For fictional inputs, set `FACTORIUM_CAPTURE` to a JSON array file of objects with unique `id` and `note` strings and `FACTORIUM_CAPTURE_OUT` to an unused local output path during the private draft browser test. Keep both files outside the checkout. The capture substitutes the note in a saved draft response and records the first rendered Studio panel. Check for missing panels before comparing.

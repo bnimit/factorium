@@ -60,6 +60,24 @@ To see what happens when a response is lost, [rehearse a module change and a los
 
 Use the [Python scorer](../tools/evaluate_agents.py) to summarize an independently reviewed evaluation. It reads two private JSON files and prints aggregate JSON. It has no provider, database or GitHub connection. It checks consistency and integrity against the digests you supply. The reviewer must check the underlying receipts, provenance and approvals independently.
 
+### Verify a signed creator trial
+
+Use this path when an independent custodian has collected a complete signed record for one browser route. The [verifier](../tools/creation_evidence.py) checks the approvals and evidence before computing a score. It runs offline without sending model requests, running the submitted app or enabling a release. The ordinary demo does not produce live evidence. To try the checks locally, use the [fictional rehearsal](development.md#check-a-signed-creator-trial).
+
+1. Obtain the private JSON record and its file SHA-256 through separate trusted channels. Keep the record outside the checkout. It can contain source and provider responses. Use Python 3.10+ and OpenSSL.
+2. Use a private, persistent trust directory managed by the custodian. Obtain public PEM files independently for `custodian`, `isolation`, `operator`, `reviewer`, `gateway`, `usage`, `builder`, `verifier`, `reproducer`, `host` and `observer`. Name each file after its role with a `.pub` suffix. Each role needs a distinct key. Verify the identity and independence of the signers before trusting their evidence.
+3. The custodian provisions `active` in that directory with the approved scope digest as 64 lowercase hexadecimal characters without a trailing newline. The presence of `STOP` blocks verification. Keep these controls independent of the submitted record.
+4. From the checkout root, supply the paths and approved file digest through the variables below. Each trial can be consumed once. Retain the aggregate output privately.
+
+```sh
+python3 -B tools/creation_evidence.py --record "$PRIVATE_RECORD" \
+  --sha256 "$RECORD_SHA256" --trust "$CUSTODIAN_DIRECTORY"
+```
+
+Exit 0 means an aggregate scorecard was produced. Read its `decision`, route blockers and issues. A valid record can still yield `stop`. Exit 2 means the record could not be verified. Stop and reconcile any missing approvals, signatures, duplicate responses, unreconciled charges or interrupted reviews with the custodian. Preserve `consumed.sqlite`, the digest-only replay journal. Never delete it or switch directories to retry a consumed record. Revocation cannot recall a previously issued report.
+
+The private verifier checks a single route at a time. It keeps failed assignments in the denominator and rejects incomplete histories. Simulated results remain offline only. Even `review_required` leaves publication, repository actions and deployment closed.
+
 ### Try fictional data
 
 Run `python3 -B tools/test_evaluate_agents.py --demo` for a simulated scorecard. Use `--example` instead to print its two input objects, `registration` and `results`. Both commands run in memory.

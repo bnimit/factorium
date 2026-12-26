@@ -357,6 +357,10 @@ def main():
             from creator_checks import exercise
 
             exercise(case, args)
+        elif case == "evidence_chain":
+            from test_creation_evidence import evidence_chain
+
+            evidence_chain()
         elif case == "lost_reply":
             from test_creation_evidence import failures, journey, crash_boundaries
 

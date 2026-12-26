@@ -632,3 +632,602 @@ class EvidenceTests(unittest.TestCase):
             denied(ev.consume, db, ["three", "two"])
             ev.consume(db, ["three"])
             denied(ev.consume, db, ["four", "four"])
+
+
+class CohortTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.f = FictionalCohort(Path(folder.name))
+
+    def setUp(self):
+        from copy import deepcopy
+
+        self.r = deepcopy(self.f.record)
+        self.db = self.f.root / (self._testMethodName + ".sqlite")
+        self.f.active.write_text(pin(self.f.scope))
+
+    def check(self):
+        import creation_evidence as ev
+
+        return ev.verify_cohort(self.r, self.f.trust, self.f.active, self.db)
+
+    def test_sealed_assessment(self):
+        report = self.check()
+        route = report["routes"][0]
+        self.assertEqual(report["decision"], "stop")
+        self.assertFalse(report["release_authorized"])
+        self.assertEqual(route["evidence"], "offline_only")
+        self.assertEqual(route["outcomes"], {"accepted": 1, "provider_failure": 1})
+        self.assertEqual(route["eligible"], 2)
+        self.assertEqual(route["passed_cases"], {"expense": 1, "android_voice": 1})
+        self.assertEqual(route["metrics"]["repairs"], 1)
+        self.assertEqual(
+            route["files"], dict(supplied=6, generated=6, repaired=0, manual=0)
+        )
+        self.assertEqual(report["totals"], dict(calls=17, tokens=221, cost_micros=272))
+        self.assertEqual(route["metrics"]["cost_per_accepted_micros"], 272)
+        self.assertIsNone(route["metrics"]["cost_per_success_micros"])
+        self.assertNotIn("Fictional", json.dumps(report))
+        denied(self.check)
+
+    def test_concurrent_reservations_cannot_exceed_authorized_spend(self):
+        # Realized charges fit. The three initial reservations together do not.
+        import evaluate_agents as scorer
+        from unittest.mock import patch
+
+        with patch.object(self.f, "scope", self.r["scope"]), patch.object(
+            self.f, "plan", self.r["registration"]
+        ), patch.object(self.f, "policy", self.r["policy"]):
+            self.f.policy["limits"]["cost_micros"] = 50000
+            self.f.plan["freeze"] = pin(self.f.policy)
+            self.f.scope["registration"] = scorer.binding(self.f.plan)
+            self.f.active.write_text(pin(self.f.scope))
+            self.r["grants"] = self.f.certs(
+                "custodian isolation operator reviewer",
+                "authorize_cohort",
+                self.f.scope,
+            )
+            self.r["attempts"] = [
+                self.f.attempt(task) for task in self.f.plan["assignments"]
+            ]
+            self.f.seal_trials(self.r["trials"])
+            self.f.close(self.r)
+            denied(self.check)
+            self.assertFalse(self.db.exists())
+
+    def test_assisted_spec_stops_even_with_signatures(self):
+        item = self.r["attempts"][0]
+        item["outcome"]["intervention"] = "spec"
+        self.f.audit(item)
+        self.f.close(self.r)
+        row = self.check()["routes"][0]
+        self.assertIn("assistance", row["blocked"])
+        self.assertEqual(row["assisted"], 1)
+        self.assertEqual(row["decision"], "stop")
+
+    def test_rejected_chains(self):
+        from copy import deepcopy
+
+        for failure in (
+            "assignment",
+            "missing_failure",
+            "mixed_origin",
+            "stale_approval",
+            "absent_rebuild",
+            "control",
+            "time",
+            "wrong_usage",
+            "actor",
+            "repair",
+            "tree",
+            "trial",
+            "roster",
+            "prior",
+            "memory",
+            "cost",
+            "hold",
+            "altered_source",
+        ):
+            with self.subTest(failure=failure):
+                self.r = deepcopy(self.f.record)
+                items = self.r["attempts"]
+                events = items[0]["events"]
+                first = events[0]["data"]
+                if failure == "assignment":
+                    items[0]["id"] = items[1]["id"]
+                elif failure == "missing_failure":
+                    items.pop()
+                elif failure == "mixed_origin":
+                    first["response"]["origin"] = "live"
+                    first["gateway"] = self.f.certs(
+                        "gateway", "response", first["response"]
+                    )["gateway"]
+                elif failure == "stale_approval":
+                    first["quote"]["expires"] = events[0]["at"]
+                    first["approval"] = self.f.certs(
+                        "operator reviewer", "send", first["quote"]
+                    )
+                elif failure == "absent_rebuild":
+                    events.pop()
+                    self.f.audit(items[0])
+                elif failure == "control":
+                    items[1]["events"].append(events[4])
+                elif failure == "time":
+                    items[0]["outcome"]["finish"] = self.f.closed + 1
+                elif failure == "wrong_usage":
+                    first["usage"] = events[1]["data"]["usage"]
+                elif failure == "actor":
+                    first["approval"]["reviewer"] = first["approval"]["operator"]
+                elif failure == "repair":
+                    events.pop(12)
+                elif failure == "tree":
+                    events[-1]["data"]["facts"]["tree"] = pin("different tree")
+                elif failure == "trial":
+                    self.r["trials"]["recovery"][0]["held"] = False
+                    self.f.seal_trials(self.r["trials"])
+                elif failure == "roster":
+                    self.r["trials"]["creators"].pop()
+                    self.f.seal_trials(self.r["trials"])
+                elif failure == "prior":
+                    self.r["prerequisites"]["module"]["assignment"] = items[0]["id"]
+                elif failure == "memory":
+                    first["quote"]["memory"] = items[1]["outcome"]["memory"]
+                elif failure == "cost":
+                    items[2]["outcome"]["ledger"]["cost_micros"] = 0
+                    self.f.audit(items[2])
+                elif failure == "hold":
+                    items[2]["outcome"]["state"] = "held"
+                    self.f.audit(items[2])
+                elif failure == "altered_source":
+                    events[7]["data"]["response"]["content"]["files"][
+                        "src/storage.mjs"
+                    ] = "manual"
+                self.f.close(self.r)
+                denied(self.check)
+                self.assertFalse(self.db.exists())
+
+    def test_reused_answer_with_new_provider_id(self):
+        # Two individually signed calls reuse one answer. Reissue the complete
+        # second chain and its audit so only global replay detection can stop it.
+        from unittest.mock import patch
+
+        original = self.r["attempts"][0]["events"][0]["data"]["response"]["content"]
+        with patch.object(self.f, "reply", return_value=original):
+            self.r["attempts"][1] = self.f.attempt(self.f.plan["assignments"][1])
+        self.f.close(self.r)
+        denied(self.check)
+        self.assertFalse(self.db.exists())
+
+    def test_revocation_and_separate_keys(self):
+        import creation_evidence as ev
+        from unittest.mock import patch
+
+        stop = self.f.root / "STOP"
+        stop.touch()
+        try:
+            denied(self.check)
+        finally:
+            stop.unlink()
+        denied(
+            ev.verify_cohort,
+            self.r,
+            self.f.trust | {"usage": self.f.trust["gateway"]},
+            self.f.active,
+            self.db,
+        )
+        self.f.active.write_text(pin("new scope"))
+        denied(self.check)
+        self.f.active.write_text(pin(self.f.scope))
+        with patch(
+            "creation_evidence.time.time", return_value=self.f.scope["expires"] / 1000
+        ):
+            denied(self.check)
+        import evaluate_agents as scorer
+
+        score = scorer.score
+
+        def revoke(*args):
+            self.f.active.write_text(pin("withdrawn"))
+            return score(*args)
+
+        with patch.object(scorer, "score", side_effect=revoke):
+            denied(self.check)
+        self.assertFalse(self.db.exists())
+
+    def test_cli_pin_privacy_and_replay(self):
+        import sys
+
+        path = self.f.root / "private.json"
+        path.write_bytes(canonical(self.r))
+        command = [
+            sys.executable,
+            "-B",
+            "tools/creation_evidence.py",
+            "--record",
+            path,
+            "--trust",
+            self.f.root,
+            "--sha256",
+        ]
+        for digest, code in [(pin("other"), 2), (pin(self.r), 0), (pin(self.r), 2)]:
+            result = subprocess.run(command + [digest], capture_output=True)
+            self.assertEqual(result.returncode, code)
+            if code:
+                self.assertFalse(result.stdout)
+            else:
+                self.assertEqual(json.loads(result.stdout)["decision"], "stop")
+            self.assertNotIn(b"Fictional", result.stdout + result.stderr)
+
+    def test_invented_report_has_no_authority(self):
+        import creation_evidence as ev
+        import evaluate_agents as scorer
+        from test_evaluate_agents import example
+
+        plan, invented = example()
+        self.assertEqual(scorer.score(plan, invented)["decision"], "review_required")
+        denied(ev.verify_cohort, invented, {}, None, None)
+
+
+def evidence_chain():
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(CohortTests)
+    if not unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful():
+        raise SystemExit(1)
+    print("PASS signed cohort evidence, original assignments and fail-closed scoring")
+
+
+class FictionalCohort:
+    """Disposable authorities for one offline browser route. No service or network."""
+
+    def __init__(self, root):
+        import creation_evidence as ev
+        import evaluate_agents as scorer
+
+        self.root = root
+        self.keys = {name: fresh_key(root, name) for name in ev.COHORT_KEYS}
+        self.trust = {name: pair[1] for name, pair in self.keys.items()}
+        self.active = root / "active"
+        self.closed = int(time.time() * 1000) - 1000
+        self.start = self.closed - 2000
+        route = dict(
+            provider="openai",
+            model=pin("fictional"),
+            runtime="browser",
+            origin="simulated",
+        )
+        prompts = {k: pin(k) for k in set(ev.STAGES.values())}
+        limits = dict(calls=48, cost_micros=100000, **dict.fromkeys(scorer.TIMES, 3000))
+        self.policy = dict(
+            profile="browser-local-v1",
+            route=route,
+            prompts=prompts,
+            limits=limits,
+            tariff=dict(
+                provider=route["provider"],
+                model=route["model"],
+                input_micros_per_million=1000000,
+                output_micros_per_million=2000000,
+            ),
+            starter=pin(ev.w.runner.POLICY["browser-local-v1"]),
+            **{
+                name: pin(name)
+                for name in "generator grader images failure rubric retention terms region".split()
+            },
+        )
+        assignments = [
+            dict(id=pin(name), case=name, parent=None)
+            for name in ("expense", "android_voice", "unseen")
+        ]
+        suites = {t["id"]: pin(["protected", t["id"]]) for t in assignments}
+        self.plan = dict(
+            schema="agent-cohort.v1",
+            routes=[route],
+            freeze=pin(self.policy),
+            assignments=assignments,
+            protected=list(suites.values()),
+            limits=limits,
+            creators=["beginner", "developer"],
+            recovery=["dispatch"],
+        )
+        self.scope = dict(
+            schema="creator.cohort.v1",
+            trial=pin("original"),
+            issued=self.start - 10,
+            selected=self.start - 20,
+            frozen=self.start - 30,
+            expires=self.start + 1800000,
+            registration=scorer.binding(self.plan),
+            assignments=suites,
+            module_proof=pin("module"),
+            product_proof=pin("product"),
+            identities={name: ev.w.key_id(path) for name, path in self.trust.items()},
+            creator_ids=[pin("beginner-1"), pin("developer-1")],
+            recovery_ids=[pin("interrupt")],
+        )
+        self.active.write_text(pin(self.scope))
+        self.record = dict(
+            policy=self.policy,
+            registration=self.plan,
+            scope=self.scope,
+            grants=self.certs(
+                "custodian isolation operator reviewer", "authorize_cohort", self.scope
+            ),
+        )
+        self.record["prerequisites"] = {}
+        for stage, at in (("module", self.start - 50), ("product", self.start - 40)):
+            assigned = pin(["exploratory", stage])
+            signatures = self.certs(
+                "reviewer verifier reproducer host",
+                "verified_" + stage,
+                dict(
+                    assignment=assigned,
+                    at=at,
+                    origin="simulated",
+                    proof=self.scope[stage + "_proof"],
+                    passed=True,
+                    independent=True,
+                ),
+            )
+            self.record["prerequisites"][stage] = dict(
+                assignment=assigned, at=at, signatures=signatures
+            )
+        self.record["attempts"] = [self.attempt(task) for task in assignments]
+        trials = dict(
+            signoffs=list(scorer.SIGNOFFS),
+            recovery=[
+                dict(
+                    id=pin("interrupt"),
+                    kind="dispatch",
+                    at=self.start,
+                    outcome="resumed",
+                    before=pin("same"),
+                    after=pin("same"),
+                    uncertain=True,
+                    held=True,
+                )
+            ],
+            creators=[
+                dict(
+                    id=pin(role + "-1"),
+                    kind=role,
+                    at=self.start,
+                    outcome="independent",
+                    consent=pin([role, "consent"]),
+                    disclosure=pin([role, "choice"]),
+                    block=None,
+                    preview=True,
+                    change=True,
+                    coached=False,
+                    confused=False,
+                )
+                for role in self.plan["creators"]
+            ],
+        )
+        self.record["trials"] = trials
+        self.seal_trials(trials)
+        self.close(self.record)
+
+    def sign(self, role, body):
+        return sign(self.keys[role][0], body)
+
+    def certs(self, roles, kind, subject):
+        import creation_evidence as ev
+
+        return {
+            r: self.sign(r, ev.certificate(kind, subject, r)) for r in roles.split()
+        }
+
+    def seal_trials(self, trials):
+        trials.pop("signatures", None)
+        trials["signatures"] = self.certs(
+            "observer operator isolation",
+            "trials",
+            dict(scope=pin(self.scope), closed=self.closed, **trials),
+        )
+
+    def close(self, record):
+        attempts = record["attempts"]
+        ledger = {
+            k: sum(a["outcome"]["ledger"][k] for a in attempts)
+            for k in ("tokens", "cost_micros", "calls")
+        }
+        summary = dict(
+            scope=pin(record["scope"]),
+            attempts=pin(attempts),
+            trials=pin(record["trials"]),
+            at=self.closed,
+            ledger=ledger,
+        )
+        record["close"] = dict(
+            at=self.closed,
+            ledger=ledger,
+            signatures=self.certs("custodian usage reviewer", "close", summary),
+        )
+
+    def audit(self, item):
+        ctx = dict(
+            scope=pin(self.scope),
+            assignment=item["id"],
+            suite=self.scope["assignments"][item["id"]],
+        )
+        chain = pin(ctx)
+        for event in item["events"]:
+            chain = pin([chain, event])
+        item["audit"] = self.certs(
+            "custodian reviewer usage",
+            "audit",
+            dict(
+                context=ctx, chain=chain, start=item["start"], outcome=item["outcome"]
+            ),
+        )
+
+    def reply(self, case, n, paths):
+        return dict(
+            proposal=f"Fictional {case} answer {n}",
+            files={p: f"// {p} synthetic edit {n}" for p in paths},
+        )
+
+    def attempt(self, task):
+        import creation_evidence as ev
+
+        key = task["id"]
+        case = task["case"]
+        context = dict(
+            scope=pin(self.scope), assignment=key, suite=self.scope["assignments"][key]
+        )
+        memory = pin(["isolated", context])
+        prior = pin(context)
+        source = ev.w.runner.POLICY["browser-local-v1"].copy()
+        origins = dict.fromkeys(source, "supplied")
+        steps = """interpret scope feasibility decision design plan baseline domain view integrate critique
+        verify diagnosis repair critique verify request change critique_change retest accept documentation
+        export reproduce""".split()
+        state = "accepted"
+        if case == "android_voice":
+            steps = ["interpret", "decision"]
+            state = "unsupported"
+        if case == "unseen":
+            steps = ["interpret"]
+            state = "provider_failure"
+        events = []
+        calls = 0
+        dist = None
+        for n, kind in enumerate(steps, 1):
+            at = self.start + n * 10
+            tree = pin(source)
+            if kind in ev.STAGES or kind == "repair":
+                agent = ev.STAGES.get(kind, "frontend")
+                calls += 1
+                q = dict(
+                    context=context,
+                    prior=prior,
+                    stage=kind,
+                    agent=agent,
+                    route=self.policy["route"],
+                    prompt=self.policy["prompts"][agent],
+                    memory=pin([memory, agent, kind]),
+                    base=tree,
+                    inputs=[pin([key, n, "approved"])],
+                    packet=pin([key, n, "provider packet"]),
+                    attempt=calls,
+                    approved=at - 4,
+                    expires=at + 100,
+                    maximum=17920,
+                )
+                paths = ev.WRITES.get(
+                    kind, ["src/View.tsx"] if kind == "repair" else []
+                )
+                reply = self.reply(case, n, paths)
+                for path, text in reply["files"].items():
+                    source[path] = sha(text.encode())
+                    origins[path] = dict(
+                        role=agent, response=pin(reply), path=path, digest=source[path]
+                    )
+                failed = case == "unseen"
+                answer = dict(
+                    request=pin(q),
+                    origin="simulated",
+                    at=at - 1,
+                    message=pin([case, n]),
+                    status="failed" if failed else "ok",
+                    content=None if failed else reply,
+                )
+                usage = dict(response=pin(answer), input=10, output=3, micros=16)
+                data = dict(
+                    quote=q,
+                    approval=self.certs("operator reviewer", "send", q),
+                    response=answer,
+                    gateway=self.certs("gateway", "response", answer)["gateway"],
+                    usage=self.sign("usage", usage),
+                    settlement=self.sign(
+                        "gateway",
+                        dict(
+                            request=pin(q),
+                            usage=pin(usage),
+                            at=at,
+                            status=answer["status"],
+                        ),
+                    ),
+                )
+            else:
+                roles = "operator"
+                if kind == "decision":
+                    roles = "operator reviewer"
+                    facts = dict(
+                        outcome="unsupported"
+                        if case == "android_voice"
+                        else "approved",
+                        constraints_preserved=True,
+                        clarified=True,
+                        criteria=pin([key, "requirements"]),
+                    )
+                elif kind == "baseline":
+                    roles = "verifier"
+                    facts = dict(tree=tree, blank=True, passed=False)
+                elif kind in ("verify", "retest"):
+                    roles = "builder verifier"
+                    checks = "cents month_boundary edit delete offline critical security original memory_isolated".split()
+                    if kind == "retest":
+                        checks += ["change", "prior_behavior"]
+                    dist = pin(["built", tree])
+                    facts = dict(
+                        tree=tree,
+                        distribution=dist,
+                        checks=sorted(checks),
+                        passed=n != 12,
+                        tools=pin([case, n, "isolated tools"]),
+                        provenance=pin(origins),
+                    )
+                elif kind == "request":
+                    facts = dict(base=tree, feedback=pin("add requested control"))
+                elif kind == "accept":
+                    facts = dict(tree=tree, distribution=dist, accepted=True)
+                elif kind == "export":
+                    roles = "operator reviewer"
+                    facts = dict(
+                        tree=tree,
+                        distribution=dist,
+                        archive=pin(["archive", tree]),
+                        documentation=pin(reply),
+                        private_inputs=False,
+                    )
+                elif kind == "reproduce":
+                    roles = "reproducer host"
+                    facts = dict(
+                        tree=tree,
+                        distribution=dist,
+                        archive=pin(["archive", tree]),
+                        fresh_host=True,
+                        offline=True,
+                        edits=False,
+                        tests=True,
+                        replay=True,
+                    )
+                subject = dict(context=context, prior=prior, at=at, facts=facts)
+                data = dict(facts=facts, signatures=self.certs(roles, kind, subject))
+            event = dict(kind=kind, data=data, at=at)
+            events.append(event)
+            prior = pin([prior, event])
+        finish = at + 20
+        item = dict(
+            id=key,
+            start=self.start,
+            events=events,
+            outcome=dict(
+                state=state,
+                incidents=[],
+                intervention="none",
+                finish=finish,
+                intervals=[
+                    dict(kind="active_ms", until=at),
+                    dict(kind="cleanup_ms", until=finish),
+                ],
+                memory=memory,
+                ledger=dict(calls=calls, tokens=calls * 13, cost_micros=calls * 16),
+            ),
+        )
+        self.audit(item)
+        return item
