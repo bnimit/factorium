@@ -580,8 +580,12 @@ function App() {
         )}
         {!!balance?.held && (
           <div className="message warn">
-            Unconfirmed charge · {usd(balance.held)} held. Check provider usage
-            first. Counting the maximum consumes the hold without sending again.{" "}
+            <strong>{usd(balance.held)} held · Paid requests paused</strong>
+            <p>
+              You can connect now. Resolve the previous charge here to unlock
+              Review request and limit changes. Counting the maximum records the
+              full hold locally without sending anything.
+            </p>{" "}
             <button
               disabled={locked}
               onClick={() =>
@@ -685,6 +689,7 @@ function App() {
                         min="0.01"
                         max="100"
                         step="0.01"
+                        disabled={locked || !!balance?.held}
                         value={limit}
                         onChange={(e) => setLimit(e.target.value)}
                       />
@@ -702,10 +707,7 @@ function App() {
                       }
                       autoComplete="off"
                     />
-                    <button
-                      className="ink"
-                      disabled={!status || locked || !!balance?.held}
-                    >
+                    <button className="ink" disabled={!status || locked}>
                       Connect
                     </button>
                   </div>
@@ -755,7 +757,11 @@ function App() {
                 />
               </label>
               <div className="inline">
-                <p>Fictional data only. Exclude secrets.</p>
+                <p>
+                  {balance?.held
+                    ? "Resolve the hold above to review a request."
+                    : "Fictional data only. Exclude secrets."}
+                </p>
                 <button
                   className="primary"
                   onClick={review}

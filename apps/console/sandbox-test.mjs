@@ -88,6 +88,14 @@ async function exercise(cloud, review = false) {
         .waitFor();
       assert.equal(await btn("Review").getAttribute("aria-pressed"), "true");
       assert(await btn("Review request").isDisabled());
+      await page
+        .getByLabel("API key", { exact: true })
+        .fill("sk-ant-fictional-browser");
+      assert(await btn("Connect").isEnabled());
+      assert(await page.getByLabel("Limit · USD").isDisabled());
+      await btn("Connect").click();
+      await btn("Disconnect").waitFor();
+      assert(await btn("Review request").isDisabled());
       await page.getByText("Use provider log counts").click({ timeout: 2500 });
       await page.getByLabel("Input tokens").fill("500");
       await page.getByLabel("Output tokens").fill("200");
@@ -96,6 +104,9 @@ async function exercise(cloud, review = false) {
       await page
         .getByText("Includes $0.0045 reported", { exact: false })
         .waitFor();
+      assert(await btn("Review request").isEnabled());
+      await btn("Review request").click();
+      await btn("Cancel").click();
       await page.reload();
       await page
         .getByText("Includes $0.0045 reported", { exact: false })

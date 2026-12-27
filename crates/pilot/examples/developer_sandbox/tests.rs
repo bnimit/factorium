@@ -545,3 +545,42 @@ fn history_rollover_does_not_reset_spend_or_lose_uncertainty() {
     assert_eq!(session.ledger.data.spent, 21000);
     assert_eq!(session.ledger.data.held, 2000);
 }
+
+#[tokio::test]
+async fn connect_with_hold_preserves_balance_and_cannot_dispatch() {
+    let dir = folder();
+    let mut ledger = Ledger::open(&dir).unwrap();
+    ledger.hold(60672, "review", CLAUDE).unwrap();
+    let hold_id = ledger.data.hold_id.clone();
+    let path = dir.join("balance.json");
+    let before = fs::read(&path).unwrap();
+    let mut session = Session::new(ledger);
+    let connect = |limit| Command::Connect {
+        model: CLAUDE.into(),
+        key: "sk-ant-fictional-connection".into(),
+        limit,
+    };
+    assert!(session.act(connect(2_000_000)).await.is_err());
+    let status = session.act(connect(1_000_000)).await.unwrap();
+    assert_eq!(status["model"], CLAUDE);
+    assert_eq!(status["balance"]["held"], 60672);
+    assert!(
+        session
+            .quote("intake".into(), "Check totals".into(), String::new())
+            .is_err()
+    );
+    assert!(session.claim(&hold_id).is_err());
+    session.act(Command::Disconnect).await.unwrap();
+    assert_eq!(fs::read(&path).unwrap(), before);
+    session.act(connect(1_000_000)).await.unwrap();
+    session
+        .act(Command::CountMaximum { hold_id })
+        .await
+        .unwrap();
+    assert!(
+        session
+            .quote("intake".into(), "Check totals".into(), String::new())
+            .is_ok()
+    );
+    assert_eq!(session.ledger.data.spent, 60672);
+}

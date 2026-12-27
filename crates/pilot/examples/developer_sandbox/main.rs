@@ -243,7 +243,10 @@ impl Session {
                         && (t.provider == "anthropic") == key.starts_with("sk-ant-")
                 );
                 let provider = Provider::new(t.clone(), &key)?;
-                self.ledger.limit(limit)?;
+                // Reconnecting with the existing limit never mutates a pending hold.
+                if self.ledger.data.limit != limit {
+                    self.ledger.limit(limit)?;
+                }
                 self.last = None;
                 self.connection = Some((provider, t));
                 self.pending = None;
@@ -396,7 +399,7 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
     }
     let error = match &command {
         Command::Connect { .. } => {
-            "Check the key format, provider and cumulative limit. Clear any pending hold first."
+            "Check the key format and provider. Keep the existing limit while a charge is unresolved."
         }
         Command::Approve { .. } => {
             "This approval could not be claimed. Check the balance and create a fresh preview."
