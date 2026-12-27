@@ -381,7 +381,10 @@ async fn migrate(
 async fn start() -> Result<()> {
     // A separate command has no access to pilot sessions, keys or routes.
     if let Some(command) = env::args().nth(1)
-        && matches!(command.as_str(), "module-rehearsal" | "module-evaluate")
+        && matches!(
+            command.as_str(),
+            "module-rehearsal" | "module-evaluate" | "trial-readiness"
+        )
     {
         return pilot::products::experiment::run(&command).await;
     }

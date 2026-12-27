@@ -125,6 +125,12 @@ Run `python3 -B tools/creation_flow.py --case stale_quote --browser --faults` af
 
 Creation rehearsals are disabled by default and unavailable in release builds and role-switching demos. The test uses an offline quote for the current goal and exclusions. A reviewer must approve that exact request with a separate signing key. A valid worker attempt ends in `blocked` and releases the reservation. A stale approval ends in `cancelled`. A simulated uncertain outcome keeps its full hold until signed reconciliation. These rehearsal amounts have no effect on provider billing.
 
+### Check module readiness
+
+Build both pilot profiles with `cargo build --locked -p factorium-pilot` and `cargo build --locked --release -p factorium-pilot`. Use the isolated module prerequisites below, a local PostgreSQL installation and an environment without pilot or provider bindings.
+
+Run `python3 -B tools/trial_flow.py --case readiness --browser --faults` for the [signed report](ai.md#inspect-module-readiness), stop and quarantine tests. The harness creates short-lived test identities and uses local containers. A passing test cannot certify an independent host or authorize paid execution.
+
 ### Check isolated module execution
 
 Run `python3 -B tools/creation_flow.py --case isolated_build --browser --faults` from the repository root. Use Python 3.10+, OpenSSL, the locked console dependencies and a local Linux Docker engine with cgroup v2. Prepare the [Node worker image](#worker-images) and [Chromium image](products.md#independent-record-checks) first. The harness uses the local Docker socket and never pulls an image. Run container suites sequentially on a disposable development machine.

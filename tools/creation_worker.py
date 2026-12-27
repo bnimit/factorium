@@ -193,6 +193,17 @@ test "$(cat /sys/fs/cgroup/memory.max)" -le 805306368
 """
 
 
+def available(stop):
+    # A dangling marker also fences the host. Only absence means clear.
+    for path in (stop, stop.with_name("QUARANTINE")):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        return False
+    return True
+
+
 def _execute(nonce, role, entries, expires, stop):
     # Host constructs a new archive from allowlisted values. No caller-supplied tar.
     if role == "builder":
@@ -251,7 +262,7 @@ def _execute(nonce, role, entries, expires, stop):
         == b"none true 0"
     )
     # Inspect and create can themselves take time. Never start a stale lease.
-    require(time.time() + 26 < expires and not stop.exists())
+    require(time.time() + 26 < expires and available(stop))
     output = docker(["start", "-ai", cid], runner.archive(entries), timeout=26)
     require(len(output) <= LIMIT)
     return output
@@ -327,7 +338,7 @@ class Host:
         nonce = uuid4().hex
         with self.locked() as db:
             stop = self.root / "STOP"
-            require(not stop.exists())
+            require(available(stop))
             require(
                 not db.execute(
                     "SELECT 1 FROM leases WHERE job=? OR receipt IS NULL", (job,)
@@ -342,11 +353,11 @@ class Host:
             status = "failed"
             try:
                 output = _execute(nonce, self.role, entries, item["expires"], stop)
-                require(not stop.exists())
+                require(available(stop))
                 status = "completed"
             finally:
                 cleanup = self.finish(db, job, nonce, lease, status)
-            require(not stop.exists() and time.time() < item["expires"])
+            require(available(stop) and time.time() < item["expires"])
             return output, cleanup
 
 

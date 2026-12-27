@@ -24,6 +24,9 @@ use std::{
     path::PathBuf,
 };
 
+#[path = "readiness.rs"]
+mod readiness;
+
 const PROMPT: &str = include_str!("../../../../config/module-prompt.json");
 const ROLES: [&str; 9] = [
     "custodian",
@@ -170,13 +173,14 @@ impl Gate {
     }
     fn active(&self) -> Result<()> {
         ensure!(
-            !self.root.join("STOP").try_exists()?
+            fs::symlink_metadata(self.root.join("STOP"))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                 && fs::read_to_string(self.root.join("active"))? == self.pin
         );
         ensure!(self.scope.issued <= now() && now() < self.scope.expires);
         Ok(())
     }
-    fn open(root: PathBuf) -> Result<Self> {
+    fn open(root: PathBuf, signing: bool) -> Result<Self> {
         let grant = parse(&fs::read(root.join("scope.json"))?)?;
         ensure!(grant.as_object().is_some_and(|g| g.len() == 2));
         let value = &grant["custodian"]["payload"];
@@ -257,7 +261,7 @@ impl Gate {
             ensure!(distinct.insert(STANDARD.decode(data.split_whitespace().collect::<String>())?));
             keys.insert(role.to_owned(), DecodingKey::from_rsa_pem(&raw)?);
         }
-        let signer = if cfg!(debug_assertions) {
+        let signer = if signing && cfg!(debug_assertions) {
             Some(EncodingKey::from_rsa_pem(&fs::read(
                 root.join("gateway.pem"),
             )?)?)
@@ -645,6 +649,16 @@ pub(crate) async fn run(command: &str) -> Result<()> {
         Some("PATH" | "LANG" | "LC_CTYPE" | "__CF_USER_TEXT_ENCODING")
     )));
     let mut args = env::args_os().skip(2);
+    if command == "trial-readiness" {
+        let root = if cfg!(debug_assertions) {
+            PathBuf::from(args.next().context("fixture directory")?)
+        } else {
+            PathBuf::from("/etc/factorium/module-evaluation")
+        };
+        ensure!(args.next().is_none());
+        println!("{}", readiness::report(root));
+        return Ok(());
+    }
     let (root, socket, database) = if cfg!(debug_assertions) {
         ensure!(command == "module-rehearsal");
         let dir = PathBuf::from(args.next().context("root")?);
@@ -665,7 +679,7 @@ pub(crate) async fn run(command: &str) -> Result<()> {
         cfg!(debug_assertions) || matches!(cmd, Command::Preview { .. }),
         "release preview only"
     );
-    let gate = Gate::open(root)?;
+    let gate = Gate::open(root, true)?;
     let db = PgConnection::connect_with(
         &PgConnectOptions::new()
             .socket(socket)

@@ -195,6 +195,19 @@ def faults(b, g, permit, browser):
     (b.root / "STOP").touch()
     denied(w.build, b, permit(), SOURCE)
     (b.root / "STOP").unlink()
+    # Stop an already leased build before the result can be sealed.
+    execute = w._execute
+
+    def interrupt(*args):
+        result = execute(*args)
+        (b.root / "STOP").touch()
+        return result
+
+    stopped = permit()
+    with patch.object(w, "_execute", side_effect=interrupt):
+        denied(w.build, b, stopped, SOURCE)
+    (b.root / "STOP").unlink()
+    denied(w.build, b, stopped, SOURCE)
     grant = permit()
     with patch.object(w, "destroy", side_effect=OSError("offline")):
         try:
@@ -209,6 +222,11 @@ def faults(b, g, permit, browser):
     cleanup = w.checked(b.trust["builder"], recovered[0])
     assert cleanup["status"] == "interrupted" and not w.containers(cleanup["nonce"])
     assert not b.recover()
+    # A cleanup receipt alone cannot lift an independent host quarantine.
+    marker = b.root / "QUARANTINE"
+    marker.touch()
+    denied(w.build, b, permit(), SOURCE)
+    marker.unlink()
     denied(w.build, b, grant, SOURCE)
     if browser:
         # A valid screen can still exceed the diagnostic budget across many frames.

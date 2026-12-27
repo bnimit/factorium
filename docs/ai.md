@@ -56,6 +56,21 @@ For a separate test of signed builder and verifier receipts, follow [Check isola
 
 To see what happens when a response is lost, [rehearse a module change and a lost reply](development.md#rehearse-a-module-change-and-a-lost-reply). The simulator makes two separate proposals for one module. The test checks the exact source against signed request, usage, browser and rebuild receipts. All charges in this exercise are fictional.
 
+## Inspect module readiness
+
+The read-only `trial-readiness` command checks signed evidence without opening a database, reading a gateway private key or sending a request. Run the release binary in the isolated operator environment with only PATH and locale variables. It uses the fixed directory `/etc/factorium/module-evaluation`. The debug binary requires a temporary fixture directory argument and a loopback scope. Neither accepts a provider key or a network destination on the command line.
+
+Read the JSON `status`, `blockers` and `checks` even on exit code zero. Each check identifies its accountable role and the expiry of valid evidence in UTC milliseconds. `verified` means the signed local evidence was current at inspection. Dispatch remains disabled. A custodian must independently verify the people, host separation, artifact and actual teardown. A signature alone cannot establish these facts.
+
+The operator directory contains the original signed module scope, nine distinct role public keys, the active module digest and the following additional records. Use canonical JSON with sorted keys and no whitespace. All signed files contain `payload` and a standard base64 RS256 `signature` over that payload. Use independently managed trust roots for each environment.
+
+- `trial.json` contains a custodian-signed [trial scope](../crates/domain/src/creation.rs). Its `module_scope` is the SHA-256 of the signed module payload, binding the assignment, endpoint, model, role keys, prices and limits. The overlay binds distinct actor UUIDs, project identity, host and image pins, artifact and policy digests, binding generation, revocation epoch and disclosure fields. Both grant timestamps must match the module times converted from seconds to milliseconds.
+- `active-trial` contains the exact digest of that overlay payload. The original `active` file still pins the module. A separate signed `authority.json` heartbeat expires within 60 seconds. Missing or stale signals block verification.
+- Each [evidence check](../crates/pilot/src/products/readiness.rs) uses a same-named JSON file with schema `trial.check.v2`, overlay digest in `scope`, check name in `check`, `issued_ms`, `expires_ms`, `passed` and an independent proof digest in `proof`. The isolation reviewer covers isolation and retention, the operator covers the stop drill, the builder covers cleanup, the verifier covers verification and a separate reproducer covers restore.
+- A `STOP` or `QUARANTINE` marker blocks a clean report. Fence the affected worker directories as well. Pending cleanup blocks further worker jobs. Keep quarantined hosts isolated until the responsible operator independently confirms recovery.
+
+See the [offline regression](development.md#check-module-readiness) for a disposable example.
+
 ## Score agent outcomes offline
 
 Use the [Python scorer](../tools/evaluate_agents.py) to summarize an independently reviewed evaluation. It reads two private JSON files and prints aggregate JSON. It has no provider, database or GitHub connection. It checks consistency and integrity against the digests you supply. The reviewer must check the underlying receipts, provenance and approvals independently.

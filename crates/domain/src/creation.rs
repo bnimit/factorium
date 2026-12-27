@@ -265,3 +265,71 @@ impl PatchV1 {
             && !self.content.contains('\0')
     }
 }
+
+/// An immutable overlay on the signed module scope. Its digest binds the
+/// assignment, route, prices, identities, prompt, recipe and call/spend caps
+/// without translating the original seconds-based grant into a second policy.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrialScopeV2 {
+    pub schema: String,
+    pub kind: String,
+    pub origin: String,
+    pub module_scope: String,
+    pub actors: std::collections::BTreeMap<String, String>,
+    pub tenant: String,
+    pub project: String,
+    pub product: String,
+    pub binding_generation: u64,
+    pub revocation_epoch: u64,
+    pub policy: String,
+    pub images: TrialImages,
+    pub host: String,
+    pub restore_host: String,
+    pub artifact: String,
+    pub tools: Vec<String>,
+    pub disclosure: Vec<String>,
+    pub issued_ms: u64,
+    pub expires_ms: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrialImages {
+    pub builder: String,
+    pub verifier: String,
+}
+
+impl TrialScopeV2 {
+    pub fn matches_module(&self, pin: &str, origin: &str, issued_s: u64, expires_s: u64) -> bool {
+        let label = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 96
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        };
+        self.schema == "trial.scope.v2"
+            && self.kind == "module"
+            && self.origin == origin
+            && self.module_scope == pin
+            && label(&self.tenant)
+            && label(&self.project)
+            && uuid(&self.product)
+            && self.binding_generation > 0
+            && self.revocation_epoch > 0
+            && self.host != self.restore_host
+            && [&self.host, &self.restore_host, &self.policy, &self.artifact]
+                .iter()
+                .all(|s| {
+                    s.len() == 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                })
+            && self.tools.is_empty()
+            && self.disclosure == ["brief", "source", "change"]
+            && issued_s.checked_mul(1000) == Some(self.issued_ms)
+            && expires_s.checked_mul(1000) == Some(self.expires_ms)
+            && self.expires_ms > self.issued_ms
+            && self.expires_ms - self.issued_ms <= 86_400_000
+    }
+}
