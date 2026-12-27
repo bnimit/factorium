@@ -246,3 +246,130 @@ fn single_text(v: &Value, openai: bool, partial: bool) -> Check<&str> {
     }
     Ok(answer)
 }
+
+use factorium_domain::agent_workflow::{Artifacts, Receipt as WorkflowReceipt, Role};
+
+const WORKFLOW: &str = include_str!("../../../../config/sandbox-workflow.json");
+
+fn workflow_schema(role: Role) -> Value {
+    fn object(properties: Value) -> Value {
+        let required = properties
+            .as_object()
+            .expect("schema object")
+            .keys()
+            .collect::<Vec<_>>();
+        json!({"type":"object","additionalProperties":false,"required":required,"properties":properties})
+    }
+    let s = json!({"type":"string"});
+    let list = json!({"type":"array","items":s});
+    match role {
+        Role::Intake => object(json!({
+            "outcome":{"type":"string","enum":["ready","question","unsupported"]},
+            "intent":s,"assumptions":list,"exclusions":list,
+            "examples":{"type":"array","items":object(json!({"actions":list,"field":s,"comparison":s,"expected":s}))}
+        })),
+        Role::Frontend => object(json!({"source":s,"addressed":list})),
+        Role::Automation | Role::Review => object(json!({
+            "verdict":{"type":"string","enum":["pass","revise","blocked"]},
+            "findings":{"type":"array","items":object(json!({
+                "criterion":s,"severity":{"type":"string","enum":["blocker","suggestion"]},
+                "category":s,"location":s,"actions":list,"expected":s,"observed":s,"evidence":s,"fix":s,"test":s
+            }))}
+        })),
+    }
+}
+
+/// Pin all role templates at approval, including the shared module constraints.
+pub fn workflow_templates() -> Result<Value> {
+    let directives: Value = serde_json::from_str(WORKFLOW)?;
+    let module: Value =
+        serde_json::from_str(include_str!("../../../../config/module-prompt.json"))?;
+    let mut templates = json!({});
+    for stage in [Role::Intake, Role::Frontend, Role::Automation, Role::Review] {
+        let id = stage.id();
+        let agent = role(id)?;
+        let extra = match stage {
+            Role::Frontend => module["instruction"].as_str().context("module prompt")?,
+            Role::Intake => "",
+            _ => directives["assessment"]
+                .as_str()
+                .context("assessment prompt")?,
+        };
+        let system = format!(
+            "Role {id} v{}, workflow v{}. {} {} {} {} {}",
+            agent["version"],
+            directives["version"],
+            CATALOG["shared_instruction"].as_str().context("shared")?,
+            agent["system_prompt"].as_str().context("agent prompt")?,
+            directives["shared"].as_str().context("workflow")?,
+            directives[id].as_str().context("directive")?,
+            extra
+        );
+        templates[id] = json!({"system":system,"schema":workflow_schema(stage)});
+    }
+    Ok(templates)
+}
+
+pub struct WorkflowTurn {
+    body: Value,
+    rate: Tariff,
+    role: Role,
+    input_digest: String,
+    prompt_digest: String,
+}
+
+impl Tariff {
+    pub fn workflow_body(&self, run: &Artifacts, role: Role) -> Result<WorkflowTurn> {
+        self.maximum()?;
+        let template = &workflow_templates()?[role.id()];
+        let input = serde_json::to_string(&run.input(role)?)?;
+        let mut format = json!({"type":"json_schema","schema":template["schema"]});
+        let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
+            format["name"] = json!("workflow_v1");
+            format["strict"] = json!(true);
+            json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":MAX_OUTPUT,
+                "instructions":template["system"],"input":input,"text":{"format":format}})
+        } else {
+            json!({"model":self.model,"stream":false,"max_tokens":MAX_OUTPUT,"system":template["system"],
+                "messages":[{"role":"user","content":input}],"output_config":{"format":format}})
+        };
+        ensure!(
+            serde_json::to_vec(&body)?.len() <= 8192,
+            "workflow request exceeds 8192 bytes"
+        );
+        Ok(WorkflowTurn {
+            body,
+            rate: self.clone(),
+            role,
+            input_digest: run.input_digest(role)?,
+            prompt_digest: hash(serde_json::to_vec(template)?),
+        })
+    }
+}
+impl WorkflowTurn {
+    pub fn body(&self) -> &Value {
+        &self.body
+    }
+    pub fn input_digest(&self) -> &str {
+        &self.input_digest
+    }
+    pub fn capture(self, run: &mut Artifacts, reply: &SandboxReply) -> Result<()> {
+        let expected = if self.rate.provider == "openai" {
+            "completed"
+        } else {
+            "end_turn"
+        };
+        ensure!(reply.http == Some(200) && reply.problem.is_none() && reply.stop == Some(expected));
+        let meter = reply.usage.as_ref().context("missing usage")?;
+        ensure!(meter.input > 0 && meter.micros == self.rate.charge(meter.input, meter.output)?);
+        let receipt = WorkflowReceipt {
+            role: self.role,
+            model: self.rate.model,
+            input_digest: self.input_digest,
+            prompt_digest: self.prompt_digest,
+            request_digest: hash(serde_json::to_vec(&self.body)?),
+            micros: meter.micros,
+        };
+        run.validate_output(receipt, reply.answer.as_deref().context("missing result")?)
+    }
+}

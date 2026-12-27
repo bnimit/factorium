@@ -42,6 +42,8 @@ To review a previously downloaded module, launch `./tools/developer-sandbox --re
 
 ### Diagnose and recover a reply
 
+In the manual sandbox, Review returns advice for you to inspect. It does not automatically send the findings to Build. The diagnostic history can confirm usage and response status. It cannot reconstruct the review text after the reply is discarded.
+
 **Agent response** shows the HTTP status and provider request ID when available. A problem label identifies the stage that failed. A timeout or connection problem can leave delivery uncertain. An HTTP error comes from the provider. An invalid response envelope, unexpected model or incomplete usage can prevent settlement. If the provider reports success but the result fails a format check, inspect it locally before considering another paid request.
 
 Open **Request history** below **Agent response** for the latest 20 attempts. Each reservation is recorded before dispatch. A completed attempt shows the role, model, time, HTTP status and stop reason when available, failure category, and accounting outcome. An interruption can leave an unconfirmed entry. Older reservations may have no details. History survives restart in the local balance file and excludes provider identifiers, prompts, keys, source and answer text. Discarding the reply leaves that record intact. Check a provider log only if you need information the local record cannot establish, such as whether an interrupted delivery was billed.

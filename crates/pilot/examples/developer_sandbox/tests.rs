@@ -584,3 +584,203 @@ async fn connect_with_hold_preserves_balance_and_cannot_dispatch() {
     );
     assert_eq!(session.ledger.data.spent, 60672);
 }
+
+use factorium_domain::agent_workflow::{Artifacts, Checks, Role};
+use factorium_pilot::provider::sandbox::{Meter, SandboxReply};
+
+fn workflow_answer(value: Value) -> SandboxReply {
+    SandboxReply {
+        http: Some(200),
+        stop: Some("end_turn"),
+        answer: Some(value.to_string()),
+        usage: Some(Meter {
+            input: 100,
+            output: 50,
+            micros: 1050,
+        }),
+        ..Default::default()
+    }
+}
+
+fn brief() -> Value {
+    json!({"outcome":"ready","intent":"Count taps","assumptions":[],"exclusions":[],
+       "examples":[{"actions":["Add"],"field":"body","comparison":"contains","expected":"1"}]})
+}
+
+fn review(fix: &str) -> Value {
+    json!({"verdict":"revise","findings":[{
+        "criterion":"AC1","severity":"blocker","category":"state","location":"update",
+        "actions":["Add"],"expected":"1","observed":"2","evidence":"AC1","fix":fix,
+        "test":"Add once and check total"}]})
+}
+
+fn reviewed_base() -> Artifacts {
+    let mut run = Artifacts::new(nonce(), "Count taps".into(), None).unwrap();
+    let rate = tariff(CLAUDE).unwrap();
+    for (role, answer) in [
+        (Role::Intake, brief()),
+        (
+            Role::Frontend,
+            json!({
+                "source":"export function update(s){return {n:2}}","addressed":[]
+            }),
+        ),
+    ] {
+        rate.workflow_body(&run, role)
+            .unwrap()
+            .capture(&mut run, &workflow_answer(answer))
+            .unwrap();
+    }
+    let subject = run.candidate_subject().unwrap();
+    run.record_checks(Checks {
+        subject,
+        observations: vec!["2".into()],
+        failed: vec!["AC1".into()],
+    })
+    .unwrap();
+    rate.workflow_body(&run, Role::Automation)
+        .unwrap()
+        .capture(
+            &mut run,
+            &workflow_answer(json!({"verdict":"pass","findings":[]})),
+        )
+        .unwrap();
+    run
+}
+
+#[test]
+fn workflow_reply_binding() {
+    let rate = tariff(CLAUDE).unwrap();
+    let mut a = reviewed_base();
+    let mut b = a.clone();
+    let mut other = reviewed_base();
+    let parent = a.candidate_subject().unwrap();
+    let turn = || rate.workflow_body(&a, Role::Review).unwrap();
+    let reply = || workflow_answer(review("Increment"));
+    assert!(turn().capture(&mut other, &reply()).is_err());
+    let mut partial = reply();
+    partial.stop = Some("max_tokens");
+    assert!(turn().capture(&mut b, &partial).is_err());
+    partial.answer = None;
+    partial.stop = Some("end_turn");
+    assert!(turn().capture(&mut b, &partial).is_err());
+    assert!(rate.workflow_body(&b, Role::Frontend).is_err());
+    for field in ["role", "subject", "budget"] {
+        let mut bad = review("Increment");
+        bad[field] = json!("overwrite");
+        assert!(turn().capture(&mut b, &workflow_answer(bad)).is_err());
+    }
+    let mut bad = review("Increment");
+    bad["findings"][0].as_object_mut().unwrap().remove("test");
+    assert!(turn().capture(&mut b, &workflow_answer(bad)).is_err());
+    assert!(turn().capture(&mut b, &workflow_answer(brief())).is_err());
+    turn()
+        .capture(&mut b, &workflow_answer(review("Use previous count")))
+        .unwrap();
+    let stale = turn();
+    turn().capture(&mut a, &reply()).unwrap();
+    assert!(stale.capture(&mut a, &reply()).is_err());
+    let first = a.repair_input(&parent).unwrap();
+    assert_eq!(first.parent, parent);
+    assert_eq!(first.review.findings[0].fix, "Increment");
+    assert!(a.repair_input(&other.candidate_subject().unwrap()).is_err());
+    assert_ne!(
+        rate.workflow_body(&a, Role::Frontend).unwrap().body(),
+        rate.workflow_body(&b, Role::Frontend).unwrap().body()
+    );
+}
+
+#[test]
+fn workflow_limits_and_prompt_versions() {
+    use factorium_pilot::provider::sandbox::workflow_templates;
+    let t = workflow_templates().unwrap();
+    assert_eq!(t.as_object().unwrap().len(), 4);
+    for role_id in ["intake", "frontend", "automation", "review"] {
+        let agent = role(role_id).unwrap();
+        let system = t[role_id]["system"].as_str().unwrap();
+        assert!(system.contains(&format!("Role {role_id} v{}", agent["version"])));
+        assert!(system.contains(agent["system_prompt"].as_str().unwrap()));
+        let mut changed = t[role_id].clone();
+        changed["system"] = json!(format!("{system} revised"));
+        assert_ne!(
+            factorium_domain::catalog::hash(t[role_id].to_string()),
+            factorium_domain::catalog::hash(changed.to_string())
+        );
+    }
+    for model in [CLAUDE, OPENAI] {
+        let rate = tariff(model).unwrap();
+        let run = Artifacts::new(nonce(), "é".repeat(750), None).unwrap();
+        assert!(rate.workflow_body(&run, Role::Intake).is_ok());
+        assert!(Artifacts::new(nonce(), "é".repeat(751), None).is_err());
+        let escaped = Artifacts::new(nonce(), "\\".repeat(1500), Some("\\".repeat(1024))).unwrap();
+        let mut escaped = escaped;
+        let mut answer = workflow_answer(brief());
+        answer.usage.as_mut().unwrap().micros = rate.charge(100, 50).unwrap();
+        if model == OPENAI {
+            answer.stop = Some("completed");
+        }
+        rate.workflow_body(&escaped, Role::Intake)
+            .unwrap()
+            .capture(&mut escaped, &answer)
+            .unwrap();
+        assert!(rate.workflow_body(&escaped, Role::Frontend).is_err());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn workflow_adapter_meter_and_content_are_independent() {
+    for model in [OPENAI, CLAUDE] {
+        for valid in [true, false] {
+            let rate = tariff(model).unwrap();
+            let mut run = Artifacts::new(nonce(), "Count taps".into(), None).unwrap();
+            let turn = rate.workflow_body(&run, Role::Intake).unwrap();
+            let request = turn.body().clone();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let provider =
+                Provider::loopback(rate.clone(), listener.local_addr().unwrap().port()).unwrap();
+            let handler = move |Json(body): Json<Value>| async move {
+                assert_eq!(body, request);
+                assert_eq!(body["stream"], false);
+                let schema = if model == OPENAI {
+                    &body["text"]["format"]["schema"]
+                } else {
+                    &body["output_config"]["format"]["schema"]
+                };
+                assert_eq!(schema["additionalProperties"], false);
+                assert_eq!(
+                    schema["properties"]["examples"]["items"]["additionalProperties"],
+                    false
+                );
+                let text = if valid {
+                    brief().to_string()
+                } else {
+                    json!({"summary":"legacy","next":"legacy"}).to_string()
+                };
+                Json(if model == OPENAI {
+                    json!({"object":"response","id":"resp_fake","status":"completed","model":model,"usage":{"input_tokens":500,"output_tokens":200},
+                    "output":[{"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":text}]}]})
+                } else {
+                    message(&text)
+                })
+            };
+            let server = Router::new().fallback(handler);
+            let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+            let mut ledger = Ledger::open(&folder()).unwrap();
+            ledger
+                .hold(rate.maximum().unwrap(), "intake", model)
+                .unwrap();
+            let reply = provider.sandbox_turn(turn.body().clone()).await;
+            ledger.record_reply(&reply).unwrap();
+            assert_eq!(ledger.data.spent, rate.charge(500, 200).unwrap());
+            assert_eq!(turn.capture(&mut run, &reply).is_ok(), valid);
+            assert_eq!(run.receipts().len(), usize::from(valid));
+            assert!(
+                !serde_json::to_string(&ledger.data)
+                    .unwrap()
+                    .contains("Count taps")
+            );
+            handle.abort();
+        }
+    }
+}

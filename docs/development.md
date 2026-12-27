@@ -175,6 +175,8 @@ npm --prefix apps/console run test:sandbox
 
 The standalone sandbox requests a single structured JSON response. Test each direct adapter with local fixtures for metered invalid output and unconfirmed charges. The browser test exercises explicit reply inspection, offline editing, source loading and one-time accounting for older reservations in a temporary checkout. Keep the streaming pilot and its independent review rules separate.
 
+The sandbox example also tests typed role handoffs with local provider fixtures. Run `cargo test --locked -p factorium-pilot --example developer_sandbox workflow_` to exercise both provider envelopes. A valid meter settles independently of content validation. Role-specific replies belong to the run that requested them. A diagnostic entry contains no module or review findings. Keep the versioned templates in `config/sandbox-workflow.json` aligned with the role IDs and prompts in `config/agents.json`.
+
 For integration tests use a non-root account, PostgreSQL 17 tools on PATH, OpenSSL and Chrome. Some tests expect the Temporal CLI at `.factorium/bin/temporal`. If absent, link your installed CLI once.
 
 ```sh

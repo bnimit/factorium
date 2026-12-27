@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod agent_workflow;
 pub mod catalog;
 pub mod changeset;
 pub mod creation;
