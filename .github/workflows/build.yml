@@ -76,6 +76,7 @@ jobs:
               python3 -B tools/trial_flow.py --case preview_identity --browser --faults
               python3 -B tools/trial_flow.py --case behavior_change --browser --faults
               python3 -B tools/trial_flow.py --case portable_product --browser --faults
+              python3 -B tools/trial_flow.py --case cohort_integrity --browser --faults
               python3 -B tools/creation_flow.py --case stale_quote --browser --faults
               python3 -B tools/creation_flow.py --case isolated_build --browser --faults
               python3 -B -m unittest discover -s tools -p test_creation_evidence.py

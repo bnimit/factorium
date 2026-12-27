@@ -1778,3 +1778,7 @@ def delivery_check(t, d, args):
     print(
         "PASS signed handoff, scoped replay, clean install, new behavior and pending independence"
     )
+
+
+def cohort_integrity(args):
+    subprocess.run(["python3", "-B", "tools/test_trial_evidence.py"], check=True)

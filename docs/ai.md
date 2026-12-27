@@ -116,6 +116,35 @@ Exit 0 means an aggregate scorecard was produced. Read its `decision`, route blo
 
 The private verifier checks a single route at a time. It keeps failed assignments in the denominator and rejects incomplete histories. Simulated results remain offline only. Even `review_required` leaves publication, repository actions and deployment closed.
 
+### Check a signed browser cohort
+
+Use the [browser cohort verifier](../tools/trial_cohort.py) to check one frozen route. This command reads evidence and writes only to the custodian’s replay journal. It cannot dispatch work, grant funding or qualify a release. Local examples cannot supply live evidence.
+
+Use the same private trust directory, public keys and replay journal as [signed creator trials](#verify-a-signed-creator-trial). Keep the active scope digest there, outside the submitted record. The operator must independently check signer identities, the original provider receipts, the actual source and changed behavior, participant consent and clean-host evidence. Signing a digest authenticates a commitment. It cannot prove that an underlying observation was accurate.
+
+```sh
+python3 -B tools/trial_cohort.py --record "$PRIVATE_RECORD" \
+  --sha256 "$RECORD_SHA256" --trust "$CUSTODIAN_DIRECTORY"
+```
+
+Use a private JSON object with the following fields. Hash canonical UTF-8 JSON with sorted keys and no extra whitespace. Use integer milliseconds and microdollars. Keep names, raw prompts and credentials out of this file.
+
+| Field | Required content |
+|---|---|
+| `scope` | A `creator.cohort.v2` registration for one exact provider, model and tariff. Include the frozen material and starter digests, review and funding commitments, signer identities, protected prior subjects, time window, numeric limits, ordered assignments and recovery drills. Freeze before selecting tasks. The maximum authorization window is 24 hours. |
+| `registration` | All distinct trust roles sign the registration with the existing creator certificate format and action `browser.register.v2`. The custodian sets `active` to the canonical scope digest. |
+| `body` | Include the scope digest, close time, one ordered attempt per assignment, same-run recovery observations and the reconciled usage ledger. Each attempt binds its graph, signed response and approval commitments, effects, tools, file history, protected results, data and reproduction. Preserve incomplete attempts, holds and withdrawals. |
+| `result` | The exact aggregate from the [browser scoring rules](../tools/evaluate_agents.py). Recompute from independently reviewed measurements before signing. |
+| `signatures` | Every role signs one closure with action `browser.close.v2`. Its subject contains `scope`, `evidence` and `result`, the canonical digests of the registration scope, body and aggregate. Keep the detached signatures with the private record. |
+
+Register at least 20 eligible assignments with at least five unseen ideas. Keep paired controls, Android refusal and earlier proofs outside that denominator. Include at least five consenting participants in each group on comparable tasks. Register at least 20 recovery drills spanning approval, dispatch, worker loss, migration and promotion. Every review needs the signed original and changed results, mandatory checks for accepted products and reproduced exports.
+
+The verifier requires at least 80% each for original verification, changed verification and end-to-end success without assistance, at most 20% manual code intervention, 80% independent completion in each participant group and 95% same-run recovery. Review median time to preview against 30 minutes and each 95th percentile against its frozen limit. An unresolved charge, safety breach, release-state confusion or missing reproduction blocks progression.
+
+For an executable format example see the [synthetic test data](../tools/test_trial_evidence.py). The verifier compares source and data commitments, checks prices and counts, and consumes unique evidence references once. A changed route, mixed roster, missing failure, duplicate response, invalid signature, revoked scope or stale evidence requires immediate investigation. Exit 2 indicates unverified evidence. Keep the journal intact and contact the custodian.
+
+On exit 0, read `result.decision`. A stop blocks progression. Even `independent_review_required` leaves operation closed. Review the signed facts and aggregate together. The main rates include all eligible assignments. Paired controls and the Android refusal are reported separately. Rates include counts and 95% Wilson intervals. Unobserved timing and undefined rates are null. Costs per result remain undefined while charges are uncertain. Check pending reproductions, failed costs, interventions and time to stop alongside completed preview timing.
+
 ### Try fictional data
 
 Run `python3 -B tools/test_evaluate_agents.py --demo` for a simulated scorecard. Use `--example` instead to print its two input objects, `registration` and `results`. Both commands run in memory.

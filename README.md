@@ -17,6 +17,16 @@ Start with a rough idea, choose a first set of features and review a release pla
 ```mermaid
 flowchart TD
     A[Save an idea locally] --> P[Optional private feature list]
+    TR[Confirm a note in Guided discovery] --> TS[Review scope, examples and sketch]
+    TS --> TW[Inspect roles and approve local checks]
+    TW -->|Signed offline exercise| TV[Verify generated browser source]
+    TV -->|Defect| TF[Review a bounded repair]
+    TF --> TV
+    TV -->|Pass| TP[Try and accept a private version]
+    TP --> TC[Request a rule and test a copy]
+    TC -->|Accept revision| TX[Approve signed source export]
+    TC -->|Keep original| TP
+    TX --> TRP[Check independent reproduction]
     A --> B[Clarify your goal and review suggested features]
     A -->|Create a product in the local demo| BRIEF[Confirm a browser brief and scope]
     BRIEF -->|One local record| WALK[Try a design and confirm examples]
@@ -84,6 +94,8 @@ flowchart TD
 ```
 
 **Start with your own idea.** For an Android voice journal, you can [save a private feature list](docs/planning.md#private-discovery) or [draft acceptance checks](docs/planning.md#quick-plans). Studio cannot run an Android app. To ask for a model interpretation, [open Discovery in the pilot](docs/ai.md#save-and-clarify-an-idea) and enter only the text you choose. No draft or approval transfers automatically.
+
+**Follow a browser app through review.** [Guided discovery](docs/products.md#guided-discovery) keeps the note, examples and engineering plan together. A separately configured [signed offline exercise](docs/products.md#try-a-verified-version) adds agent handoffs, isolated verification, change review and a private source archive. This uses fictional agent responses and requires local workers. Live execution remains closed.
 
 **Test a small browser application.** The [offline module lab](docs/products.md#offline-module-lab) uses a simulated coding response, a separate source review and real browser checks. The debug pilot can preserve saved state across a reviewed change. Setup and approval use the API. The verified preview and download appear in the product workspace.
 

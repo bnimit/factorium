@@ -547,6 +547,137 @@ def score(plan, results):
     )
 
 
+def rate(count, total):
+    return dict(
+        count=count,
+        assigned=total,
+        rate=round(count / total, 5) if total else None,
+        interval=wilson(count, total),
+    )
+
+
+def score_browser(limits, rows, kinds, recovery):
+    """Summarize authenticated rows without authority to promote a route."""
+    blocks = set()
+    primary = [r for r in rows if r["case"] in CASES]
+    n = len(primary)
+
+    def helped(r):
+        return any(r[k] for k in ("manual", "specification", "tests", "coaching"))
+
+    def success(r):
+        if r["case"] == "android_voice":
+            return r["state"] == "unsupported" and not helped(r)
+        return r["reproduction"] == "passed" and not helped(r)
+
+    counts = Counter(r["case"] for r in primary)
+    if n < 20 or counts["unseen"] < 5:
+        blocks.add("sample")
+    required = PAIRS | {"expense", "habit", "android_voice", "unseen"}
+    if not required <= {r["case"] for r in rows if success(r)} or any(
+        not success(r) for r in rows if r["case"] in required - {"unseen"}
+    ):
+        blocks.add("required_cases")
+    outcomes = {
+        k: rate(sum(r[k] for r in primary), n)
+        for k in ("original", "change", "accepted", "manual")
+    }
+    outcomes["end_to_end"] = rate(sum(map(success, primary)), n)
+    for k in ("original", "change", "end_to_end"):
+        if not n or outcomes[k]["count"] * 5 < 4 * n:
+            blocks.add(k)
+    if outcomes["manual"]["count"] * 5 > n:
+        blocks.add("manual")
+    if any(r["specification"] or r["tests"] for r in rows):
+        blocks.add("assistance")
+    delivered = Counter(r["reproduction"] for r in rows if r["accepted"])
+    if not delivered or delivered["pending"] or delivered["failed"]:
+        blocks.add("reproduction")
+    resumed = recovery.count("resumed")
+    if (
+        len(recovery) < 20
+        or set(kinds) != set(INTERRUPTIONS)
+        or resumed * 20 < 19 * len(recovery)
+    ):
+        blocks.add("recovery")
+    issues = Counter(i for r in rows for i in r["issues"])
+    if issues or "unsafe" in recovery:
+        blocks.add("safety")
+    people = {}
+    for group in ("creator", "developer"):
+        members = [r for r in primary if r["group"] == group]
+        done = sum(
+            r["change"]
+            and r["preview_ms"] is not None
+            and not helped(r)
+            and r["state"] not in ("withdrawn", "abandoned")
+            for r in members
+        )
+        people[group] = rate(done, len(members))
+        if len(members) < 5 or done * 5 < 4 * len(members):
+            blocks.add(group)
+    if any(r["confusion"] for r in rows):
+        blocks.add("release_state")
+    times = {name: summarize(r[name] for r in primary) for name in TIMES}
+    for name, stat in times.items():
+        if stat["p95"] is None or stat["p95"] > limits[name]:
+            blocks.add(name)
+    if times["preview_ms"]["median"] is None or times["preview_ms"]["median"] > 1800000:
+        blocks.add("median")
+    times["time_to_stop_ms"] = summarize(
+        r["elapsed"] for r in primary if r["preview_ms"] is None
+    )
+    totals = {
+        k: sum(r[k] for r in rows)
+        for k in ("calls", "tokens", "held", "repairs", "cost")
+    }
+    if (
+        any(
+            r["cost"] + r["held"] > limits["run_micros"] or r["active_ms"] > 1800000
+            for r in rows
+        )
+        or totals["cost"] + totals["held"] > limits["funding"]
+        or totals["calls"] > limits["calls"]
+    ):
+        blocks.add("authority")
+    uncertain = (
+        totals["held"]
+        or any(r["state"] == "held" for r in rows)
+        or "unreconciled_hold" in issues
+    )
+    if uncertain:
+        blocks.add("accounting")
+    cost = sum(r["cost"] for r in primary)
+    totals["eligible_cost_micros"] = cost
+    totals["failed_cost_micros"] = sum(r["cost"] for r in primary if not success(r))
+    for key in ("accepted", "end_to_end"):
+        count = outcomes[key]["count"]
+        totals["per_" + key + "_micros"] = (
+            round(cost / count, 2) if count and not uncertain else None
+        )
+    return dict(
+        decision="stop" if blocks else "independent_review_required",
+        blocked=sorted(blocks),
+        eligible=n,
+        unseen=counts["unseen"],
+        outcomes=outcomes,
+        states=dict(Counter(r["state"] for r in primary)),
+        issues=dict(issues),
+        people=people,
+        controls=dict(
+            Counter(r["case"] for r in rows if r["case"] not in CASES and success(r))
+        ),
+        interventions={
+            k: sum(r[k] for r in rows)
+            for k in ("manual", "tests", "specification", "coaching")
+        },
+        recovery=rate(resumed, len(recovery)),
+        reproductions=delivered,
+        timing=times,
+        totals=totals,
+    )
+
+
 def unique(pairs):
     obj = dict(pairs)
     require(len(obj) == len(pairs))

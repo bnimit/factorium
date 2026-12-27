@@ -143,6 +143,10 @@ Add `--replay private-replay.json` only with data consent. This runs the public 
 
 Independent confirmation uses the [creator handoff](products.md#download-an-accepted-counter) trust files. The operator and clean host must independently sign the exact returned statement after checking the source, tests, changed behavior and data outcome. A second key alone cannot establish host independence. Submit `confirm_reproduction` with the current digest and statement to record the offline exercise. Test with `python3 -B tools/trial_flow.py --case portable_product --browser --faults`.
 
+### Test cohort integrity
+
+Run `python3 -B tools/trial_flow.py --case cohort_integrity --browser --faults` with the [local prerequisites](#local-checks). This generates disposable signing identities and fictional assignments, including withdrawals. It exercises the [offline verification format](ai.md#check-a-signed-browser-cohort), accounting, replay rejection and score boundaries. Never install test trust roots into a real custodian directory.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.
