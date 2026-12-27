@@ -517,6 +517,7 @@ impl Gate {
             }
         } else {
             if let Some(subject) = activation {
+                Self::pin_binding(db, quote, &subject).await?;
                 audit(db, "activation", &subject).await?;
             }
             audit(db, "reserved", quote).await?;
@@ -903,7 +904,7 @@ mod tests {
             input_tokens: 25,
             output_tokens: 5,
             micros: 150,
-            answer: json!({"kind":"proposal","next":"export const result = 1;"}),
+            answer: json!({"kind":"proposal","summary":"Synthetic module","next":if review.task == "original" { "export const result = 1;" } else { "export const result = 2;" }}),
         })
     }
 

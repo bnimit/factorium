@@ -248,6 +248,7 @@ cargo test --locked --release -p factorium-pilot --lib provider::trial::tests
 python3 -B tools/trial_flow.py --case exact_request --browser --faults
 python3 -B tools/trial_flow.py --case release_dispatch --browser --faults
 python3 -B tools/trial_flow.py --case module_pair --browser --faults
+python3 -B tools/trial_flow.py --case release_pair --browser --faults
 ```
 
 The Rust tests inspect the HTTP request in memory and inject synthetic OpenAI and Anthropic responses. The Python checks use a disposable PostgreSQL ledger and a loopback HTTP peer. The exact request test races two dispatchers and checks that a malformed reply, redirect or oversized response leaves exactly one held reservation. Use `--all` to include worker isolation, readiness and the other trial cases.
@@ -255,6 +256,8 @@ The Rust tests inspect the HTTP request in memory and inject synthetic OpenAI an
 The [release regression](../tools/test_release_dispatch.py) builds an optimized Rust unit-test executable offline. Only that executable substitutes the transport in the [operator command](ai.md#operator-dispatch-for-a-reviewed-module). The test generates temporary keys and fictional approvals and exercises both success and lost delivery against a disposable database. It rejects mismatched authorizations, changed credential bytes, revoked scope and duplicate dispatch. Keep provider bindings out of the test environment. A passing result cannot certify a real destination or authorize spending.
 
 The pair test runs Chromium against the starter, the original module, the change and a rebuild from the reviewed export. It checks the original behavior, a new action and state after reload. It kills a local process before and after sending, withdraws the assignment and reconciles a late receipt twice to confirm one settlement. The two host identities are fictional. Both workers run on the same Docker host.
+
+The `release_pair` regression uses two in-memory responses with fixture IDs. It checks both ledger settlements, refuses reuse of the original activation and verifies the change requires the same key and an unchanged [signed replay](ai.md#verify-an-original-module-and-a-change). It simulates the replay statement. The separate `module_pair` case exercises the browser checks.
 
 For a reviewed change, sign the complete quote including `original`. The verifier signs a `trial.change.v2` baseline containing the quote digest as `subject`, the original suite digest, a passing result and the operator's signed `module.accept.v1` decision on the original lease, tree and observation. Keep the private checks out of provider requests. See the [pair verifier](ai.md#verify-an-original-module-and-a-change) for checking completed evidence.
 

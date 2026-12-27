@@ -108,6 +108,20 @@ For an emergency stop, fence gateway egress and place `STOP` in the operator dir
 
 Before reserving the change, check that the operator accepted the original build and that the verifier confirmed its behavior. The change quote identifies the original request, response, file tree and settlement. A missing result, failed check or edited base blocks the change. A late usage receipt can settle an outstanding hold after withdrawal. It cannot restore permission to use the response.
 
+For a release change, have the independent reproducer rebuild the settled original and replay its protected checks on the approved second host. Compare the sealed files and observed behavior with the accepted tree. Never sign for a failed check or an edited copy. After the change preview, the reproducer signs a canonical `original-replay.json` record in the fixed operator directory with these payload fields.
+
+| Field | Required value |
+|---|---|
+| `schema`, `passed` | `trial.original-replay.v1` and `true` |
+| `scope`, `subject` | Active overlay digest and SHA-256 of the complete change quote |
+| `original` | The exact object from the quote with the original lease, tree, response and settlement digests |
+| `host`, `suite` | The overlay's `restore_host` and the original suite digest |
+| `observation` | SHA-256 of the independently retained replay observation |
+
+Keep the replay evidence and both signed approvals unchanged through dispatch. Use a new activation for the change, with the original credential and generation. If the key rotates, withdraw and seek a new assignment. The operator command verifies the signed statement. The custodian must check the observation and physical host separation independently.
+
+Reconcile each charge with independent provider evidence. Record the time spent waiting for approval, provider latency, cost, interruptions and any manual intervention separately for each turn. Stop if a receipt is missing or a check fails. After the revised behavior passes, repeat the independent build and replay for the accepted export.
+
 An independent custodian can check a completed pair offline. Keep the signed record and its separately confirmed SHA-256 private. Use a persistent trust directory with the signed `trial.json` and both [current pins](#inspect-module-readiness), `active` and `active-trial`. Supply independent public PEM files named `<role>.pub` for `custodian`, `isolation`, `operator`, `reviewer`, `gateway`, `usage`, `builder`, `verifier` and `reproducer`. Keep the same `consumed.sqlite` journal across checks. Never reset it to repeat a proof.
 
 ```sh

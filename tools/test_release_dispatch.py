@@ -210,3 +210,148 @@ def release_dispatch(args):
     for lost in [False, True]:
         check_release(binary, lost)
     print("PASS release gate, denial, competing dispatch and uncertain hold")
+
+
+def release_pair(args):
+    """A change must match an independently replayed, settled original."""
+    from test_creation_evidence import BRIEF, CHANGE
+    from trial_flow import statement
+    from creation_worker import checked
+
+    binary = driver()
+    with fixture(remote=Destination) as f:
+        t = Release(f)
+        t.binary = binary
+        original = t.prepare()
+        t.authorize()
+        first = t.invoke(original)["lease"]
+        received = t.dispatch(first)
+        event = checked(t.trust["gateway"], received["gateway"])
+        source = received["response"]["answer"]["next"]
+        usage = dict(
+            schema="module.usage.v1",
+            scope=t.pin,
+            lease=first,
+            request=t.last["quote"]["request"],
+            message_id="fixture-original",
+            input_tokens=25,
+            output_tokens=5,
+            micros=150,
+        )
+        t.settle(usage | {"micros": 151}, True)
+        settlement = t.settle(usage)
+        assert settlement == t.settle(usage)
+        data = dict(brief=BRIEF, prior=source, change=CHANGE)
+
+        def preview(role, inputs, fail=False):
+            access = sign(
+                t.keys[role][0], ["trial-preview", pin(t.overlay), role, pin(inputs)]
+            )
+            return t.invoke(
+                dict(action="preview", role=role, input=inputs, access=access), fail
+            )
+
+        preview("operator", data | {"prior": source + " "}, True)
+        t.last = preview("operator", data)
+        assert t.last == preview("reviewer", data)
+        q = t.last["quote"]
+        assert q["original"] == dict(
+            lease=first,
+            tree=event["tree"],
+            response=event["response"],
+            settlement=pin(settlement),
+        )
+        acceptance = sign(
+            t.keys["operator"][0],
+            dict(
+                schema="module.accept.v1",
+                scope=t.pin,
+                stage=0,
+                tree=event["tree"],
+                lease=first,
+                observed=sha(b"fictional observation"),
+            ),
+        )
+        baseline = sign(
+            t.keys["verifier"][0],
+            dict(
+                schema="trial.change.v2",
+                subject=pin(q),
+                acceptance=acceptance,
+                suite=t.scope["suites"][0],
+                passed=True,
+            ),
+        )
+        proposal = dict(
+            action="reserve",
+            input=data,
+            baseline=baseline,
+            **{
+                r: sign(t.keys[r][0], dict(action="send", role=r, quote=q))
+                for r in ("operator", "reviewer")
+            },
+        )
+        t.invoke(proposal, True)
+        t.authorize()
+        t.invoke(proposal, True)
+
+        def replay(role="reproducer", **edits):
+            payload = dict(
+                schema="trial.original-replay.v1",
+                scope=pin(t.overlay),
+                subject=pin(q),
+                original=q["original"],
+                host=t.overlay["restore_host"],
+                suite=t.scope["suites"][0],
+                observation=sha(b"fictional replay"),
+                passed=True,
+            )
+            (t.root / "original-replay.json").write_bytes(
+                canonical(sign(t.keys[role][0], payload | edits))
+            )
+
+        replay("builder")
+        t.invoke(proposal, True)
+        for edits in [
+            dict(passed=False),
+            dict(host=t.overlay["host"]),
+            dict(subject=first),
+            dict(original=q["original"] | {"tree": sha(b"stale")}),
+        ]:
+            replay(**edits)
+            t.invoke(proposal, True)
+        replay()
+        key = t.secret.read_bytes()
+        t.secret.write_bytes(key + b"x")
+        t.authorize()
+        t.invoke(proposal, True)
+        t.secret.write_bytes(key)
+        t.authorize()
+        second = t.invoke(proposal)["lease"]
+        replay(observation=sha(b"replacement"))
+        t.dispatch(second, True)
+        replay()
+        statement(t, t.overlay, "authority", "custodian")
+        result = t.dispatch(second)
+        t.dispatch(second, True)
+        revised = checked(t.trust["gateway"], result["gateway"])
+        assert revised["tree"] != event["tree"] and revised["quote"] == q
+        assert result["response"]["answer"]["next"] != source
+        next_usage = usage | dict(
+            lease=second, request=q["request"], message_id="fixture-change"
+        )
+        t.settle(next_usage)
+        assert (
+            sql(
+                t.pg,
+                "SELECT count(*) FROM module_attempt WHERE state='settled' AND settled=150",
+            )
+            == "2"
+        )
+        assert (t.root / "probe.calls").read_text().splitlines() == [
+            event["quote"]["request"],
+            q["request"],
+        ]
+    print(
+        "PASS two simulated release turns, exact parent, replay, pinned credential and settlement"
+    )

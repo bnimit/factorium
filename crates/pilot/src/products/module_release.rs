@@ -73,7 +73,56 @@ impl Gate {
         });
         self.check("owner", &grant.owner, &expected)?;
         self.check("custodian", &grant.custodian, &expected)?;
-        Ok(expected)
+        if quote["stage"] == 0 {
+            return Ok(expected);
+        }
+        // The original must have been independently reproduced before any
+        // change can be reserved. Pin this observation through dispatch.
+        let replay: Signed =
+            serde_json::from_value(parse(&fs::read(self.root.join("original-replay.json"))?)?)?;
+        let observation = replay.payload["observation"].as_str().context("replay")?;
+        ensure!(candidate::digest(observation));
+        self.check(
+            "reproducer",
+            &replay,
+            &json!({
+                "schema":"trial.original-replay.v1","scope":pin,
+                "subject":digest(quote),"original":quote["original"],
+                "host":scope.restore_host,"suite":self.scope.suites[0],
+                "observation":observation,"passed":true
+            }),
+        )?;
+        let mut authorization = expected;
+        authorization["replay"] = json!(digest(&replay.payload));
+        Ok(authorization)
+    }
+
+    // A new key requires a new generation and scope. A second approval for
+    // the same binding identifier must not silently switch credentials.
+    pub(super) async fn pin_binding(
+        db: &mut PgConnection,
+        quote: &Value,
+        authorization: &Value,
+    ) -> Result<()> {
+        let first = quote["stage"] == 0;
+        let parent = if first {
+            digest(quote)
+        } else {
+            quote["original"]["lease"]
+                .as_str()
+                .context("parent")?
+                .to_owned()
+        };
+        let subject = json!([parent, authorization["key_sha256"]]);
+        if first {
+            audit(db, "original_binding", &subject).await?;
+        } else {
+            let same: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM module_audit WHERE event='original_binding' AND digest=$1)"
+            ).bind(digest(&subject)).fetch_one(db).await?;
+            ensure!(same);
+        }
+        Ok(())
     }
 
     pub(super) async fn check_reservation(
