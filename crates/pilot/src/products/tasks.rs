@@ -735,3 +735,6 @@ pub(super) fn approve_work(
     work["at"] = json!(work["at"].as_i64().ok_or(BAD)? + 1);
     Ok(())
 }
+
+#[path = "trial_plan.rs"]
+pub(super) mod trial_plan;

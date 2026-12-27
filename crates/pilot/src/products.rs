@@ -67,6 +67,8 @@ pub struct Policy {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub trials: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial_gate: Option<routing::ProductGate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub design_evaluator: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_model: Option<String>,
@@ -95,6 +97,11 @@ impl Policy {
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.sources.len() <= 8 && self.sources.iter().all(|s| research::endpoint(s).is_some())
+        );
+        anyhow::ensure!(
+            self.trial_gate
+                .as_ref()
+                .is_none_or(|g| self.trials && g.valid())
         );
         anyhow::ensure!(self.trial_build_cap_micros.is_none_or(|v| v == 0));
         Ok(())

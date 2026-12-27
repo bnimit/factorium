@@ -540,9 +540,22 @@ def perform(call, run, observed=None):
     return call("complete", **attempt, **result)["state"]
 
 
-def once(call, port, binary, observed=None, stop=None, *, agent=False, creation=False):
-    require(not (creation and agent))
+def once(
+    call,
+    port,
+    binary,
+    observed=None,
+    stop=None,
+    *,
+    agent=False,
+    creation=False,
+    trial=False,
+):
+    require(sum([creation, agent, trial]) <= 1)
     workflow = "creation" if creation else "agent" if agent else "product"
+    if trial:
+        workflow = "trial"
+        creation = True
     next_job = call("next")
     if "workflow" in next_job:
         require(not (agent or creation) and next_job["workflow"] == "graph-v1")

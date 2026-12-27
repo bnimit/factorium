@@ -389,3 +389,171 @@ function IndependentChecks({
     </section>
   );
 }
+
+import { TrialHealth } from "./Health";
+import { request } from "./Workspace";
+export type TrialWork = {
+  state: string;
+  worker: boolean;
+  digest: string;
+  settled: number;
+  held: number;
+  receipts: unknown[];
+  graph: {
+    ceiling: number;
+    budget: {
+      calls: number;
+      seconds: number;
+      required_seconds: number;
+      required_calls: number;
+    };
+    routes: Record<
+      string,
+      {
+        class: string;
+        model: string | null;
+        prompt: string;
+        reason: string;
+        provider?: string;
+        maximum: number;
+      }
+    >;
+    nodes: {
+      id: string;
+      role: string;
+      after: string[];
+      write: string[];
+      checks: string[];
+    }[];
+  };
+};
+type Activity = {
+  seq: number;
+  action: string;
+  role: string;
+  origin: string;
+  at: string;
+  decision: string;
+  effect?: string;
+};
+export function TrialPlan({
+  path,
+  work,
+  act,
+  children,
+}: {
+  path: string;
+  work?: TrialWork;
+  act: import("./Evidence").TrialAction;
+  children?: React.ReactNode;
+}) {
+  const [events, set] = useState<Activity[]>(),
+    [error, fail] = useState(false);
+  async function history() {
+    try {
+      const result = await request<{ events: Activity[]; cursor: number }>(
+        path + "/events?after=0",
+      );
+      if (
+        result.events.length !== result.cursor ||
+        result.events.some((e, i) => e.seq !== i + 1)
+      )
+        throw Error();
+      set(result.events);
+      fail(false);
+    } catch {
+      fail(true);
+    }
+  }
+  return (
+    <section className="trial-study">
+      <h2>Engineering work plan</h2>
+      {!work ? (
+        <>
+          <p>
+            See who owns each file, which tasks can run together and the budget
+            needed to finish. Planning starts no model calls.
+          </p>
+          <button
+            className="primary"
+            onClick={() => act("plan_work", { calls: 24, seconds: 1800 })}
+          >
+            Plan engineering work
+          </button>
+        </>
+      ) : (
+        <>
+          <TrialHealth work={work} />
+          <ol className="trial-graph">
+            {work.graph.nodes.map((n) => (
+              <li key={n.id}>
+                <strong>{n.id}</strong> · {n.role}
+                <small>
+                  {n.after.length
+                    ? "After " + n.after.join(" + ")
+                    : "Can start together"}{" "}
+                  · {n.checks.length} checks
+                </small>
+                {n.write.length > 0 && <small>{n.write.join(", ")}</small>}
+              </li>
+            ))}
+          </ol>
+          <details>
+            <summary>Model recommendations and prompt versions</summary>
+            {Object.entries(work.graph.routes).map(([role, r]) => (
+              <p key={role}>
+                <strong>{role}</strong> · {r.class} · {r.reason}
+                <br />
+                {r.model
+                  ? r.provider +
+                    " / " +
+                    r.model +
+                    " · " +
+                    r.maximum +
+                    " µUSD maximum"
+                  : "No qualified route"}
+                <small>{r.prompt}</small>
+              </p>
+            ))}
+            <small>Plan digest · {work.digest}</small>
+          </details>
+          {work.state === "review" && (
+            <button
+              className="primary"
+              onClick={() =>
+                act("review_work", { graph: work.graph, digest: work.digest })
+              }
+            >
+              Confirm plan for local checks
+            </button>
+          )}
+          {work.state === "cancelled" && (
+            <button
+              onClick={() => act("plan_work", { calls: 24, seconds: 1800 })}
+            >
+              Replan work
+            </button>
+          )}
+          <button onClick={history}>Review activity</button>
+          {error && (
+            <p role="alert">History incomplete. Reload before continuing.</p>
+          )}
+          {events && (
+            <ol>
+              {events.map((e) => (
+                <li key={e.seq}>
+                  {e.role} · {e.action} · {e.origin}
+                  <small>
+                    {new Date(e.at).toLocaleString()} ·{" "}
+                    {e.decision.slice(0, 12)}
+                  </small>
+                </li>
+              ))}
+            </ol>
+          )}
+          {children}
+        </>
+      )}
+    </section>
+  );
+}

@@ -1,3 +1,4 @@
+import { TrialPlan, type TrialWork } from "./WorkPlan";
 import { TrialWalkthrough, type TrialDesign } from "./Walkthrough";
 import { useEffect, useState } from "react";
 import { TrialScope, type TrialContract, type Terms } from "./Definition";
@@ -8,6 +9,7 @@ import { TrialFeasibility, type Assessment } from "./Architecture";
 
 type Draft = {
   design?: TrialDesign;
+  tasks?: TrialWork;
   can_sketch?: boolean;
   has_reviewer?: boolean;
   terms?: Terms;
@@ -242,13 +244,22 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                           act={act}
                         >
                           {d.contract?.confirmed && (
-                            <TrialWalkthrough
-                              design={d.design}
-                              digest={d.contract.digest}
-                              act={act}
-                              available={!!d.can_sketch}
-                              reviewer={!!d.has_reviewer}
-                            />
+                            <>
+                              <TrialWalkthrough
+                                design={d.design}
+                                digest={d.contract.digest}
+                                act={act}
+                                available={!!d.can_sketch}
+                                reviewer={!!d.has_reviewer}
+                              />
+                              {d.design?.state === "reviewed" && (
+                                <TrialPlan
+                                  path={root + "/" + d.run}
+                                  work={d.tasks}
+                                  act={act}
+                                />
+                              )}
+                            </>
                           )}
                         </TrialScope>
                       )}

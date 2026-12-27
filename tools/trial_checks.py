@@ -679,3 +679,279 @@ def design_match(args):
         if args.browser:
             sketch_ready(t)
             browser(t, "design")
+
+
+def reviewed(t):
+    d = sketch(t, sketch_ready(t))
+    d = send(t, d, "approve_design", digest=d["design"]["digest"], share=True)
+    t.api(
+        "/v1/products/trial-review",
+        dict(
+            product=d["product"],
+            run=d["run"],
+            expected_seq=d["seq"],
+            command_id=uid(),
+            digest=d["design"]["digest"],
+            approve=True,
+            reason="Confirmed the constraints",
+        ),
+        "engineer",
+    )
+    return t.api(t.run)
+
+
+def configure_graph(t):
+    t.policy["products"].update(
+        engineering_lead="engineer",
+        design_evaluator="case-worker",
+        trial_build_cap_micros=0,
+    )
+    t.prepare()
+
+
+def planned(t):
+    d = reviewed(t)
+    return send(t, d, "plan_work", seconds=1800, calls=24)
+
+
+def execution_graph(args):
+    import copy
+    import os
+    import shutil
+    import product_runner
+    from test_phase1 import process, port, await_port
+
+    with workspace() as t:
+        configure_graph(t)
+        d = planned(t)
+        work = d["tasks"]
+        graph = work["graph"]
+        assert (
+            graph["schema"] == "creator.trial.v2"
+            and graph["scope"] == d["contract"]["digest"]
+        )
+        assert work["state"] == "review" and not d["dispatch"]
+        assert (
+            graph["budget"]["required_calls"] <= 24
+            and graph["budget"]["required_seconds"] <= 1800
+        )
+        assert (
+            graph["routes"]["backend"]["prompt"]
+            and graph["routes"]["backend"]["model"] is None
+        )
+        send(t, d, "plan_work", 409, seconds=1800, calls=9)
+        send(t, d, "plan_work", 409, seconds=300, calls=24)
+        for change in ["cycle", "uncovered", "overlap", "review", "model", "budget"]:
+            bad = copy.deepcopy(graph)
+            nodes = bad["nodes"]
+            if change == "cycle":
+                nodes[0]["after"] = [nodes[-1]["id"]]
+            elif change == "uncovered":
+                nodes[0]["checks"] = []
+            elif change == "overlap":
+                nodes[1]["write"] = nodes[0]["write"]
+            elif change == "review":
+                nodes[3]["role"] = "backend"
+            elif change == "model":
+                bad["routes"]["backend"]["model"] = "unqualified"
+            else:
+                bad["budget"]["required_calls"] = 1
+            send(t, d, "review_work", 409, graph=bad, digest=work["digest"])
+        send(t, d, "record_stage", 409, proof={"origin": "fixture"})
+        d = send(t, d, "review_work", graph=graph, digest=work["digest"])
+        assert d["tasks"]["state"] == "queued"
+        endpoint = "/v1/products/trial-worker"
+        t.api(endpoint, dict(action="next"), status=403)
+
+        def worker(action="next", status=200, **kw):
+            return t.api(endpoint, dict(action=action, **kw), "turn-worker", status)
+
+        a = worker()
+        assert a["run"] and a == worker()
+        t.restart()
+        assert worker() == a
+        sql(t.pg, "UPDATE trial_outbox SET deadline=now()-interval '1 minute'")
+        b = worker()
+        assert a["lease"] != b["lease"]
+        worker("dispatch", 409, **a)
+        p = port()
+        with process(
+            [
+                shutil.which("temporal") or ".factorium/bin/temporal",
+                "server",
+                "start-dev",
+                "--headless",
+                "--ip",
+                "127.0.0.1",
+                "--port",
+                str(p),
+            ],
+            dict(os.environ),
+            subprocess.DEVNULL,
+        ) as temporal:
+            await_port(temporal, p)
+            assert (
+                product_runner.once(
+                    worker, p, "target/debug/factorium-experiment", trial=True
+                )
+                == "blocked"
+            )
+        assert worker("dispatch", **b)["state"] == "blocked" and worker()["run"] is None
+        d = t.api(t.run)
+        assert d["tasks"]["state"] == "blocked" and not d["dispatch"]
+        events = t.api(t.run + "/events?after=0")
+        assert [e["seq"] for e in events["events"]] == list(range(1, d["seq"] + 1))
+        assert (
+            events["schema"] == "creator.trial.v2"
+            and events["events"][-1]["effect"] == b["run"]
+        )
+        assert all(e["role"] and e["decision"] for e in events["events"])
+        assert "grocery" not in json.dumps(
+            events
+        ) and "system_prompt" not in json.dumps(events)
+        t.api(t.run + "/events?after=" + str(d["seq"] + 1), status=409)
+        assert t.api(t.run + "/events?after=2")["events"] == events["events"][2:]
+        assert not Stream.calls
+        if args.browser:
+            browser(t, "graph")
+        if args.faults:
+            sql(
+                t.pg,
+                "DELETE FROM trial_revisions WHERE seq=2 AND run='" + d["run"] + "'",
+            )
+            t.api(t.run + "/events", status=409)
+            send(t, d, "plan_work", 409, seconds=1800, calls=24)
+        signed = signed_prefix(t, worker)
+        assert not signed["dispatch"] and not Stream.calls
+        assert (
+            t.api(t.run + "/events")["events"][-1]["effect"]
+            == signed["tasks"]["effects"][-1]
+        )
+        send(t, signed, "plan_work", 409, seconds=1800, calls=24)
+        t.policy["products"]["trial_gate"]["epoch"] += 1
+        t.restart()
+        assert not t.api(t.run)["tasks"]
+        send(t, signed, "record_stage", 409, proof={})
+        print(
+            "PASS reviewed graph, route, budget, event recovery, fencing, Temporal, restart and zero dispatch"
+        )
+
+
+def signing_gate(t):
+    """Disposable test trust only. No provider, real credentials or transport."""
+    import base64
+    import time
+
+    keys = {}
+    for who in ("reviewer", "gateway"):
+        key = t.tmp / (who + ".control.pem")
+        subprocess.run(
+            ["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True
+        )
+        raw = subprocess.check_output(
+            ["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"]
+        )
+        keys[who] = base64.b64encode(raw[-32:]).decode()
+    t.policy["cap_micros"] = 2000000
+    roles = "intake product feasibility design lead backend frontend integration review automation uat docs release".split()
+    t.policy["products"]["trial_gate"] = dict(
+        keys=keys,
+        binding=uid(),
+        epoch=1,
+        until=int(time.time()) + 7200,
+        ceiling=1800000,
+        measurements=[
+            dict(role=role, model=m, passed=4, total=4, report="1" * 64)
+            for role in roles
+            for m in t.policy["model_classes"]
+        ],
+    )
+    t.restart()
+
+
+def signed_control(
+    t, d, stage, role, data, result, files=None, *, origin="offline_control", cost=18
+):
+    import base64
+    from product_runner import canonical, sha
+
+    def sign(who, value):
+        path = t.tmp / "to-sign"
+        path.write_bytes(canonical(value))
+        return base64.b64encode(
+            subprocess.check_output(
+                [
+                    "openssl",
+                    "pkeyutl",
+                    "-sign",
+                    "-rawin",
+                    "-inkey",
+                    t.tmp / (who + ".control.pem"),
+                    "-in",
+                    path,
+                ]
+            )
+        ).decode()
+
+    work = d["tasks"]
+    route = work["graph"]["routes"][role]
+    req = dict(
+        schema="product.turn.v2",
+        origin=origin,
+        plan=work["digest"],
+        role=role,
+        task=stage,
+        prompt=route["prompt"],
+        route=route,
+        input=sha(canonical(data)),
+        permitted_files=files or [],
+        parent=work["head"],
+        expires=work["graph"]["until"],
+    )
+    receipt = dict(
+        schema="product.receipt.v2",
+        origin=origin,
+        subject=sha(canonical(req)),
+        effect=uid(),
+        outcome="received",
+        provider_id=uid(),
+        response=sha(canonical(result)),
+        input_tokens=1,
+        output_tokens=1,
+        micros=cost,
+    )
+    return dict(
+        receipt=receipt,
+        review=sign("reviewer", req),
+        signature=sign("gateway", receipt),
+    )
+
+
+def signed_prefix(t, worker):
+    signing_gate(t)
+    d = planned(t)
+    w = d["tasks"]
+    assert all(route["model"] for route in w["graph"]["routes"].values())
+    d = send(t, d, "review_work", graph=w["graph"], digest=w["digest"])
+    assert worker("dispatch", **worker())["state"] == "blocked"
+    d = t.api(t.run)
+    for stage, data in [
+        ("interpretation", [d["note"], d["summary"], d["answers"]]),
+        ("scope", d["contract"]),
+        ("feasibility", d["assessment"]),
+        ("design", d["design"]["subject"]),
+        ("planning", d["tasks"]["graph"]),
+    ]:
+        role = dict(w["graph"]["stages"])[stage]
+        proof = signed_control(t, d, stage, role, data, data)
+        if stage == "interpretation":
+            for bad in [
+                proof | dict(signature="bad"),
+                signed_control(t, d, stage, role, data, data, origin="fixture"),
+                signed_control(t, d, stage, role, data, data, cost=1),
+                signed_control(t, d, "scope", "product", data, data),
+            ]:
+                send(t, d, "record_stage", 409, proof=bad)
+        d = send(t, d, "record_stage", proof=proof)
+    assert d["tasks"]["settled"] == 90 and len(d["tasks"]["receipts"]) == 5
+    return d

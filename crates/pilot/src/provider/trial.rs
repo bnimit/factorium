@@ -157,6 +157,58 @@ impl Provider {
     }
 }
 
+// Test control signatures can never enter a release evidence chain.
+pub const PRODUCT_ORIGIN: &str = if cfg!(debug_assertions) {
+    "offline_control"
+} else {
+    "live"
+};
+
+/// Offline verification of a product turn. A reviewer signs the exact
+/// request before the independent gateway attests its result. Neither
+/// signature authorizes transport or supplies a signing key.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductKeys {
+    reviewer: String,
+    gateway: String,
+}
+
+impl ProductKeys {
+    pub fn valid(&self) -> bool {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        self.reviewer != self.gateway
+            && [&self.reviewer, &self.gateway]
+                .into_iter()
+                .all(|s| STANDARD.decode(s).is_ok_and(|k| k.len() == 32))
+    }
+    pub fn verify(&self, request: &Value, receipt: &Value, proof: &Value) -> bool {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use ring::signature::{ED25519, UnparsedPublicKey};
+        let verify = |key: &str, doc: &Value, name: &str| {
+            let Some(sig) = proof[name].as_str().and_then(|s| STANDARD.decode(s).ok()) else {
+                return false;
+            };
+            STANDARD.decode(key).is_ok_and(|k| {
+                UnparsedPublicKey::new(&ED25519, k)
+                    .verify(doc.to_string().as_bytes(), &sig)
+                    .is_ok()
+            })
+        };
+        self.valid()
+            && proof.as_object().is_some_and(|p| p.len() == 3)
+            && receipt.as_object().is_some_and(|p| p.len() == 10)
+            && request["schema"] == "product.turn.v2"
+            && request["origin"] == PRODUCT_ORIGIN
+            && receipt["schema"] == "product.receipt.v2"
+            && receipt["origin"] == PRODUCT_ORIGIN
+            && receipt["subject"] == hash(request.to_string())
+            && receipt["outcome"] == "received"
+            && verify(&self.reviewer, request, "review")
+            && verify(&self.gateway, receipt, "signature")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

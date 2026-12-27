@@ -134,3 +134,47 @@ export function CreatorHistory({
     </>
   );
 }
+
+export function TrialHealth({
+  work,
+}: {
+  work: import("./WorkPlan").TrialWork;
+}) {
+  const { budget, ceiling, routes } = work.graph;
+  const dollars = (n: number) =>
+    "$" + (n / 1000000).toLocaleString("en-US", { maximumFractionDigits: 6 });
+  const missing = Object.values(routes).some((r) => !r.model);
+  return (
+    <div className="trial-health">
+      <strong>Live execution closed</strong>
+      <p>
+        {work.state === "review"
+          ? "Review this plan and the time reserved for verification and changes."
+          : work.state === "queued"
+            ? "Waiting for the local preflight worker."
+            : work.state === "cancelled"
+              ? "Review a new plan to resume."
+              : "Preflight stopped before execution."}
+      </p>
+      <p>
+        Spent {dollars(work.settled)} · Held {dollars(work.held)} · Remaining
+        planning limit {dollars(ceiling - work.settled - work.held)}
+      </p>
+      <p>
+        Reserved in the plan · {budget.required_calls} of {budget.calls} calls ·{" "}
+        {budget.required_seconds} of {budget.seconds} seconds
+      </p>
+      {missing && (
+        <p>
+          The operator needs to qualify a model for every role. No model was
+          substituted.
+        </p>
+      )}
+      {!work.worker && <p>No trial worker configured. Review stays local.</p>}
+      <p>
+        {work.receipts.length} signed stages recorded. No authority to send a
+        request or spend funds.
+      </p>
+    </div>
+  );
+}

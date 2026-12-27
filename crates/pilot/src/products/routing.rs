@@ -259,3 +259,96 @@ pub(crate) fn recommendation(
     }
     Some(summary)
 }
+
+// Deployment-pinned evaluation results, never caller-supplied model choices.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductGate {
+    pub(super) keys: factorium_pilot::provider::trial::ProductKeys,
+    binding: String,
+    epoch: u64,
+    until: u64,
+    ceiling: i64,
+    measurements: Vec<Measurement>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Measurement {
+    role: String,
+    model: String,
+    passed: u32,
+    total: u32,
+    report: String,
+}
+
+impl ProductGate {
+    pub(super) fn valid(&self) -> bool {
+        self.keys.valid()
+            && self.ceiling > 0
+            && self.epoch > 0
+            && uuid(&self.binding)
+            && !self.measurements.is_empty()
+            && self.measurements.iter().all(|m| {
+                m.total > 0
+                    && m.passed <= m.total
+                    && candidate::digest(&m.report)
+                    && factorium_domain::catalog::role(&m.role).is_ok()
+            })
+    }
+}
+
+pub(super) async fn trial_routes(s: &mut Session<'_>, r: &Value) -> Api<Value> {
+    let p = &s.app.policy;
+    let mut routes = json!({});
+    let input = json!({"evidence":field(r,"summary")?});
+    let gate = p.products.as_ref().and_then(|p| p.trial_gate.as_ref());
+    for role in [
+        "intake",
+        "product",
+        "feasibility",
+        "design",
+        "lead",
+        "backend",
+        "frontend",
+        "integration",
+        "review",
+        "automation",
+        "uat",
+        "docs",
+        "release",
+    ] {
+        let prompt = prompts::active(s, role).await?.0;
+        let (class, why) = settings::complexity(role, &input);
+        let mut route =
+            json!({"class":class,"reason":why,"prompt":prompt,"model":null,"maximum":0});
+        if let Some(g) = gate.filter(|g| g.until > now()) {
+            let best = g
+                .measurements
+                .iter()
+                .filter(|m| m.role == role && m.total == m.passed)
+                .filter_map(|m| {
+                    let t = p
+                        .tariffs
+                        .iter()
+                        .find(|t| t.model == m.model && p.tier(t) == class)?;
+                    Some((t.maximum().ok()?, t, m))
+                })
+                .min_by_key(|(price, t, _)| (*price, &t.model));
+            if let Some((price, t, m)) = best {
+                route = json!({"class":class,"reason":why,"prompt":prompt,"model":t.model,"provider":t.provider,
+                  "region":p.region,"maximum":price,"tariff":hash(json!(t).to_string()),"binding":g.binding,
+                  "epoch":g.epoch,"measurement":hash(json!(m).to_string()),"until":g.until});
+            }
+        }
+        routes[role] = route;
+    }
+    Ok(routes)
+}
+
+pub(super) fn ceiling(app: &App) -> i64 {
+    app.policy
+        .products
+        .as_ref()
+        .and_then(|p| p.trial_gate.as_ref())
+        .map_or(0, |g| g.ceiling.min(app.policy.cap_micros))
+}

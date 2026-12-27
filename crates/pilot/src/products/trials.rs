@@ -1,10 +1,12 @@
 //! Owner-only discovery. A trial never issues a build grant or a provider request.
+use super::tasks::trial_plan;
 use super::*;
 use axum::routing::post;
 use factorium_domain::creation::IntentV1;
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/v1/products/trial-worker", post(preflight))
         .route(
             "/v1/products/trial-review",
             get(review_queue).post(review_design),
@@ -362,6 +364,13 @@ async fn append(
     r["seq"] = json!(seq);
     let id = field(&r, "product")?;
     let run = field(&r, "run")?;
+    if action != "review_work" {
+        sqlx::query("UPDATE trial_outbox SET result='cancelled' WHERE product=$1 AND run=$2::uuid AND result IS NULL")
+            .bind(id).bind(run).execute(&mut *s.tx).await.map_err(offline)?;
+    } else {
+        sqlx::query("UPDATE trial_outbox SET result='cancelled' WHERE product=$1 AND run=$2::uuid AND result IS NULL AND effect<>$3::uuid")
+            .bind(id).bind(run).bind(key).execute(&mut *s.tx).await.map_err(offline)?;
+    }
     let terminal = matches!(action, "withdraw" | "delete");
     let sealed = if terminal {
         sqlx::query("UPDATE trial_revisions SET sealed=NULL WHERE product=$1 AND run=$2::uuid")
@@ -372,18 +381,32 @@ async fn append(
             .map_err(offline)?;
         None
     } else {
-        check(seq <= 100 || action == "withdraw_source")?;
+        check(seq <= 100 || matches!(action, "withdraw_source" | "withdraw_design" | "preflight"))?;
         Some(json!(
             s.app.vault.seal(&label(&s, id, run, seq), &r.to_string())?
         ))
     };
     let p = &s.app.policy;
-    sqlx::query("INSERT INTO trial_revisions(tenant,project,owner,product,revision,run,seq,command,fingerprint,action,origin,sealed)
-        VALUES($1,$2,$3,$4,$5,$6::uuid,$7,$8::uuid,$9,$10,$11,$12)")
+    let effect = match action {
+        "preflight" | "review_work" => r["tasks"]["effect"].as_str(),
+        "record_stage" => r["tasks"]["effects"]
+            .as_array()
+            .and_then(|a| a.last())
+            .and_then(Value::as_str),
+        _ => None,
+    };
+    sqlx::query("INSERT INTO trial_revisions(tenant,project,owner,product,revision,run,seq,command,fingerprint,action,origin,sealed,effect)
+        VALUES($1,$2,$3,$4,$5,$6::uuid,$7,$8::uuid,$9,$10,$11,$12,$13::uuid)")
         .bind(&p.tenant).bind(&p.project).bind(&p.operator).bind(id).bind(r["revision"].as_i64().ok_or(BAD)?)
-        .bind(run).bind(seq).bind(key).bind(fp).bind(action).bind(field(&r,"origin")?).bind(sealed)
+        .bind(run).bind(seq).bind(key).bind(fp).bind(action).bind(field(&r,"origin")?).bind(sealed).bind(effect)
         .execute(&mut *s.tx).await.map_err(offline)?;
-    let actor = if action == "engineering_review" {
+    let actor = if action == "preflight" {
+        &p.products
+            .as_ref()
+            .and_then(|p| p.agents.as_ref())
+            .ok_or(BAD)?
+            .worker
+    } else if action == "engineering_review" {
         field(&r["design"]["engineering"], "actor")?
     } else {
         &p.operator
@@ -415,6 +438,16 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
             Ok(Value::Null)
         };
     };
+    let continuous: bool = sqlx::query_scalar(
+        "SELECT count(*)=$3 AND max(seq)=$3 FROM trial_revisions WHERE product=$1 AND run=$2::uuid",
+    )
+    .bind(id)
+    .bind(&run)
+    .bind(seq)
+    .fetch_one(&mut *s.tx)
+    .await
+    .map_err(offline)?;
+    check(continuous)?;
     let raw = s.app.vault.open(
         &label(s, id, &run, seq),
         &serde_json::from_value(sealed).map_err(offline)?,
@@ -449,6 +482,7 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
                 .is_some_and(|who| who != &s.app.policy.operator)
         );
     }
+    trial_plan::refresh(s, &mut r).await?;
     r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
     Ok(r)
 }
@@ -555,7 +589,9 @@ async fn events(
     let r = load(&mut s, &d, Some(&run)).await?;
     check(i64::from(after) <= r["seq"].as_i64().ok_or(BAD)?)?;
     let items: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('seq',seq,'action',action,'origin',origin,'at',saved)
+        "SELECT jsonb_build_object('seq',seq,'action',action,'origin',origin,'at',saved,
+        'role',CASE action WHEN 'engineering_review' THEN 'lead' WHEN 'preflight' THEN 'worker' ELSE 'creator' END,
+        'decision',fingerprint,'effect',effect)
         FROM trial_revisions WHERE product=$1 AND run=$2::uuid AND seq>$3 ORDER BY seq",
     )
     .bind(id)
@@ -564,7 +600,8 @@ async fn events(
     .fetch_all(&mut *s.tx)
     .await
     .map_err(offline)?;
-    s.finish(json!({"cursor":r["seq"],"events":items})).await
+    s.finish(json!({"schema":"creator.trial.v2","cursor":r["seq"],"events":items}))
+        .await
 }
 async fn command(
     State(app): State<Arc<App>>,
@@ -596,6 +633,9 @@ async fn command(
         }
     }
     match c.action.as_str() {
+        "plan_work" | "review_work" | "record_stage" => {
+            trial_plan::action(&mut s, &mut r, &c.action, c.payload, &c.command_id).await?;
+        }
         "draft_design" | "approve_design" | "withdraw_design" => {
             let p = &app.policy;
             architecture::trial_design(
@@ -621,6 +661,9 @@ async fn command(
         }
         _ => {
             apply(&mut r, &c)?;
+            if c.action == "pause" && r["tasks"]["state"] == "queued" {
+                r["tasks"]["state"] = json!("cancelled");
+            }
             if matches!(c.action.as_str(), "correct" | "withdraw" | "delete") {
                 memory::forget_evidence(&mut s, &r, None).await?;
                 contract::invalidate_scope(&mut r);
@@ -710,6 +753,76 @@ async fn review_design(State(app): State<Arc<App>>, h: HeaderMap, raw: Bytes) ->
     r["design"]["engineering"] =
         json!({"digest":a.digest,"actor":who,"at":now(),"reason":a.reason,"approve":a.approve});
     append(s, r, &a.command_id, &fp, "engineering_review").await
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Job {
+    Next {},
+    Dispatch { run: String, lease: String },
+}
+
+async fn preflight(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Json(job): Json<Job>,
+) -> Api<Json<Value>> {
+    headers(&app, &h, true)?;
+    let (mut s, _, _) = agents::access(&app, &h, &["worker"]).await?;
+    let Job::Dispatch { run: effect, lease } = job else {
+        let item:Option<Value>=sqlx::query_scalar("UPDATE trial_outbox SET
+            lease=CASE WHEN deadline>clock_timestamp() THEN lease ELSE gen_random_uuid() END,
+            deadline=CASE WHEN deadline>clock_timestamp() THEN deadline ELSE clock_timestamp()+interval '30 seconds' END
+            WHERE effect=(SELECT effect FROM trial_outbox WHERE result IS NULL ORDER BY deadline NULLS FIRST, effect LIMIT 1)
+            RETURNING jsonb_build_object('run',effect,'lease',lease)")
+            .fetch_optional(&mut *s.tx).await.map_err(offline)?;
+        return s.finish(item.unwrap_or(json!({"run":null}))).await;
+    };
+    if !uuid(&effect) || !uuid(&lease) {
+        return Err(BAD);
+    }
+    let (product,run,seq,plan,result,current):(String,String,i64,String,Option<String>,bool)=sqlx::query_as(
+        "SELECT product,run::text,seq,plan,result,deadline>clock_timestamp() FROM trial_outbox WHERE effect=$1::uuid AND lease=$2::uuid")
+        .bind(&effect).bind(&lease).fetch_optional(&mut *s.tx).await.map_err(offline)?.ok_or(S::CONFLICT)?;
+    if let Some(result) = result {
+        return s.finish(json!({"state":result})).await;
+    }
+    check(current)?;
+    let mut valid = None;
+    match s.snapshot(&product).await {
+        Ok(d) => match load(&mut s, &d, Some(&run)).await {
+            Ok(r)
+                if r["seq"] == seq
+                    && r["tasks"]["digest"] == plan
+                    && r["tasks"]["state"] == "queued"
+                    && r["tasks"]["effect"] == effect
+                    && r["paused"] == false
+                    && d["expired"] != true =>
+            {
+                valid = Some(r)
+            }
+            Err(e) if e != S::NOT_FOUND && e != S::CONFLICT => return Err(e),
+            _ => {}
+        },
+        Err(e) if e != S::NOT_FOUND => return Err(e),
+        _ => {}
+    }
+    let state = if valid.is_some() {
+        "blocked"
+    } else {
+        "cancelled"
+    };
+    let done=sqlx::query("UPDATE trial_outbox SET result=$3 WHERE effect=$1::uuid AND lease=$2::uuid AND deadline>clock_timestamp() AND result IS NULL")
+        .bind(&effect).bind(&lease).bind(state).execute(&mut *s.tx).await.map_err(offline)?;
+    check(done.rows_affected() == 1)?;
+    if let Some(mut r) = valid {
+        r["tasks"]["state"] = json!("blocked");
+        let fp = hash(json!(["preflight", effect, plan, state]).to_string());
+        let _ = append(s, r, &lease, &fp, "preflight").await?;
+        Ok(Json(json!({"state":state})))
+    } else {
+        s.finish(json!({"state":state})).await
+    }
 }
 
 #[cfg(test)]

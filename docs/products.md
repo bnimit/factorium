@@ -46,6 +46,12 @@ Check the exclusions, constraints, storage lifetime, risks, interfaces and locke
 
 Approving the sketch shares the displayed package with the configured engineering lead. It can include your words from the note and answers. Review it before sharing. The separate **engineer** link opens **Engineering review**, where the reviewer can try the same sketch, give a reason and accept feasibility or request changes. The demo simulates separate identities. The owner can withdraw the sketch or revise the scope. Review expires within 24 hours or sooner if evidence permission expires. Neither decision authorizes code generation.
 
+### Review engineering work
+
+After the creator and engineering lead approve the same sketch, select **Plan engineering work**. Read down the list to see which tasks can start together, who owns each file and which checks apply. Expand **Model recommendations and prompt versions** to check the proposed routes. A missing qualification leaves the role unassigned.
+
+**Confirm plan for local checks** authorizes a local preflight only. The panel shows recorded costs, remaining allowance, the time and calls reserved through handoff and what is blocking execution. An operator can run a local worker to check the queue. Without one, the review stays local. No provider request, charge, build or publication occurs. Changes to the design, prompts or routing policy require a fresh review. Open the activity history to investigate a run without repeating its actions.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

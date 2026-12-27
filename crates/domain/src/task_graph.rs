@@ -370,3 +370,112 @@ pub fn exposure(tasks: &[WorkTask], rates: &BTreeMap<String, i64>) -> Option<Val
     let calls = tasks.len() * 2 + 12;
     (calls<=24).then(||json!({"initial":build,"revision":change,"maximum":total,"calls":calls,"roles":roles,"actual":0}))
 }
+
+/// Producer paths are exclusive within a generation. A change starts only
+/// after the original has an independent verification receipt.
+pub const TRIAL_STAGES: [(&str, &str); 15] = [
+    ("interpretation", "intake"),
+    ("scope", "product"),
+    ("feasibility", "feasibility"),
+    ("design", "design"),
+    ("planning", "lead"),
+    ("code", "integration"),
+    ("critique", "review"),
+    ("verification", "automation"),
+    ("change", "integration"),
+    ("change_critique", "review"),
+    ("retest", "automation"),
+    ("acceptance", "uat"),
+    ("documentation", "docs"),
+    ("export", "release"),
+    ("reproduction", "automation"),
+];
+
+pub fn trial_nodes(contract: &Value) -> Option<Value> {
+    let goals = contract["terms"]["goals"].as_array()?;
+    let examples = contract["examples"].as_array()?;
+    if goals.is_empty()
+        || goals
+            .iter()
+            .any(|g| !examples.iter().any(|e| e["goal"] == g["id"]))
+    {
+        return None;
+    }
+    let checks = examples
+        .iter()
+        .map(|e| e["id"].as_str())
+        .collect::<Option<BTreeSet<_>>>()?;
+    if checks.len() != examples.len() {
+        return None;
+    }
+    let mut nodes = Vec::new();
+    for (id, actor, after) in [
+        ("domain", "backend", vec![]),
+        ("view", "frontend", vec![]),
+        ("assemble", "integration", vec!["domain", "view"]),
+        ("critique", "review", vec!["assemble"]),
+        ("verify", "automation", vec!["critique"]),
+        ("revise", "integration", vec!["verify"]),
+        ("recheck", "review", vec!["revise"]),
+        ("retest", "automation", vec!["recheck"]),
+        ("accept", "uat", vec!["retest"]),
+        ("document", "docs", vec!["accept"]),
+        ("export", "release", vec!["document"]),
+        ("rebuild", "automation", vec!["export"]),
+    ] {
+        role(actor).ok()?;
+        let write = if nodes.len() < 3 {
+            OWNERS[nodes.len()].1
+        } else {
+            &[]
+        };
+        nodes.push(json!({"id":id,"role":actor,"after":after,"write":write,"checks":checks}));
+    }
+    Some(json!(nodes))
+}
+
+/// Worst case includes both critiques, repeated verification, change,
+/// handoff, two bounded diagnosis/repair pairs and isolated worker teardown.
+pub fn trial_budget(seconds: u64, calls: u64, maximum: i64) -> Option<Value> {
+    let phases = [
+        ("discovery", 5, 0),
+        ("planning", 2, 0),
+        ("original", 3, 120),
+        ("verification", 2, 120),
+        ("change", 3, 120),
+        ("retest", 2, 120),
+        ("repair", 4, 240),
+        ("handoff", 1, 120),
+        ("cleanup", 0, 60),
+    ];
+    let mut required_calls = 0u64;
+    let mut required_seconds = 0u64;
+    let mut reserves = BTreeMap::new();
+    for (name, count, tools) in phases {
+        let duration = count * 40 + tools;
+        required_calls += count;
+        required_seconds += duration;
+        reserves.insert(
+            name,
+            json!({"calls":count,"seconds":duration,"micros":maximum.checked_mul(count as i64)?}),
+        );
+    }
+    (maximum>=0 && (required_calls..=24).contains(&calls) && (required_seconds..=1800).contains(&seconds)).then_some(
+        json!({"seconds":seconds,"calls":calls,"required_seconds":required_seconds,"required_calls":required_calls,
+        "maximum":maximum.checked_mul(required_calls as i64)?,"reserves":reserves,"parallel":2,"tools_per_turn":4,"repairs":2}))
+}
+
+#[cfg(test)]
+mod trial_tests {
+    use super::*;
+    #[test]
+    fn preserve_retest_and_handoff_even_on_tight_plans() {
+        let budget = trial_budget(1800, 24, 10).unwrap();
+        assert_eq!(budget["maximum"], 220);
+        assert_eq!(budget["required_seconds"], 1780);
+        assert!(trial_budget(1779, 24, 1).is_none());
+        assert!(trial_budget(1800, 21, 1).is_none());
+        assert!(trial_budget(1800, 24, i64::MAX).is_none());
+        assert!(trial_nodes(&json!({"terms":{"goals":[{"id":"goal"}]},"examples":[]})).is_none());
+    }
+}

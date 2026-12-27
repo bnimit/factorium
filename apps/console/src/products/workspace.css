@@ -540,3 +540,21 @@ main.engineering {
 .sketch-step [role="status"] {
   margin: 12px 0;
 }
+
+.trial-health {
+  background: #fff4df;
+  border-left: 4px solid #f57910;
+  padding: 16px;
+}
+.trial-graph {
+  border-left: 3px solid #204ad9;
+  padding-left: 36px;
+}
+.trial-graph li {
+  padding: 10px 0;
+  border-bottom: 1px solid #e7e7ef;
+}
+.trial-graph li::marker {
+  color: #204ad9;
+  font-weight: 700;
+}

@@ -222,6 +222,16 @@ try {
     await see("Feasibility reviewed");
     await click("Withdraw sketch");
     await see("Create sketch");
+  } else if (stage === "graph") {
+    await see("Engineering work plan");
+    await see("Live execution closed");
+    await click("Review activity");
+    await area.getByText("preflight", { exact: false }).first().waitFor();
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

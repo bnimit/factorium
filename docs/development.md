@@ -73,6 +73,14 @@ On a confirmed contract with `can_sketch`, send `draft_design` with the contract
 
 Configure a distinct `products.engineering_lead` and route GET and POST `/v1/products/trial-review` for that identity with the same controls as the engineering inbox. GET returns pending items. POST the item's `product`, `run`, `expected_seq`, `design.digest` as `digest`, a fresh `command_id`, boolean `approve` and a short `reason`. Retry with an identical request. Reload after a conflict. Both decisions bind the same digest. Run `python3 -B tools/trial_flow.py --case design_match --browser --faults` to check the workflow.
 
+### Supervise an engineering plan
+
+After both sketch approvals, send `plan_work` with `{"calls":24,"seconds":1800}`. Send `review_work` with the unchanged `graph` and `digest` from `tasks`. The server derives dependencies, ownership, role prompt versions and worst-case reserves. The `creator.trial.v2` events endpoint returns a cursor and ordered redacted records. On a gap stop processing and investigate the underlying store. Do not reconstruct an effect by resubmitting it.
+
+With agents configured, the worker POSTs `{"action":"next"}` to `/v1/products/trial-worker` and returns the opaque `run` and `lease` with `action` set to `dispatch`. A lease lasts 30 seconds. The local Temporal bridge uses `product_runner.once(..., trial=True)` and the experiment binary's `trial-worker` and `trial-start` commands. Preflight ends blocked or cancelled. A stale lease conflicts. An identical completed delivery returns its saved result.
+
+The optional `products.trial_gate` policy pins `keys.reviewer` and `keys.gateway` (distinct base64 Ed25519 public keys), a binding UUID, positive epoch, Unix expiry in `until`, microdollar `ceiling` and `measurements` with role, model, passed, total and report digest. Only fully passing measurements in the recommended class qualify. Leave it absent for ordinary local planning. The `record_stage` command imports a `proof` with a review signature, receipt and gateway signature over the exact ordered inputs and result. It never sends requests. Debug signatures use a separate offline origin and cannot be used in release. Run `python3 -B tools/trial_flow.py --case execution_graph --browser --faults` for a disposable example.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.

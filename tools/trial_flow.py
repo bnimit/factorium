@@ -558,6 +558,8 @@ def main():
         scope_trace,
     )
 
+    from trial_checks import execution_graph
+
     parser = argparse.ArgumentParser()
     cases = {
         "readiness": readiness,
@@ -567,6 +569,7 @@ def main():
         "evidence_rights": evidence_rights,
         "scope_trace": scope_trace,
         "design_match": design_match,
+        "execution_graph": execution_graph,
     }
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)
