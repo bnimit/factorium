@@ -1,0 +1,656 @@
+import React, { useEffect, useRef, useState } from "react";
+import { WorkflowCanvas, nameOf, type Snapshot } from "./WorkflowCanvas";
+import "./workflow.css";
+
+type Finding = {
+  criterion: string;
+  severity: string;
+  location: string;
+  actions: string[];
+  expected: string;
+  observed: string;
+  fix: string;
+  test: string;
+  evidence: string;
+};
+type Assessment = { verdict: string; resolved: string[]; findings: Finding[] };
+type Version = {
+  revision: number;
+  source: string;
+  digest: string;
+  parent?: string;
+  addressed: string[];
+  checks?: { failed: string[]; observations: string[] };
+  automation?: Assessment;
+  review?: Assessment;
+};
+type Quote = {
+  id: string;
+  run: string;
+  note: string;
+  base?: string;
+  seconds: number;
+  maximum: number;
+  calls: number;
+  repairs: number;
+  inputs: string[];
+  scope: { endpoint: string; tariff: { model: string } };
+};
+type Props = {
+  s: Snapshot;
+  api: <T>(data: object) => Promise<T>;
+  connected: boolean;
+  lost: boolean;
+  reload: () => Promise<void>;
+  onTry: (src: string) => void;
+  usd: (v: number) => string;
+};
+const tasks: Record<string, string> = {
+  intake: "Turn the idea into testable examples and flag unsupported requests.",
+  frontend: "Write the module or revise its exact parent using the findings.",
+  worker: "Replay each example twice and compare every state and screen.",
+  automation: "Check observed behavior against the agreed examples.",
+  review: "Review correctness and replay independently of QA.",
+};
+const outcomes: Record<string, string> = {
+  verified:
+    "Local checks passed. Try the module and decide whether to keep it.",
+  question: "Answer the intake question in a new request.",
+  unsupported:
+    "This idea needs capabilities beyond a local button and text module.",
+  needs_decision:
+    "Clarify the requirements or regression test before starting again.",
+  repeated_source:
+    "A previous version was repeated. Review the findings before trying again.",
+  no_progress:
+    "The same failures remain. Review the findings or narrow the scope.",
+  unresolved: "An earlier blocker has no confirmed resolution.",
+  blocked: "An assessor needs a decision. Review the findings.",
+  insufficient_time: "Too little time remains for independent checks.",
+  repair_limit: "Repair limit reached. Review the last revision.",
+  expired: "Time expired. Review the last completed step.",
+  cancelled: "Stopped. In-flight calls may still be billed.",
+  unconfirmed:
+    "Delivery uncertain. Check the pending charge before another run.",
+  accounting: "Check the checkout balance before continuing.",
+  invalid_reply: "A reply failed validation. Review the request history.",
+  inconclusive_checks:
+    "Could not verify this module. Check the module format and local Docker.",
+  worker_unavailable:
+    "Check local Docker, the pinned image and console dependencies.",
+  claim_failed:
+    "Check time, request size and available funds before a new approval.",
+  revoked: "The connection or approved scope changed.",
+  stale_checks: "Checks expired or no longer match this revision.",
+};
+
+function Findings({ report }: { report?: Assessment }) {
+  if (!report) return <p>No assessment for this revision yet.</p>;
+  return (
+    <>
+      <h3>Verdict · {report.verdict}</h3>
+      {report.resolved.length > 0 && (
+        <p>Resolved · {report.resolved.join(", ")}</p>
+      )}
+      {report.findings.map((f, i) => (
+        <article className="wf-finding" key={i}>
+          <strong>
+            {f.criterion} · {f.severity} · {f.location}
+          </strong>
+          <p>{f.fix}</p>
+          <p>
+            {f.actions.join(" → ")} · Expected {f.expected} · Observed{" "}
+            {f.observed}
+          </p>
+          <p>Test · {f.test}</p>
+          <p>Evidence · {f.evidence}</p>
+        </article>
+      ))}
+    </>
+  );
+}
+function Diff({ a, b }: { a: string; b: string }) {
+  let start = 0,
+    end = 0;
+  const max = Math.min(a.length, b.length);
+  while (start < max && a[start] === b[start]) start++;
+  while (end < max - start && a[a.length - end - 1] === b[b.length - end - 1])
+    end++;
+  const render = (s: string, Tag: "del" | "ins") => (
+    <pre>
+      {s.slice(0, start)}
+      <Tag>{s.slice(start, s.length - end)}</Tag>
+      {s.slice(s.length - end)}
+    </pre>
+  );
+  return (
+    <div className="wf-diff">
+      <div>Previous{render(a, "del")}</div>
+      <div>Selected{render(b, "ins")}</div>
+    </div>
+  );
+}
+export function Workflow({
+  s,
+  api,
+  connected,
+  lost,
+  reload,
+  onTry,
+  usd,
+}: Props) {
+  const [note, setNote] = useState("");
+  const [limit, setLimit] = useState("1.00"),
+    [repairs, setRepairs] = useState("3"),
+    [minutes, setMinutes] = useState("10");
+  const [base, setBase] = useState<Version>();
+  const [quote, setQuote] = useState<Quote>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState(""),
+    [pending, setPending] = useState(false);
+  const [selected, select] = useState<string>();
+  const [revision, setRevision] = useState<number>();
+  const [compare, setCompare] = useState(false);
+  const [versions, setVersions] = useState<Version[]>([]);
+  const [draft, setDraft] = useState(false);
+  const [starting, setStarting] = useState<string>();
+  const events = s.transitions ?? [],
+    last = events.at(-1);
+  const role = selected || last?.stage || "intake";
+  const active = s.active || (!!starting && starting !== s.run);
+  const current = revision ?? s.versions;
+  const chosen = versions.find((v) => v.revision === current);
+  const prev = versions.find((v) => v.revision === current - 1);
+  const history = events.filter((e) => e.stage === role);
+  const event =
+    revision && role !== "intake"
+      ? history.find((e) => e.revision === revision)
+      : history.at(-1);
+  const next = event ? events[event.sequence] : undefined;
+  const ask = <T,>(control: object) => api<T>({ action: "workflow", control });
+  const checking = s.state === "checking_worker";
+  useEffect(() => {
+    if (quote) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [quote]);
+  useEffect(() => {
+    setVersions([]);
+    setStarting(undefined);
+    setRevision(undefined);
+    setCompare(false);
+    select(undefined);
+    setBase(undefined);
+    setDraft(false);
+    setNote("");
+    setQuote(undefined);
+  }, [s.run]);
+  useEffect(() => {
+    if (!s.run || !s.versions || lost) return;
+    let ignore = false;
+    Promise.all(
+      Array.from({ length: s.versions }, (_, i) =>
+        ask<Version>({ kind: "inspect", run: s.run, revision: i + 1 }),
+      ),
+    )
+      .then((v) => {
+        if (!ignore) setVersions(v);
+      })
+      .catch(() => {
+        if (!ignore)
+          setError("Could not read this revision. Reload to reconnect.");
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [s.run, s.versions, s.state, events.length, lost]);
+  async function act(task: () => Promise<void>) {
+    setPending(true);
+    setError("");
+    try {
+      await task();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Reconnect to the sandbox.");
+    } finally {
+      setPending(false);
+    }
+  }
+  function decide(approve: boolean) {
+    if (!quote) return;
+    setQuote(undefined);
+    if (!approve) {
+      void act(async () => {
+        await ask({ kind: "cancel", run: quote.run });
+      });
+      return;
+    }
+    setError("");
+    setStarting(quote.run);
+    void ask({ kind: "start", id: quote.id })
+      .catch(() =>
+        setError(
+          "Could not confirm start or completion. Check the run and balance before approving again.",
+        ),
+      )
+      .finally(() => {
+        setStarting(undefined);
+        void reload().catch(() => {});
+      });
+  }
+  const idea = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (draft) idea.current?.focus();
+  }, [draft, base]);
+  function choose(v?: Version) {
+    setDraft(true);
+    setBase(v);
+    setNote("");
+    setError("");
+  }
+  const available = connected && !s.held && !lost && !pending && !active;
+  const hasRun = !!s.run;
+  const phase = checking
+    ? "Checking local Docker"
+    : last
+      ? nameOf(last.stage)
+      : "Preparing";
+  return (
+    <div className="workflow">
+      {error && (
+        <div role="alert" className="message warn">
+          {error}
+        </div>
+      )}
+      {(!hasRun || draft) && !active && (
+        <section className="wf-form">
+          <h2>
+            {base ? "Revise version " + base.revision : "Start with an idea"}
+          </h2>
+          <p>
+            Four agents can build and repair one local text and button module.
+            Use fictional details only. Exclude personal data and secrets.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act(async () =>
+                setQuote(
+                  await ask<Quote>({
+                    kind: "preview",
+                    note,
+                    base: base?.source ?? null,
+                    limit: Math.round(Number(limit) * 1e6),
+                    repairs: Number(repairs),
+                    seconds: Number(minutes) * 60,
+                  }),
+                ),
+              );
+            }}
+          >
+            <label>
+              Your idea
+              <textarea
+                ref={idea}
+                rows={3}
+                maxLength={1500}
+                required
+                value={note}
+                disabled={pending}
+                placeholder="Track my mood with Happy, Neutral and Sad buttons. Show totals and the last five entries."
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
+            <div className="wf-options">
+              <label>
+                Run limit · USD
+                <input
+                  type="number"
+                  min=".01"
+                  max="1"
+                  step=".01"
+                  required
+                  value={limit}
+                  onChange={(e) => setLimit(e.target.value)}
+                />
+              </label>
+              <label>
+                Repairs
+                <select
+                  value={repairs}
+                  onChange={(e) => setRepairs(e.target.value)}
+                >
+                  {[0, 1, 2, 3].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Minutes
+                <input
+                  type="number"
+                  min="4"
+                  max="10"
+                  required
+                  value={minutes}
+                  onChange={(e) => setMinutes(e.target.value)}
+                />
+              </label>
+              <button className="primary" disabled={!available || !note.trim()}>
+                Review workflow
+              </button>
+              {draft && (
+                <button type="button" onClick={() => setDraft(false)}>
+                  Keep current run
+                </button>
+              )}
+            </div>
+            {!connected && (
+              <p>Connect a direct provider above to review a workflow.</p>
+            )}
+            {base && (
+              <p>
+                Revision {base.revision} will be included as source. Previous
+                approval does not carry over.
+              </p>
+            )}
+          </form>
+        </section>
+      )}
+      <dialog
+        ref={dialog}
+        onCancel={(e) => {
+          e.preventDefault();
+          decide(false);
+        }}
+        aria-label="Review workflow"
+      >
+        {quote && (
+          <>
+            <h2>Approve one workflow</h2>
+            <h3>
+              {quote.scope.tariff.model} · {usd(quote.maximum)} maximum
+            </h3>
+            <p>
+              {quote.calls} model calls at most · {quote.repairs} repairs ·{" "}
+              {quote.seconds / 60} minutes · expires in five minutes
+            </p>
+            <p>{quote.scope.endpoint}</p>
+            <p className="answer">{quote.note}</p>
+            <p>
+              Intake, frontend, QA and review share this model. Later requests
+              include {quote.inputs.join(", ")}. The exact text depends on
+              earlier replies. Generated modules will run automatically in
+              disposable offline Docker containers on this computer.
+            </p>
+            <p>
+              Closing this tab leaves the run active. Stop prevents new work.
+              Sent calls may still be billed. Run content clears 15 minutes
+              after completion or sooner on replacement, disconnect or shutdown.
+              Starting replaces the previous run.
+            </p>
+            <details>
+              <summary>First request, templates and data scope</summary>
+              <pre>{JSON.stringify(quote, null, 2)}</pre>
+            </details>
+            <div className="actions">
+              <button onClick={() => decide(false)}>Cancel</button>
+              <button
+                className="primary"
+                disabled={!available}
+                onClick={() => decide(true)}
+              >
+                Approve and start
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
+      {(hasRun || active) && (
+        <section className="wf-status">
+          <div className="inline">
+            <div>
+              <h2 role="status">
+                {active
+                  ? phase
+                  : s.state === "verified"
+                    ? "Verified locally"
+                    : "Workflow stopped"}
+              </h2>
+              <p>
+                {s.fixture ? "Test fixture" : s.model || "Local workflow"} ·{" "}
+                {active
+                  ? "Agent workflow in progress"
+                  : outcomes[s.state] || "Review the run before continuing."}
+              </p>
+              {s.note && <p>{s.note}</p>}
+            </div>
+            {active ? (
+              <button
+                className="wf-stop"
+                autoFocus
+                onClick={() =>
+                  void act(async () => {
+                    await ask({
+                      kind: "cancel",
+                      run: s.active ? s.run : starting,
+                    });
+                    await reload();
+                  })
+                }
+              >
+                Stop run
+              </button>
+            ) : (
+              <div className="actions">
+                <button onClick={() => choose()}>New idea</button>
+                <button
+                  disabled={pending}
+                  onClick={() =>
+                    void act(async () => {
+                      await ask({ kind: "clear", run: s.run });
+                      await reload();
+                    })
+                  }
+                >
+                  Clear run
+                </button>
+              </div>
+            )}
+          </div>
+          {s.run && (
+            <div className="wf-stats">
+              {[
+                ["Time left", s.seconds_left + "s"],
+                ["Model calls", s.calls + " / " + s.call_limit],
+                [
+                  "Repairs",
+                  Math.max(
+                    0,
+                    events.filter((t) => t.stage === "frontend").length - 1,
+                  ) +
+                    " / " +
+                    (s.call_limit - 4) / 3,
+                ],
+                ["Run spend", usd(s.run_spent)],
+                ["Held", usd(s.held)],
+                ["Available", usd(s.available)],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  {label}
+                  <strong>{value}</strong>
+                </div>
+              ))}
+            </div>
+          )}
+          {s.brief && <p className="answer">{s.brief.intent}</p>}
+        </section>
+      )}
+      <section className="wf-graph">
+        <WorkflowCanvas
+          events={events}
+          active={!!s.active}
+          selected={role}
+          select={(id) => {
+            select(id);
+            setRevision(undefined);
+          }}
+        />
+        <div className="wf-detail">
+          <div>
+            <div className="inline">
+              <h2>{nameOf(role)}</h2>
+              <button
+                disabled={!selected}
+                onClick={() => {
+                  select(undefined);
+                  setRevision(undefined);
+                }}
+              >
+                Follow run
+              </button>
+            </div>
+            <p>
+              {tasks[role] ||
+                "Idle for this module. No input was sent to this agent."}
+            </p>
+            {event && (
+              <p>
+                {history.length} {history.length === 1 ? "turn" : "turns"} ·{" "}
+                {next
+                  ? "Handed to " + nameOf(next.stage)
+                  : active
+                    ? "Current step"
+                    : "Last step"}
+              </p>
+            )}
+            {s.brief && tasks[role] && (
+              <details>
+                <summary>Idea and acceptance examples</summary>
+                <p>{s.note}</p>
+                <pre>{JSON.stringify(s.brief, null, 2)}</pre>
+              </details>
+            )}
+            {chosen && (role === "automation" || role === "review") && (
+              <Findings report={chosen[role]} />
+            )}
+            {chosen && role === "frontend" && (
+              <>
+                <p>
+                  Addressed · {chosen.addressed.join(", ") || "Initial version"}
+                </p>
+                {prev && (
+                  <details>
+                    <summary>Repair input</summary>
+                    <Findings report={prev.automation} />
+                    <Findings report={prev.review} />
+                  </details>
+                )}
+              </>
+            )}
+            {chosen && tasks[role] && role !== "intake" && (
+              <p>
+                Checks ·{" "}
+                {chosen.checks
+                  ? chosen.checks.failed.join(", ") || "Passed"
+                  : "Pending"}{" "}
+                {chosen.checks?.observations.join(" · ")}
+              </p>
+            )}
+          </div>
+          <div>
+            <h2>Handoffs</h2>
+            {!events.length && (
+              <p>
+                Transfers appear here when work starts. Unused agents stay idle.
+              </p>
+            )}
+            <ol className="wf-log">
+              {events.map((e, i) => (
+                <li key={e.sequence} data-event={e.sequence}>
+                  <button
+                    onClick={() => {
+                      select(e.stage);
+                      setRevision(e.revision || undefined);
+                    }}
+                  >
+                    <span>
+                      {i ? nameOf(events[i - 1].stage) + " → " : ""}
+                      {nameOf(e.stage)}
+                    </span>
+                    <small>
+                      {e.revision ? "v" + e.revision : "Brief"} ·{" "}
+                      {e.duration_ms == null ? "at " : ""}
+                      {((e.duration_ms ?? e.elapsed_ms) / 1000).toFixed(1)}s
+                      {e.micros ? " · " + usd(e.micros) : ""}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      </section>
+      {chosen && (
+        <section className="wf-source">
+          <div className="inline">
+            <h2>Revision {chosen.revision}</h2>
+            <div className="actions">
+              <select
+                aria-label="Select revision"
+                value={chosen.revision}
+                onChange={(e) => setRevision(Number(e.target.value))}
+              >
+                {versions.map((v) => (
+                  <option key={v.revision} value={v.revision}>
+                    Revision {v.revision}
+                  </option>
+                ))}
+              </select>
+              {prev && (
+                <button onClick={() => setCompare(!compare)}>
+                  {compare ? "Show source" : "Compare revisions"}
+                </button>
+              )}
+            </div>
+          </div>
+          {compare && prev ? (
+            <Diff a={prev.source} b={chosen.source} />
+          ) : (
+            <pre>{chosen.source}</pre>
+          )}
+          <div className="actions">
+            {s.verified?.revision === chosen.revision && (
+              <button
+                className="primary"
+                disabled={active || lost}
+                onClick={() => onTry(chosen.source)}
+              >
+                Try revision {chosen.revision}
+              </button>
+            )}
+            <button disabled={active || lost} onClick={() => choose(chosen)}>
+              Use revision {chosen.revision} as base
+            </button>
+            <button
+              onClick={() => {
+                const url = URL.createObjectURL(
+                  new Blob([chosen.source], { type: "text/plain" }),
+                );
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "app.mjs";
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }}
+            >
+              Download revision
+            </button>
+          </div>
+          <p>
+            Local development only. Download saves this source file. Nothing is
+            published or deployed.
+          </p>
+        </section>
+      )}
+    </div>
+  );
+}

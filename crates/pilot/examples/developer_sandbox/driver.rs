@@ -6,6 +6,7 @@ use factorium_domain::{
 };
 use factorium_pilot::provider::sandbox::{SandboxReply, WorkflowTurn, workflow_templates};
 
+pub(super) const ENABLED: bool = false;
 const PREVIEW: Duration = Duration::from_secs(300);
 const RETENTION: Duration = Duration::from_secs(900);
 const CALL: Duration = Duration::from_secs(30);
@@ -76,10 +77,23 @@ impl Active {
             _ => {}
         }
     }
+    fn elapsed_ms(&self) -> u64 {
+        Instant::now()
+            .saturating_duration_since(self.deadline - self.grant.duration)
+            .as_millis() as u64
+    }
+    fn completed(&mut self, micros: Option<i64>) {
+        let now = self.elapsed_ms();
+        if let Some(event) = self.transitions.last_mut() {
+            event["duration_ms"] =
+                json!(now.saturating_sub(event["elapsed_ms"].as_u64().unwrap_or(0)));
+            event["micros"] = json!(micros);
+        }
+    }
     fn transition(&mut self, stage: &str, digest: &str) {
         self.transitions.push(
             json!({"sequence":self.transitions.len()+1,"stage":stage,"effect":digest,
-            "revision":self.grant.artifacts.versions().count()}),
+            "elapsed_ms":self.elapsed_ms(),"revision":self.grant.artifacts.versions().count()+usize::from(stage=="frontend")}),
         );
     }
 
@@ -95,6 +109,7 @@ impl Active {
 
 #[derive(Default)]
 pub(super) struct Driver {
+    cursor: u64,
     #[cfg(test)]
     pub test_check: Option<fn(&Artifacts) -> Result<factorium_domain::agent_workflow::Checks>>,
     preview: Option<Grant>,
@@ -137,11 +152,29 @@ impl Driver {
             }
         }
     }
+    pub(super) fn observe(&mut self, ledger: &Ledger) -> Value {
+        self.cursor += 1;
+        let mut snapshot = self.snapshot(ledger);
+        snapshot["cursor"] = json!(self.cursor);
+        snapshot
+    }
     fn snapshot(&self, ledger: &Ledger) -> Value {
         let mut s = json!({"state":"idle","spent":ledger.data.spent,"held":ledger.data.held,
           "available":ledger.data.limit-ledger.data.spent-ledger.data.held});
         if let Some(r) = &self.active {
             s["run"] = json!(r.grant.run);
+            s["active"] = json!(r.stopped.is_none());
+            s["call_limit"] = json!(r.grant.calls);
+            s["versions"] = json!(r.grant.artifacts.versions().count());
+            s["brief"] = json!(r.grant.artifacts.brief());
+            s["note"] = json!(r.grant.artifacts.note());
+            s["elapsed_ms"] = json!(
+                r.stopped
+                    .unwrap_or_else(|| self.now())
+                    .saturating_duration_since(r.deadline - r.grant.duration)
+                    .as_millis()
+            );
+            s["model"] = json!(r.grant.artifacts.receipts().first().map(|r| &r.model));
             s["state"] = json!(r.state);
             s["transitions"] = json!(r.transitions);
             s["checks"] = json!(r.grant.artifacts.checks_count());
@@ -376,6 +409,7 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         r.stop(now, "accounting");
         return settled.map(|_| ());
     }
+    r.completed(reply.usage.as_ref().map(|m| m.micros));
     if let Some(m) = reply.usage {
         r.spent += m.micros;
     }
@@ -679,6 +713,7 @@ async fn drive(app: &App, run: &str) -> Result<()> {
                     return Ok(());
                 };
                 r.interrupt = None;
+                r.completed(None);
                 if now >= checks_deadline || r.grant.artifacts.candidate_subject()? != subject {
                     r.stop(now, "stale_checks");
                     return Ok(());

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./sandbox.css";
+import { Workflow } from "./Workflow";
+import { projection, type Snapshot } from "./WorkflowCanvas";
 
 const token = location.hash.slice(1) || sessionStorage.getItem("sandbox") || "";
 if (location.hash) {
@@ -49,7 +51,7 @@ type HistoryItem = {
   time: number;
   role: string;
   model: string;
-  resolution: "verified" | "held" | "maximum" | "reported";
+  resolution: "verified" | "held" | "maximum" | "reported" | "unsent";
   micros: number;
   http?: number;
   stop?: string;
@@ -58,6 +60,7 @@ type HistoryItem = {
   output?: number;
 };
 type Status = {
+  workflow?: Snapshot;
   last?: Result;
   review_source?: string;
   model: string | null;
@@ -99,8 +102,9 @@ type Result = {
 };
 type Frame = { title: string; body: string; actions: string[] };
 const usd = (v: number) => "$" + (v / 1e6).toFixed(6).replace(/0{1,4}$/, "");
-async function api<T>(data: object): Promise<T> {
+async function api<T>(data: object, signal?: AbortSignal): Promise<T> {
   const r = await fetch("/api", {
+    signal,
     method: "POST",
     headers: { "content-type": "application/json", "x-sandbox-token": token },
     body: JSON.stringify(data),
@@ -277,6 +281,7 @@ function RequestHistory({ entries }: { entries: HistoryItem[] }) {
     maximum: "Maximum counted",
     reported: "Operator reported",
     held: "Held",
+    unsent: "Stopped before send",
   };
   return (
     <details className="history">
@@ -285,7 +290,10 @@ function RequestHistory({ entries }: { entries: HistoryItem[] }) {
       {[...entries].reverse().map((entry, index) => (
         <article key={entries.length - index}>
           <strong>
-            {roles.find((r) => r[0] === entry.role)?.[2] || "Previous session"}{" "}
+            {roles.find((r) => r[0] === entry.role)?.[2] ||
+              (entry.role === "automation"
+                ? "QA tests"
+                : "Previous session")}{" "}
             · {methods[entry.resolution]} {usd(entry.micros)}
           </strong>
           <p>
@@ -420,9 +428,27 @@ function App() {
   const balance = status?.balance;
   const role = roles[agent];
   const connected = !!status?.model;
-  const locked = !!busy || !!quote;
-  async function refresh(initial = false) {
-    const value = await api<Status>({ action: "status" });
+  const [agents, setAgents] = useState(false);
+  const [lost, setLost] = useState(false);
+  const snapshot = useRef<Snapshot | undefined>(undefined);
+  const locked = !!busy || !!quote || !!status?.workflow?.active;
+  async function refresh(initial = false, poll = false) {
+    const value = await api<Status>(
+      { action: "status" },
+      AbortSignal.timeout(5000),
+    );
+    if (value.workflow) {
+      const current = projection(value.workflow, snapshot.current);
+      if (!current) {
+        setLost(true);
+        return;
+      }
+      if (current === snapshot.current) return;
+      snapshot.current = current;
+      value.workflow = current;
+      setLost(false);
+      if ((initial && current.run) || current.active) setAgents(true);
+    }
     setStatus(value);
     if (initial) {
       if (value.review_source) {
@@ -434,6 +460,7 @@ function App() {
       }
       if (value.last) setLast(value.last);
     }
+    if (poll) return;
     setLimit(String(value.balance.limit / 1e6));
     if (value.model) setModel(value.model);
   }
@@ -462,6 +489,26 @@ function App() {
     if (quote) dialog.current?.showModal();
     else dialog.current?.close();
   }, [quote]);
+  const observing = !!status?.workflow && !busy && !quote;
+  useEffect(() => {
+    if (!observing) return;
+    let waiting = false;
+    const interval = setInterval(
+      async () => {
+        if (waiting) return;
+        waiting = true;
+        try {
+          await refresh(false, true);
+        } catch {
+          setLost(true);
+        } finally {
+          waiting = false;
+        }
+      },
+      agents ? 500 : 2500,
+    );
+    return () => clearInterval(interval);
+  }, [observing, agents]);
   function load(value: string, isSample = false) {
     setPrevious(code);
     setCode(value);
@@ -500,14 +547,14 @@ function App() {
       await refresh();
     });
   }
-  function run(next: number[]) {
+  function run(next: number[], sourceCode = code) {
     if (remote && !consent) return;
     void work("Running isolated check", async () => {
       const result = await api<Frame>({
         action: "run",
         worker: status?.worker,
         cloud_consent: !!remote && consent,
-        source: code,
+        source: sourceCode,
         steps: next,
       });
       setFrame(result);
@@ -555,8 +602,9 @@ function App() {
               Module lab<span>.</span>
             </h1>
             <p>
-              Test a single idea with a real agent, one approved request at a
-              time.
+              {agents
+                ? "Follow an idea through generation, checks and independent review."
+                : "Test a single idea with a real agent, one approved request at a time."}
             </p>
           </div>
           <div className="budget">
@@ -578,7 +626,31 @@ function App() {
             {error}
           </div>
         )}
-        {!!balance?.held && (
+        {status?.workflow && (
+          <div className="actions wf-mode">
+            <button
+              disabled={locked}
+              aria-pressed={!agents}
+              onClick={() => setAgents(false)}
+            >
+              Manual
+            </button>
+            <button
+              disabled={locked}
+              aria-pressed={agents}
+              onClick={() => setAgents(true)}
+            >
+              Run with agents
+            </button>
+          </div>
+        )}
+        {lost && (
+          <div className="message warn" role="alert">
+            Connection lost. Showing the last known state. Reconnecting
+            automatically. If the server restarted, open the new launch link.
+          </div>
+        )}
+        {!!balance?.held && !status?.workflow?.active && (
           <div className="message warn">
             <strong>{usd(balance.held)} held · Paid requests paused</strong>
             <p>
@@ -621,7 +693,7 @@ function App() {
             )}
           </div>
         )}
-        <div className="columns">
+        <div className={agents ? "wf-connection" : "columns"}>
           <div className="controls">
             <section>
               <h2>
@@ -718,241 +790,265 @@ function App() {
                 </form>
               )}
             </section>
-            <section>
-              <h2>
-                <small>02</small>Agent task
-              </h2>
-              <div className="tasks">
-                {roles.map(([id, name], i) => (
-                  <button
-                    key={id}
-                    disabled={locked || (i === 2 && !code)}
-                    aria-pressed={agent === i}
-                    onClick={() => setAgent(i)}
-                  >
-                    <i />
-                    {name}
-                  </button>
-                ))}
-              </div>
-              <h3>{role[2]}</h3>
-              <p>
-                {agent === 1 && code
-                  ? "Describe a change to the current module. Its source will be included."
-                  : role[3]}
-              </p>
-              <label>
-                Your request
-                <textarea
-                  disabled={locked}
-                  maxLength={1500}
-                  rows={4}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder={
-                    code
-                      ? "Add a button to undo the last action…"
-                      : "I want a tiny tracker for my daily habits…"
-                  }
-                />
-              </label>
-              <div className="inline">
-                <p>
-                  {balance?.held
-                    ? "Resolve the hold above to review a request."
-                    : "Fictional data only. Exclude secrets."}
-                </p>
-                <button
-                  className="primary"
-                  onClick={review}
-                  disabled={
-                    locked || !connected || !note.trim() || !!balance?.held
-                  }
-                >
-                  Review request
-                </button>
-              </div>
-            </section>
-          </div>
-          <div className="output">
-            <section className="stage">
-              <div className="inline">
+            {!agents && (
+              <section>
                 <h2>
-                  <small>03</small>Workspace
+                  <small>02</small>Agent task
                 </h2>
-                {code && (
-                  <div className="tabs">
+                <div className="tasks">
+                  {roles.map(([id, name], i) => (
                     <button
-                      aria-pressed={!source}
-                      onClick={() => setSource(false)}
+                      key={id}
+                      disabled={locked || (i === 2 && !code)}
+                      aria-pressed={agent === i}
+                      onClick={() => setAgent(i)}
                     >
-                      Preview
+                      <i />
+                      {name}
                     </button>
-                    <button
-                      aria-pressed={source}
-                      onClick={() => setSource(true)}
-                    >
-                      Source
-                    </button>
-                  </div>
-                )}
-              </div>
-              {!code ? (
-                <div className="empty">
-                  <svg viewBox="0 0 220 138" aria-hidden="true">
-                    <path
-                      d="M30 73h160M110 18v100"
-                      stroke="#c1c8d7"
-                      strokeDasharray="4 4"
-                    />
-                    <rect
-                      x="30"
-                      y="32"
-                      width="66"
-                      height="66"
-                      rx="11"
-                      fill="#7641F4"
-                    />
-                    <circle cx="129" cy="47" r="30" fill="#087DF5" />
-                    <path d="M105 82h73v46h-73z" fill="#ff8315" />
-                    <circle cx="165" cy="83" r="19" fill="#00b782" />
-                    <path
-                      d="M48 65h30M63 50v30"
-                      stroke="white"
-                      strokeWidth="4"
-                    />
-                  </svg>
-                  <h3>Try a water tracker</h3>
+                  ))}
+                </div>
+                <h3>{role[2]}</h3>
+                <p>
+                  {agent === 1 && code
+                    ? "Describe a change to the current module. Its source will be included."
+                    : role[3]}
+                </p>
+                <label>
+                  Your request
+                  <textarea
+                    disabled={locked}
+                    maxLength={1500}
+                    rows={4}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder={
+                      code
+                        ? "Add a button to undo the last action…"
+                        : "I want a tiny tracker for my daily habits…"
+                    }
+                  />
+                </label>
+                <div className="inline">
                   <p>
-                    Explore the workspace with sample code.
-                    <br />
-                    No API key or model call required.
+                    {balance?.held
+                      ? "Resolve the hold above to review a request."
+                      : "Fictional data only. Exclude secrets."}
                   </p>
                   <button
-                    disabled={locked || !status}
-                    onClick={() => {
-                      load(example, true);
-                      setNote("Add a button to set a new daily goal.");
-                    }}
+                    className="primary"
+                    onClick={review}
+                    disabled={
+                      locked || !connected || !note.trim() || !!balance?.held
+                    }
                   >
-                    Load example
+                    Review request
                   </button>
                 </div>
-              ) : (
-                <>
-                  <div className="inline mini">
-                    <span>
-                      {sample ? "Built-in example" : "Unverified source"} ·
-                      app.mjs
-                    </span>
-                    <button onClick={download}>Download source</button>
-                  </div>
-                  {source ? (
-                    <pre>{code}</pre>
-                  ) : (
-                    <div className="screen">
-                      {frame ? (
-                        <>
-                          <h3>{frame.title}</h3>
-                          <strong>{frame.body}</strong>
-                          <div className="actions">
-                            {frame.actions.map((a, i) => (
-                              <button
-                                disabled={
-                                  locked ||
-                                  steps.length >= 32 ||
-                                  (!!remote && !consent)
-                                }
-                                key={i}
-                                onClick={() => run([...steps, i])}
-                              >
-                                {a}
-                              </button>
-                            ))}
-                          </div>
-                          <p>{steps.length} / 32 steps · Run again to reset.</p>
-                        </>
-                      ) : (
-                        <>
-                          <h3>Ready for a test run</h3>
-                          <p>
-                            Review the source first. Each click replays the
-                            steps in a fresh offline container.
-                          </p>
-                        </>
-                      )}
-                    </div>
-                  )}
-                  {remote && (
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        disabled={locked}
-                        checked={consent}
-                        onChange={(e) => setConsent(e.target.checked)}
-                      />
-                      Allow this module and button history to go to{" "}
-                      {status?.worker} for each test click. Cloud charges may
-                      apply.
-                    </label>
-                  )}
-                  <div className="inline">
-                    <div className="actions">
-                      {previous && (
-                        <button
-                          disabled={locked}
-                          onClick={() => load(previous)}
-                        >
-                          Swap version
-                        </button>
-                      )}
+              </section>
+            )}
+          </div>
+          {!agents && (
+            <div className="output">
+              <section className="stage">
+                <div className="inline">
+                  <h2>
+                    <small>03</small>Workspace
+                  </h2>
+                  {code && (
+                    <div className="tabs">
                       <button
-                        disabled={locked}
-                        onClick={() => {
-                          load("");
-                          setPrevious("");
-                          setAgent(1);
-                          setNote("");
-                          if (last)
-                            void work("Discarding reply", async () => {
-                              await api({ action: "discard", id: last.id });
-                              setLast(undefined);
-                            });
-                        }}
+                        aria-pressed={!source}
+                        onClick={() => setSource(false)}
                       >
-                        Start over
+                        Preview
+                      </button>
+                      <button
+                        aria-pressed={source}
+                        onClick={() => setSource(true)}
+                      >
+                        Source
                       </button>
                     </div>
-                    {runButton}
+                  )}
+                </div>
+                {!code ? (
+                  <div className="empty">
+                    <svg viewBox="0 0 220 138" aria-hidden="true">
+                      <path
+                        d="M30 73h160M110 18v100"
+                        stroke="#c1c8d7"
+                        strokeDasharray="4 4"
+                      />
+                      <rect
+                        x="30"
+                        y="32"
+                        width="66"
+                        height="66"
+                        rx="11"
+                        fill="#7641F4"
+                      />
+                      <circle cx="129" cy="47" r="30" fill="#087DF5" />
+                      <path d="M105 82h73v46h-73z" fill="#ff8315" />
+                      <circle cx="165" cy="83" r="19" fill="#00b782" />
+                      <path
+                        d="M48 65h30M63 50v30"
+                        stroke="white"
+                        strokeWidth="4"
+                      />
+                    </svg>
+                    <h3>Try a water tracker</h3>
+                    <p>
+                      Explore the workspace with sample code.
+                      <br />
+                      No API key or model call required.
+                    </p>
+                    <button
+                      disabled={locked || !status}
+                      onClick={() => {
+                        load(example, true);
+                        setNote("Add a button to set a new daily goal.");
+                      }}
+                    >
+                      Load example
+                    </button>
                   </div>
-                </>
-              )}
-              <p className="worker">
-                Docker worker · {remote ? status?.worker : "This Mac"} · Network
-                off inside container
-              </p>
-            </section>
-            <section>
-              <h2>
-                <small>04</small>Agent response
-              </h2>
-              {last ? (
-                <Reply
-                  key={last.id}
-                  last={last}
-                  locked={locked}
-                  work={work}
-                  clear={() => setLast(undefined)}
-                />
-              ) : (
-                <p>
-                  After approval, the reply and token costs will appear here.
+                ) : (
+                  <>
+                    <div className="inline mini">
+                      <span>
+                        {sample ? "Built-in example" : "Unverified source"} ·
+                        app.mjs
+                      </span>
+                      <button onClick={download}>Download source</button>
+                    </div>
+                    {source ? (
+                      <pre>{code}</pre>
+                    ) : (
+                      <div className="screen">
+                        {frame ? (
+                          <>
+                            <h3>{frame.title}</h3>
+                            <strong>{frame.body}</strong>
+                            <div className="actions">
+                              {frame.actions.map((a, i) => (
+                                <button
+                                  disabled={
+                                    locked ||
+                                    steps.length >= 32 ||
+                                    (!!remote && !consent)
+                                  }
+                                  key={i}
+                                  onClick={() => run([...steps, i])}
+                                >
+                                  {a}
+                                </button>
+                              ))}
+                            </div>
+                            <p>
+                              {steps.length} / 32 steps · Run again to reset.
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <h3>Ready for a test run</h3>
+                            <p>
+                              Review the source first. Each click replays the
+                              steps in a fresh offline container.
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {remote && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          disabled={locked}
+                          checked={consent}
+                          onChange={(e) => setConsent(e.target.checked)}
+                        />
+                        Allow this module and button history to go to{" "}
+                        {status?.worker} for each test click. Cloud charges may
+                        apply.
+                      </label>
+                    )}
+                    <div className="inline">
+                      <div className="actions">
+                        {previous && (
+                          <button
+                            disabled={locked}
+                            onClick={() => load(previous)}
+                          >
+                            Swap version
+                          </button>
+                        )}
+                        <button
+                          disabled={locked}
+                          onClick={() => {
+                            load("");
+                            setPrevious("");
+                            setAgent(1);
+                            setNote("");
+                            if (last)
+                              void work("Discarding reply", async () => {
+                                await api({ action: "discard", id: last.id });
+                                setLast(undefined);
+                              });
+                          }}
+                        >
+                          Start over
+                        </button>
+                      </div>
+                      {runButton}
+                    </div>
+                  </>
+                )}
+                <p className="worker">
+                  Docker worker · {remote ? status?.worker : "This Mac"} ·
+                  Network off inside container
                 </p>
-              )}
-              <RequestHistory entries={balance?.history ?? []} />
-            </section>
-          </div>
+              </section>
+              <section>
+                <h2>
+                  <small>04</small>Agent response
+                </h2>
+                {last ? (
+                  <Reply
+                    key={last.id}
+                    last={last}
+                    locked={locked}
+                    work={work}
+                    clear={() => setLast(undefined)}
+                  />
+                ) : (
+                  <p>
+                    After approval, the reply and token costs will appear here.
+                  </p>
+                )}
+                <RequestHistory entries={balance?.history ?? []} />
+              </section>
+            </div>
+          )}
         </div>
+        {agents && status?.workflow && (
+          <>
+            <Workflow
+              api={api}
+              s={status.workflow}
+              connected={connected}
+              lost={lost}
+              reload={() => refresh()}
+              usd={usd}
+              onTry={(src) => {
+                load(src);
+                setAgents(false);
+                run([], src);
+              }}
+            />
+            <RequestHistory entries={balance?.history ?? []} />
+          </>
+        )}
         <footer>
           Developer testing only · No publishing or production approvals.
           Download any source you want to keep before reloading.

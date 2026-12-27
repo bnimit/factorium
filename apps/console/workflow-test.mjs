@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+
+export async function workflowBrowser(browser, url) {
+  const context = await browser.newContext({
+    viewport: { width: 1320, height: 950 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(4200);
+  const stages = [
+    "intake",
+    "frontend",
+    "worker",
+    "automation",
+    "review",
+    "frontend",
+    "worker",
+    "automation",
+    "review",
+  ];
+  const events = stages.map((stage, i) => ({
+    stage,
+    sequence: i + 1,
+    revision: i === 0 ? 0 : i < 5 ? 1 : 2,
+    elapsed_ms: i * 1000,
+  }));
+  let starts = 0,
+    count = 0,
+    disconnect = false,
+    state = "idle",
+    cursor = 0,
+    mode = "normal";
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await context.route("**/api", async (route) => {
+    const data = route.request().postDataJSON();
+    const control = data.control;
+    const send = (json) => route.fulfill({ json });
+    if (data.action === "status") {
+      if (disconnect) return route.abort();
+      if (mode === "restart")
+        return route.fulfill({ status: 403, body: "Launch link expired" });
+      let transitions = events.slice(0, count);
+      if (mode === "reverse") transitions.reverse();
+      if (mode === "duplicate") transitions.splice(2, 0, events[1]);
+      if (mode === "gap") transitions.splice(1, 1);
+      if (mode === "old") transitions = events.slice(0, 2);
+      return send({
+        worker: "unix:///var/run/docker.sock",
+        model: "claude-sonnet-4-6",
+        balance: { limit: 1000000, spent: 31000, held: 0, history: [] },
+        workflow: {
+          cursor: mode === "old" ? 1 : ++cursor,
+          run: state === "idle" ? undefined : "local-one",
+          state,
+          fixture: true,
+          active: state === "sending",
+          transitions,
+          calls: count,
+          call_limit: 13,
+          maximum: 788736,
+          run_spent: 31000,
+          held: 0,
+          available: 969000,
+          seconds_left: 391,
+          versions: count > 6 ? 2 : count > 2 ? 1 : 0,
+          note: "Count taps",
+          brief: { intent: "Count taps", examples: [] },
+          verified: state === "verified" ? { revision: 2 } : undefined,
+        },
+      });
+    }
+    assert.equal(data.action, "workflow");
+    if (control.kind === "preview")
+      return send({
+        run: "local-one",
+        id: "once",
+        calls: 13,
+        repairs: 3,
+        maximum: 788736,
+        seconds: 600,
+        note: control.note,
+        scope: { tariff: { model: "claude-sonnet-4-6" }, endpoint: "fixture" },
+        inputs: ["source", "findings"],
+      });
+    if (control.kind === "start") {
+      starts++;
+      state = "sending";
+      count = 5;
+      return send({});
+    }
+    if (control.kind === "cancel") {
+      state = "cancelled";
+      return send({});
+    }
+    if (control.kind === "inspect") {
+      const rev = control.revision;
+      return send({
+        revision: rev,
+        digest: "source-" + rev,
+        source: rev === 1 ? "return 2" : "return 1",
+        addressed: rev === 1 ? [] : ["review-1"],
+        checks: {
+          failed: rev === 1 ? ["AC1"] : [],
+          observations: [rev === 1 ? "2" : "1"],
+        },
+        review: {
+          verdict: rev === 1 ? "revise" : "pass",
+          resolved: rev === 1 ? [] : ["review-1"],
+          findings:
+            rev === 1
+              ? [
+                  {
+                    criterion: "AC1",
+                    severity: "blocker",
+                    location: "update",
+                    fix: "Increment once <b>only</b>",
+                    test: "Add once",
+                    expected: "1",
+                    observed: "2",
+                    actions: ["Add"],
+                  },
+                ]
+              : [],
+        },
+      });
+    }
+    throw Error("unexpected command " + control.kind);
+  });
+  const btn = (name, p = page) => p.getByRole("button", { name, exact: true });
+  try {
+    await page.goto(url);
+    await btn("Run with agents").click();
+    await page.getByLabel("Your idea", { exact: true }).fill("Count taps");
+    await btn("Review workflow").click();
+    await page
+      .getByRole("dialog")
+      .getByText(/Closing.*tab/i)
+      .waitFor();
+    await btn("Approve and start").click();
+    await btn("Stop run").waitFor();
+    const graph = page.getByRole("region", { name: "Agent map" });
+    assert.equal(await graph.locator("[data-agent]").count(), 20);
+    await graph.locator('[data-agent="review"]').focus();
+    await page.keyboard.press("Enter");
+    await page
+      .getByText("Increment once <b>only</b>", { exact: true })
+      .waitFor();
+    assert.equal(
+      await page.locator("b").getByText("only", { exact: true }).count(),
+      0,
+    );
+    if (process.env.SANDBOX_SCREENSHOTS)
+      await page.screenshot({
+        path: join(process.env.SANDBOX_SCREENSHOTS, "handoffs.png"),
+        fullPage: true,
+      });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(
+      await graph
+        .locator(".wf-move")
+        .evaluate((e) => getComputedStyle(e).animationName),
+      "none",
+    );
+    await page.reload();
+    await btn("Stop run").waitFor();
+    const tab = await context.newPage();
+    await tab.goto(url);
+    await btn("Stop run", tab).waitFor({ timeout: 4000 });
+    const history = page.locator("[data-event]");
+    for (const test of ["duplicate", "reverse", "old", "gap"]) {
+      mode = test;
+      await page.waitForTimeout(1050);
+      assert.equal(await history.count(), 5);
+      assert.equal(
+        await graph.locator("[data-current=true]").getAttribute("data-agent"),
+        "review",
+      );
+      assert.equal(
+        await page.locator(".wf-source pre").textContent(),
+        "return 2",
+      );
+      assert.match(await page.locator(".wf-stats").innerText(), /\$0.031/);
+      assert.match(
+        await page.locator(".wf-finding").innerText(),
+        /Increment once/,
+      );
+    }
+    mode = "normal";
+    disconnect = true;
+    await page
+      .getByText(/Connection lost/)
+      .first()
+      .waitFor();
+    disconnect = false;
+    count = 9;
+    state = "verified";
+    await btn("Try revision 2").waitFor();
+    assert.equal(await history.count(), 9);
+    await btn("Compare revisions").click();
+    await page.getByText("return 2", { exact: true }).first().waitFor();
+    await btn("Zoom in").click();
+    await btn("Zoom out").click();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 375, height: 812 });
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    if (process.env.SANDBOX_SCREENSHOTS)
+      await page.screenshot({
+        path: join(process.env.SANDBOX_SCREENSHOTS, "handoffs-phone.png"),
+        fullPage: true,
+      });
+    await page.getByLabel("Select revision").selectOption("1");
+    await btn("Use revision 1 as base").click();
+    assert(
+      await page
+        .getByLabel("Your idea", { exact: true })
+        .evaluate((el) => document.activeElement === el),
+    );
+    mode = "restart";
+    await page.getByText(/server restarted/).waitFor();
+    assert(await btn("Review workflow").isDisabled());
+    await tab.reload();
+    await tab.getByText("Launch link expired").waitFor({ timeout: 4000 });
+    assert.equal(await tab.locator("[data-event]").count(), 0);
+    assert.equal(starts, 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}

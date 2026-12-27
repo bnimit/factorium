@@ -1,0 +1,232 @@
+.wf-mode {
+  margin: 0 0 16px;
+}
+.wf-mode [aria-pressed="true"] {
+  background: #141821;
+  color: white;
+  border-color: #141821;
+}
+.workflow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  margin: 18px 0;
+  overflow-wrap: anywhere;
+}
+.workflow .inline,
+.wf-mapbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.workflow .inline > div:first-child {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.workflow h2 {
+  margin: 0;
+}
+.workflow p,
+.workflow h3,
+.workflow details,
+.workflow form {
+  margin-top: 12px;
+}
+.workflow summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.workflow pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f5f7fb;
+  padding: 14px;
+  border-radius: 6px;
+  line-height: 1.55;
+  max-height: 280px;
+  overflow: auto;
+}
+.wf-options,
+.wf-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: end;
+  margin-top: 18px;
+}
+.wf-options label {
+  margin: 0;
+  flex: 1 1 120px;
+}
+.wf-stats {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.wf-stats > div {
+  font-size: 13px;
+  color: var(--quiet);
+  flex: 1 1 100px;
+}
+.wf-stats strong {
+  display: block;
+  margin-top: 6px;
+  color: #141821;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.wf-stop {
+  color: #bf1836;
+  border-color: #bf1836;
+  background: #fff1f2;
+}
+.wf-scroll {
+  margin: 18px 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: radial-gradient(#d6dce8 0.8px, transparent 1px) center/18px 18px
+    #fcfdff;
+}
+.wf-map {
+  position: relative;
+  aspect-ratio: 1000/430;
+  container-type: inline-size;
+}
+.wf-tracks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.wf-lane,
+.wf-node {
+  position: absolute;
+  width: 16%;
+}
+.wf-lane {
+  top: 3%;
+  padding-top: 6px;
+  border-top: 3px solid;
+  font-weight: 700;
+  font-size: clamp(12px, 1.35cqw, 18px);
+}
+.wf-node {
+  display: flex;
+  gap: 0.65cqw;
+  align-items: center;
+  text-align: left;
+  height: 11.63%;
+  padding: 0 0.8cqw;
+  font-size: clamp(11px, 1.28cqw, 18px);
+  border-color: color-mix(in srgb, var(--team) 32%, white);
+  background: color-mix(in srgb, var(--team) 6%, white);
+}
+.wf-node svg {
+  width: 2cqw;
+  height: 2cqw;
+  stroke: color-mix(in srgb, var(--team) 88%, #141435);
+  stroke-width: 2;
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.wf-node small {
+  display: block;
+  font-size: clamp(10px, 1.1cqw, 16px);
+  margin-top: 2px;
+  color: #435168;
+  font-weight: 500;
+}
+.wf-node[data-used="true"] {
+  background: color-mix(in srgb, var(--team) 16%, white);
+  border-color: var(--team);
+}
+.wf-node[data-current="true"] {
+  box-shadow: 0 0 0 5px #ffddd4;
+}
+.wf-node[aria-pressed="true"] {
+  border: 2px solid #19283e;
+}
+.wf-move {
+  animation: wf-transfer 0.75s linear infinite;
+}
+@keyframes wf-transfer {
+  to {
+    stroke-dashoffset: -34;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-move {
+    animation: none;
+  }
+}
+.wf-detail,
+.wf-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 18px;
+}
+.wf-log {
+  padding: 0;
+  list-style: none;
+  max-height: 330px;
+  overflow: auto;
+}
+.wf-log button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  text-align: left;
+  white-space: normal;
+}
+.wf-log button:focus-visible {
+  outline-offset: -3px;
+}
+.wf-log small {
+  font-weight: 400;
+  color: var(--quiet);
+}
+.wf-finding {
+  border-left: 3px solid #ff8315;
+  padding: 10px 14px;
+  background: #fff8ef;
+  margin-top: 12px;
+}
+.wf-diff del {
+  background: #ffdce3;
+}
+.wf-diff ins {
+  background: #c4f8dc;
+}
+@media (max-width: 760px) {
+  .wf-detail,
+  .wf-diff {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workflow .actions {
+    flex-wrap: wrap;
+  }
+  .wf-mapbar {
+    gap: 6px;
+  }
+  .wf-mapbar button {
+    padding: 9px;
+  }
+  .wf-graph {
+    padding: 14px;
+  }
+  .wf-stats > div {
+    flex-basis: 110px;
+  }
+  .workflow button:not(.wf-node) {
+    white-space: normal;
+  }
+}

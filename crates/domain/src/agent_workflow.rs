@@ -472,6 +472,9 @@ impl Artifacts {
     pub fn versions(&self) -> impl Iterator<Item = &str> {
         self.rounds.iter().map(|r| r.candidate.source.as_str())
     }
+    pub fn note(&self) -> &str {
+        &self.note
+    }
     pub fn brief(&self) -> Option<&BriefV1> {
         self.brief.as_ref()
     }

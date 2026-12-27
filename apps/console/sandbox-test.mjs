@@ -1,3 +1,4 @@
+import { workflowBrowser } from "./workflow-test.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
@@ -80,6 +81,7 @@ async function exercise(cloud, review = false) {
         assert.equal(res.status(), 400);
       }
     }
+    if(!cloud && !review) await workflowBrowser(browser,url);
     await page.goto(url);
     const btn = (name) => page.getByRole("button", { name, exact: true });
     if (review) {

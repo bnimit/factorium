@@ -383,8 +383,7 @@ async fn api(State(app): State<Arc<App>>, headers: HeaderMap, Json(command): Jso
 async fn dispatch(app: Arc<App>, command: Command) -> Api {
     if let Command::Workflow { control } = command {
         // The full worker and verification path must pass before this can be enabled.
-        const ENABLED: bool = false;
-        if !ENABLED {
+        if !driver::ENABLED || app.worker != LOCAL {
             return Err((StatusCode::FORBIDDEN, "Workflow unavailable."));
         }
         return driver::control(app, control, driver::preflight)
@@ -432,6 +431,7 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
             "Check Docker, the pinned image and module interface. No other worker was used.",
         ));
     }
+    let observing = matches!(&command, Command::Status);
     let error = match &command {
         Command::Connect { .. } => {
             "Check the key format and provider. Keep the existing limit while a charge is unresolved."
@@ -452,6 +452,10 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         .act(command)
         .await
         .map_err(|_| (StatusCode::BAD_REQUEST, error))?;
+    if observing && driver::ENABLED && app.worker == LOCAL {
+        let session = &mut *session;
+        data["workflow"] = session.workflow.observe(&session.ledger);
+    }
     data["worker"] = json!(app.worker);
     Ok(Json(data))
 }
