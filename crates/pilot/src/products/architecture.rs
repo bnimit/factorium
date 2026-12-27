@@ -210,3 +210,49 @@ pub(super) fn choose(s: &Session<'_>, d: &mut Value, digest: &str, confirmed: bo
     w["chosen_by"] = json!(s.app.policy.operator);
     Ok(())
 }
+
+/// A manual feasibility opinion cannot approve a build. Only claims whose
+/// source permits this purpose can support or contradict this opinion.
+pub(super) fn trial_assessment(r: &Value, payload: Value) -> Api<Value> {
+    let needs: Vec<String> = serde_json::from_value(payload["needs"].clone()).map_err(|_| BAD)?;
+    if payload != json!({"needs":needs})
+        || needs.iter().any(|s| {
+            !matches!(
+                s.as_str(),
+                "native" | "microphone" | "device" | "sync" | "inference" | "service"
+            )
+        })
+        || needs
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != needs.len()
+    {
+        return Err(BAD);
+    }
+    let study = &r["research"];
+    let claims: Vec<_> = study["claims"]
+        .as_array()
+        .ok_or(BAD)?
+        .iter()
+        .filter(|v| v["purpose"] == "feasibility")
+        .collect();
+    let mut sources = std::collections::BTreeSet::new();
+    for claim in &claims {
+        check(claim["expires"].as_u64().is_some_and(|exp| exp > now()))?;
+        sources.insert(field(claim, "source_id")?);
+    }
+    let state = if r["planning_only"] == true || !needs.is_empty() {
+        "planning_only"
+    } else if claims.iter().any(|v| v["position"] == "contrary") {
+        "conflict"
+    } else if claims.is_empty() {
+        "unverified"
+    } else {
+        "candidate"
+    };
+    Ok(
+        json!({"state":state,"needs":needs,"sources":sources,"basis":study["basis"],
+        "origin":"manual","dispatch":false}),
+    )
+}

@@ -160,3 +160,93 @@ pub(super) fn creator_context(d: &Value, agent: &str) -> Api<String> {
     check(discovery::permitted(&context))?;
     Ok(context)
 }
+
+// Only the evidence projection can join source text to intake. Do not
+// copy it into product drafts, audit payloads, prompts or command receipts.
+pub(super) async fn save_evidence(
+    s: &mut Session<'_>,
+    r: &Value,
+    source: &str,
+    expires: i64,
+    value: Value,
+) -> Api<()> {
+    let id = field(r, "product")?;
+    let run = field(r, "run")?;
+    let seq = r["seq"].as_i64().ok_or(BAD)? + 1;
+    let label = format!(
+        "{}/evidence/{source}/{expires}",
+        trials::label(s, id, run, seq)
+    );
+    let sealed = s.app.vault.seal(&label, &value.to_string())?;
+    let p = &s.app.policy;
+    let saved=sqlx::query("INSERT INTO trial_evidence(tenant,project,owner,product,run,seq,source_id,expires,sealed)
+        SELECT $1,$2,$3,$4,$5::uuid,$6,$7,$8,$9 WHERE $8::bigint>extract(epoch from clock_timestamp())")
+        .bind(&p.tenant).bind(&p.project).bind(&p.operator).bind(id).bind(run).bind(seq)
+        .bind(source).bind(expires).bind(json!(sealed)).execute(&mut *s.tx).await.map_err(offline)?;
+    check(saved.rows_affected() == 1)
+}
+
+pub(super) async fn forget_evidence(
+    s: &mut Session<'_>,
+    r: &Value,
+    source: Option<&str>,
+) -> Api<()> {
+    sqlx::query(
+        "UPDATE trial_evidence SET sealed=NULL WHERE product=$1 AND run=$2::uuid
+       AND ($3::text IS NULL OR source_id=$3) AND sealed IS NOT NULL",
+    )
+    .bind(field(r, "product")?)
+    .bind(field(r, "run")?)
+    .bind(source)
+    .execute(&mut *s.tx)
+    .await
+    .map_err(offline)?;
+    Ok(())
+}
+
+pub(super) async fn project_evidence(s: &mut Session<'_>, r: &mut Value) -> Api<()> {
+    let id = field(r, "product")?;
+    let run = field(r, "run")?;
+    let rows:Vec<(i64,String,i64,Value)>=sqlx::query_as("SELECT seq,source_id,expires,sealed FROM trial_evidence
+        WHERE product=$1 AND run=$2::uuid AND sealed IS NOT NULL AND expires>extract(epoch from clock_timestamp())
+        ORDER BY seq")
+        .bind(id).bind(run).fetch_all(&mut *s.tx).await.map_err(offline)?;
+    let mut sources = Vec::<Value>::new();
+    let mut claims = Vec::new();
+    for (seq, source, expires, sealed) in rows {
+        let label = format!(
+            "{}/evidence/{source}/{expires}",
+            trials::label(s, id, run, seq)
+        );
+        let raw = s
+            .app
+            .vault
+            .open(&label, &serde_json::from_value(sealed).map_err(offline)?)?;
+        let mut value: Value = serde_json::from_str(&raw).map_err(offline)?;
+        if value["id"] == source {
+            check(value["expires"] == expires && value["permission"] == true)?;
+            sources.push(value);
+        } else {
+            let grant = sources
+                .iter()
+                .find(|x| x["id"] == source)
+                .ok_or(S::CONFLICT)?;
+            check(value["source_id"] == source && grant["expires"] == expires)?;
+            for field in ["source", "purpose", "kind", "retrieved", "expires"] {
+                value[field] = grant[field].clone();
+            }
+            claims.push(value);
+        }
+    }
+    let support = claims.iter().any(|v| v["position"] == "support");
+    let contrary = claims.iter().any(|v| v["position"] == "contrary");
+    let basis =
+        hash(json!([s.app.pin, s.generation, sources, claims, r["hypotheses"]]).to_string());
+    if r["assessment"]["basis"] != basis {
+        r["assessment"] = Value::Null;
+    }
+    r["research"] = json!({"sources":sources,"claims":claims,"basis":basis,
+        "gap":claims.is_empty(),"conflict":support&&contrary,
+        "hypotheses":r["hypotheses"].as_array().cloned().unwrap_or_default()});
+    Ok(())
+}

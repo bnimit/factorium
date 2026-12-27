@@ -521,3 +521,340 @@ export function SuppliedExcerpt({
     </section>
   );
 }
+
+const kinds = {
+  observation: "Observation",
+  participant: "Participant feedback",
+  reference: "Reference",
+};
+type Snapshot = {
+  id: string;
+  source: string;
+  kind: keyof typeof kinds;
+  purpose: string;
+  excerpt: string;
+  retrieved: number;
+  expires: number;
+};
+type Statement = { claim: string; uncertainty: string };
+export type Study = {
+  gap: boolean;
+  conflict: boolean;
+  sources: Snapshot[];
+  hypotheses: Statement[];
+  claims: (Statement & {
+    source_id: string;
+    position: string;
+    quote: { text: string };
+  })[];
+};
+export type TrialAction = (action: string, payload: object) => Promise<void>;
+
+function SnapshotForm({ act }: { act: TrialAction }) {
+  const [source, name] = useState(""),
+    [excerpt, write] = useState(""),
+    [purpose, select] = useState("discovery"),
+    [kind, choose] = useState("observation"),
+    [permission, allow] = useState(false),
+    [consent, agree] = useState(false),
+    [date, stamp] = useState(() =>
+      new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16),
+    ),
+    [days, duration] = useState(1);
+  const retrieved = Math.floor(new Date(date).getTime() / 1000),
+    expires = retrieved + days * 86400;
+  const valid = retrieved <= Date.now() / 1000 && expires > Date.now() / 1000;
+  return (
+    <div
+      onChangeCapture={(e) => {
+        if ((e.target as HTMLInputElement).type !== "checkbox") {
+          allow(false);
+          agree(false);
+        }
+      }}
+    >
+      <p>
+        Use only a short excerpt you can share. Remove names, links and other
+        identifying details. No web search runs.
+      </p>
+      <label>
+        Source name
+        <input
+          maxLength={100}
+          value={source}
+          onChange={(e) => name(e.target.value)}
+        />
+      </label>
+      <label>
+        Source type
+        <select value={kind} onChange={(e) => choose(e.target.value)}>
+          {Object.entries(kinds).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Permitted excerpt
+        <textarea
+          rows={3}
+          value={excerpt}
+          maxLength={600}
+          onChange={(e) => write(e.target.value)}
+        />
+      </label>
+      <label>
+        Permitted purpose
+        <select value={purpose} onChange={(e) => select(e.target.value)}>
+          <option value="discovery">Discovery only</option>
+          <option value="feasibility">Feasibility review</option>
+        </select>
+      </label>
+      <label>
+        Retrieved at (local time)
+        <input
+          type="datetime-local"
+          value={date}
+          onChange={(e) => stamp(e.target.value)}
+        />
+      </label>
+      <label>
+        Permission from retrieval
+        <select value={days} onChange={(e) => duration(Number(e.target.value))}>
+          <option value={1}>24 hours</option>
+          <option value={7}>7 days</option>
+        </select>
+      </label>
+      {!valid && (
+        <p role="alert">
+          Choose a past retrieval time with permission still in effect.
+        </p>
+      )}
+      {kind === "participant" && (
+        <label>
+          <input
+            type="checkbox"
+            checked={consent}
+            onChange={(e) => agree(e.target.checked)}
+          />{" "}
+          The participant agreed to this use
+        </label>
+      )}
+      <label>
+        <input
+          type="checkbox"
+          checked={permission}
+          onChange={(e) => allow(e.target.checked)}
+        />{" "}
+        I have permission for this purpose and period
+      </label>
+      <button
+        className="primary"
+        disabled={
+          !source.trim() ||
+          !excerpt.trim() ||
+          !valid ||
+          !permission ||
+          (kind === "participant" && !consent)
+        }
+        onClick={() =>
+          act("approve_snapshot", {
+            source,
+            excerpt,
+            kind,
+            purpose,
+            retrieved,
+            expires,
+            permission,
+            participant_consent: consent,
+          })
+        }
+      >
+        Approve snapshot
+      </button>
+    </div>
+  );
+}
+
+function FindingForm({ item, act }: { item?: Snapshot; act: TrialAction }) {
+  const [quote, edit] = useState(""),
+    [claim, write] = useState(""),
+    [uncertainty, explain] = useState(""),
+    [position, pick] = useState("support");
+  const excerpt = item?.excerpt ?? "",
+    offset = excerpt.indexOf(quote);
+  const unique =
+    !!quote.trim() && offset >= 0 && excerpt.lastIndexOf(quote) === offset;
+  const start = Array.from(excerpt.slice(0, offset)).length;
+  return (
+    <>
+      {item && (
+        <>
+          <label>
+            Exact quote
+            <textarea value={quote} onChange={(e) => edit(e.target.value)} />
+          </label>
+          {quote && !unique && (
+            <p>Copy a unique, exact passage from this excerpt.</p>
+          )}
+          <label>
+            Effect on the idea
+            <select value={position} onChange={(e) => pick(e.target.value)}>
+              <option value="support">Supports it</option>
+              <option value="contrary">Challenges it</option>
+            </select>
+          </label>
+        </>
+      )}
+      <label>
+        {item ? "Finding" : "Assumption"}
+        <textarea
+          maxLength={350}
+          value={claim}
+          onChange={(e) => write(e.target.value)}
+        />
+      </label>
+      <label>
+        What remains uncertain?
+        <input
+          value={uncertainty}
+          maxLength={300}
+          onChange={(e) => explain(e.target.value)}
+        />
+      </label>
+      <button
+        className="primary"
+        disabled={!claim.trim() || !uncertainty.trim() || (!!item && !unique)}
+        onClick={() =>
+          item
+            ? act("cite", {
+                source_id: item.id,
+                quote: {
+                  start,
+                  end: start + Array.from(quote).length,
+                  text: quote,
+                },
+                position,
+                claim,
+                uncertainty,
+              })
+            : act("hypothesis", { claim, uncertainty })
+        }
+      >
+        {item ? "Save citation" : "Save hypothesis"}
+      </button>
+    </>
+  );
+}
+
+export function TrialEvidence({
+  study,
+  act,
+  paused,
+}: {
+  study: Study;
+  act: TrialAction;
+  paused: boolean;
+}) {
+  const [form, show] = useState("");
+  const cancel = <button onClick={() => show("")}>Cancel</button>;
+  return (
+    <section className="trial-study">
+      <h2>Research and evidence</h2>
+      {study.gap && (
+        <p role="status">
+          <strong>No cited evidence yet</strong>
+          <br />
+          Record an assumption or cite a permitted snapshot. An assumption
+          cannot verify a claim.
+        </p>
+      )}
+      {study.conflict && (
+        <p className="trial-limit">
+          Sources disagree. Compare their quotes and limitations before relying
+          on either.
+        </p>
+      )}
+      {study.hypotheses.map((h, i) => (
+        <p key={i}>
+          Hypothesis · <strong>{h.claim}</strong>
+          <br />
+          {h.uncertainty}
+        </p>
+      ))}
+      {study.sources.map((item) => (
+        <section key={item.id} className="trial-source">
+          <small>
+            {kinds[item.kind]} · {item.purpose} only
+          </small>
+          <strong>{item.source}</strong>
+          <blockquote>{item.excerpt}</blockquote>
+          <small>
+            Retrieved {new Date(item.retrieved * 1000).toLocaleString()}
+            <br />
+            Expires {new Date(item.expires * 1000).toLocaleString()}
+          </small>
+          {study.claims
+            .filter((c) => c.source_id === item.id)
+            .map((c, i) => (
+              <p key={i}>
+                {c.position === "support" ? "Supports" : "Challenges"} ·{" "}
+                <strong>{c.claim}</strong>
+                <br />“{c.quote.text}”<br />
+                {c.uncertainty}
+              </p>
+            ))}
+          {form === item.id ? (
+            <>
+              <FindingForm item={item} act={act} />
+              {cancel}
+            </>
+          ) : (
+            !form &&
+            !paused && (
+              <button onClick={() => show(item.id)}>Cite this source</button>
+            )
+          )}
+          {form === "withdraw-" + item.id ? (
+            <>
+              <p>
+                Erase this excerpt and its citations? You’ll need to check
+                feasibility again.
+              </p>
+              <button
+                onClick={() => act("withdraw_source", { source_id: item.id })}
+              >
+                Confirm withdrawal
+              </button>
+              {cancel}
+            </>
+          ) : (
+            <button onClick={() => show("withdraw-" + item.id)}>
+              Withdraw source
+            </button>
+          )}
+        </section>
+      ))}
+      {!paused &&
+        (!form ? (
+          <>
+            <button onClick={() => show("snapshot")}>Add snapshot</button>
+            <button onClick={() => show("hypothesis")}>Add hypothesis</button>
+          </>
+        ) : form === "snapshot" ? (
+          <>
+            <SnapshotForm act={act} />
+            {cancel}
+          </>
+        ) : form === "hypothesis" ? (
+          <>
+            <FindingForm act={act} />
+            {cancel}
+          </>
+        ) : null)}
+    </section>
+  );
+}

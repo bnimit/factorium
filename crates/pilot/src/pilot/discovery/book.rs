@@ -45,6 +45,10 @@ async fn save(app: &App, c: &mut PgConnection, mut doc: Value) -> Api<Value> {
         doc["workspace"] = json!({"schema":"factorium.workspace.v1","parent":n-1,"generation":generation,"digest":hash(doc.to_string())});
     }
     let id = field(&doc, "id")?;
+    if n > 1 {
+        // A replaced note can no longer authorize access to the previous trial.
+        products::trials::retire_sources(c, app, id).await?;
+    }
     let sealed = seal(app, &label(app, id, n), &doc)?;
     sqlx::query("INSERT INTO discovery_versions(tenant,project,owner,id,revision,content) VALUES($1,$2,$3,$4,$5,$6)").bind(&app.policy.tenant).bind(&app.policy.project).bind(&app.policy.operator).bind(id).bind(n as i32).bind(sealed).execute(&mut *c).await.map_err(offline)?;
     audit(

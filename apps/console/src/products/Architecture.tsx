@@ -246,3 +246,87 @@ export function Acceptance({ w }: { w: Contract }) {
     </>
   );
 }
+
+const assessments = {
+  planning_only: [
+    "Device or service review required",
+    "Keep the original requirements. A browser experiment would need a separate project and your approval.",
+  ],
+  unverified: [
+    "Feasibility unverified",
+    "No current citation permits a feasibility review. Record a test or an observation first.",
+  ],
+  conflict: [
+    "Contrary evidence",
+    "Resolve the challenge before treating this as a candidate.",
+  ],
+  candidate: [
+    "Browser candidate",
+    "Check storage limits, data loss and device compatibility in a real test before relying on this proposal.",
+  ],
+};
+export type Assessment = {
+  state: keyof typeof assessments;
+  needs: string[];
+  sources: string[];
+};
+const capabilities = {
+  native: "Native app",
+  microphone: "Microphone",
+  device: "Other device features",
+  sync: "Shared access or cloud sync",
+  inference: "Automatic model inference",
+  service: "Server backend",
+};
+export function TrialFeasibility({
+  review,
+  saved,
+  act,
+}: {
+  review?: Assessment;
+  saved?: string[];
+  act: import("./Evidence").TrialAction;
+}) {
+  const [needs, choose] = useState(saved ?? []);
+  const current =
+    review && JSON.stringify(review.needs) === JSON.stringify(needs);
+  return (
+    <section className="trial-study">
+      <h2>Feasibility</h2>
+      <p>
+        The browser option supports one person on one device. Select any
+        requirements outside those limits. Only sources approved for feasibility
+        count.
+      </p>
+      {Object.entries(capabilities).map(([id, title]) => (
+        <label key={id}>
+          <input
+            type="checkbox"
+            checked={needs.includes(id)}
+            onChange={(e) =>
+              choose(
+                e.target.checked
+                  ? [...needs, id]
+                  : needs.filter((x) => x !== id),
+              )
+            }
+          />{" "}
+          {title}
+        </label>
+      ))}
+      <button onClick={() => act("assess", { needs })}>
+        Check feasibility
+      </button>
+      {current && (
+        <div className="brief" role="status">
+          <strong>{assessments[review.state][0]}</strong>
+          <p>{assessments[review.state][1]}</p>
+          <small>
+            Manual review · {review.sources.length} cited sources · No build
+            authorized
+          </small>
+        </div>
+      )}
+    </section>
+  );
+}

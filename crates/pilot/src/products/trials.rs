@@ -81,12 +81,26 @@ async fn access<'a>(
     Ok((s, d))
 }
 
-pub(in crate::pilot) async fn erase(db: &mut PgConnection, app: &App, id: &str) -> Api<()> {
+pub(in crate::pilot) async fn retire_sources(
+    db: &mut PgConnection,
+    app: &App,
+    id: &str,
+) -> Api<()> {
     sqlx::query("SELECT set_config('factorium.product_owner',$1,true)")
         .bind(&app.policy.operator)
         .execute(&mut *db)
         .await
         .map_err(offline)?;
+    sqlx::query("UPDATE trial_evidence SET sealed=NULL WHERE product=$1 AND sealed IS NOT NULL")
+        .bind(id)
+        .execute(&mut *db)
+        .await
+        .map_err(offline)?;
+    Ok(())
+}
+
+pub(in crate::pilot) async fn erase(db: &mut PgConnection, app: &App, id: &str) -> Api<()> {
+    retire_sources(db, app, id).await?;
     sqlx::query("UPDATE trial_revisions SET sealed=NULL WHERE product=$1 AND sealed IS NOT NULL")
         .bind(id)
         .execute(db)
@@ -100,6 +114,10 @@ pub(super) async fn purge(s: &mut Session<'_>) -> Api<()> {
         (SELECT 1 FROM discovery_versions d WHERE d.id=r.product AND d.owner=r.owner
           AND d.revision=r.revision AND d.content IS NOT NULL AND d.saved>now()-interval '30 days')")
         .execute(&mut *s.tx).await.map_err(offline)?;
+    sqlx::query("UPDATE trial_evidence e SET sealed=NULL WHERE e.sealed IS NOT NULL AND
+        (expires<=extract(epoch from clock_timestamp()) OR NOT EXISTS
+        (SELECT 1 FROM trial_revisions r WHERE r.product=e.product AND r.run=e.run AND r.sealed IS NOT NULL))")
+        .execute(&mut *s.tx).await.map_err(offline)?;
     Ok(())
 }
 
@@ -107,16 +125,18 @@ pub(super) async fn purge(s: &mut Session<'_>) -> Api<()> {
 fn questions(note: &str) -> (bool, Vec<&'static str>) {
     let lower = note.to_lowercase();
     let has = |terms: &[&str]| terms.iter().any(|t| lower.contains(t));
-    let audio = has(&[
-        "voice",
-        "recording",
-        "audio",
-        "microphone",
-        "speak ",
-        "spoken",
-        "dictat",
-        "transcri",
-    ]);
+    let audio = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| matches!(word, "voice" | "voices" | "voicenotes" | "voicenote"))
+        || has(&[
+            "recording",
+            "audio",
+            "microphone",
+            "speak ",
+            "spoken",
+            "dictat",
+            "transcri",
+        ]);
     let device = has(&[
         "android",
         "ios app",
@@ -165,6 +185,10 @@ fn update_questions(r: &mut Value) -> Api<()> {
     let answers = r["answers"].as_array().ok_or(BAD)?;
     let qs = r["questions"].as_array().ok_or(BAD)?;
     let skipped = answers.iter().filter(|v| v.is_null()).count();
+    let device_answer = answers
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|a| questions(a).0);
     let next = qs.get(answers.len()).filter(|_| skipped < 3).cloned();
     let unknowns: Vec<_> = qs
         .iter()
@@ -172,6 +196,9 @@ fn update_questions(r: &mut Value) -> Api<()> {
         .filter(|(i, _)| answers.get(*i).is_none_or(Value::is_null))
         .map(|(_, q)| q.clone())
         .collect();
+    if device_answer {
+        r["planning_only"] = json!(true);
+    }
     r["state"] = json!(if next.is_some() {
         "asking"
     } else if unknowns.is_empty() {
@@ -254,7 +281,7 @@ fn apply(r: &mut Value, c: &Command) -> Api<()> {
     update_questions(r)
 }
 
-fn label(s: &Session<'_>, product: &str, run: &str, seq: i64) -> String {
+pub(super) fn label(s: &Session<'_>, product: &str, run: &str, seq: i64) -> String {
     let p = &s.app.policy;
     format!(
         "trial/{}/{}/{}/{product}/{run}/{seq}",
@@ -301,7 +328,7 @@ async fn append(
             .map_err(offline)?;
         None
     } else {
-        check(seq <= 100)?;
+        check(seq <= 100 || action == "withdraw_source")?;
         Some(json!(
             s.app.vault.seal(&label(&s, id, run, seq), &r.to_string())?
         ))
@@ -347,6 +374,7 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
     check(
         r["revision"] == d["revision"] && r["product"] == id && r["run"] == run && r["seq"] == seq,
     )?;
+    memory::project_evidence(s, &mut r).await?;
     r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
     Ok(r)
 }
@@ -481,7 +509,7 @@ async fn command(
     }
     let mut r = load(&mut s, &d, Some(&run)).await?;
     check(r["seq"] == c.expected_seq && r["subject_digest"] == c.subject_digest)?;
-    if !matches!(c.action.as_str(), "withdraw" | "delete") {
+    if !matches!(c.action.as_str(), "withdraw" | "delete" | "withdraw_source") {
         check(d["expired"] != true && d["creator"]["phase"] != "paused")?;
         if r["origin"] == "simulated" && c.action != "correct" {
             check(
@@ -491,7 +519,26 @@ async fn command(
         }
     }
     r.as_object_mut().ok_or(BAD)?.remove("subject_digest");
-    apply(&mut r, &c)?;
+    match c.action.as_str() {
+        "approve_snapshot" | "cite" | "hypothesis" | "withdraw_source" | "assess" => {
+            check(
+                r["state"] == "confirmed"
+                    && (r["paused"] == false || c.action == "withdraw_source"),
+            )?;
+            research::trial_action(&mut s, &mut r, &c.action, c.payload).await?;
+        }
+        _ => {
+            apply(&mut r, &c)?;
+            if matches!(c.action.as_str(), "correct" | "withdraw" | "delete") {
+                memory::forget_evidence(&mut s, &r, None).await?;
+                r["assessment"] = Value::Null;
+                r["needs"] = json!([]);
+                r["hypotheses"] = json!([]);
+            }
+        }
+    }
+    // Source text is only in the separately erasable evidence records.
+    r.as_object_mut().ok_or(BAD)?.remove("research");
     append(s, r, &c.command_id, &fp, &c.action).await
 }
 
@@ -504,5 +551,9 @@ mod tests {
         assert!(device && qs[0].contains("offline") && qs[1].contains("excluded"));
         assert!(questions("Delivery due 03/04").1[0].contains("date"));
         assert!(!questions("Count library books").0);
+        assert!(!questions("Send an invoice").0);
+        let mut draft = json!({"answers":["Require an Android microphone"], "questions":["What is essential?"],"planning_only":false});
+        update_questions(&mut draft).unwrap();
+        assert_eq!(draft["planning_only"], true);
     }
 }

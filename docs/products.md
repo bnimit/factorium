@@ -20,6 +20,16 @@ The original note stays visible. **Correct summary** starts the questions again.
 
 If a reviewer has accepted a simulated intake suggestion and you have added it to the draft, you can reuse its question and quotes without another call. Selecting the unavailable live option keeps the plan manual. **Withdraw and erase** removes the plan's content and leaves the source note. The server retains command receipts and activity metadata. A local demo ends when its disposable database stops.
 
+#### Research and feasibility
+
+After **Confirm summary**, use **Add hypothesis** for an assumption you still need to test. The evidence gap stays visible until you cite a source. This manual review runs no search and sends nothing to a model.
+
+1. Choose **Add snapshot**. Name a fictional source, select observation, reference or participant feedback and paste a short permitted excerpt. Exclude identifying details. Supply the actual retrieval time and choose discovery or feasibility. Only approve a period you have permission for, either 24 hours or seven days from retrieval. Feedback also requires participant consent.
+2. Select **Cite this source**. Copy a unique passage exactly. Record what it supports or challenges and what remains uncertain. Matching the words cannot establish that the finding is true. Compare conflicting findings yourself.
+3. Under **Feasibility**, select any required device or service features and choose **Check feasibility**. Only citations permitted for feasibility count. A browser candidate still needs testing. A native app or microphone requirement keeps the idea in planning. This check never authorizes a build.
+
+**Withdraw source** works while paused. Confirming withdrawal erases the excerpt and its citations. Expired evidence drops out automatically. Recheck feasibility whenever the evidence changes. Correcting the summary clears attached research. Saving a new version of the original draft removes the previous plan’s snapshots and citations.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

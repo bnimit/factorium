@@ -486,3 +486,22 @@ main.engineering {
   line-height: 1.15;
   margin: 18px 0;
 }
+
+.trial-study {
+  border-top: 3px solid #087df5;
+  margin: 24px 0;
+  padding-bottom: 12px;
+}
+.trial-source {
+  border-left: 4px solid #00b782;
+  padding-left: 14px;
+  margin: 20px 0;
+}
+.trial-source small {
+  margin: 10px 0;
+}
+.trial-source blockquote {
+  border: none;
+  padding: 0;
+  white-space: pre-wrap;
+}

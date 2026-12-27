@@ -69,6 +69,85 @@ try {
     await click("Withdraw and erase");
     await click("Confirm erasure");
     await see("Confirm note and start");
+  } else if (stage === "research") {
+    const fill = (label, text) =>
+      area.getByLabel(label, { exact: true }).fill(text);
+    await see("No cited evidence yet");
+    await click("Add hypothesis");
+    await fill("Assumption", "Counting takes too long");
+    await fill("What remains uncertain?", "Needs a timing study");
+    await click("Save hypothesis");
+    await see("Counting takes too long");
+    await see("No cited evidence yet");
+    await click("Add snapshot");
+    await fill("Source name", "Garden trial");
+    await fill("Permitted excerpt", "🌱 Two gardeners finished.");
+    await area.getByLabel("Permitted purpose").selectOption("feasibility");
+    const approve = area.getByRole("button", { name: "Approve snapshot" });
+    assert(await approve.isDisabled());
+    await area.getByLabel("I have permission").check();
+    await fill("Source name", "Second garden trial");
+    assert(await approve.isDisabled());
+    await fill("Source name", "Garden trial");
+    await area.getByLabel("I have permission").check();
+    await approve.click();
+    await see("Garden trial");
+    await click("Cite this source");
+    const quote = area.getByRole("textbox", { name: "Exact quote" });
+    await quote.fill("A third gardener");
+    const cite = area.getByRole("button", { name: "Save citation" });
+    assert(await cite.isDisabled());
+    await quote.fill("Two gardeners finished.");
+    await fill("Finding", "The task was completed");
+    await fill("What remains uncertain?", "Small sample");
+    await cite.click();
+    await see("The task was completed");
+    await click("Check feasibility");
+    await see("Browser candidate");
+    await page.reload();
+    await see("Browser candidate");
+    const disconnected = await context.newPage();
+    await disconnected.route("**/trials", async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.current.research.sources[0].expires = Date.now() / 1000 + 2;
+      await route.fulfill({ response, json: data });
+    });
+    await disconnected.goto(url);
+    const plan = disconnected.getByRole("region", { name: "Guided discovery" });
+    await plan.getByText("Browser candidate").waitFor();
+    await disconnected.route("**/*", (route) => route.abort());
+    await plan.getByText(/A permission expired/).waitFor({ timeout: 5000 });
+    assert(!/Garden trial|Browser candidate/.test(await plan.innerText()));
+    await disconnected.close();
+    await area.getByLabel("Microphone").check();
+    await click("Check feasibility");
+    await see("Device or service review required");
+    await click("Withdraw source");
+    await click("Confirm withdrawal");
+    await see("No cited evidence yet");
+    assert(await area.getByLabel("Microphone").isChecked());
+    assert(
+      !/Garden trial|Browser candidate|task was completed|Device or service review required/.test(
+        await area.innerText(),
+      ),
+    );
+    await see("Counting takes too long");
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    // An older intake server still serves confirmed summaries during rollback.
+    await page.route("**/trials", async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      delete data.current.research;
+      await route.fulfill({ response, json: data });
+    });
+    await page.reload();
+    await see("Confirmed summary");
+    assert.equal(await area.getByText("Check feasibility").count(), 0);
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

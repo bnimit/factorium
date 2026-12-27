@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { request, type Product } from "./Workspace";
 
+import { TrialEvidence, type Study } from "./Evidence";
+import { TrialFeasibility, type Assessment } from "./Architecture";
+
 type Draft = {
+  research?: Study;
+  assessment?: Assessment;
+  needs?: string[];
   run: string;
   seq: number;
   subject_digest: string;
@@ -28,6 +34,18 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
     [value, write] = useState(""),
     [edit, mode] = useState(""),
     [source, choose] = useState("manual");
+  const deadline = Math.min(
+    ...(draft?.research?.sources.map((s) => s.expires * 1000) ?? []),
+  );
+  const [expired, hide] = useState<number>();
+  useEffect(() => {
+    if (!Number.isFinite(deadline)) return;
+    const timer = setTimeout(
+      () => hide(deadline),
+      Math.max(0, deadline - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [deadline]);
   useEffect(() => {
     let closed = false;
     request<{ current: Draft | null }>(root)
@@ -187,6 +205,31 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                 </p>
               ))}
             </details>
+            {d.state === "confirmed" &&
+              d.research &&
+              !edit &&
+              (expired === deadline || deadline <= Date.now() ? (
+                <p role="status">
+                  A permission expired. Waiting for current evidence.
+                </p>
+              ) : (
+                <>
+                  <TrialEvidence
+                    key={"evidence" + d.subject_digest}
+                    study={d.research}
+                    act={act}
+                    paused={d.paused}
+                  />
+                  {!d.paused && (
+                    <TrialFeasibility
+                      key={"fit" + d.subject_digest}
+                      review={d.assessment}
+                      saved={d.needs}
+                      act={act}
+                    />
+                  )}
+                </>
+              ))}
             {edit === "erase" ? (
               <>
                 <p>
@@ -206,7 +249,10 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                     onChange={(e) => write(e.target.value)}
                   />
                 </label>
-                <p>This restarts the questions and keeps the original note.</p>
+                <p>
+                  This restarts the questions and clears attached research and
+                  feasibility decisions. The original note stays saved.
+                </p>
                 <button
                   disabled={!value.trim()}
                   onClick={() => act("correct", { text: value })}

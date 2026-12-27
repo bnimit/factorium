@@ -47,7 +47,19 @@ Under `/v1/products/{id}/trials`, POST a fresh UUID in `command_id`, the saved p
 
 GET the collection for `current`, GET `/{run}` for the latest plan or GET `/{run}/events?after=0` for redacted changes. POST to `/{run}/commands` with `command_id`, `expected_seq`, `subject_digest`, `action` and `payload`. Supply `{"text":"..."}` for `correct`, `answer` or `resolve`. Use `{}` for `skip`, `pause`, `resume`, `confirm`, `withdraw` or `delete`. Repeat the identical command ID and body after a lost response. Reload on 409 and correct invalid fields on 422. Encrypted revisions follow the source retention window. Erasure leaves the receipt and redacted event metadata.
 
-Run `python3 -B tools/trial_flow.py --case intent_continuity --browser --faults` with the local prerequisites below.
+Confirmed plans accept the following commands. Read the current `research` and `assessment` before each edit. An expiry can change `subject_digest` without advancing the sequence.
+
+| Action | JSON payload fields |
+|---|---|
+| `hypothesis` | `claim` and `uncertainty` strings |
+| `approve_snapshot` | `source`, `excerpt`, `kind` (observation, participant or reference), `purpose` (discovery or feasibility), Unix seconds `retrieved` and `expires`, `permission: true` and a boolean `participant_consent` true exactly for participant feedback |
+| `cite` | `source_id` from `research.sources[].id`, `claim`, `uncertainty`, `position` (support or contrary) and `quote` containing exact `text` and zero-based Unicode scalar offsets `start` inclusive and `end` exclusive within the excerpt |
+| `assess` | `needs` array of distinct values from native, microphone, device, sync, inference and service. Use an empty array when none apply. |
+| `withdraw_source` | `source_id` only. Also available during a pause. |
+
+Plans allow eight hypotheses, eight active snapshots and sixteen current citations. Permissions must be active and end within seven days of retrieval. Source material and citations are encrypted separately from the intake history. Reads exclude expired grants and the retention sweep clears expired records. A changed evidence set invalidates the assessment. Only feasibility citations contribute to a manual assessment. No command grants execution rights.
+
+Run `python3 -B tools/trial_flow.py --case intent_continuity --browser --faults` and `python3 -B tools/trial_flow.py --case evidence_rights --browser --faults` with the local prerequisites below.
 
 ## Local checks
 
