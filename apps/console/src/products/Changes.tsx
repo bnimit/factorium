@@ -290,3 +290,114 @@ export function Changes({ doc, call }: { doc: Product; call: typeof request }) {
     </section>
   );
 }
+
+export type RepairState = {
+  state:
+    | "diagnosis"
+    | "review"
+    | "repair"
+    | "retry"
+    | "retest"
+    | "verified"
+    | "stopped";
+  used: number;
+  role?: string;
+  path?: string;
+  tree?: string;
+  decision?: string;
+  reason?: string;
+  code?: string;
+};
+const recoveryMessages: Record<string, string> = {
+  infrastructure:
+    "Checks could not finish. Ask the operator to restore the isolated worker.",
+  grader:
+    "The evaluator needs attention. Have the operator check the case set before a fresh review.",
+  ambiguous: "Clarify the requirement and review a new plan.",
+  policy:
+    "A safety check blocked work. Ask the operator to review the evidence.",
+  repeat:
+    "The same failure returned. Review the requirement and the failed version with an engineer.",
+  budget:
+    "No repair allowance remains. Review the scope and budget before starting new work.",
+  uncertain:
+    "The charge is unresolved. The maximum remains held. Ask the operator to reconcile it before any new work.",
+  rejected:
+    "The provider declined the request. Review the route and approval before starting new work.",
+};
+const issueLabels: Record<string, string> = {
+  layout: "The page does not fit the tested screen.",
+  controls: "A control failed an accessibility check.",
+  persistence: "Saved data did not survive as expected.",
+  calculation: "The app returned an incorrect result.",
+};
+export function TrialRepair({
+  recovery: r,
+  last,
+  act,
+}: {
+  recovery?: RepairState;
+  last?: { tree: string };
+  act: import("./Evidence").TrialAction;
+}) {
+  if (!r || (r.state === "verified" && !r.used)) return null;
+  return (
+    <section className="trial-health" aria-label="Repair status">
+      <h4>
+        {r.state === "review"
+          ? "Repair review"
+          : r.state === "stopped"
+            ? "Repairs paused"
+            : "Repair status"}
+      </h4>
+      <p>{r.used} of 2 repairs used</p>
+      {last && <p>Last verified tree · {last.tree.slice(0, 12)}</p>}
+      {r.code && <p>{issueLabels[r.code]}</p>}
+      {r.path && (
+        <p>
+          {r.role} · <strong>{r.path}</strong>
+        </p>
+      )}
+      {r.state === "diagnosis" && <p>Waiting for a signed diagnosis.</p>}
+      {r.state === "review" && (
+        <>
+          <p>
+            Only the listed file can change. Tests stay protected. This approval
+            cannot send a request or spend funds.
+          </p>
+          <button
+            onClick={() =>
+              act("approve_repair", { tree: r.tree, decision: r.decision })
+            }
+          >
+            Approve one-file repair
+          </button>
+        </>
+      )}
+      {r.state === "repair" && <p>Waiting for a separately signed patch.</p>}
+      {r.state === "retry" && (
+        <>
+          <p>
+            A worker interruption prevented verification. You can request one
+            more check of these same files.
+          </p>
+          <button onClick={() => act("retry_checks", { tree: r.tree })}>
+            Request another check
+          </button>
+        </>
+      )}
+      {r.state === "retest" && (
+        <p>Waiting for independent checks of the full app.</p>
+      )}
+      {r.state === "stopped" && (
+        <p>
+          {recoveryMessages[r.reason ?? ""] ??
+            "Ask the operator to review this run."}
+        </p>
+      )}
+      {r.state === "verified" && (
+        <p>The repaired version passed independent checks.</p>
+      )}
+    </section>
+  );
+}

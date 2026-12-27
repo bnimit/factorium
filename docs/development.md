@@ -101,6 +101,20 @@ Submit the returned `report` and `signatures` with `evaluate_source`. Every sign
 
 Run `python3 -B tools/trial_flow.py --case independent_verdict --browser --faults` for the disposable browser example.
 
+### Handle a failed trial check
+
+Read `tasks.recovery` for the current decision, `tasks.last_verified` for the last passing tree and `repair_work` for the role-specific request. Only send the disclosed context to that role. The diagnostic uses a fixed category and one authorized source file. Evaluator cases, private answers and other files stay outside the request.
+
+| Action | Payload and effect |
+|---|---|
+| `diagnose` | A separately reviewed turn with `proof` and `result`. Return `decision` of `repair` with the proposed `path`, or `clarify` alone to stop. |
+| `approve_repair` | Copy the exact failed `tree` and diagnosis `decision` digest from the current recovery record. |
+| `repair_patch` | New `proof` and a single `result` patch with task `repair`, operation `replace` and the current tree, path, preimage, content, output hash and criteria. Rebuild the new inventory and submit all independent results again. |
+| `retry_checks` | Supply the same `tree` after an infrastructure interruption. Read the new target before the single recheck. |
+| `repair_incident` | A reviewer and gateway signed `proof` with outcome `rejected` or `uncertain` and null provider, response and usage fields. The run stops. Uncertain usage retains the maximum in `incident.held`. |
+
+Every decision requires a current sequence and subject digest. On conflict reload the run. A failed repair cannot replace the last verified record. Repairs cannot modify tests, add files or change dependencies. Run `python3 -B tools/trial_flow.py --case repair_budget --browser --faults` with the local prerequisites below.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.

@@ -208,7 +208,7 @@ pub(in crate::pilot::products) async fn action(
     payload: Value,
     key: &str,
 ) -> Api<()> {
-    check(eligible(r) && r["paused"] == false)?;
+    check(eligible(r) && r["paused"] == false && r["incident"].is_null())?;
     let seq = r["seq"].as_i64().ok_or(BAD)?;
     match name {
         "plan_work" => {

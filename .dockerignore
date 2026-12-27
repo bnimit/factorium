@@ -4,6 +4,7 @@
 !config/
 config/**
 !config/*.json
+!config/author-fixtures.sha256
 !crates/
 crates/**
 !crates/*/

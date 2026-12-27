@@ -1,3 +1,4 @@
+import { TrialRepair, type RepairState } from "./Changes";
 import {
   TrialSource,
   type TrialVersion,
@@ -14,7 +15,12 @@ import { TrialFeasibility, type Assessment } from "./Architecture";
 
 type Draft = {
   design?: TrialDesign;
-  tasks?: TrialWork & { verdict?: TrialVerdict; versions?: TrialVersion[] };
+  tasks?: TrialWork & {
+    recovery?: RepairState;
+    last_verified?: { tree: string };
+    verdict?: TrialVerdict;
+    versions?: TrialVersion[];
+  };
   source_work?: Record<string, unknown>;
   can_sketch?: boolean;
   has_reviewer?: boolean;
@@ -264,6 +270,11 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                                   work={d.tasks}
                                   act={act}
                                 >
+                                  <TrialRepair
+                                    recovery={d.tasks?.recovery}
+                                    last={d.tasks?.last_verified}
+                                    act={act}
+                                  />
                                   <TrialSource
                                     versions={d.tasks?.versions}
                                     verdict={d.tasks?.verdict}

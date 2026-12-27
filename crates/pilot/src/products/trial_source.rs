@@ -76,7 +76,7 @@ pub(in crate::pilot::products) fn contexts(r: &Value) -> Api<Value> {
 }
 
 // A negative screen, never a claim that a program is correct.
-fn original(p: &PatchV1, examples: &Value) -> bool {
+pub(in crate::pilot::products) fn original(p: &PatchV1, examples: &Value) -> bool {
     let compact = p.content.split_whitespace().collect::<String>();
     let digest = hash(&compact);
     if compact.is_empty()
@@ -192,6 +192,8 @@ pub(in crate::pilot::products) fn action(
         let both = trial_merge(&base(w)?, &w["pending"], &["backend", "frontend"])?;
         let files = trial_merge(&both, &w["pending"], &["integration"])?;
         let inventory = candidate::trial_inventory(w, files)?;
+        w["recovery"] = Value::Null;
+        w["verdict"] = Value::Null;
         let proposals = w["pending"].take();
         w["pending"] = json!({});
         w["versions"]

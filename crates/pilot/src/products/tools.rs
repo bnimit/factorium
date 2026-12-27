@@ -491,7 +491,22 @@ pub(super) async fn command(
 /// integration context and never forward evidence or evaluator examples.
 pub(super) fn trial_reads(w: &Value, role: &str, files: &Value, write: &[&str]) -> Api<Value> {
     let mut reads = json!({});
-    for wave in [&w["versions"][0]["proposals"], &w["pending"]] {
+    let mut waves = Vec::new();
+    for version in w["versions"].as_array().ok_or(BAD)? {
+        waves.push(&version["proposals"]);
+        for repair in version["repairs"].as_array().into_iter().flatten() {
+            let patch = &repair["patch"];
+            let path = field(patch, "path")?;
+            if (write.contains(&path) || role == "integration")
+                && files[path] == patch["output_hash"]
+            {
+                check(hash(field(patch, "content")?) == files[path])?;
+                reads[path] = patch["content"].clone();
+            }
+        }
+    }
+    waves.push(&w["pending"]);
+    for wave in waves {
         let Some(proposals) = wave.as_object() else {
             continue;
         };

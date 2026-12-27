@@ -1,5 +1,7 @@
 //! Ordered source activity and disposable, owner-controlled preview branches.
 use super::*;
+#[path = "trial_repair.rs"]
+pub(in crate::pilot::products) mod repair;
 use factorium_domain::catalog::{CATALOG, GRAPH};
 
 // All writes, including agent dispatch, hold the workspace control lock.

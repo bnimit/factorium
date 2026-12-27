@@ -439,7 +439,7 @@ pub(super) fn trial_action(app: &App, r: &mut Value, action: &str, payload: Valu
         trial_plan::advance(r, field(&target, "stage")?, result.clone())?;
     }
     r["tasks"]["verdict"] = result;
-    Ok(())
+    tasks::iteration::repair::after_verdict(r)
 }
 
 #[cfg(test)]

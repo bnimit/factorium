@@ -246,6 +246,11 @@ try {
     await see("Independent verification");
     await see("All required checks passed");
     await area.getByText("storage · pass", { exact: true }).first().waitFor();
+  } else if (stage === "repair") {
+    await see("Repair review");
+    await see("src/style.css");
+    await click("Approve one-file repair");
+    await see("Waiting for a separately signed patch.");
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

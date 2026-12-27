@@ -1,5 +1,5 @@
 //! Owner-only discovery. A trial never issues a build grant or a provider request.
-use super::tasks::trial_plan;
+use super::tasks::{iteration::repair, trial_plan};
 use super::*;
 use axum::routing::post;
 use factorium_domain::creation::IntentV1;
@@ -357,6 +357,7 @@ async fn append(
         "subject_digest",
         "source_work",
         "verification_target",
+        "repair_work",
         "can_sketch",
         "has_reviewer",
     ] {
@@ -391,10 +392,13 @@ async fn append(
     let p = &s.app.policy;
     let effect = match action {
         "preflight" | "review_work" => r["tasks"]["effect"].as_str(),
-        "record_stage" | "submit_patch" | "critique" => r["tasks"]["effects"]
-            .as_array()
-            .and_then(|a| a.last())
-            .and_then(Value::as_str),
+        "repair_incident" => r["incident"]["proof"]["receipt"]["effect"].as_str(),
+        "record_stage" | "submit_patch" | "critique" | "diagnose" | "repair_patch" => {
+            r["tasks"]["effects"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(Value::as_str)
+        }
         _ => None,
     };
     sqlx::query("INSERT INTO trial_revisions(tenant,project,owner,product,revision,run,seq,command,fingerprint,action,origin,sealed,effect)
@@ -485,8 +489,12 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
         );
     }
     trial_plan::refresh(s, &mut r).await?;
+    if r["tasks"].is_object() {
+        repair::refresh(&mut r["tasks"]);
+    }
     r["source_work"] = authoring::trial_source::contexts(&r)?;
     r["verification_target"] = verification::trial_target(s.app, &r)?;
+    r["repair_work"] = repair::context(&r)?;
     r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
     Ok(r)
 }
@@ -637,6 +645,9 @@ async fn command(
         }
     }
     match c.action.as_str() {
+        "diagnose" | "approve_repair" | "repair_patch" | "retry_checks" | "repair_incident" => {
+            repair::action(s.app, &mut r, &c.action, c.payload)?
+        }
         "critique" | "evaluate_source" => {
             verification::trial_action(s.app, &mut r, &c.action, c.payload)?
         }

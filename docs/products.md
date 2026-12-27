@@ -64,6 +64,14 @@ A separate evaluator rebuilds the same files twice and checks the app in narrow 
 
 Only a complete passing report for the current version permits a change. The critic can flag a concern but cannot certify the app. A passing offline report covers the tested interactions only. It does not grant permission to publish.
 
+#### Review a repair
+
+When independent checks find a defect, the service identifies an affected file and asks for a signed diagnosis. In **Repair review**, check the problem, file and responsible role. **Approve one-file repair** limits the proposed change to that file on the failed version. The author still needs a separately reviewed request. This control cannot spend funds or start a model call.
+
+The previous source remains in the encrypted history. A replacement must pass the complete independent check again. The last verified tree stays visible during a change. Two repairs are available across the original and revised versions together. A repeated failure, a safety issue or an exhausted allowance stops repairs. Clarify an ambiguous requirement or ask the operator to inspect a grader failure before starting new work.
+
+A worker interruption allows one request to recheck the same files without changing code. A provider rejection stops that request. If a charge is uncertain, the maximum remains held. Do not resubmit the request. Have the operator reconcile the charge separately. This workflow cannot release a hold.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

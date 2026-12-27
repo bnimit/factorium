@@ -539,6 +539,7 @@ export function TrialSource({
                   {o.role
                     ? [
                         o.role,
+                        o.kind,
                         o.generation === 1 ? "Original" : "Change",
                         o.model,
                       ].join(" · ")

@@ -205,7 +205,7 @@ pub(super) fn trial_inventory(w: &Value, files: Value) -> Api<Value> {
         let kind = field(&origins[path], "kind")?;
         counts[kind] = json!(counts[kind].as_u64().ok_or(BAD)? + 1);
     }
-    check(counts["generated"] == 6)?;
+    check(counts["generated"].as_u64().ok_or(BAD)? + counts["repaired"].as_u64().ok_or(BAD)? == 6)?;
     let mut inv = json!({"schema":"source.inventory.v2","plan":w["digest"],"parent":parent,"tree":tree,
         "recipe":build::trial_recipe(),"files":files,"origins":origins,"counts":counts,
         "change":w["change"],"head":w["head"]});

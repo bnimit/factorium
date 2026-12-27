@@ -1226,3 +1226,181 @@ def independent_verdict(args):
         check_trial(t, d, args)
 
     source_lineage(args, check)
+
+
+def repair_budget(args):
+    from verification_checks import critiqued, signed_report
+
+    def break_layout(files):
+        files["src/style.css"] += " section{min-width:900px}"
+
+    def exercise(t, d, content):
+        d = critiqued(t, d)
+        d = send(t, d, "evaluate_source", **signed_report(t, d))
+        assert d["tasks"]["verdict"]["failed"] == ["responsive"]
+        assert d.get("repair_work"), "missing scoped repair"
+        assert d["repair_work"]["role"] == "review"
+        assert d["tasks"]["recovery"]["role"] == "frontend"
+        assert "13:101" not in json.dumps(d["repair_work"])
+        assert "domain.test" not in json.dumps(d["repair_work"])
+
+        d = diagnosis(t, d)
+        review = d["tasks"]["recovery"]
+        send(t, d, "approve_repair", 409, tree="a" * 64, decision=review["decision"])
+        if args.browser:
+            browser(t, "repair")
+            d = t.api(t.run)
+        else:
+            d = approve_one(t, d)
+        ctx = d["repair_work"]
+        assert ctx["role"] == "frontend" and ctx["write"] == ["src/style.css"]
+        assert "13:101" not in json.dumps(ctx) and "domain.test" not in json.dumps(ctx)
+        prior = d["tasks"]["versions"][0]["inventory"]
+        old = d["tasks"]["verdict"]["proof"]
+        changed = ctx["source"].replace("min-width:900px", "max-width:100%")
+        patch = make_patch(ctx, changed)
+        for invalid in [
+            patch | dict(path="src/domain.test.mjs"),
+            patch | dict(input_tree="a" * 64),
+            patch | dict(base_hash="b" * 64),
+            make_patch(ctx, ctx["source"]),
+        ]:
+            send(t, d, "repair_patch", 409, **turn_proof(t, d, invalid))
+        proof = turn_proof(t, d, patch)
+        send(
+            t, d, "repair_patch", 409, result=patch, proof=review["diagnosis"]["proof"]
+        )
+        d = send(t, d, "repair_patch", **proof)
+        send(t, d, "repair_patch", 409, **proof)
+        send(t, d, "evaluate_source", 409, **old)
+        ver = d["tasks"]["versions"][0]
+        assert ver["repairs"][0]["before"] == prior
+        assert ver["inventory"]["counts"]["repaired"] == 1
+        assert ver["inventory"]["tree"] != prior["tree"]
+        t.restart()
+        assert t.api(t.run)["verification_target"] == d["verification_target"]
+        d = send(t, d, "evaluate_source", **signed_report(t, d))
+        assert (
+            d["tasks"]["verdict"]["outcome"] == "pass"
+            and d["tasks"]["last_verified"]["tree"] == ver["inventory"]["tree"]
+        )
+        assert d["tasks"]["recovery"]["used"] == 1 and not Stream.calls
+        assert "max-width" not in json.dumps(t.api(t.run + "/events"))
+
+    def turn_proof(t, d, result):
+        c = d["repair_work"]
+        proof = signed_control(t, d, c["task"], c["role"], c, result, c["write"])
+        return dict(result=result, proof=proof)
+
+    def diagnosis(t, d):
+        result = dict(decision="repair", path=d["repair_work"]["path"])
+        p = turn_proof(t, d, result)
+        send(t, d, "diagnose", 422, result=result, proof={})
+        d = send(t, d, "diagnose", **p)
+        send(t, d, "diagnose", 409, **p)
+        assert d["tasks"]["recovery"]["state"] == "review" and not d["repair_work"]
+        return d
+
+    def approve_one(t, d):
+        review = d["tasks"]["recovery"]
+        return send(
+            t, d, "approve_repair", tree=review["tree"], decision=review["decision"]
+        )
+
+    def make_patch(ctx, src):
+        from product_runner import sha
+
+        return dict(
+            task="repair",
+            criteria=ctx["checks"],
+            path=ctx["path"],
+            input_tree=ctx["tree"],
+            base_hash=ctx["base"],
+            operation="replace",
+            content=src,
+            output_hash=sha(src.encode()),
+        )
+
+    source_lineage(args, exercise, break_layout)
+    if args.faults:
+        from product_runner import sha, canonical
+        from types import SimpleNamespace
+
+        def fault(t, d, name, value="failed"):
+            # Disposable judge attestations for deterministic decision branches.
+            target = d["verification_target"]
+            checks = {k: "pass" for k in target["criteria"]}
+            checks[name] = value
+            report = dict(
+                checks=checks, distribution="a" * 64, target=sha(canonical(target))
+            )
+            signatures = {
+                k: control_signature(
+                    t, "judge", ["source.verdict.v2", sha(canonical(report)), k]
+                )
+                for k in checks
+            }
+            return send(t, d, "evaluate_source", report=report, signatures=signatures)
+
+        def branches(t, d, content):
+            d = critiqued(t, d)
+            if branch == "retry":
+                d = fault(t, d, "storage", "infrastructure")
+                assert (
+                    d["tasks"]["recovery"]["state"] == "retry" and not d["repair_work"]
+                )
+                d = send(t, d, "retry_checks", tree=d["tasks"]["recovery"]["tree"])
+                d = fault(t, d, "behavior", "grader")
+                assert (
+                    d["tasks"]["recovery"]["reason"] == "grader"
+                    and not d["repair_work"]
+                )
+                return
+            d = fault(t, d, "responsive")
+            if branch in ("uncertain", "rejected"):
+                proof = turn_proof(t, d, dict(decision="repair", path="src/style.css"))[
+                    "proof"
+                ]
+                receipt = proof["receipt"]
+                receipt.update(
+                    outcome=branch,
+                    micros=None,
+                    input_tokens=None,
+                    output_tokens=None,
+                    response=None,
+                    provider_id=None,
+                )
+                send(t, d, "repair_incident", 409, proof=proof)
+                proof["signature"] = control_signature(t, "gateway", receipt)
+                d = send(t, d, "repair_incident", proof=proof)
+                assert (d["tasks"]["held"] > 0) == (branch == "uncertain")
+                assert (
+                    not d["repair_work"] and d["tasks"]["recovery"]["reason"] == branch
+                )
+                send(t, d, "repair_incident", 409, proof=proof)
+                t.restart()
+                assert t.api(t.run)["incident"] == d["incident"]
+                send(t, d, "plan_work", 409, calls=24, seconds=1800)
+                return
+            for criterion in (
+                ["responsive"] if branch == "repeat" else ["accessibility", "negative"]
+            ):
+                d = approve_one(t, diagnosis(t, d))
+                ctx = d["repair_work"]
+                source = ctx["source"].replace("margin:0", "margin:1rem")
+                if ctx["path"].endswith(".css"):
+                    source += "button{font-size:16px}"
+                else:
+                    source = source.replace("<button ", "<button type='button' ")
+                patch = turn_proof(t, d, make_patch(ctx, source))
+                d = send(t, d, "repair_patch", **patch)
+                d = fault(t, d, criterion)
+            assert d["tasks"]["recovery"]["reason"] == branch and not d["repair_work"]
+            send(t, d, "repair_patch", 409, **patch)
+            send(t, d, "diagnose", 409, **patch)
+
+        for branch in ["repeat", "budget", "retry", "uncertain", "rejected"]:
+            source_lineage(SimpleNamespace(browser=False, faults=False), branches)
+    print(
+        "PASS independent retest, scoped approval, stale patch, repeat, two-repair cap, grader, infrastructure and payment stops"
+    )

@@ -190,6 +190,25 @@ impl ProductKeys {
                 .all(|s| STANDARD.decode(s).is_ok_and(|k| k.len() == 32))
     }
     pub fn verify(&self, request: &Value, receipt: &Value, proof: &Value) -> bool {
+        receipt["outcome"] == "received" && self.signed(request, receipt, proof)
+    }
+
+    pub fn incident(&self, request: &Value, proof: &Value) -> bool {
+        let receipt = &proof["receipt"];
+        matches!(receipt["outcome"].as_str(), Some("uncertain" | "rejected"))
+            && [
+                "response",
+                "micros",
+                "input_tokens",
+                "output_tokens",
+                "provider_id",
+            ]
+            .iter()
+            .all(|k| receipt.get(k) == Some(&Value::Null))
+            && self.signed(request, receipt, proof)
+    }
+
+    fn signed(&self, request: &Value, receipt: &Value, proof: &Value) -> bool {
         use base64::{Engine, engine::general_purpose::STANDARD};
         use ring::signature::{ED25519, UnparsedPublicKey};
         let verify = |key: &str, doc: &Value, name: &str| {
@@ -210,7 +229,6 @@ impl ProductKeys {
             && receipt["schema"] == "product.receipt.v2"
             && receipt["origin"] == PRODUCT_ORIGIN
             && receipt["subject"] == hash(request.to_string())
-            && receipt["outcome"] == "received"
             && verify(&self.reviewer, request, "review")
             && verify(&self.gateway, receipt, "signature")
     }

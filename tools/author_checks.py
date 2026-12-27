@@ -121,6 +121,14 @@ def original_app(t):
             )
             == "missing_form"
         )
+    # The negative controls use the blank starter alone. Keep them outside
+    # the lease for the independently approved candidate.
+    if t.args.faults:
+        for path, value in [
+            ("src/domain.mjs", b"import 'other-dependency'"),
+            ("src/View.tsx", b"const bad: number='wrong'"),
+        ]:
+            rejected(isolated.build, blank | {path: value})
     endpoint = BASE + "/source-builder"
 
     def queue():
@@ -255,11 +263,6 @@ def original_app(t):
                 invalid = deepcopy(job)
                 invalid["patches"]["src/main.tsx"]["patch"][prop] = value
                 rejected(author_worker.materialize, invalid)
-            for path, value in [
-                ("src/domain.mjs", b"import 'other-dependency'"),
-                ("src/View.tsx", b"const bad: number='wrong'"),
-            ]:
-                rejected(isolated.build, blank | {path: value})
         dist, assets = author_worker.execute(job)
         if t.args.browser:
             assert (

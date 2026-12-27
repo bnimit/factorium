@@ -172,8 +172,11 @@ def trial_source(versions):
     source = runner.browser_starter()
     origins = {name: dict(kind="supplied") for name in source}
     effects = set()
+    require(sum(len(v.get("repairs", [])) for v in versions) <= 2)
     for generation, version in enumerate(versions, 1):
-        inv = version["inventory"]
+        repairs = version.get("repairs", [])
+        chain = [r["before"] for r in repairs] + [version["inventory"]]
+        inv = chain[0]
         require(inv["schema"] == "source.inventory.v2")
         require(
             inv["digest"]
@@ -245,10 +248,76 @@ def trial_source(versions):
                     origins[path] = origin
                     source[path] = data
                 require(seen and (generation == 2 or seen == PATHS[role]))
-        require(inv["origins"] == origins and inv["files"] == inventory(source))
-        require(inv["tree"] == sha(canonical(inventory(source))) != inv["parent"])
-        require(
-            inv["counts"]
-            == dict(supplied=len(source) - 6, generated=6, human=0, repaired=0)
-        )
+        for index, current in enumerate(chain):
+            if index:
+                prior = chain[index - 1]
+                item = repairs[index - 1]
+                patch = item["patch"]
+                path = patch["path"]
+                origin = current["origins"][path]
+                receipt = item["proof"]["receipt"]
+                require(current["parent"] == patch["input_tree"] == prior["tree"])
+                require(
+                    current["recipe"] == prior["recipe"]
+                    and current["plan"] == prior["plan"]
+                    and current["change"] == prior["change"]
+                )
+                require(
+                    origin["kind"] == "repaired" and origin["generation"] == generation
+                )
+                require(path in PATHS[origin["role"]] and path != "src/domain.test.mjs")
+                require(
+                    patch["operation"] == "replace"
+                    and patch["task"] == "repair"
+                    and patch["criteria"]
+                )
+                require(receipt["origin"] == origin["origin"] == "offline_control")
+                require(
+                    origin["effect"] == receipt["effect"]
+                    and receipt["effect"] not in effects
+                )
+                effects.add(receipt["effect"])
+                require(
+                    origin["response"]
+                    == origin["patch"]
+                    == sha(canonical(patch))
+                    == receipt["response"]
+                )
+                require(
+                    origin["request"] == receipt["subject"]
+                    and item["context"] == origin["input"]
+                )
+                data = patch["content"].encode()
+                require(0 < len(data) <= 8192 and b"\0" not in data)
+                require(
+                    sha(data)
+                    == patch["output_hash"]
+                    != patch["base_hash"]
+                    == sha(source[path])
+                    == origin["before"]
+                )
+                source[path] = data
+                origins[path] = origin
+            require(
+                current["digest"]
+                == sha(canonical({k: v for k, v in current.items() if k != "digest"}))
+            )
+            require(
+                current["origins"] == origins and current["files"] == inventory(source)
+            )
+            require(
+                current["tree"]
+                == sha(canonical(inventory(source)))
+                != current["parent"]
+            )
+            fixed = sum(o["kind"] == "repaired" for o in origins.values())
+            require(
+                current["counts"]
+                == dict(
+                    supplied=len(source) - 6,
+                    generated=6 - fixed,
+                    human=0,
+                    repaired=fixed,
+                )
+            )
     return source

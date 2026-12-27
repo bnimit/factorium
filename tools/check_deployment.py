@@ -21,6 +21,8 @@ def render(image, host, stage="serve", success=True):
 
 dockerfile = Path("Dockerfile").read_text()
 context = set(Path(".dockerignore").read_text().splitlines())
+# The source admission check embeds these fingerprints in the release binary.
+assert "!config/author-fixtures.sha256" in context
 for asset in ("products.js", "products.css"):
     assert f"apps/console/dist/{asset}" in dockerfile
     assert f"!apps/console/dist/{asset}" in context
