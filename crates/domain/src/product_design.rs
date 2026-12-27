@@ -280,3 +280,122 @@ mod tests {
         }
     }
 }
+
+/// The renderer accepts this exact representation only. Text is inert.
+pub fn trial_sketch(contract: &Value, layout: &str, seq: i64, until: u64) -> Option<Value> {
+    let storage = contract["data"]["storage"].as_str()?;
+    let stories = contract["stories"].as_array()?;
+    if contract["confirmed"] != true
+        || !matches!(layout, "guided" | "overview")
+        || !matches!(storage, "local" | "session")
+        || !matches!(
+            contract["assessment"]["state"].as_str(),
+            Some("candidate" | "unverified")
+        )
+        || contract["conflict"] == true
+        || !(1..=12).contains(&stories.len())
+    {
+        return None;
+    }
+    let constraints = contract["terms"]["constraints"].as_array()?;
+    let exclusions = contract["terms"]["exclusions"].as_array()?;
+    for value in constraints
+        .iter()
+        .chain(exclusions)
+        .map(|v| &v["text"])
+        .chain([&contract["risk"]])
+    {
+        let value = value.as_str()?;
+        if !text(value, 512) || value.contains(['<', '>']) {
+            return None;
+        }
+    }
+    // Decline a sketch when the selected lifetime contradicts an explicit need.
+    for value in stories.iter().chain(constraints) {
+        let line = value["text"].as_str()?.to_lowercase();
+        let incompatible = if storage == "session" {
+            [
+                "across visits",
+                "after restart",
+                "after reopening",
+                "between sessions",
+            ]
+        } else {
+            [
+                "session only",
+                "no persistence",
+                "until the tab closes",
+                "clear on close",
+            ]
+        };
+        if incompatible.iter().any(|phrase| line.contains(phrase)) {
+            return None;
+        }
+    }
+    let mut screens = vec![];
+    for story in stories {
+        let title = story["text"].as_str()?;
+        if !label(title) || !matches!(story["operation"].as_str(), Some("split" | "sum" | "save")) {
+            return None;
+        }
+        let examples: Vec<_> = contract["examples"]
+            .as_array()?
+            .iter()
+            .filter(|v| v["story"] == story["id"])
+            .collect();
+        if examples.is_empty()
+            || examples.iter().any(|x| {
+                x["goal"] != story["goal"]
+                    || x["unit"] != story["unit"]
+                    || x["operation"] != story["operation"]
+                    || !x["input"].as_str().is_some_and(label)
+                    || !x["expected"].as_str().is_some_and(label)
+            })
+        {
+            return None;
+        }
+        screens.push(json!({"story":story["id"],"goal":story["goal"],"title":title,"operation":story["operation"],"unit":story["unit"],"widget":"example-picker","label":"Choose an example","examples":examples}));
+    }
+    let mut deps = vec![];
+    const LOCK: &str =
+        include_str!("../../../fixtures/product-starters/browser-local-v1/package-lock.json");
+    let lock: Value = serde_json::from_str(LOCK).ok()?;
+    for name in ["react", "react-dom", "scheduler"] {
+        let pkg = &lock["packages"][format!("node_modules/{name}")];
+        deps.push(json!({"name":name,"version":pkg["version"].as_str()?,"integrity":pkg["integrity"].as_str()?}));
+    }
+    Some(
+        json!({"schema":"trial.sketch.v1","scope":contract["digest"],"version":contract["version"],
+        "seq":seq,"until":until,"layout":layout,"keyboard":true,
+        "screens":screens,"states":["empty","ready","error","recovery"],
+        "constraints":contract["terms"]["constraints"],"exclusions":contract["terms"]["exclusions"],
+        "data":{"id":contract["data"]["id"],"storage":storage,"schema":"entries v1 (id, goal, input, result)","interfaces":["save(entry)","read(id)","remove(id)"]},
+        "gap":contract["gap"],"risks":[contract["risk"],if storage=="local"{"Clearing browser data removes every entry."}else{"Closing the tab removes every entry."}],
+        "lock":hash(LOCK),"dependencies":deps}),
+    )
+}
+
+#[cfg(test)]
+mod trial_tests {
+    use super::*;
+    #[test]
+    fn reject_unrenderable_or_unsupported_sketch() {
+        let mut c = json!({"confirmed":true,"risk":"Local loss","terms":{"constraints":[],"exclusions":[]},"data":{"storage":"local"},"assessment":{"state":"candidate"},
+            "stories":[{"id":"a","text":"Save entry","operation":"save"}],
+            "examples":[{"story":"a","operation":"save","input":"x","expected":"x"}]});
+        assert!(trial_sketch(&c, "guided", 1, 1).is_some());
+        assert!(trial_sketch(&c, "canvas", 1, 1).is_none());
+        c["data"]["storage"] = json!("cloud");
+        assert!(trial_sketch(&c, "guided", 1, 1).is_none());
+        c["data"]["storage"] = json!("session");
+        c["risk"] = json!("<img onerror=alert(1)>");
+        assert!(trial_sketch(&c, "guided", 1, 1).is_none());
+        c["risk"] = json!("Local loss");
+        c["terms"] = json!({"constraints":[{"text":"Must persist across visits"}],"exclusions":[]});
+        assert!(trial_sketch(&c, "guided", 1, 1).is_none());
+        c["data"]["storage"] = json!("local");
+        assert!(trial_sketch(&c, "guided", 1, 1).is_some());
+        c["stories"][0]["text"] = json!("<svg>");
+        assert!(trial_sketch(&c, "guided", 1, 1).is_none());
+    }
+}

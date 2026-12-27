@@ -1161,10 +1161,12 @@ const instructions = {
 export function TrialScope({
   terms,
   contract: c,
+  children,
   act,
 }: {
   terms: Terms;
   contract?: TrialContract;
+  children?: React.ReactNode;
   act: import("./Evidence").TrialAction;
 }) {
   const [editing, edit] = useState(!c),
@@ -1390,6 +1392,7 @@ export function TrialScope({
             >
               Edit scope
             </button>
+            {c.confirmed && children}
           </>
         )
       )}

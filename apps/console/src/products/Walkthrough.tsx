@@ -347,3 +347,261 @@ export function CreatorDesign({
     </section>
   );
 }
+
+type SketchScreen = {
+  story: string;
+  title: string;
+  widget: string;
+  unit: string;
+  operation: string;
+  label: string;
+  examples: { id: string; input: string; expected: string }[];
+};
+export type TrialDesign = {
+  digest: string;
+  state: "draft" | "pending" | "reviewed" | "declined";
+  engineering?: { reason: string };
+  subject: {
+    schema: string;
+    layout: string;
+    version: number;
+    until: number;
+    keyboard: boolean;
+    states: string[];
+    screens: SketchScreen[];
+    constraints: { text: string }[];
+    exclusions: { text: string }[];
+    data: { storage: string; schema: string; interfaces: string[] };
+    risks: string[];
+    gap: boolean;
+    lock: string;
+    dependencies: { name: string; version: string }[];
+  };
+};
+
+function SketchStep({ screen }: { screen: SketchScreen }) {
+  const [id, choose] = useState(""),
+    [tried, attempt] = useState(false);
+  const example = screen.examples.find((x) => x.id === id);
+  return (
+    <div className="sketch-step">
+      <h3>{screen.title}</h3>
+      <small>
+        {screen.operation} · {screen.unit}
+      </small>
+      <label>
+        {screen.label}
+        <select
+          value={id}
+          onChange={(e) => {
+            choose(e.target.value);
+            attempt(false);
+          }}
+        >
+          <option value="">Select a saved input</option>
+          {screen.examples.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.input}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button className="primary" onClick={() => attempt(true)}>
+        Try example
+      </button>
+      {tried && !example ? (
+        <p role="alert">Select an example and try again.</p>
+      ) : (
+        <div role="status">
+          {!example ? (
+            "No example selected"
+          ) : tried ? (
+            <p>
+              Expected result · <strong>{example.expected}</strong>
+            </p>
+          ) : (
+            "Ready to try"
+          )}
+        </div>
+      )}
+      <button
+        onClick={() => {
+          choose("");
+          attempt(false);
+        }}
+      >
+        Reset example
+      </button>
+    </div>
+  );
+}
+
+export function SketchPanel({ design }: { design: TrialDesign }) {
+  const s = design.subject;
+  const [index, go] = useState(0);
+  if (
+    s.schema !== "trial.sketch.v1" ||
+    !s.keyboard ||
+    !["guided", "overview"].includes(s.layout) ||
+    s.states.join() !== "empty,ready,error,recovery" ||
+    !s.screens.length ||
+    s.screens.some(
+      (row) =>
+        row.widget !== "example-picker" || !row.label || !row.examples.length,
+    )
+  )
+    return <p role="alert">This sketch cannot be displayed.</p>;
+  const guided = s.layout === "guided";
+  return (
+    <section aria-label="Interactive sketch" className="trial-sketch">
+      <h2>Interactive sketch</h2>
+      <p>
+        Revision {s.version} · This shows saved examples only. No app is running
+        and no entries are stored.
+      </p>
+      {guided && s.screens.length > 1 && (
+        <div>
+          <button disabled={!index} onClick={() => go(index - 1)}>
+            Previous goal
+          </button>
+          <button
+            disabled={index === s.screens.length - 1}
+            onClick={() => go(index + 1)}
+          >
+            Next goal
+          </button>
+          <p aria-live="polite">
+            Goal {index + 1} of {s.screens.length}
+          </p>
+        </div>
+      )}
+      {s.screens.map(
+        (row, i) =>
+          (!guided || i === index) && (
+            <SketchStep key={row.story} screen={row} />
+          ),
+      )}
+      <h3>Constraints</h3>
+      {s.constraints.map((x, i) => (
+        <p key={i}>{x.text}</p>
+      ))}
+      {!s.constraints.length && <p>None recorded</p>}
+      <h3>Out of scope</h3>
+      {s.exclusions.map((x, i) => (
+        <p key={i}>{x.text}</p>
+      ))}
+      {!s.exclusions.length && <p>None recorded</p>}
+      {s.gap && <p>No cited evidence. The examples still need validation.</p>}
+      <h3>Storage and risks</h3>
+      <p>
+        {s.data.storage === "local" ? "Local browser" : "Session only"} ·{" "}
+        {s.data.schema}
+      </p>
+      {s.risks.map((x, i) => (
+        <p key={i}>{x}</p>
+      ))}
+      <details>
+        <summary>Interfaces and locked dependencies</summary>
+        <p>{s.data.interfaces.join(" · ")}</p>
+        {s.dependencies.map((x) => (
+          <p key={x.name}>
+            {x.name} {x.version}
+          </p>
+        ))}
+        <small>Lock digest · {s.lock}</small>
+        <small>Review digest · {design.digest}</small>
+      </details>
+      <small>Expires {new Date(s.until * 1000).toLocaleString()}</small>
+    </section>
+  );
+}
+
+export function TrialWalkthrough({
+  design,
+  digest,
+  available,
+  reviewer,
+  act,
+}: {
+  design?: TrialDesign;
+  digest: string;
+  available: boolean;
+  reviewer: boolean;
+  act: import("./Evidence").TrialAction;
+}) {
+  const [share, consent] = useState(false),
+    [layout, choose] = useState("guided");
+  if (!design)
+    return available ? (
+      <section className="trial-study">
+        <h2>Try the design</h2>
+        <label>
+          Show goals
+          <select value={layout} onChange={(e) => choose(e.target.value)}>
+            <option value="guided">One at a time</option>
+            <option value="overview">All together</option>
+          </select>
+        </label>
+        <button
+          className="primary"
+          onClick={() => act("draft_design", { digest, layout })}
+        >
+          Create sketch
+        </button>
+      </section>
+    ) : (
+      <p className="trial-limit">
+        Planning only. Review the device needs, evidence conflicts and example
+        limits before sketching.
+      </p>
+    );
+  return (
+    <>
+      <SketchPanel design={design} />
+      {design.state === "draft" && !reviewer ? (
+        <p>
+          Ask the workspace operator to configure a separate engineering lead
+          before review.
+        </p>
+      ) : design.state === "draft" ? (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              checked={share}
+              onChange={(e) => consent(e.target.checked)}
+            />{" "}
+            Share this sketch, constraints, exclusions, risks and examples with
+            the engineering lead. I approve this version for review.
+          </label>
+          <button
+            className="primary"
+            disabled={!share}
+            onClick={() =>
+              act("approve_design", { digest: design.digest, share: true })
+            }
+          >
+            Request feasibility review
+          </button>
+        </>
+      ) : (
+        <>
+          <h3 role="status">
+            {
+              {
+                pending: "Waiting for engineering review",
+                reviewed: "Feasibility reviewed",
+                declined: "Changes requested",
+              }[design.state]
+            }
+          </h3>
+          <p>{design.engineering?.reason}</p>
+        </>
+      )}
+      <button onClick={() => act("withdraw_design", {})}>
+        Withdraw sketch
+      </button>
+      <small>Review only · No code quote or build authorized</small>
+    </>
+  );
+}

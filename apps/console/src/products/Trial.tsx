@@ -1,3 +1,4 @@
+import { TrialWalkthrough, type TrialDesign } from "./Walkthrough";
 import { useEffect, useState } from "react";
 import { TrialScope, type TrialContract, type Terms } from "./Definition";
 import { request, type Product } from "./Workspace";
@@ -6,6 +7,9 @@ import { TrialEvidence, type Study } from "./Evidence";
 import { TrialFeasibility, type Assessment } from "./Architecture";
 
 type Draft = {
+  design?: TrialDesign;
+  can_sketch?: boolean;
+  has_reviewer?: boolean;
   terms?: Terms;
   contract?: TrialContract;
   research?: Study;
@@ -38,6 +42,7 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
     [edit, mode] = useState(""),
     [source, choose] = useState("manual");
   const deadline = Math.min(
+    (draft?.design?.subject.until ?? Infinity) * 1000,
     ...(draft?.research?.sources.map((s) => s.expires * 1000) ?? []),
   );
   const [expired, hide] = useState<number>();
@@ -235,7 +240,17 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                           terms={d.terms}
                           contract={d.contract}
                           act={act}
-                        />
+                        >
+                          {d.contract?.confirmed && (
+                            <TrialWalkthrough
+                              design={d.design}
+                              digest={d.contract.digest}
+                              act={act}
+                              available={!!d.can_sketch}
+                              reviewer={!!d.has_reviewer}
+                            />
+                          )}
+                        </TrialScope>
                       )}
                     </TrialFeasibility>
                   )}

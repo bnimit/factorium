@@ -362,7 +362,7 @@ pub(super) async fn queue(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json
         }
     }
     let valid_for = s.until.saturating_sub(now());
-    s.finish(json!({"items":items,"designs":designs,"valid_for":valid_for,"simulation":cfg!(debug_assertions)}))
+    s.finish(json!({"trial_review":app.policy.products.as_ref().is_some_and(|p|p.trials),"items":items,"designs":designs,"valid_for":valid_for,"simulation":cfg!(debug_assertions)}))
         .await
 }
 

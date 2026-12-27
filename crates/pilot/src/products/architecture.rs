@@ -256,3 +256,67 @@ pub(super) fn trial_assessment(r: &Value, payload: Value) -> Api<Value> {
         "origin":"manual","dispatch":false}),
     )
 }
+
+fn new_subject(r: &Value, layout: &str, seq: i64, until: u64) -> Option<Value> {
+    factorium_domain::product_design::trial_sketch(&r["contract"], layout, seq, until)
+}
+
+pub(super) fn current_sketch(r: &Value) -> bool {
+    let d = &r["design"];
+    let subject = &d["subject"];
+    let Some(until) = subject["until"].as_u64().filter(|t| *t > now()) else {
+        return false;
+    };
+    let (Some(layout), Some(seq)) = (subject["layout"].as_str(), subject["seq"].as_i64()) else {
+        return false;
+    };
+    d["digest"] == hash(subject.to_string())
+        && new_subject(r, layout, seq, until).as_ref() == Some(subject)
+}
+
+pub(super) fn trial_design(
+    r: &mut Value,
+    action: &str,
+    payload: Value,
+    owner: &str,
+    lead: Option<&str>,
+) -> Api<()> {
+    check(r["contract"]["confirmed"] == true && r["paused"] == false)?;
+    match action {
+        "draft_design" => {
+            let layout = field(&payload, "layout")?;
+            if !matches!(layout, "guided" | "overview")
+                || payload != json!({"layout":layout,"digest":payload["digest"]})
+            {
+                return Err(BAD);
+            }
+            check(payload["digest"] == r["contract"]["digest"])?;
+            let mut until = now() + 86400;
+            for src in r["research"]["sources"].as_array().ok_or(BAD)? {
+                until = until.min(src["expires"].as_u64().ok_or(BAD)?);
+            }
+            check(until > now())?;
+            let subject = new_subject(r, layout, r["seq"].as_i64().ok_or(BAD)? + 1, until)
+                .ok_or(S::CONFLICT)?;
+            r["design"] = json!({"digest":hash(subject.to_string()),"state":"draft","subject":subject,"dispatch":false});
+        }
+        "approve_design" => {
+            check(
+                lead.is_some_and(|l| l != owner)
+                    && current_sketch(r)
+                    && r["design"]["state"] == "draft"
+                    && payload == json!({"digest":r["design"]["digest"],"share":true}),
+            )?;
+            r["design"]["creator"] = json!({"digest":payload["digest"],"actor":owner,"at":now()});
+            r["design"]["state"] = json!("pending");
+        }
+        "withdraw_design" => {
+            check(payload == json!({}) && r["design"].is_object())?;
+            r["design"] = Value::Null;
+        }
+        _ => return Err(BAD),
+    }
+    r["tasks"] = Value::Null;
+    r["quote"] = Value::Null;
+    Ok(())
+}

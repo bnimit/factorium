@@ -71,6 +71,7 @@ def browser(t, stage):
                 origin=f"http://127.0.0.1:{t.port}",
                 token=token(t.tmp, "operator"),
                 stage=stage,
+                engineer=token(t.tmp, "engineer") if stage == "design" else None,
                 path=t.root,
             )
         ).encode(),
@@ -397,7 +398,17 @@ def evidence_rights(args):
 
 
 def grocery(t):
-    d = confirmed(t, "Split grocery costs in cents. No chart.")
+    d = start(t, "Split grocery costs in cents. No chart.")
+    while d["question"]:
+        answer = "One household"
+        if "never" in d["question"]:
+            answer = "Upload personal details"
+        elif "currency" in d["question"]:
+            answer = "Use cents and assign the remainder to the first eligible people"
+        elif "eligible" in d["question"]:
+            answer = "Only those who shared that item"
+        d = send(t, d, "answer", text=answer)
+    d = send(t, d, "confirm")
     return send(t, d, "assess", needs=[])
 
 
@@ -518,3 +529,153 @@ def scope_trace(args):
         if args.browser:
             grocery(t)
             browser(t, "scope")
+
+
+def sketch_ready(t):
+    d = grocery(t)
+    return sign_scope(t, send(t, d, "save_scope", **scope(d)))
+
+
+def sketch(t, d):
+    return send(t, d, "draft_design", digest=d["contract"]["digest"], layout="guided")
+
+
+def design_match(args):
+    with workspace() as t:
+        t.policy["products"].update(
+            engineering_lead="engineer",
+            design_evaluator="case-worker",
+            trial_build_cap_micros=0,
+        )
+        t.restart()
+        d = sketch_ready(t)
+        d = sketch(t, d)
+        from design_evaluator import check_sketch
+
+        design = d["design"]
+        subject = design["subject"]
+        check_sketch(design, d["contract"])
+        from product_runner import sha, canonical
+
+        for mutation in [
+            dict(states=["ready", "error", "recovery"]),
+            dict(states=["empty", "ready", "recovery"]),
+            dict(keyboard=False),
+            dict(screens=[subject["screens"][0] | dict(widget="html")]),
+            dict(dependencies=[]),
+        ]:
+            fake = subject | mutation
+            try:
+                check_sketch(
+                    dict(subject=fake, digest=sha(canonical(fake))), d["contract"]
+                )
+            except ValueError:
+                continue
+            raise AssertionError("invalid sketch accepted")
+        assert "No chart" in json.dumps(subject["exclusions"])
+        assert design["state"] == "draft" and not d["dispatch"]
+        for patch in [
+            dict(widget="iframe"),
+            dict(layout="<img>"),
+            dict(storage="cloud"),
+            dict(states=["ready"]),
+            dict(keyboard=False),
+        ]:
+            send(
+                t,
+                d,
+                "draft_design",
+                422,
+                **(dict(layout="guided", digest=d["contract"]["digest"]) | patch),
+            )
+        queue = "/v1/products/trial-review"
+        t.api(queue, status=403)
+        assert not t.api(queue, role="engineer")["items"]
+        send(t, d, "approve_design", 409, digest=design["digest"], share=False)
+        send(t, d, "approve_design", 409, digest="0" * 64, share=True)
+        d = send(t, d, "approve_design", digest=design["digest"], share=True)
+        item = t.api(queue, role="engineer")["items"][0]
+        assert (
+            item["design"]["digest"] == design["digest"]
+            and "research" not in item
+            and "answers" not in item
+        )
+        vote = dict(
+            product=d["product"],
+            run=d["run"],
+            expected_seq=d["seq"],
+            command_id=uid(),
+            digest=design["digest"],
+            approve=True,
+            reason="All example states checked",
+        )
+        t.api(queue, vote, status=403)
+        t.api(queue, vote, role="reviewer", status=403)
+        t.api(queue, vote | dict(digest="0" * 64), role="engineer", status=409)
+        d = send(t, d, "pause")
+        assert not t.api(queue, role="engineer")["items"]
+        t.api(queue, vote, role="engineer", status=409)
+        d = send(t, d, "resume")
+        vote.update(expected_seq=d["seq"])
+        assert t.api(queue, vote, "engineer") == t.api(queue, vote, "engineer")
+        t.api(queue, vote | dict(approve=False), "engineer", 409)
+        assert (
+            sql(
+                t.pg,
+                "SELECT count(*) FROM pilot_audit WHERE actor='engineer' AND event='trial.changed'",
+            )
+            == "1"
+        )
+        t.restart()
+        d = t.api(t.run)
+        assert (
+            d["design"]["state"] == "reviewed"
+            and d["design"]["creator"]["digest"]
+            == d["design"]["engineering"]["digest"]
+            == design["digest"]
+        )
+        assert not d["dispatch"] and not t.api(queue, role="engineer")["items"]
+        d = send(t, d, "save_scope", **scope(d))
+        assert not d.get("design")
+        t.api(queue, vote | dict(command_id=uid()), "engineer", 409)
+        d = sketch(t, sign_scope(t, d))
+        d = send(t, d, "approve_design", digest=d["design"]["digest"], share=True)
+        d = send(
+            t,
+            d,
+            "hypothesis",
+            claim="One item may suffice",
+            uncertainty="Need evidence",
+        )
+        assert not d.get("design") and not t.api(queue, role="engineer")["items"]
+        d = sketch_ready(t)
+        d = send(
+            t, d, "draft_design", digest=d["contract"]["digest"], layout="overview"
+        )
+        d = send(t, d, "approve_design", digest=d["design"]["digest"], share=True)
+        reject = vote | dict(
+            product=d["product"],
+            run=d["run"],
+            command_id=uid(),
+            approve=False,
+            digest=d["design"]["digest"],
+            expected_seq=d["seq"],
+            reason="Needs a boundary case",
+        )
+        t.api(queue, reject, "engineer")
+        d = t.api(t.run)
+        assert d["design"]["state"] == "declined" and not d["dispatch"]
+        send(t, d, "approve_design", 409, digest=reject["digest"], share=True)
+        d = send(t, d, "withdraw_design")
+        assert not d.get("design") and d["contract"]["confirmed"]
+        d = grocery(t)
+        d = send(t, d, "assess", needs=["service"])
+        d = sign_scope(t, send(t, d, "save_scope", **scope(d)))
+        send(t, d, "draft_design", 409, digest=d["contract"]["digest"], layout="guided")
+        assert not Stream.calls
+        print(
+            "PASS locked design, scope, independent decisions, paused and superseded subjects and device controls"
+        )
+        if args.browser:
+            sketch_ready(t)
+            browser(t, "design")

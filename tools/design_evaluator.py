@@ -139,3 +139,44 @@ if __name__ == "__main__":
     )
     for item in worker("next")["items"]:
         worker(**observe(item, directory))
+
+
+def check_sketch(design, contract):
+    """Independently check the offline review package against the saved scope."""
+    subject = design["subject"]
+    require(sha(canonical(subject)) == design["digest"])
+    require(subject["scope"] == contract["digest"] and contract["confirmed"])
+    require(subject["exclusions"] == contract["terms"]["exclusions"])
+    require(
+        subject["states"] == ["empty", "ready", "error", "recovery"]
+        and subject["keyboard"] is True
+    )
+    require(
+        subject["data"]["storage"]
+        == contract["data"]["storage"]
+        in ("local", "session")
+    )
+    lock = Path(
+        "fixtures/product-starters/browser-local-v1/package-lock.json"
+    ).read_bytes()
+    require(subject["lock"] == sha(lock))
+    packages = json.loads(lock)["packages"]
+    require(
+        subject["dependencies"]
+        == [
+            dict(
+                name=k,
+                version=packages["node_modules/" + k]["version"],
+                integrity=packages["node_modules/" + k]["integrity"],
+            )
+            for k in ("react", "react-dom", "scheduler")
+        ]
+    )
+    require(len(subject["screens"]) == len(contract["stories"]) > 0)
+    for screen, story in zip(subject["screens"], contract["stories"]):
+        require(screen["story"] == story["id"] and screen["title"] == story["text"])
+        require(screen["widget"] == "example-picker" and screen["label"])
+        require(
+            screen["examples"]
+            == [x for x in contract["examples"] if x["story"] == story["id"]]
+        )

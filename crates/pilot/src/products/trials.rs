@@ -5,6 +5,10 @@ use factorium_domain::creation::IntentV1;
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route(
+            "/v1/products/trial-review",
+            get(review_queue).post(review_design),
+        )
         .route("/v1/products/{id}/trials", get(current).post(create))
         .route("/v1/products/{id}/trials/{run}", get(view))
         .route("/v1/products/{id}/trials/{run}/events", get(events))
@@ -36,6 +40,16 @@ async fn access<'a>(
     product: &str,
     write: bool,
 ) -> Api<(Session<'a>, Value)> {
+    headers(app, h, write)?;
+    let mut s = Session::begin(app, h).await?;
+    let d = s.snapshot(product).await?;
+    if d["creator"].is_object() && !creator::enabled(app) {
+        return Err(S::NOT_FOUND);
+    }
+    Ok((s, d))
+}
+
+fn headers(app: &App, h: &HeaderMap, write: bool) -> Api<()> {
     if !app.policy.products.as_ref().is_some_and(|p| p.trials) {
         return Err(S::NOT_FOUND);
     }
@@ -73,12 +87,7 @@ async fn access<'a>(
     {
         return Err(S::UNSUPPORTED_MEDIA_TYPE);
     }
-    let mut s = Session::begin(app, h).await?;
-    let d = s.snapshot(product).await?;
-    if d["creator"].is_object() && !creator::enabled(app) {
-        return Err(S::NOT_FOUND);
-    }
-    Ok((s, d))
+    Ok(())
 }
 
 pub(in crate::pilot) async fn retire_sources(
@@ -86,6 +95,26 @@ pub(in crate::pilot) async fn retire_sources(
     app: &App,
     id: &str,
 ) -> Api<()> {
+    clear_material(db, app, id, false).await
+}
+
+pub(in crate::pilot) async fn erase(db: &mut PgConnection, app: &App, id: &str) -> Api<()> {
+    clear_material(db, app, id, true).await
+}
+
+// Parent writes can be authorized by an engineer. Scope only the erasure to
+// the product owner. The caller's command receipt uses its original RLS role.
+async fn clear_material(
+    db: &mut PgConnection,
+    app: &App,
+    id: &str,
+    include_intake: bool,
+) -> Api<()> {
+    let prior: Option<String> =
+        sqlx::query_scalar("SELECT current_setting('factorium.product_owner',true)")
+            .fetch_one(&mut *db)
+            .await
+            .map_err(offline)?;
     sqlx::query("SELECT set_config('factorium.product_owner',$1,true)")
         .bind(&app.policy.operator)
         .execute(&mut *db)
@@ -96,13 +125,17 @@ pub(in crate::pilot) async fn retire_sources(
         .execute(&mut *db)
         .await
         .map_err(offline)?;
-    Ok(())
-}
-
-pub(in crate::pilot) async fn erase(db: &mut PgConnection, app: &App, id: &str) -> Api<()> {
-    retire_sources(db, app, id).await?;
-    sqlx::query("UPDATE trial_revisions SET sealed=NULL WHERE product=$1 AND sealed IS NOT NULL")
+    if include_intake {
+        sqlx::query(
+            "UPDATE trial_revisions SET sealed=NULL WHERE product=$1 AND sealed IS NOT NULL",
+        )
         .bind(id)
+        .execute(&mut *db)
+        .await
+        .map_err(offline)?;
+    }
+    sqlx::query("SELECT set_config('factorium.product_owner',$1,true)")
+        .bind(prior)
         .execute(db)
         .await
         .map_err(offline)?;
@@ -315,6 +348,16 @@ async fn append(
     fp: &str,
     action: &str,
 ) -> Api<Json<Value>> {
+    // Never persist transient evidence or read digests in any command path.
+    for key in [
+        "terms",
+        "research",
+        "subject_digest",
+        "can_sketch",
+        "has_reviewer",
+    ] {
+        r.as_object_mut().ok_or(BAD)?.remove(key);
+    }
     let seq = r["seq"].as_i64().ok_or(BAD)? + 1;
     r["seq"] = json!(seq);
     let id = field(&r, "product")?;
@@ -340,7 +383,12 @@ async fn append(
         .bind(&p.tenant).bind(&p.project).bind(&p.operator).bind(id).bind(r["revision"].as_i64().ok_or(BAD)?)
         .bind(run).bind(seq).bind(key).bind(fp).bind(action).bind(field(&r,"origin")?).bind(sealed)
         .execute(&mut *s.tx).await.map_err(offline)?;
-    audit(&mut s.tx, &p.operator, "trial.changed", fp).await?;
+    let actor = if action == "engineering_review" {
+        field(&r["design"]["engineering"], "actor")?
+    } else {
+        &p.operator
+    };
+    audit(&mut s.tx, actor, "trial.changed", fp).await?;
     s.finish(json!({"run":run,"seq":seq})).await
 }
 
@@ -377,6 +425,30 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
     )?;
     memory::project_evidence(s, &mut r).await?;
     contract::project_scope(&mut r);
+    if r["design"].is_object() && !architecture::current_sketch(&r) {
+        for k in ["design", "tasks", "quote"] {
+            r[k] = Value::Null;
+        }
+    }
+    if r["contract"]["confirmed"] == true {
+        r["can_sketch"] = json!(
+            factorium_domain::product_design::trial_sketch(
+                &r["contract"],
+                "guided",
+                seq + 1,
+                now() + 1
+            )
+            .is_some()
+        );
+        r["has_reviewer"] = json!(
+            s.app
+                .policy
+                .products
+                .as_ref()
+                .and_then(|p| p.engineering_lead.as_ref())
+                .is_some_and(|who| who != &s.app.policy.operator)
+        );
+    }
     r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
     Ok(r)
 }
@@ -511,7 +583,10 @@ async fn command(
     }
     let mut r = load(&mut s, &d, Some(&run)).await?;
     check(r["seq"] == c.expected_seq && r["subject_digest"] == c.subject_digest)?;
-    if !matches!(c.action.as_str(), "withdraw" | "delete" | "withdraw_source") {
+    if !matches!(
+        c.action.as_str(),
+        "withdraw" | "delete" | "withdraw_source" | "withdraw_design"
+    ) {
         check(d["expired"] != true && d["creator"]["phase"] != "paused")?;
         if r["origin"] == "simulated" && c.action != "correct" {
             check(
@@ -520,8 +595,19 @@ async fn command(
             )?;
         }
     }
-    r.as_object_mut().ok_or(BAD)?.remove("subject_digest");
     match c.action.as_str() {
+        "draft_design" | "approve_design" | "withdraw_design" => {
+            let p = &app.policy;
+            architecture::trial_design(
+                &mut r,
+                &c.action,
+                c.payload,
+                &p.operator,
+                p.products
+                    .as_ref()
+                    .and_then(|p| p.engineering_lead.as_deref()),
+            )?;
+        }
         "save_scope" | "confirm_scope" => {
             contract::trial_scope(&mut r, &c.action, c.payload)?;
         }
@@ -544,10 +630,86 @@ async fn command(
             }
         }
     }
-    // Source text is only in the separately erasable evidence records.
-    r.as_object_mut().ok_or(BAD)?.remove("research");
-    r.as_object_mut().ok_or(BAD)?.remove("terms");
     append(s, r, &c.command_id, &fp, &c.action).await
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    product: String,
+    run: String,
+    expected_seq: i64,
+    command_id: String,
+    digest: String,
+    approve: bool,
+    reason: String,
+}
+
+async fn reviewer<'a>(app: &'a App, h: &HeaderMap, write: bool) -> Api<(Session<'a>, String)> {
+    headers(app, h, write)?;
+    let s = Session::authenticate(app, h, Access::DesignLead).await?;
+    let who = app.assertion(h)?.sub;
+    if who == app.policy.operator {
+        return Err(S::FORBIDDEN);
+    }
+    Ok((s, who))
+}
+
+async fn pending(s: &mut Session<'_>, d: &Value, r: &Value) -> Api<bool> {
+    if d["expired"] == true
+        || d["creator"]["phase"] == "paused"
+        || (d["creator"].is_object() && !creator::enabled(s.app))
+        || r["paused"] != false
+        || r["design"]["state"] != "pending"
+        || r["design"]["creator"]["digest"] != r["design"]["digest"]
+        || !architecture::current_sketch(r)
+    {
+        return Ok(false);
+    }
+    if r["origin"] == "simulated"
+        && (r["suggestion"]["generation"] != s.generation
+            || r["suggestion"]["prompt"] != prompts::turn(s, "intake", true).await?.0)
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+async fn review_queue(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json<Value>> {
+    let (mut s, _) = reviewer(&app, &h, false).await?;
+    let mut items = vec![];
+    for row in s.book(json!({"op":"index"})).await?.as_array().ok_or(BAD)? {
+        let d = s.snapshot(field(row, "id")?).await?;
+        let r = load(&mut s, &d, None).await?;
+        if pending(&mut s, &d, &r).await? {
+            items.push(json!({"product":r["product"],"run":r["run"],"expected_seq":r["seq"],"design":r["design"]}));
+        }
+    }
+    let valid_for = s.until.saturating_sub(now());
+    s.finish(json!({"items":items,"valid_for":valid_for})).await
+}
+
+async fn review_design(State(app): State<Arc<App>>, h: HeaderMap, raw: Bytes) -> Api<Json<Value>> {
+    let (mut s, who) = reviewer(&app, &h, true).await?;
+    let a: Decision = serde_json::from_slice(&raw).map_err(|_| BAD)?;
+    let fp = hash(json!(["trial.review", who, a]).to_string());
+    let d = s.snapshot(&a.product).await?;
+    if let Some(receipt) = replay(&mut s, &a.command_id, &fp).await? {
+        return s.finish(receipt).await;
+    }
+    if !creator::safe(&a.reason) {
+        return Err(BAD);
+    }
+    let mut r = load(&mut s, &d, Some(&a.run)).await?;
+    check(
+        pending(&mut s, &d, &r).await?
+            && r["seq"] == a.expected_seq
+            && r["design"]["digest"] == a.digest,
+    )?;
+    r["design"]["state"] = json!(if a.approve { "reviewed" } else { "declined" });
+    r["design"]["engineering"] =
+        json!({"digest":a.digest,"actor":who,"at":now(),"reason":a.reason,"approve":a.approve});
+    append(s, r, &a.command_id, &fp, "engineering_review").await
 }
 
 #[cfg(test)]

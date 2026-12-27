@@ -38,6 +38,14 @@ Give each goal an example with the result you expect. The local checker can pres
 
 Choose how long to keep records, describe a smaller alternative and state a risk. Select **Check examples and save**. Compare the goals, exclusions and checks under **Trace requirements and checks** before confirming the numbered revision. Editing scope or changing evidence requires a fresh decision. Confirmation spends nothing and starts no build.
 
+#### Try a sketch
+
+After confirming a revision, choose **One at a time** or **All together** and select **Create sketch**. A sketch shows the expected results from your examples. It runs no generated application and saves no sample entries. Try the empty state, select an input and use **Try example**. Use Tab and Enter to navigate. **Reset example** clears the selection.
+
+Check the exclusions, constraints, storage lifetime, risks, interfaces and locked dependencies. The sketch supports up to 12 goals with short, plain labels and examples. Device or service requirements, conflicting findings and incompatible storage can keep a plan in review. Correct the scope before proceeding.
+
+Approving the sketch shares the displayed package with the configured engineering lead. It can include your words from the note and answers. Review it before sharing. The separate **engineer** link opens **Engineering review**, where the reviewer can try the same sketch, give a reason and accept feasibility or request changes. The demo simulates separate identities. The owner can withdraw the sketch or revise the scope. Review expires within 24 hours or sooner if evidence permission expires. Neither decision authorizes code generation.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

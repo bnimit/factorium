@@ -520,3 +520,23 @@ main.engineering {
   font-size: 20px;
   letter-spacing: -0.02em;
 }
+
+.trial-sketch {
+  border-top: 4px solid #00b782;
+  margin-top: 24px;
+}
+.sketch-step {
+  background: #edf4ff;
+  border-left: 4px solid #075cff;
+  padding: 18px;
+  margin-bottom: 14px;
+}
+.sketch-step h3 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.15;
+}
+.sketch-step small,
+.sketch-step [role="status"] {
+  margin: 12px 0;
+}

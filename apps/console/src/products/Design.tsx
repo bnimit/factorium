@@ -3,7 +3,7 @@ import { Advisor, Rationale, type Job } from "./Advisor";
 import type { Command } from "./Evidence";
 import type { Product, request } from "./Workspace";
 import type { Contract } from "./Architecture";
-import { Walkthrough } from "./Walkthrough";
+import { Walkthrough, SketchPanel, type TrialDesign } from "./Walkthrough";
 import { Build } from "./Build";
 
 type Options = {
@@ -77,7 +77,15 @@ type PendingDesign = {
   exclusions: string;
   uncertainties: string;
 };
+type PendingSketch = {
+  product: string;
+  run: string;
+  expected_seq: number;
+  design: TrialDesign;
+};
 type Inbox = {
+  trial_review?: boolean;
+  sketches?: PendingSketch[];
   designs?: PendingDesign[];
   items: Item[];
   valid_for: number;
@@ -577,7 +585,18 @@ async function review(command?: object): Promise<Inbox> {
     body: command && JSON.stringify(command),
   });
   if (!r.ok) throw Error();
-  return r.json();
+  const data: Inbox = await r.json();
+  if (!command && data.trial_review) {
+    const trials = await fetch("/v1/products/trial-review", {
+      headers: { "X-Factorium": "pilot" },
+      cache: "no-store",
+    });
+    if (!trials.ok) throw Error();
+    const result = await trials.json();
+    data.sketches = result.items;
+    data.valid_for = Math.min(data.valid_for, result.valid_for);
+  }
+  return data;
 }
 function Decision({ item, refresh }: { item: Item; refresh: () => void }) {
   const [reason, set] = useState(""),
@@ -678,6 +697,9 @@ export function EngineeringReview() {
       clear,
       Math.min(
         data.valid_for,
+        ...(data.sketches || []).map(
+          (i) => i.design.subject.until - Date.now() / 1000,
+        ),
         ...(data.designs || []).map((i) => i.until - Date.now() / 1000),
         ...data.items.map((i) => i.subject.until - Date.now() / 1000),
       ) * 1000,
@@ -702,6 +724,13 @@ export function EngineeringReview() {
             {data.simulation ? "Simulation" : "Pilot"} · Independent review · no
             execution
           </p>
+          {data.sketches?.map((item) => (
+            <SketchDecision
+              item={item}
+              key={item.design.digest + item.expected_seq}
+              refresh={() => reload((v) => v + 1)}
+            />
+          ))}
           {data.designs?.map((item) => (
             <ReviewDesign
               item={item}
@@ -709,9 +738,9 @@ export function EngineeringReview() {
               refresh={() => reload((v) => v + 1)}
             />
           ))}
-          {!data.items.length && !data.designs?.length && (
-            <p role="status">No pending designs</p>
-          )}
+          {!data.sketches?.length &&
+            !data.items.length &&
+            !data.designs?.length && <p role="status">No pending designs</p>}
           {data.items.map((item) => (
             <Decision
               key={item.digest}
@@ -804,5 +833,68 @@ function ReviewDesign({
         Decline design
       </button>
     </article>
+  );
+}
+
+function SketchDecision({
+  item,
+  refresh,
+}: {
+  item: PendingSketch;
+  refresh: () => void;
+}) {
+  const [reason, write] = useState(""),
+    [busy, lock] = useState(false);
+  async function decide(approve: boolean) {
+    lock(true);
+    const { product, run, expected_seq, design } = item;
+    try {
+      const r = await fetch("/v1/products/trial-review", {
+        method: "POST",
+        headers: { "X-Factorium": "pilot", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          product,
+          run,
+          expected_seq,
+          digest: design.digest,
+          command_id: crypto.randomUUID(),
+          approve,
+          reason,
+        }),
+      });
+      if (!r.ok) throw Error();
+    } catch {
+      window.dispatchEvent(new Event("review-failed"));
+    } finally {
+      lock(false);
+      refresh();
+    }
+  }
+  return (
+    <section>
+      <SketchPanel design={item.design} />
+      <p>
+        Check the behavior, exclusions, storage limits and dependencies. This
+        decision cannot start a build.
+      </p>
+      <label>
+        Feasibility reason
+        <textarea
+          value={reason}
+          maxLength={350}
+          onChange={(e) => write(e.target.value)}
+        />
+      </label>
+      <button
+        className="primary"
+        disabled={!reason.trim() || busy}
+        onClick={() => decide(true)}
+      >
+        Accept feasibility
+      </button>
+      <button disabled={!reason.trim() || busy} onClick={() => decide(false)}>
+        Request changes
+      </button>
+    </section>
   );
 }

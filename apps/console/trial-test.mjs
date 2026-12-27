@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-const { origin, token, path, stage } = JSON.parse(readFileSync(0, "utf8"));
+const { origin, token, path, stage, engineer } = JSON.parse(
+  readFileSync(0, "utf8"),
+);
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -172,6 +174,54 @@ try {
     await click("Check examples and save");
     await see("Review revision 2");
     await see("No chart.");
+  } else if (stage === "design") {
+    await click("Create sketch");
+    await see("Interactive sketch");
+    const sketch = area.getByRole("region", { name: "Interactive sketch" });
+    await sketch.getByText("No example selected").waitFor();
+    const chooser = sketch.getByLabel("Choose an example");
+    await chooser.focus();
+    await page.keyboard.press("Tab");
+    assert.equal(
+      await page.evaluate(() => document.activeElement.textContent),
+      "Try example",
+    );
+    await page.keyboard.press("Enter");
+    await sketch.getByRole("alert").waitFor();
+    await chooser.selectOption({ index: 1 });
+    await sketch.getByRole("button", { name: "Try example" }).press("Enter");
+    await sketch.getByText("501,0,500", { exact: true }).waitFor();
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await area.getByLabel("Share this sketch").check();
+    await click("Request feasibility review");
+    await see("Waiting for engineering review");
+    const lead = await browser.newContext({
+      viewport: { width: 375, height: 820 },
+      extraHTTPHeaders: { authorization: "Bearer " + engineer },
+    });
+    await lead.route("**/*", (r) =>
+      new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
+    );
+    const reviewer = await lead.newPage();
+    reviewer.setDefaultTimeout(7500);
+    await reviewer.goto(origin + "/products?engineering-review");
+    await reviewer.getByText("No chart.", { exact: true }).waitFor();
+    await reviewer
+      .getByLabel("Feasibility reason")
+      .fill("The storage and examples fit");
+    await reviewer
+      .getByRole("button", { name: "Accept feasibility" })
+      .press("Enter");
+    await reviewer.getByText("No pending designs").waitFor();
+    await lead.close();
+    await page.reload();
+    await see("Feasibility reviewed");
+    await click("Withdraw sketch");
+    await see("Create sketch");
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

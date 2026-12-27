@@ -67,6 +67,12 @@ After `assess`, send `save_scope` with the exact current `terms`, `storage` (`se
 
 Read `contract` and send `confirm_scope` with its `digest` and `accept_limits: true`. The digest binds the version, examples, feasibility and evidence. A new revision needs separate confirmation. Run `python3 -B tools/trial_flow.py --case scope_trace --browser --faults`.
 
+### Review a trial sketch
+
+On a confirmed contract with `can_sketch`, send `draft_design` with the contract `digest` and a `layout` of `guided` or `overview`. The service derives all screens, examples and architecture from the current contract and the locked browser starter. Use `approve_design` with the resulting **design** digest and `share: true` to request a review. Use `withdraw_design` with an empty object to cancel.
+
+Configure a distinct `products.engineering_lead` and route GET and POST `/v1/products/trial-review` for that identity with the same controls as the engineering inbox. GET returns pending items. POST the item's `product`, `run`, `expected_seq`, `design.digest` as `digest`, a fresh `command_id`, boolean `approve` and a short `reason`. Retry with an identical request. Reload after a conflict. Both decisions bind the same digest. Run `python3 -B tools/trial_flow.py --case design_match --browser --faults` to check the workflow.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.
