@@ -174,7 +174,7 @@ pub(super) fn trial_inventory(w: &Value, files: Value) -> Api<Value> {
     let base = if changed {
         first["files"].clone()
     } else {
-        build::shell()?
+        build::trial_shell(&w["graph"]["profile"])?
     };
     let parent = hash(base.to_string());
     let tree = hash(files.to_string());
@@ -207,7 +207,7 @@ pub(super) fn trial_inventory(w: &Value, files: Value) -> Api<Value> {
     }
     check(counts["generated"].as_u64().ok_or(BAD)? + counts["repaired"].as_u64().ok_or(BAD)? == 6)?;
     let mut inv = json!({"schema":"source.inventory.v2","plan":w["digest"],"parent":parent,"tree":tree,
-        "recipe":build::trial_recipe(),"files":files,"origins":origins,"counts":counts,
+        "recipe":build::trial_recipe(&w["graph"]["profile"]),"files":files,"origins":origins,"counts":counts,
         "change":w["change"],"head":w["head"]});
     inv["digest"] = json!(hash(inv.to_string()));
     Ok(inv)

@@ -16,7 +16,14 @@ async fn graph(s: &mut Session<'_>, r: &Value, revision: i64, limits: &Value) ->
     check(eligible(r))?;
     let seconds = limits["seconds"].as_u64().ok_or(BAD)?;
     let calls = limits["calls"].as_u64().ok_or(BAD)?;
-    if *limits != json!({"seconds":seconds,"calls":calls}) {
+    let mut input = limits.clone();
+    let profile = input
+        .as_object_mut()
+        .ok_or(BAD)?
+        .remove("profile")
+        .unwrap_or_else(|| json!(build::RUNTIME));
+    architecture::trial_runtime(r, &profile)?;
+    if input != json!({"seconds":seconds,"calls":calls}) {
         return Err(BAD);
     }
     let routes = routing::trial_routes(s, r).await?;
@@ -44,7 +51,7 @@ async fn graph(s: &mut Session<'_>, r: &Value, revision: i64, limits: &Value) ->
         json!({"schema":"creator.trial.v2","version":revision,"run":r["run"],"product":r["product"],
         "generation":s.generation,"policy":s.app.pin,"limits":limits,"scope":r["contract"]["digest"],
         "design":r["design"]["digest"],"until":until,"routes":routes,"budget":budget,"nodes":nodes,
-        "starter":hash(build::shell()?.to_string()),"image":build::shell_image(),"stages":TRIAL_STAGES,
+        "starter":hash(build::trial_shell(&profile)?.to_string()),"profile":profile,"recipe":build::trial_recipe(&profile),"image":build::shell_image(),"stages":TRIAL_STAGES,
         "ceiling":ceiling,"verification":verification::trial_policy(s.app)}),
     )
 }
@@ -64,7 +71,8 @@ pub(in crate::pilot::products) async fn refresh(s: &mut Session<'_>, r: &mut Val
         || g["scope"] != r["contract"]["digest"]
         || g["design"] != r["design"]["digest"]
         || g["routes"] != routing::trial_routes(s, r).await?
-        || g["starter"] != hash(build::shell()?.to_string())
+        || g["starter"] != hash(build::trial_shell(&g["profile"])?.to_string())
+        || (g["profile"].is_string() && g["recipe"] != build::trial_recipe(&g["profile"]))
         || g["image"] != build::shell_image()
         || g["stages"] != json!(TRIAL_STAGES)
         || g["nodes"] != trial_nodes(&r["contract"]).ok_or(BAD)?

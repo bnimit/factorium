@@ -1404,3 +1404,41 @@ def repair_budget(args):
     print(
         "PASS independent retest, scoped approval, stale patch, repeat, two-repair cap, grader, infrastructure and payment stops"
     )
+
+
+def record_rules(args):
+    from product_runner import browser_starter, canonical, sha
+
+    with workspace() as t:
+        configure_graph(t)
+        d = planned(t)
+        assert d["tasks"]["graph"]["starter"] == sha(
+            canonical({k: sha(v) for k, v in browser_starter().items()})
+        )
+        send(t, d, "plan_work", 409, calls=24, seconds=1800, profile="service")
+        d = send(
+            t, d, "plan_work", calls=24, seconds=1800, profile="browser-records-v2"
+        )
+        from author_worker import trial_starter, inventory, run_source
+        from author_checks import replies, rejected
+
+        g = d["tasks"]["graph"]
+        files = trial_starter(g["recipe"])
+        assert g["starter"] == sha(canonical(inventory(files)))
+        assert "src/domain.mjs" not in files and "src/records.mjs" in files
+        rejected(trial_starter, g["recipe"] | {"starter": "0" * 64})
+        demo = replies("Steps")
+        demo["src/storage.mjs"] = """import {records} from './records.mjs';
+const db=records('walk',1,()=>true);
+export async function record(v){
+ const snap=db.read();
+ if(v==null)return snap.rows[0]?.fields.value||'';
+ await db.put(snap.revision,{kind:'walk',id:'today',day:null,links:[],fields:{value:v}});
+ return v
+}"""
+        run_source(files | {k: v.encode() for k, v in demo.items()})
+        assert t.api(t.run)["tasks"]["graph"] == g
+        if args.browser:
+            browser(t, "records")
+        assert not Stream.calls
+    subprocess.run(["node", "apps/console/record-rules.mjs"], check=True)

@@ -1,0 +1,18 @@
+{
+  "id": "browser-records-v2",
+  "base": "26ee72ab3021fadb05df2e798c0f6c122e63a50599f69b82d51622f5b1922a66",
+  "files": {
+    "ci.sh": "2c8036bf4ae95b7f79552fdf552b03e159302d70d12cf5b6b76b442b58ab75fc",
+    "imports.mjs": "d49be7e71a2ce15866406cd85da7e8ae3875f27a65d0a4c8e3a96b2a8d957c24",
+    "index.html": "227d24b173759d7cc14969c69ad6387ea4be47199c9c1e1f7299ac54b0e79ff0",
+    "package-lock.json": "1bb4bad829a954b8d19928f15541ff7295feb865de664c8dadd82b6762a99033",
+    "package.json": "ed54b09dd23c8f4bf553cfd7509838b6271a5707467a2f70f12c5b02b3a7c5a4",
+    "src/main.tsx": "1cfbc050ccff7c23656c80b50b13adada8dfa501e3daa69ae1b4d1f5a4e27ef6",
+    "tsconfig.json": "fd2a934f83ccc08f3b03c127a34c16e5b56187e7dbf82256e6c03eda08acf34d",
+    "src/records.mjs": "15050ac9497e5aba5aacd96161d2aabd76fd94fae74e5814f914f4ba9c56203a"
+  },
+  "storage": "local",
+  "network": "none",
+  "max_rows": 2000,
+  "max_characters": 512000
+}

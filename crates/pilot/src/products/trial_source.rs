@@ -14,7 +14,7 @@ struct Batch {
 fn base(w: &Value) -> Api<Value> {
     let prior = &w["versions"][0]["inventory"];
     if prior.is_null() {
-        return build::shell();
+        return build::trial_shell(&w["graph"]["profile"]);
     }
     check(w["change"]["parent"] == prior["tree"])?;
     Ok(prior["files"].clone())
@@ -70,7 +70,12 @@ pub(in crate::pilot::products) fn contexts(r: &Value) -> Api<Value> {
             "goals":goals,"storage":r["contract"]["data"]["storage"],"change":w["change"],
             "checks":node["checks"],"write":write,"preimages":preimages,
             "read":tools::trial_reads(w,role,&files,write)?,
-            "tools":allowed,"recipe":build::trial_recipe()});
+            "tools":allowed,"recipe":build::trial_recipe(&w["graph"]["profile"])});
+        if w["graph"]["profile"] == build::RECORDS && role == "backend" {
+            result[role]["read"]["src/records.mjs"] = json!(include_str!(
+                "../../../../fixtures/product-starters/browser-records-v2/src/records.mjs"
+            ));
+        }
     }
     Ok(result)
 }

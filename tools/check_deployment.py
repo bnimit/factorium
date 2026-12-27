@@ -33,6 +33,7 @@ builder = dockerfile.split("RUN cargo build", 1)[0].splitlines()
 for directory in ("fixtures/product-starters", "fixtures/creator-handoff"):
     assert f"COPY {directory} {directory}" in builder, directory
 for directory, assets in {
+    "fixtures/product-starters/browser-records-v2": ("src/records.mjs",),
     "fixtures/product-starters/browser-local-v1": (
         "ci.sh",
         "imports.mjs",

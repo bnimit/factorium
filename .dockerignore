@@ -45,3 +45,4 @@ crates/**
 !fixtures/creator-handoff/verify.sh
 !fixtures/creator-handoff/serve.mjs
 !fixtures/creator-handoff/replay.mjs
+!fixtures/product-starters/browser-records-v2/src/records.mjs

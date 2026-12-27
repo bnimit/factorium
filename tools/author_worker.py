@@ -163,13 +163,48 @@ if __name__ == "__main__":
     )
 
 
+def trial_starter(recipe):
+    import json
+
+    files = runner.browser_starter()
+    profile = recipe["runtime"]
+    pins = runner.PINS
+    if profile == "browser-records-v2":
+        pins = Path("config/product-records.json").read_bytes()
+        records = json.loads(pins)
+        require(records["id"] == profile and records["base"] == sha(runner.PINS))
+        module = runner.ROOT / profile / "src/records.mjs"
+        require(not module.is_symlink() and module.resolve() == module.absolute())
+        files["src/records.mjs"] = module.read_bytes()
+        files["imports.mjs"] = files["imports.mjs"].replace(
+            b'"./storage.mjs",', b'"./storage.mjs",\n    "./records.mjs",'
+        )
+        require(inventory(files) == records["files"])
+    else:
+        require(profile == PROFILE)
+    require(
+        recipe
+        == dict(
+            schema="source.tools.v2",
+            runtime=profile,
+            starter=sha(pins),
+            image=runner.POLICY["image"],
+            network="none",
+            test="domain",
+            build="browser",
+        )
+    )
+    return files
+
+
 def trial_source(versions):
     """Reconstruct an owner-supplied offline candidate for isolated tests only.
 
     This checks byte lineage, never grants authority or certifies a verdict.
     """
     require(1 <= len(versions) <= 2)
-    source = runner.browser_starter()
+    recipe = versions[0]["inventory"]["recipe"]
+    source = trial_starter(recipe)
     origins = {name: dict(kind="supplied") for name in source}
     effects = set()
     require(sum(len(v.get("repairs", [])) for v in versions) <= 2)
@@ -182,18 +217,7 @@ def trial_source(versions):
             inv["digest"]
             == sha(canonical({k: v for k, v in inv.items() if k != "digest"}))
         )
-        require(
-            inv["recipe"]
-            == dict(
-                schema="source.tools.v2",
-                runtime=PROFILE,
-                starter=sha(runner.PINS),
-                image=runner.POLICY["image"],
-                network="none",
-                test="domain",
-                build="browser",
-            )
-        )
+        require(inv["recipe"] == recipe)
         require(inv["parent"] == sha(canonical(inventory(source))))
         require(generation == 1 or inv["change"]["parent"] == inv["parent"])
         proposals = version["proposals"]

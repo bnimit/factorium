@@ -398,7 +398,28 @@ pub(super) fn shell_image() -> Value {
 }
 
 /// Fixed sandbox operations. A proposal cannot select an image or command.
-pub(super) fn trial_recipe() -> Value {
+pub(super) const RECORDS: &str = "browser-records-v2";
+const PROFILE: &str = include_str!("../../../../config/product-records.json");
+pub(super) fn trial_shell(profile: &Value) -> Api<Value> {
+    if profile.is_null() || profile == RUNTIME {
+        return shell();
+    }
+    let p: Value = serde_json::from_str(PROFILE).map_err(offline)?;
+    check(
+        profile == RECORDS
+            && p["id"] == RECORDS
+            && p["base"] == hash(PINS)
+            && p["files"]["src/records.mjs"]
+                == hash(include_bytes!(
+                    "../../../../fixtures/product-starters/browser-records-v2/src/records.mjs"
+                )),
+    )?;
+    Ok(p["files"].clone())
+}
+pub(super) fn trial_recipe(profile: &Value) -> Value {
+    if profile == RECORDS {
+        return json!({"schema":"source.tools.v2","runtime":RECORDS,"starter":hash(PROFILE),"image":shell_image(),"network":"none","test":"domain","build":"browser"});
+    }
     json!({"schema":"source.tools.v2","runtime":RUNTIME,"starter":hash(PINS),
         "image":shell_image(),"network":"none","test":"domain","build":"browser"})
 }

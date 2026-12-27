@@ -52,6 +52,14 @@ After the creator and engineering lead approve the same sketch, select **Plan en
 
 **Confirm plan for local checks** authorizes a local preflight only. The panel shows recorded costs, remaining allowance, the time and calls reserved through handoff and what is blocking execution. An operator can run a local worker to check the queue. Without one, the review stays local. No provider request, charge, build or publication occurs. Changes to the design, prompts or routing policy require a fresh review. Open the activity history to investigate a run without repeating its actions.
 
+#### Choose local storage
+
+For a reviewed browser app with local storage, choose **Plan with related records** when entries refer to one another, for example a bill and the people sharing it. **Plan engineering work** keeps the original single-record starter. Existing plans keep their starter. Neither choice enables shared accounts, network storage or device features.
+
+The related-records starter supplies local validation, calendar dates, search and revision checks. App authors define the fields and business rules. A snapshot holds up to 2,000 rows and 512,000 characters. The browser may run out of space earlier. A conflicting edit or failed write leaves the stored copy unchanged. Refresh and review the current data before retrying. Remove references before confirming a deletion.
+
+Use a separate storage scope per app on an origin you control. This requires browser storage and Web Locks. Keep a private backup before clearing browser data or changing schema. Confirm a restore only for the same scope and schema. A migration validates both versions, preserves record identity and returns the old snapshot. Apps must expose their own backup and restore controls. Never share a real backup in a trial.
+
 #### Inspect source history
 
 **Source history** starts with a blank browser project. In a signed offline exercise the backend and frontend authors work from the same starting files. Integration receives the combined result. Expand **File history** to see which files came with the starter and which role, model, prompt version and submission produced each change. A revised version keeps the original visible. Unchanged files retain their earlier attribution.

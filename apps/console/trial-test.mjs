@@ -251,6 +251,8 @@ try {
     await see("src/style.css");
     await click("Approve one-file repair");
     await see("Waiting for a separately signed patch.");
+  } else if (stage === "records") {
+    await see("Related records · Local");
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

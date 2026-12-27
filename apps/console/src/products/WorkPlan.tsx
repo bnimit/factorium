@@ -400,6 +400,7 @@ export type TrialWork = {
   held: number;
   receipts: unknown[];
   graph: {
+    profile?: string;
     ceiling: number;
     budget: {
       calls: number;
@@ -437,6 +438,7 @@ type Activity = {
   effect?: string;
 };
 export function TrialPlan({
+  local,
   path,
   work,
   act,
@@ -444,6 +446,7 @@ export function TrialPlan({
 }: {
   path: string;
   work?: TrialWork;
+  local?: boolean;
   act: import("./Evidence").TrialAction;
   children?: React.ReactNode;
 }) {
@@ -480,10 +483,26 @@ export function TrialPlan({
           >
             Plan engineering work
           </button>
+          {local && (
+            <button
+              onClick={() =>
+                act("plan_work", {
+                  calls: 24,
+                  seconds: 1800,
+                  profile: "browser-records-v2",
+                })
+              }
+            >
+              Plan with related records
+            </button>
+          )}
         </>
       ) : (
         <>
           <TrialHealth work={work} />
+          {work.graph.profile === "browser-records-v2" && (
+            <strong>Related records · Local</strong>
+          )}
           <ol className="trial-graph">
             {work.graph.nodes.map((n) => (
               <li key={n.id}>

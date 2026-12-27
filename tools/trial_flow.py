@@ -566,6 +566,8 @@ def main():
 
     from trial_checks import repair_budget
 
+    from trial_checks import record_rules
+
     parser = argparse.ArgumentParser()
     cases = {
         "readiness": readiness,
@@ -579,6 +581,7 @@ def main():
         "source_lineage": source_lineage,
         "independent_verdict": independent_verdict,
         "repair_budget": repair_budget,
+        "record_rules": record_rules,
     }
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)

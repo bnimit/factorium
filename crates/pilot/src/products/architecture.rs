@@ -320,3 +320,13 @@ pub(super) fn trial_design(
     r["quote"] = Value::Null;
     Ok(())
 }
+
+pub(super) fn trial_runtime(r: &Value, profile: &Value) -> Api<()> {
+    check(
+        profile == build::RUNTIME
+            || (profile == build::RECORDS
+                && r["contract"]["data"]["storage"] == "local"
+                && r["planning_only"] == false
+                && r["needs"] == json!([])),
+    )
+}
