@@ -8,6 +8,8 @@ const KEEP: usize = 20;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effect: Option<String>,
     time: u64,
     role: String,
     model: String,
@@ -23,6 +25,7 @@ struct Entry {
 impl Entry {
     fn pending(role: &str, model: &str, max: i64) -> Result<Self> {
         Ok(Self {
+            effect: None,
             time: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs(),
@@ -56,8 +59,18 @@ pub struct Balance {
 
 pub struct Ledger {
     dir: PathBuf,
-    _lock: File,
+    _lock: CheckoutLock,
     pub data: Balance,
+}
+
+struct CheckoutLock(File);
+
+impl Drop for CheckoutLock {
+    fn drop(&mut self) {
+        // A concurrent process spawn may briefly inherit a duplicate descriptor
+        // before exec. End ownership when this ledger is dropped.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Ledger {
@@ -102,7 +115,7 @@ impl Ledger {
         ensure!(data.history.last().is_some_and(|e| e.resolution == "held") == (data.held > 0));
         Ok(Self {
             dir: dir.to_owned(),
-            _lock: lock,
+            _lock: CheckoutLock(lock),
             data,
         })
     }
@@ -130,12 +143,36 @@ impl Ledger {
         })
     }
     pub fn hold(&mut self, max: i64, role: &str, model: &str) -> Result<()> {
+        self.reserve(max, role, model, None)
+    }
+    pub fn hold_workflow(
+        &mut self,
+        max: i64,
+        role: factorium_domain::agent_workflow::Role,
+        model: &str,
+        effect: String,
+    ) -> Result<String> {
+        ensure!(effect.len() == 64 && effect.bytes().all(|b| b.is_ascii_hexdigit()));
+        ensure!(
+            !self
+                .data
+                .history
+                .iter()
+                .any(|e| e.effect.as_ref() == Some(&effect))
+        );
+        self.reserve(max, role.id(), model, Some(effect))?;
+        Ok(self.data.hold_id.clone())
+    }
+    fn reserve(&mut self, max: i64, role: &str, model: &str, effect: Option<String>) -> Result<()> {
         ensure!(self.data.held == 0 && max > 0 && max <= self.data.limit - self.data.spent);
         let mut history = self.data.history.clone();
         if history.len() == KEEP {
             history.remove(0);
         }
-        history.push(Entry::pending(role, model, max)?);
+        history.push(Entry {
+            effect,
+            ..Entry::pending(role, model, max)?
+        });
         self.save(Balance {
             history,
             current_format: true,
@@ -185,6 +222,20 @@ impl Ledger {
             *next.history.last_mut().context("reservation")? = entry;
             self.save(next)
         }
+    }
+    // A delayed completion must never touch a later reservation.
+    pub fn finish_workflow(&mut self, hold: &str, reply: Option<&SandboxReply>) -> Result<bool> {
+        if self.data.hold_id != hold || hold.is_empty() {
+            return Ok(false);
+        }
+        let pending = self.pending()?;
+        ensure!(pending.effect.is_some());
+        if let Some(reply) = reply {
+            self.record_reply(reply)?;
+        } else {
+            self.finish(pending, 0, "unsent")?;
+        }
+        Ok(true)
     }
     pub fn count_maximum(&mut self) -> Result<()> {
         self.finish(self.pending()?, self.data.held, "maximum")

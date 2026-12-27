@@ -86,7 +86,7 @@ async fn uncertain_reply_blocks_spend_until_matching_hold_is_counted() {
     let provider = Provider::loopback(rate.clone(), listener.local_addr().unwrap().port()).unwrap();
     let dir = folder();
     let mut session = Session::new(Ledger::open(&dir).unwrap());
-    session.connection = Some((provider, rate));
+    session.connection = Some((Arc::new(provider), rate));
     let q = session
         .quote("intake".into(), "Count cups".into(), String::new())
         .unwrap();
@@ -154,7 +154,7 @@ async fn approved_request_reaches_each_local_adapter_once_and_settles() {
         let mut session = Session::new(Ledger::open(&folder()).unwrap());
         let rate = tariff(model).unwrap();
         session.connection = Some((
-            Provider::loopback(rate.clone(), port).unwrap(),
+            Arc::new(Provider::loopback(rate.clone(), port).unwrap()),
             rate.clone(),
         ));
         let preview = session
@@ -268,7 +268,7 @@ async fn approved_fixture(model: &str, response: Value) -> (Session, Value) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let provider = Provider::loopback(rate.clone(), listener.local_addr().unwrap().port()).unwrap();
     let mut session = Session::new(Ledger::open(&folder()).unwrap());
-    session.connection = Some((provider, rate));
+    session.connection = Some((Arc::new(provider), rate));
     let preview = session
         .quote(
             "review".into(),
@@ -782,5 +782,326 @@ async fn workflow_adapter_meter_and_content_are_independent() {
             );
             handle.abort();
         }
+    }
+}
+
+#[cfg(debug_assertions)]
+mod grants {
+    use super::*;
+    use driver::Control;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    async fn fixture(limit: i64) -> (Arc<App>, Arc<Notify>, Arc<Notify>, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut session = Session::new(Ledger::open(&folder()).unwrap());
+        session.ledger.limit(limit).unwrap();
+        let rate = tariff(CLAUDE).unwrap();
+        let provider =
+            Provider::loopback(rate.clone(), listener.local_addr().unwrap().port()).unwrap();
+        session.connection = Some((provider.into(), rate));
+        let arrived = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (seen, gate, count) = (arrived.clone(), release.clone(), calls.clone());
+        let server = Router::new().fallback(move || async move {
+            count.fetch_add(1, Ordering::SeqCst);
+            seen.notify_one();
+            gate.notified().await;
+            Json(message(&brief().to_string()))
+        });
+        tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        (
+            Arc::new(App {
+                origin: "http://localhost".into(),
+                worker: LOCAL.into(),
+                token: nonce(),
+                session: Mutex::new(session),
+            }),
+            arrived,
+            release,
+            calls,
+        )
+    }
+    fn preview() -> Control {
+        Control::Preview {
+            note: "Count taps".into(),
+            base: None,
+            limit: 1_000_000,
+            seconds: 600,
+            repairs: 3,
+        }
+    }
+    async fn issue(app: &Arc<App>, cmd: Control) -> Result<Value> {
+        driver::control(app.clone(), cmd, || Ok(None)).await
+    }
+    fn start(q: &Value) -> Control {
+        Control::Start {
+            id: q["id"].as_str().unwrap().into(),
+        }
+    }
+    fn cancel(q: &Value) -> Control {
+        Control::Cancel {
+            run: q["run"].as_str().unwrap().into(),
+        }
+    }
+    async fn wait(n: &Notify) {
+        tokio::time::timeout(Duration::from_secs(2), n.notified())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn workflow_grant_race() {
+        let (low, _, _, _) = fixture(242_687).await;
+        assert!(issue(&low, preview()).await.is_err());
+        let (app, arrived, release, calls) = fixture(242_688).await;
+        let q = issue(&app, preview()).await.unwrap();
+        assert_eq!(q["maximum"], 242_688);
+        assert_eq!(q["calls"], 4);
+        let one = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
+        let two = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
+        wait(&arrived).await;
+        let snapshot = issue(&app, Control::Snapshot).await.unwrap();
+        assert_eq!(snapshot["held"], 60_672);
+        assert!(
+            dispatch(
+                app.clone(),
+                Command::Preview {
+                    role: "intake".into(),
+                    note: "Other".into(),
+                    source: String::new()
+                }
+            )
+            .await
+            .is_err()
+        );
+        release.notify_one();
+        assert_ne!(one.await.unwrap().is_ok(), two.await.unwrap().is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let s = issue(&app, Control::Snapshot).await.unwrap();
+        assert_eq!(s["artifacts"], 1);
+        assert_eq!(s["spent"], 4500);
+        assert!(issue(&app, start(&q)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn workflow_late_meter() {
+        let (app, arrived, release, calls) = fixture(1_000_000).await;
+        let q = issue(&app, preview()).await.unwrap();
+        assert_eq!(q["maximum"], 788_736);
+        let job = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
+        wait(&arrived).await;
+        issue(&app, cancel(&q)).await.unwrap();
+        assert!(issue(&app, preview()).await.is_err());
+        release.notify_one();
+        job.await.unwrap().unwrap();
+        let s = issue(&app, Control::Snapshot).await.unwrap();
+        assert_eq!(s["state"], "cancelled");
+        assert_eq!(s["seconds_left"], 0);
+        assert_eq!(s["spent"], 4500);
+        assert_eq!(s["held"], 0);
+        assert_eq!(s["artifacts"], 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn workflow_revocation_deadline_and_clear() {
+        for end in ["disconnect", "clear", "deadline", "reconciled"] {
+            let (app, arrived, release, calls) = fixture(1_000_000).await;
+            let q = issue(&app, preview()).await.unwrap();
+            let job = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
+            wait(&arrived).await;
+            match end {
+                "disconnect" => {
+                    let _ = dispatch(app.clone(), Command::Disconnect).await.unwrap();
+                }
+                "clear" => {
+                    issue(
+                        &app,
+                        Control::Clear {
+                            run: q["run"].as_str().unwrap().into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                }
+                "deadline" => app.session.lock().await.workflow.offset = Duration::from_secs(601),
+                _ => {
+                    issue(&app, cancel(&q)).await.unwrap();
+                    let hold_id = app.session.lock().await.ledger.data.hold_id.clone();
+                    let _ = dispatch(app.clone(), Command::CountMaximum { hold_id })
+                        .await
+                        .unwrap();
+                }
+            }
+            release.notify_one();
+            job.await.unwrap().unwrap();
+            let s = issue(&app, Control::Snapshot).await.unwrap();
+            assert_eq!(s["held"], 0);
+            assert_eq!(s["spent"], if end == "reconciled" { 60672 } else { 4500 });
+            assert!(s["artifacts"].as_u64().unwrap_or(0) == 0);
+            if end == "deadline" {
+                assert_eq!(s["state"], "expired");
+            }
+            app.session.lock().await.workflow.offset = Duration::from_secs(1600);
+            assert_eq!(
+                issue(&app, Control::Snapshot).await.unwrap()["state"],
+                "idle"
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn workflow_stale_preview_and_disabled_api() {
+        let (mut app, _, _, calls) = fixture(1_000_000).await;
+        let q = issue(&app, preview()).await.unwrap();
+        assert_eq!(
+            dispatch(app.clone(), Command::Workflow { control: start(&q) })
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        app.session.lock().await.workflow.offset = Duration::from_secs(300);
+        assert!(issue(&app, start(&q)).await.is_err());
+        let q = issue(&app, preview()).await.unwrap();
+        app.session.lock().await.generation = nonce();
+        assert!(issue(&app, start(&q)).await.is_err());
+        let q = issue(&app, preview()).await.unwrap();
+        issue(&app, cancel(&q)).await.unwrap();
+        assert!(issue(&app, start(&q)).await.is_err());
+        let q = issue(&app, preview()).await.unwrap();
+        let old = app.session.lock().await.ledger.data.spent;
+        let s = app.session.lock().await;
+        let mut replacement = Session::new(Ledger::open(&folder()).unwrap());
+        replacement.connection = s.connection.clone();
+        drop(s);
+        app = Arc::new(App {
+            origin: String::new(),
+            token: nonce(),
+            worker: "ssh://runner@cloud.example".into(),
+            session: Mutex::new(replacement),
+        });
+        assert!(issue(&app, preview()).await.is_err());
+        assert!(issue(&app, start(&q)).await.is_err());
+        assert_eq!(app.session.lock().await.ledger.data.spent, old);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn workflow_restart_and_single_settlement() {
+        let dir = folder();
+        let mut ledger = Ledger::open(&dir).unwrap();
+        let effect = nonce();
+        let hold = ledger
+            .hold_workflow(60672, Role::Automation, CLAUDE, effect.clone())
+            .unwrap();
+        drop(ledger);
+        let mut ledger = Ledger::open(&dir).unwrap();
+        assert_eq!(ledger.data.held, 60672);
+        assert!(
+            ledger
+                .hold_workflow(60672, Role::Review, CLAUDE, nonce())
+                .is_err()
+        );
+        let mut reply = SandboxReply {
+            problem: Some("timeout"),
+            ..Default::default()
+        };
+        assert!(ledger.finish_workflow(&hold, Some(&reply)).unwrap());
+        assert_eq!(ledger.data.held, 60672);
+        reply.usage = Some(Meter {
+            input: 100,
+            output: 50,
+            micros: 1050,
+        });
+        assert!(ledger.finish_workflow(&hold, Some(&reply)).unwrap());
+        assert!(
+            ledger
+                .hold_workflow(60672, Role::Automation, CLAUDE, effect)
+                .is_err()
+        );
+        ledger
+            .hold_workflow(60672, Role::Review, CLAUDE, nonce())
+            .unwrap();
+        assert!(!ledger.finish_workflow(&hold, Some(&reply)).unwrap());
+        assert_eq!(ledger.data.spent, 1050);
+        assert_eq!(ledger.data.held, 60672);
+        let dir = folder();
+        let mut broken = Ledger::open(&dir).unwrap();
+        fs::create_dir(dir.join("balance.json")).unwrap();
+        assert!(
+            broken
+                .hold_workflow(60672, Role::Review, CLAUDE, nonce())
+                .is_err()
+        );
+        assert_eq!(broken.data.held, 0);
+    }
+
+    #[tokio::test]
+    async fn workflow_can_stop_during_worker_probe() {
+        let (app, _, _, calls) = fixture(1_000_000).await;
+        let q = issue(&app, preview()).await.unwrap();
+        let job = tokio::spawn(driver::control(app.clone(), start(&q), || {
+            Ok(Some(
+                Process::new("cat")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .spawn()?,
+            ))
+        }));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let status = issue(&app, Control::Snapshot).await.unwrap();
+                if status["state"] == "checking_worker" {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        issue(&app, cancel(&q)).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), job)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_err()
+        );
+        assert_eq!(issue(&app, Control::Snapshot).await.unwrap()["held"], 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn workflow_probe_failure_prevents_reservation() {
+        let (app, _, _, calls) = fixture(1_000_000).await;
+        let q = issue(&app, preview()).await.unwrap();
+        assert!(
+            driver::control(app.clone(), start(&q), || anyhow::bail!("offline"))
+                .await
+                .is_err()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let s = issue(&app, Control::Snapshot).await.unwrap();
+        assert_eq!(s["held"], 0);
+        assert_eq!(s["calls"], 0);
+    }
+
+    #[tokio::test]
+    async fn workflow_purges_after_delayed_expiry() {
+        let (app, arrived, release, _) = fixture(1_000_000).await;
+        let q = issue(&app, preview()).await.unwrap();
+        let job = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
+        wait(&arrived).await;
+        release.notify_one();
+        job.await.unwrap().unwrap();
+        app.session.lock().await.workflow.offset = Duration::from_secs(1501);
+        assert_eq!(
+            issue(&app, Control::Snapshot).await.unwrap()["state"],
+            "idle"
+        );
     }
 }

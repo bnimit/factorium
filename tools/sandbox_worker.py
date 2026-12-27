@@ -38,7 +38,7 @@ cat /tmp/frame
 """
 
 
-def execute(command, payload, env):
+def execute(command, payload, env, cancel=None):
     # Bound both directions even if the worker produces arbitrary output.
     with subprocess.Popen(
         command,
@@ -52,13 +52,17 @@ def execute(command, payload, env):
         deadline = time.monotonic() + 20
         poll.register(proc.stdout, selectors.EVENT_READ)
         poll.register(proc.stdin, selectors.EVENT_WRITE)
+        if cancel is not None:
+            poll.register(cancel, selectors.EVENT_READ)
         data = bytearray()
         try:
-            while poll.get_map():
+            while len(poll.get_map()) > int(cancel is not None):
                 events = poll.select(max(0, deadline - time.monotonic()))
                 if not events or time.monotonic() >= deadline:
                     raise subprocess.TimeoutExpired(command, 20)
                 for key, kind in events:
+                    if key.fileobj is cancel:
+                        raise InterruptedError("worker owner stopped")
                     if kind == selectors.EVENT_WRITE:
                         payload = payload[os.write(key.fd, payload[:512]) :]
                         if not payload:
@@ -81,7 +85,8 @@ def execute(command, payload, env):
         return json.loads(data)
 
 
-def run(host, source, steps):
+def run(host, source, steps, cancel=None):
+    require(cancel is None or host == LOCAL)
     require(
         host == LOCAL
         or re.fullmatch(
@@ -143,7 +148,7 @@ def run(host, source, steps):
             SCRIPT,
         ]
         try:
-            result = execute(command, payload, env)
+            result = execute(command, payload, env, cancel=cancel)
         except (subprocess.TimeoutExpired, OSError):
             subprocess.run(
                 docker + ["rm", "-f", name],
@@ -172,7 +177,10 @@ def run(host, source, steps):
 
 if __name__ == "__main__":
     try:
-        request = json.loads(sys.stdin.buffer.read(8192))
-        print(json.dumps(run(sys.argv[1], request["source"], request["steps"])))
+        managed = sys.argv[2:] == ["--managed"]
+        stream = sys.stdin.buffer
+        request = json.loads(stream.readline(8192) if managed else stream.read(8192))
+        frame = run(sys.argv[1], request["source"], request["steps"], stream if managed else None)
+        print(json.dumps(frame))
     except Exception:
         sys.exit(1)

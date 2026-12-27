@@ -1,4 +1,5 @@
 //! Standalone localhost developer console. No pilot, session or release grants.
+mod driver;
 mod ledger;
 mod recovery;
 use recovery::Attempt;
@@ -58,6 +59,9 @@ fn tariff(model: &str) -> Result<Tariff> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    Workflow {
+        control: driver::Control,
+    },
     Status,
     Connect {
         model: String,
@@ -113,7 +117,9 @@ struct Quote {
 }
 struct Session {
     ledger: Ledger,
-    connection: Option<(Provider, Tariff)>,
+    connection: Option<(Arc<Provider>, Tariff)>,
+    generation: String,
+    workflow: driver::Driver,
     pending: Option<Quote>,
     last: Option<Attempt>,
     review_source: Option<String>,
@@ -123,6 +129,8 @@ impl Session {
         Self {
             ledger,
             connection: None,
+            generation: nonce(),
+            workflow: driver::Driver::default(),
             pending: None,
             last: None,
             review_source: None,
@@ -248,10 +256,13 @@ impl Session {
                     self.ledger.limit(limit)?;
                 }
                 self.last = None;
-                self.connection = Some((provider, t));
+                self.generation = nonce();
+                self.connection = Some((Arc::new(provider), t));
                 self.pending = None;
             }
             Command::Disconnect => {
+                self.workflow.reset();
+                self.generation = nonce();
                 self.pending = None;
                 self.last = None;
                 self.connection = None;
@@ -295,7 +306,7 @@ impl Session {
                 ensure!(self.ledger.data.hold_id == hold_id);
                 self.ledger.count_maximum()?;
             }
-            Command::Run { .. } => anyhow::bail!("worker only"),
+            Command::Run { .. } | Command::Workflow { .. } => anyhow::bail!("dispatch only"),
         }
         Ok(self.status())
     }
@@ -369,12 +380,35 @@ async fn api(State(app): State<Arc<App>>, headers: HeaderMap, Json(command): Jso
 }
 
 async fn dispatch(app: Arc<App>, command: Command) -> Api {
+    if let Command::Workflow { control } = command {
+        // The full worker and verification path must pass before this can be enabled.
+        const ENABLED: bool = false;
+        if !ENABLED {
+            return Err((StatusCode::FORBIDDEN, "Workflow unavailable."));
+        }
+        return driver::control(app, control, driver::preflight)
+            .await
+            .map(Json)
+            .map_err(|_| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    "Workflow unavailable. Check the current run.",
+                )
+            });
+    }
     let mut session = app.session.try_lock().map_err(|_| {
         (
             StatusCode::CONFLICT,
             "Another action is running. Wait and try again.",
         )
     })?;
+    session.workflow.expire();
+    if !matches!(&command, Command::Status | Command::Disconnect) {
+        if session.workflow.busy() {
+            return Err((StatusCode::CONFLICT, "Stop the workflow first."));
+        }
+        session.workflow.invalidate_preview();
+    }
     if let Command::Run {
         worker,
         source,
