@@ -81,6 +81,19 @@ Use `trial-review` only in the separate module evaluation environment with [curr
 
 Only the [local regression](development.md#test-reviewed-module-requests) exercises the complete send and receipt path. The fixture reserves the maximum in a disposable ledger and records a hold before sending. A valid receipt links the reviewed subject and unique effect to the provider response and reported usage. Redirects, oversized output, incompatible replies and interrupted sends leave the exposure on hold. A hold requires verified reconciliation. Do not repeat the send.
 
+### Verify an original module and a change
+
+Before reserving the change, check that the operator accepted the original build and that the verifier confirmed its behavior. The change quote identifies the original request, response, file tree and settlement. A missing result, failed check or edited base blocks the change. A late usage receipt can settle an outstanding hold after withdrawal. It cannot restore permission to use the response.
+
+An independent custodian can check a completed pair offline. Keep the signed record and its separately confirmed SHA-256 private. Use a persistent trust directory with the signed `trial.json` and both [current pins](#inspect-module-readiness), `active` and `active-trial`. Supply independent public PEM files named `<role>.pub` for `custodian`, `isolation`, `operator`, `reviewer`, `gateway`, `usage`, `builder`, `verifier` and `reproducer`. Keep the same `consumed.sqlite` journal across checks. Never reset it to repeat a proof.
+
+```sh
+python3 -B tools/creation_evidence.py --module-pair --record "$PRIVATE_RECORD" \
+  --sha256 "$RECORD_SHA256" --trust "$CUSTODIAN_DIRECTORY"
+```
+
+The command requires live-origin evidence and rejects local fixtures. It sends no requests. It checks both settlements, signed browser results, the reviewed export and a fresh rebuild and replay attributed to a different host. Confirm the host identities and physical separation independently. Success returns digests, request count and total cost in microdollars. It grants no release permission. Exit 2 means verification failed. Stop and reconcile with the custodian.
+
 ## Score agent outcomes offline
 
 Use the [Python scorer](../tools/evaluate_agents.py) to summarize an independently reviewed evaluation. It reads two private JSON files and prints aggregate JSON. It has no provider, database or GitHub connection. It checks consistency and integrity against the digests you supply. The reviewer must check the underlying receipts, provenance and approvals independently.

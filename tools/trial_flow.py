@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import time
 from uuid import uuid4
 
@@ -345,9 +346,217 @@ def reviewed_case(mode):
     )
 
 
+class Reviewed(Experiment):
+    command = "trial-review"
+
+    def __init__(self, f):
+        super().__init__(f)
+        self.overlay = scope_for(self)
+        provision(self, self.overlay)
+
+    def prepare(self, change=False):
+        from agent_flow import Stream
+        from test_creation_evidence import source
+
+        proposal = super().prepare(change)
+        if not change:
+            return proposal
+        # Settlement and a legacy baseline alone do not prove acceptance.
+        self.invoke(proposal, fail=True)
+        stale = proposal["input"] | {"prior": source(False) + " "}
+        access = worker.sign(
+            self.keys["operator"][0],
+            ["trial-preview", pin(self.overlay), "operator", pin(stale)],
+        )
+        self.invoke(
+            dict(action="preview", role="operator", input=stale, access=access), True
+        )
+
+        passed = dict(
+            schema="trial.change.v2",
+            subject=pin(self.last["quote"]),
+            acceptance=self.acceptance,
+            suite=self.scope["suites"][0],
+            passed=True,
+        )
+
+        def signed(**edits):
+            return proposal | {
+                "baseline": worker.sign(self.keys["verifier"][0], passed | edits)
+            }
+
+        self.invoke(signed(passed=False), True)
+        self.invoke(signed(subject=sha(b"earlier change")), True)
+        self.invoke(
+            signed(
+                acceptance=worker.sign(
+                    self.keys["operator"][0],
+                    self.acceptance["payload"] | {"tree": sha(b"manual edit")},
+                )
+            ),
+            True,
+        )
+        self.invoke(
+            signed(
+                acceptance=worker.sign(
+                    self.keys["reviewer"][0], self.acceptance["payload"]
+                )
+            ),
+            True,
+        )
+        assert len(Stream.calls) == 1
+        return signed()
+
+
+def module_pair(args):
+    import creation_evidence as ev
+    from test_creation_evidence import crash_boundaries, collect, denied
+    from phase6 import sql
+
+    with fixture(remote=Destination) as f:
+        x = Reviewed(f)
+        result = collect(x, replay=True)
+        assert (
+            sql(
+                x.pg,
+                "SELECT count(*) FROM module_attempt WHERE state='settled' AND settled=150",
+            )
+            == "2"
+        )
+
+        def host(role, host_id, names):
+            return worker.sign(
+                x.keys[role][0],
+                dict(
+                    schema="trial.host.v2",
+                    scope=pin(x.overlay),
+                    host=host_id,
+                    export=pin(result["export"]),
+                    runs={name: pin(result[name]) for name in names},
+                ),
+            )
+
+        result["build_host"] = host(
+            "builder", x.overlay["host"], ["starter", "initial", "change"]
+        )
+        result["replay_host"] = host(
+            "reproducer", x.overlay["restore_host"], ["rebuild"]
+        )
+        active = x.root / "active"
+        journal = x.root / "consumed.sqlite"
+
+        def check(**edits):
+            return ev.verify(
+                result | edits,
+                x.trust,
+                active,
+                journal,
+                origin="loopback",
+                reviewed=True,
+            )
+
+        first, second = result["turns"]
+        # Fixture results cannot be promoted through the private verifier CLI.
+        record = x.root / "record.json"
+        record.write_bytes(canonical(result))
+        rejected = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "tools/creation_evidence.py",
+                "--module-pair",
+                "--record",
+                record,
+                "--sha256",
+                pin(result),
+                "--trust",
+                x.root,
+            ],
+            env=x.env,
+            capture_output=True,
+            timeout=10,
+        )
+        assert (
+            rejected.returncode == 2
+            and not rejected.stdout
+            and b"Unverified" in rejected.stderr
+        )
+        # Changing state through the old button cannot hide a new no-op.
+        before, after = result["suites"]
+        no_op = after | {
+            "steps": [0, 0, "reload", 1, 0, "reload"],
+            "bodies": ["0", "2", "4", "4", "4", "6", "6"],
+        }
+        denied(ev.check_pair, result | {"suites": [before, no_op]})
+        denied(check, manual_edits=True)
+        denied(check, turns=[first, first])
+        denied(check, turns=[first, second | {"gateway": first["gateway"]}])
+        denied(check, turns=[first, second | {"settlement": first["settlement"]}])
+        denied(check, turns=[first, second | {"baseline": first["baseline"]}])
+        denied(check, turns=[first, second | {"response": first["response"]}])
+        event = second["gateway"]["payload"]
+        for edit in (
+            dict(micros=1),
+            dict(origin="live"),
+            dict(effect=first["gateway"]["payload"]["lease"]),
+            dict(outcome="uncertain"),
+        ):
+            wrong = worker.sign(
+                x.keys["gateway"][0], event | {"turn": event["turn"] | edit}
+            )
+            denied(check, turns=[first, second | {"gateway": wrong}])
+        edited = result["export"]["files"].copy()
+        edited["app.mjs"] += " "
+        denied(check, export=result["export"] | {"files": edited})
+        denied(check, replay_host=host("reproducer", x.overlay["host"], ["rebuild"]))
+        denied(
+            check,
+            rebuild=result["rebuild"]
+            | {"observation": result["change"]["observation"]},
+        )
+        (x.root / "QUARANTINE").touch()
+        denied(check)
+        (x.root / "QUARANTINE").unlink()
+        (x.root / "active-trial").write_text(sha(b"revoked"))
+        denied(check)
+        (x.root / "active-trial").write_text(pin(x.overlay))
+        assert not journal.exists()
+        proof = check()
+        assert (
+            proof["micros"] == 300
+            and proof["requests"] == 2
+            and proof["origin"] == "loopback"
+        )
+        assert proof["tree"] == result["export"]["tree"] and proof[
+            "trial_scope"
+        ] == pin(x.overlay)
+        denied(check)
+        # A stored digest or settlement substituted after dispatch must not
+        # produce another authenticated preview, even with the right source.
+        statement(x, x.overlay, "authority", "custodian")
+        x.preview(change=True)
+        tree = result["turns"][0]["gateway"]["payload"]["tree"]
+        sql(x.pg, "UPDATE module_attempt SET tree_digest=repeat('0',64) WHERE stage=0")
+        x.preview(change=True, fail=True)
+        sql(
+            x.pg,
+            f"UPDATE module_attempt SET tree_digest='{tree}',settlement=(SELECT settlement FROM module_attempt WHERE stage=1) WHERE stage=0",
+        )
+        x.preview(change=True, fail=True)
+        print(
+            "PASS reviewed change, acceptance, settled receipts, hidden browser checks and fixture replay"
+        )
+    if args.faults:
+        crash_boundaries(Reviewed)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    cases = {"readiness": readiness, "exact_request": exact_request}
+    cases = {
+        "readiness": readiness,
+        "exact_request": exact_request,
+        "module_pair": module_pair,
+    }
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)
     group.add_argument("--all", action="store_true")

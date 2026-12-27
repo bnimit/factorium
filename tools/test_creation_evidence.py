@@ -76,6 +76,8 @@ class Destination(Stream):
 
 
 class Experiment:
+    command = "module-rehearsal"
+
     def __init__(self, f):
         self.root, cfg, self.pg, _ = f
         self.keys = {name: fresh_key(self.root, name) for name in ROLES}
@@ -146,7 +148,7 @@ class Experiment:
 
     def invoke(self, msg, fail=False):
         p = subprocess.run(
-            [DEBUG, "module-rehearsal", self.root],
+            [DEBUG, self.command, self.root],
             env=self.env,
             input=canonical(msg),
             capture_output=True,
@@ -167,7 +169,12 @@ class Experiment:
             prior=source(False) if change else "",
             change=CHANGE if change else "",
         )
-        access = sign(self.keys[role][0], ["preview", self.pin, role, pin(arguments)])
+        subject = (
+            ["preview", self.pin]
+            if self.command == "module-rehearsal"
+            else ["trial-preview", pin(self.overlay)]
+        )
+        access = sign(self.keys[role][0], [*subject, role, pin(arguments)])
         return self.invoke(
             dict(action="preview", role=role, access=access, input=arguments), fail
         )
@@ -276,9 +283,14 @@ def built(x, name, code, steps=None):
     )
 
     def host(role):
-        folder = x.root / ("reproducer" if rebuild else role)
+        folder = x.root / (("replay-" if rebuild else "") + role)
         folder.mkdir(mode=0o700, exist_ok=True)
-        return w.Host(folder, role, x.keys["reproducer" if rebuild else role][0], trust)
+        return w.Host(
+            folder,
+            role,
+            x.keys["reproducer" if rebuild and role == "builder" else role][0],
+            trust,
+        )
 
     package = w.build(host("builder"), grant, code)
     item = dict(grant=grant, package=package)
@@ -312,62 +324,77 @@ def successful_turn(x, change):
     )
 
 
-def journey():
+def collect(x, replay=False):
     import creation_evidence as ev
     from verify_product import trial_export
+
+    result = dict(grant=x.grant, suites=[suite(False), suite(True)], turns=[])
+    result["starter"] = built(x, "starter", BLANK, suite(False)["steps"])
+    ev.observed(x.scope, x.trust, "starter", BLANK, result["starter"], suite(False))
+    for stage, name in enumerate(("initial", "change")):
+        row = successful_turn(x, bool(stage))
+        result["turns"].append(row)
+        event = row["gateway"]["payload"]
+        code = row["response"]["answer"]["next"]
+        item = built(x, name, code, suite(bool(stage))["steps"])
+        files = ev.observed(x.scope, x.trust, name, code, item, suite(bool(stage)))
+        item["decision"] = sign(
+            x.keys["operator"][0],
+            dict(
+                schema="module.accept.v1",
+                scope=x.pin,
+                stage=stage,
+                tree=pin(files),
+                observed=pin(item["observation"]),
+                lease=event["lease"],
+            ),
+        )
+        result[name] = item
+        if stage == 0:
+            x.acceptance = item["decision"]
+    assert len(Stream.calls) == 2
+    result["export"] = trial_export(x.pin, "loopback", files, event)
+    result["export_reviews"] = {
+        role: sign(
+            x.keys[role][0],
+            dict(
+                schema="module.transfer.v1",
+                role=role,
+                scope=x.pin,
+                export=pin(result["export"]),
+                adapter=sha(Path("tools/verify_product.py").read_bytes()),
+            ),
+        )
+        for role in ("operator", "reviewer")
+    }
+    result["rebuild"] = built(
+        x,
+        "rebuild",
+        result["export"]["files"]["app.mjs"],
+        suite(True)["steps"] if replay else None,
+    )
+    result["reproduction"] = sign(
+        x.keys["reproducer"][0],
+        dict(
+            schema="module.rebuild.v1",
+            scope=x.pin,
+            export=pin(result["export"]),
+            build=pin(result["rebuild"]),
+            tree=pin(files),
+        ),
+    )
+    return result
+
+
+def journey():
+    import creation_evidence as ev
 
     with fixture(remote=Destination) as f:
         x = Experiment(f)
         active = x.root / "active"
         journal = x.root / "proofs.db"
-        result = dict(grant=x.grant, suites=[suite(False), suite(True)], turns=[])
-        result["starter"] = built(x, "starter", BLANK, suite(False)["steps"])
-        ev.observed(x.scope, x.trust, "starter", BLANK, result["starter"], suite(False))
-        for stage, name in enumerate(("initial", "change")):
-            row = successful_turn(x, bool(stage))
-            result["turns"].append(row)
-            event = row["gateway"]["payload"]
-            code = row["response"]["answer"]["next"]
-            item = built(x, name, code, suite(bool(stage))["steps"])
-            files = ev.observed(x.scope, x.trust, name, code, item, suite(bool(stage)))
-            item["decision"] = sign(
-                x.keys["operator"][0],
-                dict(
-                    schema="module.accept.v1",
-                    scope=x.pin,
-                    stage=stage,
-                    tree=pin(files),
-                    observed=pin(item["observation"]),
-                    lease=event["lease"],
-                ),
-            )
-            result[name] = item
-        assert len(Stream.calls) == 2
-        result["export"] = trial_export(x.pin, "loopback", files, event)
-        result["export_reviews"] = {
-            role: sign(
-                x.keys[role][0],
-                dict(
-                    schema="module.transfer.v1",
-                    role=role,
-                    scope=x.pin,
-                    export=pin(result["export"]),
-                    adapter=sha(Path("tools/verify_product.py").read_bytes()),
-                ),
-            )
-            for role in ("operator", "reviewer")
-        }
-        result["rebuild"] = built(x, "rebuild", result["export"]["files"]["app.mjs"])
-        result["reproduction"] = sign(
-            x.keys["reproducer"][0],
-            dict(
-                schema="module.rebuild.v1",
-                scope=x.pin,
-                export=pin(result["export"]),
-                build=pin(result["rebuild"]),
-                tree=pin(files),
-            ),
-        )
+        result = collect(x)
+        files = result["change"]["package"]["files"]
         denied(ev.verify, result, x.trust, active, journal)
 
         def check(value):
@@ -404,18 +431,18 @@ def journey():
         )
 
 
-def crash_boundaries():
+def crash_boundaries(factory=Experiment):
     # Stall a real child on the assignment lock. Terminate only our own child,
     # then repeat once the loopback peer has read the request.
     with fixture(remote=Destination) as f:
-        x = Experiment(f)
+        x = factory(f)
         proposal = x.prepare()
         lease = x.invoke(proposal)["lease"]
         payload = canonical(dict(action="dispatch", lease=lease, input=x.last["input"]))
 
         def interrupted(arrived):
             with subprocess.Popen(
-                [DEBUG, "module-rehearsal", x.root],
+                [DEBUG, x.command, x.root],
                 env=x.env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -483,7 +510,19 @@ def crash_boundaries():
                 decision=sign(x.keys["operator"][0], ["withdraw", x.pin]),
             )
         )
-        assert x.settle(x.usage(lease))["payload"]["micros"] == 150
+        usage = x.usage(lease)
+        receipt = x.settle(usage)
+        assert receipt["payload"]["micros"] == 150 and x.settle(usage) == receipt
+        x.dispatch(lease, True)
+        x.preview(change=True, fail=True)
+        assert len(Stream.calls) == 1
+        assert (
+            sql(
+                x.pg,
+                "SELECT count(*) FROM module_attempt WHERE source_digest IS NOT NULL",
+            )
+            == "0"
+        )
         assert (
             sql(x.pg, "SELECT count(*) FROM module_audit WHERE event='settled'") == "1"
         )

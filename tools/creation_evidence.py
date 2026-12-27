@@ -153,7 +153,83 @@ def check_instruction(system):
     )
 
 
-def turn(scope, trust, row, stage, prior):
+def trial_scope(scope, trust, active):
+    # Only the custodian supplies the current overlay. The gateway checks
+    # short-lived dispatch authority at send time, never on historical replay.
+    with (active.parent / "trial.json").open("rb") as stream:
+        raw = stream.read(32769)
+    signed = json.loads(raw)
+    require(len(raw) <= 32768 and canonical(signed) == raw)
+    trial = w.checked(trust["custodian"], signed)
+    require(
+        set(trial)
+        == set(
+            """schema kind origin module_scope actors tenant project product
+        binding_generation revocation_epoch policy images host restore_host artifact tools
+        disclosure issued_ms expires_ms""".split()
+        )
+    )
+    require(trial["schema"] == "trial.scope.v2" and trial["kind"] == "module")
+    require(trial["module_scope"] == pin(scope))
+    require(trial["origin"] == ("fixture" if scope["origin"] == "loopback" else "live"))
+    require(trial["host"] != trial["restore_host"] and trial["images"] == w.IMAGES)
+    for field in ("host", "restore_host", "policy", "artifact"):
+        require(re.fullmatch("[a-f0-9]{64}", trial[field]))
+    for field in ("tenant", "project"):
+        require(re.fullmatch("[a-zA-Z0-9_.-]{1,96}", trial[field]))
+    for field in ("binding_generation", "revocation_epoch"):
+        integer(trial[field], 1, 2**64 - 1)
+    require(
+        trial["tools"] == [] and trial["disclosure"] == ["brief", "source", "change"]
+    )
+    require(str(UUID(trial["product"])) == trial["product"])
+    actors = trial["actors"]
+    require(
+        set(actors) == ROLES and len({UUID(a) for a in actors.values()}) == len(ROLES)
+    )
+    for field in ("issued", "expires"):
+        exactly(trial[field + "_ms"], scope[field] * 1000)
+    require((active.parent / "active-trial").read_text() == pin(trial))
+    return trial
+
+
+def reviewed_fields(trial, scope, quote, original):
+    review = dict(
+        schema="trial.turn.v2",
+        scope=pin(trial),
+        tenant=trial["tenant"],
+        project=trial["project"],
+        product=trial["product"],
+        assignment=scope["assignment"],
+        role="frontend",
+        task="change" if original else "original",
+        prompt=scope["prompt"],
+        input=quote["input"],
+        permitted_files=["app.mjs"],
+        request=quote["request"],
+        endpoint=scope["endpoint"],
+        model=scope["tariff"]["model"],
+        tariff=pin(scope["tariff"]),
+        binding=scope["binding"],
+        binding_generation=trial["binding_generation"],
+        approver=trial["actors"]["reviewer"],
+        maximum=quote["maximum"],
+        expires_ms=trial["expires_ms"],
+        origin=trial["origin"],
+    )
+    result = dict(schema="trial.quote.v2", review=review)
+    if original:
+        event = original["gateway"]["payload"]
+        result["original"] = dict(
+            lease=event["lease"],
+            tree=event["tree"],
+            response=event["response"],
+            settlement=pin(original["settlement"]),
+        )
+    return result
+
+
+def turn(scope, trust, row, stage, prior, *, trial=None, original=None, decision=None):
     s = pin(scope)
     tariff = scope["tariff"]
     q = row["quote"]
@@ -168,26 +244,26 @@ def turn(scope, trust, row, stage, prior):
     )
     body = row["body"]
     maximum = price(tariff, 16384, 768)
-    exactly(
-        q,
-        dict(
-            schema="module.quote.v1",
-            scope=s,
-            assignment=scope["assignment"],
-            origin=scope["origin"],
-            stage=stage,
-            model=tariff["model"],
-            region=scope["region"],
-            endpoint=scope["endpoint"],
-            purpose="app.mjs",
-            request=pin(body),
-            input=pin(args),
-            base=sha(prior.encode()),
-            maximum=maximum,
-            expires=scope["expires"],
-            estimate=price(tariff, (len(canonical(body)) + 2) // 3, 384),
-        ),
+    expected = dict(
+        schema="module.quote.v1",
+        scope=s,
+        assignment=scope["assignment"],
+        origin=scope["origin"],
+        stage=stage,
+        model=tariff["model"],
+        region=scope["region"],
+        endpoint=scope["endpoint"],
+        purpose="app.mjs",
+        request=pin(body),
+        input=pin(args),
+        base=sha(prior.encode()),
+        maximum=maximum,
+        expires=scope["expires"],
+        estimate=price(tariff, (len(canonical(body)) + 2) // 3, 384),
     )
+    if trial:
+        expected.update(reviewed_fields(trial, scope, expected, original))
+    exactly(q, expected)
     require(
         body["model"] == tariff["model"]
         and body["stream"] is True
@@ -230,17 +306,24 @@ def turn(scope, trust, row, stage, prior):
         exactly(
             w.checked(trust[role], row[role]), dict(action="send", role=role, quote=q)
         )
-    exactly(
-        w.checked(trust["verifier"], row["baseline"]),
-        dict(
+    if trial and stage:
+        baseline = dict(
+            schema="trial.change.v2",
+            subject=pin(q),
+            acceptance=decision,
+            suite=scope["suites"][0],
+            passed=True,
+        )
+    else:
+        baseline = dict(
             schema="module.baseline.v1",
             scope=s,
             stage=stage,
             base=q["base"],
             suite=scope["suites"][0],
             passed=bool(stage),
-        ),
-    )
+        )
+    exactly(w.checked(trust["verifier"], row["baseline"]), baseline)
     r = row["response"]
     require(
         set(r) == {"message_id", "answer", "input_tokens", "output_tokens", "micros"}
@@ -281,21 +364,35 @@ def turn(scope, trust, row, stage, prior):
     at = integer(
         event["at"], scope["issued"], min(int(time.time()), scope["expires"] - 1)
     )
-    exactly(
-        event,
-        dict(
-            schema="module.gateway.v1",
-            scope=s,
-            origin=scope["origin"],
-            quote=q,
-            lease=lease,
-            usage=pin(usage),
-            response=pin(r),
-            source=sha(src.encode()),
-            tree=pin(w.agent.assets(src)),
-            at=at,
-        ),
+    expected_event = dict(
+        schema="module.gateway.v1",
+        scope=s,
+        origin=scope["origin"],
+        quote=q,
+        lease=lease,
+        usage=pin(usage),
+        response=pin(r),
+        source=sha(src.encode()),
+        tree=pin(w.agent.assets(src)),
+        at=at,
     )
+    if trial:
+        expected_event.update(
+            schema="trial.gateway.v2",
+            turn=dict(
+                schema="trial.receipt.v2",
+                subject=pin(q["review"]),
+                effect=lease,
+                origin=trial["origin"],
+                provider_id=message,
+                response=pin(r),
+                input_tokens=r["input_tokens"],
+                output_tokens=r["output_tokens"],
+                micros=cost,
+                outcome="received",
+            ),
+        )
+    exactly(event, expected_event)
     exactly(
         w.checked(trust["gateway"], row["settlement"]),
         dict(
@@ -337,7 +434,7 @@ def observed(scope, trust, name, source, record, suite):
     files = package(scope, trust, name, source, record)
     frames = v.accept(
         record["grant"],
-        roots(trust),
+        roots(trust, name == "rebuild"),
         canonical(record["package"]),
         record["observation"],
         suite["steps"],
@@ -369,11 +466,48 @@ def consume(journal, ids):
         db.close()
 
 
-def verify(record, trust, active, journal, *, origin="live"):
+def check_pair(record):
+    """Require a complete reviewed pair and a visible effect from a new action."""
+    from evaluate_agents import fields
+
+    fields(
+        record,
+        """grant turns suites starter initial change export export_reviews
+                      rebuild reproduction build_host replay_host""".split(),
+    )
+    fields(record["export_reviews"], ("operator", "reviewer"))
+    for row in record["turns"]:
+        fields(
+            row,
+            """input quote body baseline operator reviewer usage gateway
+                       settlement response""".split(),
+        )
+    for name in ("starter", "initial", "change", "rebuild"):
+        keys = {"grant", "package", "observation"}
+        if name in ("initial", "change"):
+            keys.add("decision")
+        fields(record[name], keys)
+    original, changed = record["suites"]
+    n = len(original["steps"])
+    steps, bodies = changed["steps"], changed["bodies"]
+    v.actions(steps)
+    require(len(bodies) == len(steps) + 1)
+    require(
+        any(
+            isinstance(step, int)
+            and len(original["actions"]) <= step < len(changed["actions"])
+            and bodies[k] != bodies[k + 1]
+            for k, step in enumerate(steps[n:], n)
+        )
+    )
+
+
+def verify(record, trust, active, journal, *, origin="live", reviewed=False):
     """active is the custodian's separately provisioned, revocable pin file."""
-    require(not (active.parent / "STOP").exists())
+    require(w.available(active.parent / "STOP"))
     current = active.read_text()
     scope = registered(record["grant"], current, trust, origin)
+    trial = trial_scope(scope, trust, active) if reviewed else None
     require(len(record["turns"]) == 2 and len(record["suites"]) == 2)
     require([pin(s) for s in record["suites"]] == scope["suites"])
     a, b = record["suites"]
@@ -390,6 +524,8 @@ def verify(record, trust, active, journal, *, origin="live"):
         and any(isinstance(k, int) and k >= len(a["actions"]) for k in b["steps"][n:])
     )
     require(len(set(b["bodies"][n:])) > 1)
+    if trial:
+        check_pair(record)
     prior = record["starter"]["package"]["files"]["app.mjs"]
     require(sha(prior.encode()) == scope["starter"])
     observed(scope, trust, "starter", prior, record["starter"], a)
@@ -401,7 +537,16 @@ def verify(record, trust, active, journal, *, origin="live"):
     ]["at"]
     for i, name in enumerate(("initial", "change")):
         row = record["turns"][i]
-        src, event, cost = turn(scope, trust, row, i, prior)
+        src, event, cost = turn(
+            scope,
+            trust,
+            row,
+            i,
+            prior,
+            trial=trial,
+            original=record["turns"][0] if i else None,
+            decision=record["initial"]["decision"] if i else None,
+        )
         require(previous <= event["at"] and event["tree"] not in trees)
         trees.add(event["tree"])
         item = record[name]
@@ -440,7 +585,24 @@ def verify(record, trust, active, journal, *, origin="live"):
                 adapter=sha(Path("tools/verify_product.py").read_bytes()),
             ),
         )
-    rebuilt = package(scope, trust, "rebuild", prior, record["rebuild"])
+    if trial:
+        rebuilt = observed(scope, trust, "rebuild", prior, record["rebuild"], b)
+        for field, role, host, names in (
+            ("build_host", "builder", "host", ("starter", "initial", "change")),
+            ("replay_host", "reproducer", "restore_host", ("rebuild",)),
+        ):
+            exactly(
+                w.checked(trust[role], record[field]),
+                dict(
+                    schema="trial.host.v2",
+                    scope=pin(trial),
+                    host=trial[host],
+                    export=pin(export),
+                    runs={name: pin(record[name]) for name in names},
+                ),
+            )
+    else:
+        rebuilt = package(scope, trust, "rebuild", prior, record["rebuild"])
     exactly(rebuilt, files)
     require(record["rebuild"]["grant"]["payload"]["issued"] >= previous)
     exactly(
@@ -453,14 +615,18 @@ def verify(record, trust, active, journal, *, origin="live"):
             tree=pin(rebuilt),
         ),
     )
+    proof = pin(record)
+    if trial:
+        exactly(trial_scope(scope, trust, active), trial)
+        ids.append(pin(trial))
     require(
         active.read_text() == current
-        and not (active.parent / "STOP").exists()
+        and w.available(active.parent / "STOP")
         and time.time() < scope["expires"]
     )
-    proof = pin(record)
     consume(journal, ids)
     return dict(
+        **({"trial_scope": pin(trial)} if trial else {}),
         origin=origin,
         assignment=scope["assignment"],
         requests=2,
@@ -1191,17 +1357,26 @@ def main():
     import evaluate_agents as scorer
 
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--module-pair",
+        action="store_true",
+        help="verify two reviewed module turns instead of a cohort",
+    )
     parser.add_argument("--record", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--trust", type=Path, required=True)
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        trust = {name: args.trust / (name + ".pub") for name in COHORT_KEYS}
+        roles = ROLES if args.module_pair else COHORT_KEYS
+        trust = {name: args.trust / (name + ".pub") for name in roles}
         record = scorer.read(args.record, args.sha256)
-        report = verify_cohort(
-            record, trust, args.trust / "active", args.trust / "consumed.sqlite"
-        )
+        active = args.trust / "active"
+        journal = args.trust / "consumed.sqlite"
+        if args.module_pair:
+            report = verify(record, trust, active, journal, reviewed=True)
+        else:
+            report = verify_cohort(record, trust, active, journal)
     except (
         OSError,
         ValueError,

@@ -17,7 +17,7 @@ use factorium_pilot::provider::trial::{ReviewedTurnV2, TurnReceiptV2};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, crypto};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+use sqlx::{Connection, PgConnection, Row, postgres::PgConnectOptions};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
@@ -427,10 +427,34 @@ impl Gate {
     ) -> Result<Value> {
         let stage = i16::try_from(quote["stage"].as_i64().context("missing stage")?)?;
         let lease = digest(quote);
-        let expected = json!({
-            "schema":"module.baseline.v1","scope":self.pin,"stage":stage,
-            "base":quote["base"],"suite":self.scope.suites[0],"passed":stage==1
-        });
+        let expected = if self.reviewed && stage == 1 {
+            // Accounting alone cannot authorize another turn. Require both
+            // signers to agree on the observed build, without exposing tests.
+            let acceptance: Signed =
+                serde_json::from_value(baseline.payload["acceptance"].clone())?;
+            let observed = acceptance.payload["observed"]
+                .as_str()
+                .context("observation")?;
+            ensure!(candidate::digest(observed));
+            self.check(
+                "operator",
+                &acceptance,
+                &json!({
+                    "schema":"module.accept.v1","scope":self.pin,"stage":0,
+                    "tree":quote["original"]["tree"],"lease":quote["original"]["lease"],
+                    "observed":observed
+                }),
+            )?;
+            json!({
+                "schema":"trial.change.v2","subject":lease,"acceptance":acceptance,
+                "suite":self.scope.suites[0],"passed":true
+            })
+        } else {
+            json!({
+                "schema":"module.baseline.v1","scope":self.pin,"stage":stage,
+                "base":quote["base"],"suite":self.scope.suites[0],"passed":stage==1
+            })
+        };
         self.check("verifier", baseline, &expected)?;
         self.check(
             "operator",
@@ -487,6 +511,53 @@ impl Gate {
         Ok(json!({"lease":lease,"reserved":max}))
     }
 
+    // Reconstruct on preview, reservation and dispatch while holding the
+    // assignment lock. Only hashes and the signed settlement leave the ledger.
+    async fn link_original(
+        &self,
+        db: &mut PgConnection,
+        source: &str,
+        quote: &mut Value,
+    ) -> Result<()> {
+        let row = sqlx::query(
+            "SELECT quote,lease,tree_digest,response_digest,settlement,usage_digest,settled
+             FROM module_attempt
+             WHERE stage=0 AND scope=$1 AND state='settled' AND source_digest=$2",
+        )
+        .bind(&self.pin)
+        .bind(hash(source))
+        .fetch_one(db)
+        .await?;
+        let original: Value = row.try_get("quote")?;
+        // The legacy scope does not include tenant or project. Never
+        // carry a settled source across overlays or command modes.
+        ensure!(
+            original["schema"] == quote["schema"]
+                && original["review"]["scope"] == quote["review"]["scope"]
+        );
+        if self.reviewed {
+            let settlement: Signed = serde_json::from_value(row.try_get("settlement")?)?;
+            let lease = digest(&original);
+            ensure!(lease == row.try_get::<&str, _>("lease")?);
+            self.check(
+                "gateway",
+                &settlement,
+                &json!({
+                    "schema":"module.settlement.v1","scope":self.pin,"lease":lease,
+                    "usage":row.try_get::<&str,_>("usage_digest")?,
+                    "micros":row.try_get::<i64,_>("settled")?
+                }),
+            )?;
+            quote["original"] = original_link(
+                source,
+                row.try_get("tree_digest")?,
+                row.try_get("response_digest")?,
+                &settlement,
+            )?;
+        }
+        Ok(())
+    }
+
     async fn handle(&self, mut db: PgConnection, cmd: Command) -> Result<Value> {
         let mut tx = db.begin().await?;
         let withdrawn: bool =
@@ -529,23 +600,11 @@ impl Gate {
             | Command::Dispatch { input, .. } => input,
             _ => anyhow::bail!("unexpected command"),
         };
-        let (body, quote) = self.preview(input)?;
+        let (body, mut quote) = self.preview(input)?;
         let stage = i16::from(!input.change.is_empty());
         if stage == 1 {
-            let (prior, original): (String, Value) = sqlx::query_as(
-                "SELECT source_digest,quote FROM module_attempt
-             WHERE stage=0 AND scope=$1 AND state='settled' AND source_digest IS NOT NULL",
-            )
-            .bind(&self.pin)
-            .fetch_one(&mut *tx)
-            .await?;
-            // The legacy scope does not include tenant or project. Never
-            // carry a settled source across overlays or command modes.
-            ensure!(
-                prior == hash(&input.prior)
-                    && original["schema"] == quote["schema"]
-                    && original["review"]["scope"] == quote["review"]["scope"]
-            );
+            self.link_original(&mut tx, &input.prior, &mut quote)
+                .await?;
         }
         let lease = digest(&quote);
         if let Command::Preview {
@@ -712,6 +771,16 @@ impl Gate {
     }
 }
 
+fn original_link(source: &str, tree: &str, response: &str, settlement: &Signed) -> Result<Value> {
+    ensure!(
+        candidate::digest(response) && candidate::distribution(&json!({"source":source})) == tree
+    );
+    Ok(json!({
+        "lease":settlement.payload["lease"],"tree":tree,"response":response,
+        "settlement":digest(&json!(settlement))
+    }))
+}
+
 pub(crate) async fn run(command: &str) -> Result<()> {
     ensure!(env::vars_os().all(|(k, _)| matches!(
         k.to_str(),
@@ -763,4 +832,24 @@ pub(crate) async fn run(command: &str) -> Result<()> {
     .await?;
     println!("{}", gate.handle(db, cmd).await?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_link_requires_the_exact_sealed_source_and_response_digest() {
+        let tree = candidate::distribution(&json!({"source":"original"}));
+        let response = hash("reply");
+        let settlement = Signed {
+            payload: json!({"lease":hash("lease")}),
+            signature: "fixture".into(),
+        };
+        let link = original_link("original", &tree, &response, &settlement).unwrap();
+        assert_eq!(link["settlement"], digest(&json!(settlement)));
+        assert_eq!(link["lease"], settlement.payload["lease"]);
+        assert!(original_link("edited", &tree, &response, &settlement).is_err());
+        assert!(original_link("original", &tree, "", &settlement).is_err());
+    }
 }

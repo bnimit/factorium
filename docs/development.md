@@ -138,9 +138,14 @@ After [building both pilot profiles](#check-module-readiness), run these checks 
 ```sh
 cargo test --locked --release -p factorium-pilot --lib provider::trial::tests
 python3 -B tools/trial_flow.py --case exact_request --browser --faults
+python3 -B tools/trial_flow.py --case module_pair --browser --faults
 ```
 
-The Rust tests inspect the HTTP request in memory and inject synthetic OpenAI and Anthropic responses. The Python check uses a disposable PostgreSQL ledger and a loopback HTTP peer. It races two dispatchers and checks that a malformed reply, redirect or oversized response leaves exactly one held reservation. Use `--all` in place of `--case exact_request` to include worker isolation and readiness.
+The Rust tests inspect the HTTP request in memory and inject synthetic OpenAI and Anthropic responses. The Python checks use a disposable PostgreSQL ledger and a loopback HTTP peer. The exact request test races two dispatchers and checks that a malformed reply, redirect or oversized response leaves exactly one held reservation. Use `--all` in place of a case selector to run both cases with worker isolation and readiness.
+
+The pair test runs Chromium against the starter, the original module, the change and a rebuild from the reviewed export. It checks the original behavior, a new action and state after reload. It kills a local process before and after sending, withdraws the assignment and reconciles a late receipt twice to confirm one settlement. The two host identities are fictional. Both workers run on the same Docker host.
+
+For a reviewed change, sign the complete quote including `original`. The verifier signs a `trial.change.v2` baseline containing the quote digest as `subject`, the original suite digest, a passing result and the operator's signed `module.accept.v1` decision on the original lease, tree and observation. Keep the private checks out of provider requests. See the [pair verifier](ai.md#verify-an-original-module-and-a-change) for checking completed evidence.
 
 The [review command](ai.md#review-an-exact-module-request) reads canonical JSON on standard input. The debug form takes a temporary directory. Release uses the fixed module evaluation directory, the socket at `/run/factorium-module` and the dedicated [module database](../crates/pilot/module.sql). Use the [offline test](../tools/trial_flow.py) as the request example. Each `preview` signs the array of `trial-preview`, overlay digest, role and input digest. The `reserve` action in release verifies decisions only. Each decision covers the action `send`, the role and the complete returned quote. The command rejects release dispatch and alternate roots. Keep the authenticated request and response bodies private.
 
