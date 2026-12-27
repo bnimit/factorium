@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, symlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, symlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -11,10 +11,26 @@ const dir = mkdtempSync(join(tmpdir(), "factorium-local-"));
 for (const name of ["apps", "tools", "fixtures", "config"])
   symlinkSync(resolve("../..", name), join(dir, name));
 const browser = await chromium.launch({ channel: "chrome", headless: true });
-async function exercise(cloud) {
+async function exercise(cloud, review = false) {
+  if (review) {
+    writeFileSync(
+      join(dir, ".factorium/developer-sandbox/balance.json"),
+      JSON.stringify({
+        limit: 1000000,
+        spent: 2000,
+        held: 60672,
+        hold_id: "example-hold",
+      }),
+    );
+    writeFileSync(join(dir, "sample.mjs"), "export const sourceForReview = 1;");
+  }
   const proc = spawn(
     resolve("../../target/debug/examples/developer_sandbox"),
-    cloud ? ["--cloud", "ssh://builder@cloud.example"] : [],
+    review
+      ? ["--review-file", "sample.mjs"]
+      : cloud
+        ? ["--cloud", "ssh://builder@cloud.example"]
+        : [],
     {
       cwd: dir,
       env: { PATH: process.env.PATH, HOME: process.env.HOME },
@@ -66,6 +82,30 @@ async function exercise(cloud) {
     }
     await page.goto(url);
     const btn = (name) => page.getByRole("button", { name, exact: true });
+    if (review) {
+      await page
+        .getByText("export const sourceForReview = 1;", { exact: true })
+        .waitFor();
+      assert.equal(await btn("Review").getAttribute("aria-pressed"), "true");
+      assert(await btn("Review request").isDisabled());
+      await page.getByText("Use provider log counts").click({ timeout: 2500 });
+      await page.getByLabel("Input tokens").fill("500");
+      await page.getByLabel("Output tokens").fill("200");
+      await page.getByRole("checkbox").check();
+      await btn("Record $0.0045 locally").click();
+      await page
+        .getByText("Includes $0.0045 reported", { exact: false })
+        .waitFor();
+      await page.reload();
+      await page
+        .getByText("Includes $0.0045 reported", { exact: false })
+        .waitFor();
+      assert.equal(await btn("Count maximum as spent").count(), 0);
+      assert.deepEqual(external, []);
+      assert.deepEqual(errors, []);
+      await page.close();
+      return;
+    }
     await btn("Load example").waitFor();
     assert(!page.url().includes(hash));
     if (process.env.SANDBOX_SCREENSHOTS)
@@ -111,11 +151,40 @@ async function exercise(cloud) {
       ),
     );
     await btn("Cancel").click();
-    // Keep the browser exercise offline. The Rust tests cover both SSE adapters.
+    // Keep the browser exercise offline. The Rust tests cover both provider adapters.
     let replies = 0;
     await page.route(origin + "/api", async (route) => {
       const request = route.request().postDataJSON();
+      if (request.action === "inspect")
+        return route.fulfill({ json: { answer: "broken" } });
+      if (request.action === "recheck") {
+        assert.equal(request.id, "bad");
+        assert.equal(
+          request.answer,
+          '{"summary":"local","next":"check totals"}',
+        );
+        return route.fulfill({
+          json: { edited: true, result: JSON.parse(request.answer) },
+        });
+      }
+      if (request.action === "discard") return route.fulfill({ json: {} });
       if (request.action !== "approve") return route.continue();
+      if (replies === 1) {
+        replies++;
+        return route.fulfill({
+          json: {
+            role: "review",
+            id: "bad",
+            problem: "invalid_json",
+            inspectable: true,
+            input: 500,
+            output: 200,
+            micros: 4500,
+            http: 200,
+            request_id: "req_fixture",
+          },
+        });
+      }
       replies++;
       return route.fulfill({
         json: {
@@ -148,6 +217,20 @@ export function update(s){return {n:(s.n||0)+1}}`,
     }
     await btn("Swap version").click();
     await page.getByText("s.glasses", { exact: false }).first().waitFor();
+    await btn("Review").click();
+    await btn("Review request").click();
+    await btn("Approve & send").click();
+    await page
+      .getByText("req_fixture", { exact: false })
+      .waitFor({ timeout: 3500 });
+    await btn("Inspect reply").click();
+    const copy = page.getByLabel("Reply copy");
+    await copy.fill('{"summary":"local","next":"check totals"}');
+    await btn("Recheck locally").click();
+    await page.getByText("Edited copy passed", { exact: false }).waitFor();
+    await btn("Discard reply").click();
+    await btn("Inspect reply").waitFor({ state: "detached" });
+    assert.equal(replies, 2);
     await btn("Disconnect").click();
     await page.setViewportSize({ width: 375, height: 810 });
     assert(
@@ -172,6 +255,7 @@ export function update(s){return {n:(s.n||0)+1}}`,
 try {
   await exercise(false);
   await exercise(true);
+  await exercise(false, true);
   console.log(
     "PASS sandbox launch, access, local module, cloud consent, quote and cancellation",
   );

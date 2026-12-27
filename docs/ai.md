@@ -38,13 +38,27 @@ Open the full private link printed by the launcher. Keep the link and terminal o
 
 Modules are limited to 1,024 UTF-8 bytes. They export `view(state)` returning a title, body and distinct button labels in `actions`, and `update(state, action)` returning the next JSON object. The initial state is `{}` and the action is a label. Treat generated code and replies as untrusted. The sandbox grants no repository, deployment or independent review approval.
 
+To review a previously downloaded module, launch `./tools/developer-sandbox --review-file /path/to/app.mjs`. The sandbox reads the file into memory and opens **Review** with the local worker. Check the source and adjust the review question. Opening a file never executes it or contacts the provider. Reloading restores the original file supplied at launch.
+
+### Diagnose and recover a reply
+
+**Agent response** shows the HTTP status and provider request ID when available. A problem label identifies the stage that failed. A timeout or connection problem can leave delivery uncertain. An HTTP error comes from the provider. An invalid response envelope, unexpected model or incomplete usage can prevent settlement. If the provider reports success but the result fails a format check, inspect it locally before considering another paid request.
+
+1. Choose **Inspect reply** when available. The sandbox keeps one screened, bounded text reply in the running process, including malformed or truncated text when safe to display. It excludes raw HTTP errors, refusals and content that fails local safety checks. Replies from before this feature cannot be recovered.
+2. Choose **Recheck locally** to validate the original or edit the copy first. The JSON must have exactly two nonempty string fields. `summary` allows 2,048 UTF-8 bytes and `next` allows 1,024. **Restore original** undoes edits to the copy. A successful local check confirms format only. The sandbox labels edited copies and never applies or executes them automatically.
+3. Choose **Discard reply** to remove the saved text. A new paid attempt, a change of connection, disconnection or server shutdown also clears it. No reply text is written to the budget file. Reloading the tab loses local edits. Use **Inspect reply** to retrieve the original again while the session is running.
+
+Inspection and rechecking cost nothing. They make no provider call and leave the balance unchanged. Any retry requires a new **Review request** and a separate **Approve & send**.
+
 ### Account for spending
 
 The sandbox uses standard USD rates per million input and output tokens. It reserves at most 16,384 input and 768 output tokens using $3 and $15 for [Claude Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview), or $0.75 and $4.50 for [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Check current provider pricing before approval. Provider billing, other clients and cloud infrastructure costs are separate.
 
 The default limit is $1 per checkout. Disconnect and reconnect to change it up to $100. The limit, spent amount, outstanding reservation and its identifier persist in `.factorium/developer-sandbox/balance.json`. Switching models or restarting preserves the total. Only one sandbox can run in a checkout.
 
-An interrupted call or unsupported response can leave a hold even if the provider charged you. New paid requests are blocked. Check provider activity before choosing **Count maximum as spent** to record the entire reservation locally. This action sends nothing and makes no change to your provider invoice.
+The sandbox records supported final token usage once, even if the answer is malformed, refused or truncated. If the provider identity, usage or applicable rates cannot be confirmed, the reservation remains and new paid requests are blocked. Check provider activity before choosing **Count maximum as spent** to record the entire reservation locally. This action sends nothing and makes no change to your provider invoice.
+
+For an outstanding reservation from an older sandbox, **Use provider log counts** may be available. Confirm the matching model, request and standard pricing in the provider log. Enter its input and output token counts, verify the displayed amount and confirm only when no cache, tool or premium charges apply. The local total includes the amount you reported and shows it separately. This one-time adjustment cannot be undone in the console. It never changes the provider bill. If the match is uncertain, keep the hold or count the maximum.
 
 ### Use a cloud worker
 

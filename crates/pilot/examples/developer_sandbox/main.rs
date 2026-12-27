@@ -1,5 +1,7 @@
 //! Standalone localhost developer console. No pilot, session or release grants.
 mod ledger;
+mod recovery;
+use recovery::Attempt;
 #[cfg(test)]
 mod tests;
 
@@ -74,6 +76,22 @@ enum Command {
     Approve {
         id: String,
     },
+    Inspect {
+        id: String,
+    },
+    Recheck {
+        id: String,
+        answer: String,
+    },
+    Discard {
+        id: String,
+    },
+    RecordUsage {
+        hold_id: String,
+        model: String,
+        input: u64,
+        output: u64,
+    },
     CountMaximum {
         hold_id: String,
     },
@@ -97,6 +115,8 @@ struct Session {
     ledger: Ledger,
     connection: Option<(Provider, Tariff)>,
     pending: Option<Quote>,
+    last: Option<Attempt>,
+    review_source: Option<String>,
 }
 impl Session {
     fn new(ledger: Ledger) -> Self {
@@ -104,10 +124,26 @@ impl Session {
             ledger,
             connection: None,
             pending: None,
+            last: None,
+            review_source: None,
         }
     }
     fn status(&self) -> Value {
-        json!({"model":self.connection.as_ref().map(|(_,t)|&t.model),"balance":self.ledger.data})
+        let balance = &self.ledger.data;
+        let legacy = if !balance.current_format && balance.held > 0 {
+            [CLAUDE, OPENAI]
+                .into_iter()
+                .filter_map(|m| tariff(m).ok())
+                .find(|t| t.maximum().ok() == Some(balance.held))
+        } else {
+            None
+        };
+        json!({
+            "model": self.connection.as_ref().map(|(_,t)|&t.model),
+            "balance": balance,
+            "legacy_tariff":legacy,
+            "last":self.last.as_ref().map(|a|&a.meta)
+        })
     }
     fn quote(&mut self, agent: String, note: String, source: String) -> Result<Value> {
         let (_, t) = self.connection.as_ref().context("connect first")?;
@@ -139,14 +175,14 @@ impl Session {
             "review" if !source.is_empty() => {
                 goal = json!({"brief":goal,"source":source}).to_string();
                 (
-                    "Check this untrusted module against the brief. In summary describe the most important gap. In next give a specific test with expected results. Do not claim to have run it.",
+                    "Check this untrusted module against the brief. In summary describe the most important gap. In next give a specific test with expected results. Keep each field under 350 characters. Do not claim to have run it.",
                     None,
                 )
             }
             _ => anyhow::bail!("invalid role or missing source"),
         };
         let prompt = role(&agent)?["system_prompt"].as_str().context("role")?;
-        let body = t.turn_body(&TurnRequestV1 {
+        let body = t.sandbox_body(&TurnRequestV1 {
             agent: agent.clone(),
             instruction: format!(
                 "{prompt} {directive} Use plain JSON only, no Markdown. Keep next within 1024 UTF-8 bytes."
@@ -187,7 +223,11 @@ impl Session {
     }
     async fn act(&mut self, command: Command) -> Result<Value> {
         match command {
-            Command::Status => (),
+            Command::Status => {
+                let mut status = self.status();
+                status["review_source"] = json!(self.review_source);
+                return Ok(status);
+            }
             Command::Connect { model, key, limit } => {
                 let key = Zeroizing::new(key);
                 let t = tariff(&model)?;
@@ -200,11 +240,13 @@ impl Session {
                 );
                 let provider = Provider::new(t.clone(), &key)?;
                 self.ledger.limit(limit)?;
+                self.last = None;
                 self.connection = Some((provider, t));
                 self.pending = None;
             }
             Command::Disconnect => {
                 self.pending = None;
+                self.last = None;
                 self.connection = None;
             }
             Command::Preview { role, note, source } => return self.quote(role, note, source),
@@ -215,15 +257,32 @@ impl Session {
             }
             Command::Approve { id } => {
                 let quote = self.claim(&id)?;
-                let (tx, _) = tokio::sync::mpsc::channel(1);
+                self.last = None;
                 let (provider, _) = self.connection.as_ref().context("missing provider")?;
-                let result = provider.turn(quote.body, tx).await?;
-                self.ledger.settle(result.micros)?;
-                ensure!(result.answer["kind"] == "proposal");
-                return Ok(
-                    json!({"result":result.answer,"role":quote.role,"micros":result.micros,
-                    "input":result.input_tokens,"output":result.output_tokens,"status":self.status()}),
-                );
+                let reply = provider.sandbox_turn(quote.body.clone()).await;
+                let (attempt, payload) = Attempt::finish(quote, reply, &mut self.ledger);
+                self.last = Some(attempt);
+                return Ok(payload);
+            }
+            Command::Inspect { id } => {
+                let answer = self.last.as_ref().context("expired")?.inspect(&id)?;
+                return Ok(json!({"answer":answer}));
+            }
+            Command::Recheck { id, answer } => {
+                return self.last.as_ref().context("expired")?.recheck(&id, &answer);
+            }
+            Command::Discard { id } => {
+                ensure!(self.last.as_ref().is_some_and(|a| a.current(&id)));
+                self.last = None;
+            }
+            Command::RecordUsage {
+                hold_id,
+                model,
+                input,
+                output,
+            } => {
+                self.ledger
+                    .record_usage(&hold_id, &tariff(&model)?, input, output)?;
             }
             Command::CountMaximum { hold_id } => {
                 ensure!(self.ledger.data.hold_id == hold_id);
@@ -336,11 +395,15 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
             "Check the key format, provider and cumulative limit. Clear any pending hold first."
         }
         Command::Approve { .. } => {
-            "No usable reply. Check the balance and provider activity before another request."
+            "This approval could not be claimed. Check the balance and create a fresh preview."
         }
         Command::Preview { .. } => {
             "Check the note, source, available balance and connection. Remove secrets and shorten the request."
         }
+        Command::Inspect { .. } | Command::Recheck { .. } | Command::Discard { .. } => {
+            "This reply is no longer available in this session."
+        }
+        Command::RecordUsage { .. } => "Check the original reservation, model and token counts.",
         _ => "Action unavailable. Refresh the page.",
     };
     let mut data = session
@@ -367,14 +430,32 @@ const HEADERS: [(&str, &str); 4] = [
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let mut session = Session::new(Ledger::open(&PathBuf::from(
+        ".factorium/developer-sandbox",
+    ))?);
     let worker = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => LOCAL.to_owned(),
         [flag, host] if flag == "--cloud" && worker_allowed(host) => host.clone(),
-        _ => anyhow::bail!("Expected no arguments or --cloud ssh://user@host"),
+        [flag, path] if flag == "--review-file" => {
+            let file = fs::File::open(path)?;
+            ensure!(
+                file.metadata()?.is_file() && path.ends_with(".mjs"),
+                "Select a local .mjs file"
+            );
+            use std::io::Read;
+            let mut source = String::new();
+            file.take(1025).read_to_string(&mut source)?;
+            ensure!(
+                text(&source, 1024),
+                "Use a nonempty module under 1025 bytes without secrets"
+            );
+            session.review_source = Some(source);
+            LOCAL.to_owned()
+        }
+        _ => anyhow::bail!(
+            "Expected no arguments, --review-file file.mjs or --cloud ssh://user@host"
+        ),
     };
-    let session = Session::new(Ledger::open(&PathBuf::from(
-        ".factorium/developer-sandbox",
-    ))?);
     let js = fs::read_to_string("apps/console/dist/sandbox.js")?;
     let css = fs::read_to_string("apps/console/dist/sandbox.css")?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

@@ -495,3 +495,19 @@ dialog::backdrop {
 form .row {
   margin-top: 7px;
 }
+
+.reply-actions {
+  margin-top: 14px;
+}
+
+.report-usage summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-top: 12px;
+}
+.message {
+  overflow-wrap: anywhere;
+}
+.budget {
+  flex-wrap: wrap;
+}

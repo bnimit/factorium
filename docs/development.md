@@ -173,6 +173,8 @@ npm --prefix apps/console run build:sandbox
 npm --prefix apps/console run test:sandbox
 ```
 
+The standalone sandbox requests a single structured JSON response. Test each direct adapter with local fixtures for metered invalid output and unconfirmed charges. The browser test exercises explicit reply inspection, offline editing, source loading and one-time accounting for older reservations in a temporary checkout. Keep the streaming pilot and its independent review rules separate.
+
 For integration tests use a non-root account, PostgreSQL 17 tools on PATH, OpenSSL and Chrome. Some tests expect the Temporal CLI at `.factorium/bin/temporal`. If absent, link your installed CLI once.
 
 ```sh

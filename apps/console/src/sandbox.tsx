@@ -46,9 +46,18 @@ export function update(s, action) {
   };
 }`;
 type Status = {
+  last?: Result;
+  review_source?: string;
   model: string | null;
   worker: string;
-  balance: { limit: number; spent: number; held: number; hold_id: string };
+  legacy_tariff?: Quote["tariff"];
+  balance: {
+    reported?: number;
+    limit: number;
+    spent: number;
+    held: number;
+    hold_id: string;
+  };
 };
 type Quote = {
   role: string;
@@ -63,11 +72,17 @@ type Quote = {
   };
 };
 type Result = {
+  id: string;
+  model: string;
   role: string;
-  micros: number;
-  input: number;
-  output: number;
-  result: { summary: string; next: string };
+  http?: number;
+  request_id?: string;
+  inspectable: boolean;
+  problem?: string;
+  micros?: number;
+  input?: number;
+  output?: number;
+  result?: { summary: string; next: string };
 };
 type Frame = { title: string; body: string; actions: string[] };
 const usd = (v: number) => "$" + (v / 1e6).toFixed(6).replace(/0{1,4}$/, "");
@@ -84,6 +99,242 @@ async function api<T>(data: object): Promise<T> {
         : await r.text(),
     );
   return r.json();
+}
+const explanation: Record<string, string> = {
+  request: "Could not prepare the approved request.",
+  timeout: "The provider request timed out. Check the provider log.",
+  connection: "Could not connect to the provider.",
+  transport: "The connection ended before a complete reply arrived.",
+  http: "The provider returned an HTTP error. Check the status and provider log.",
+  oversized: "The response exceeded the local size limit.",
+  envelope: "The provider response was incomplete or unreadable.",
+  identity: "The reply did not match the approved model or provider format.",
+  usage: "Final token usage is missing or outside the approved bounds.",
+  unpriced_usage:
+    "The reply includes costs outside the supported standard rates.",
+  completion: "The provider did not finish a normal response.",
+  truncated: "Output stopped early. Shorten the requested answer.",
+  refusal: "The model declined this task.",
+  content: "Expected exactly one assistant text block.",
+  unsafe_text:
+    "The reply was empty or failed local text checks. No copy retained.",
+  invalid_json: "The answer is not valid JSON.",
+  fields: "Use exactly two nonempty string fields, summary and next.",
+  summary_limit: "The summary exceeds 2,048 UTF-8 bytes.",
+  next_limit: "The next field exceeds 1,024 UTF-8 bytes.",
+  ledger:
+    "Could not confirm the local balance update. Check the ledger before continuing.",
+};
+
+function Reply({
+  last,
+  locked,
+  work,
+  clear,
+}: {
+  last: Result;
+  locked: boolean;
+  work: (label: string, task: () => Promise<void>) => Promise<void>;
+  clear: () => void;
+}) {
+  const [copy, setCopy] = useState<string>();
+  const [check, setCheck] = useState<
+    Pick<Result, "result" | "problem"> & { edited: boolean }
+  >();
+  return (
+    <>
+      <h3>
+        {roles.find((r) => r[0] === last.role)?.[2]} · {last.model}
+      </h3>
+      {last.problem && (
+        <div className="message warn" role="alert">
+          {explanation[last.problem] || "Reply unavailable."}{" "}
+          <code>{last.problem}</code>
+        </div>
+      )}
+      {last.result && (
+        <>
+          <p className="answer">{last.result.summary}</p>
+          {last.role !== "frontend" && (
+            <p className="answer">{last.result.next}</p>
+          )}
+        </>
+      )}
+      {last.micros != null && (
+        <p>
+          {last.input} input · {last.output} output tokens · {usd(last.micros)}
+        </p>
+      )}
+      <p>
+        {last.http && "HTTP " + last.http}
+        {last.request_id && " · " + last.request_id}
+      </p>
+      <div className="actions reply-actions">
+        {last.inspectable && (
+          <button
+            disabled={locked}
+            onClick={() =>
+              work("Reading local reply", async () => {
+                const saved = await api<{ answer: string }>({
+                  action: "inspect",
+                  id: last.id,
+                });
+                setCheck(undefined);
+                setCopy(saved.answer);
+              })
+            }
+          >
+            {copy === undefined ? "Inspect reply" : "Restore original"}
+          </button>
+        )}
+        <button
+          disabled={locked}
+          onClick={() =>
+            work("Discarding reply", async () => {
+              await api({ action: "discard", id: last.id });
+              clear();
+            })
+          }
+        >
+          Discard reply
+        </button>
+      </div>
+      {copy !== undefined && (
+        <>
+          <label>
+            Reply copy
+            <textarea
+              rows={7}
+              disabled={locked}
+              value={copy}
+              spellCheck={false}
+              onChange={(e) => {
+                setCheck(undefined);
+                setCopy(e.target.value);
+              }}
+            />
+          </label>
+          <p>
+            Check the JSON here. Changes stay local and never replace the
+            original, run code or change spending.
+          </p>
+          <button
+            className="reply-actions"
+            disabled={locked}
+            onClick={() =>
+              work("Checking local copy", async () =>
+                setCheck(
+                  await api({ action: "recheck", id: last.id, answer: copy }),
+                ),
+              )
+            }
+          >
+            Recheck locally
+          </button>
+          {check && (
+            <div role="status">
+              {check.problem ? (
+                <p>{explanation[check.problem]}</p>
+              ) : (
+                <>
+                  <h3>
+                    {check.edited
+                      ? "Edited copy passed"
+                      : "Original reply passed"}{" "}
+                    · format only
+                  </h3>
+                  <p className="answer">{check.result?.summary}</p>
+                  <pre>{check.result?.next}</pre>
+                </>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function ReportUsage({
+  rate,
+  locked,
+  save,
+}: {
+  rate: Quote["tariff"];
+  locked: boolean;
+  save: (input: number, output: number) => void;
+}) {
+  const [input, setInput] = useState("");
+  const [output, setOutput] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const amount = Math.ceil(
+    (Number(input) * rate.input_micros_per_million +
+      Number(output) * rate.output_micros_per_million) /
+      1e6,
+  );
+  return (
+    <details className="report-usage">
+      <summary>Use provider log counts</summary>
+      <p>
+        Only for an older reservation. Verify the matching standard request for{" "}
+        {rate.model}. If you cannot confirm usage, keep the hold or count the
+        maximum.
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (confirmed && !locked) save(Number(input), Number(output));
+        }}
+      >
+        <div className="actions">
+          <label>
+            Input tokens
+            <input
+              required
+              type="number"
+              min="1"
+              max="16384"
+              value={input}
+              disabled={locked}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setConfirmed(false);
+              }}
+            />
+          </label>
+          <label>
+            Output tokens
+            <input
+              required
+              type="number"
+              min="1"
+              max="768"
+              value={output}
+              disabled={locked}
+              onChange={(e) => {
+                setOutput(e.target.value);
+                setConfirmed(false);
+              }}
+            />
+          </label>
+        </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            required
+            disabled={locked || !input || !output}
+            checked={confirmed}
+            onChange={(e) => setConfirmed(e.target.checked)}
+          />
+          I matched this request to the provider log and verified there were no
+          cache, tool or premium charges.
+        </label>
+        <button className="reply-actions" disabled={locked || !confirmed}>
+          Record {usd(amount)} locally
+        </button>
+      </form>
+    </details>
+  );
 }
 function App() {
   const [status, setStatus] = useState<Status>();
@@ -109,9 +360,19 @@ function App() {
   const role = roles[agent];
   const connected = !!status?.model;
   const locked = !!busy || !!quote;
-  async function refresh() {
+  async function refresh(initial = false) {
     const value = await api<Status>({ action: "status" });
     setStatus(value);
+    if (initial) {
+      if (value.review_source) {
+        load(value.review_source);
+        setAgent(2);
+        setNote(
+          "Check correctness, state changes and deterministic replay. Give one specific test.",
+        );
+      }
+      if (value.last) setLast(value.last);
+    }
     setLimit(String(value.balance.limit / 1e6));
     if (value.model) setModel(value.model);
   }
@@ -134,7 +395,7 @@ function App() {
     }
   }
   useEffect(() => {
-    void work("Connecting to localhost", refresh);
+    void work("Connecting to localhost", () => refresh(true));
   }, []);
   useEffect(() => {
     if (quote) dialog.current?.showModal();
@@ -173,7 +434,8 @@ function App() {
       setLast(undefined);
       const response = await api<Result>({ action: "approve", id });
       setLast(response);
-      if (response.role === "frontend") load(response.result.next);
+      if (response.result && response.role === "frontend")
+        load(response.result.next);
       await refresh();
     });
   }
@@ -242,6 +504,9 @@ function App() {
               {balance ? usd(balance.spent) : "—"}{" "}
               <small>/ {balance ? usd(balance.limit) : "—"}</small>
             </strong>
+            {!!balance?.reported && (
+              <small>Includes {usd(balance.reported)} reported from logs</small>
+            )}
           </div>
         </div>
         <div role="status" className={busy ? "message" : ""}>
@@ -270,6 +535,25 @@ function App() {
             >
               Count maximum as spent
             </button>
+            {status?.legacy_tariff && (
+              <ReportUsage
+                key={balance.hold_id}
+                rate={status.legacy_tariff}
+                locked={locked}
+                save={(input, output) =>
+                  void work("Recording provider usage", async () => {
+                    await api({
+                      action: "record_usage",
+                      model: status.legacy_tariff?.model,
+                      hold_id: balance.hold_id,
+                      input,
+                      output,
+                    });
+                    await refresh();
+                  })
+                }
+              />
+            )}
           </div>
         )}
         <div className="columns">
@@ -288,6 +572,7 @@ function App() {
                     onClick={() =>
                       work("Disconnecting", async () => {
                         await api({ action: "disconnect" });
+                        setLast(undefined);
                         await refresh();
                       })
                     }
@@ -561,7 +846,11 @@ function App() {
                           setPrevious("");
                           setAgent(1);
                           setNote("");
-                          setLast(undefined);
+                          if (last)
+                            void work("Discarding reply", async () => {
+                              await api({ action: "discard", id: last.id });
+                              setLast(undefined);
+                            });
                         }}
                       >
                         Start over
@@ -581,17 +870,13 @@ function App() {
                 <small>04</small>Agent response
               </h2>
               {last ? (
-                <>
-                  <h3>{roles.find((r) => r[0] === last.role)?.[2]}</h3>
-                  <p className="answer">{last.result.summary}</p>
-                  {last.role !== "frontend" && (
-                    <p className="answer">{last.result.next}</p>
-                  )}
-                  <p>
-                    {last.input} input · {last.output} output tokens ·{" "}
-                    {usd(last.micros)}
-                  </p>
-                </>
+                <Reply
+                  key={last.id}
+                  last={last}
+                  locked={locked}
+                  work={work}
+                  clear={() => setLast(undefined)}
+                />
               ) : (
                 <p>
                   After approval, the reply and token costs will appear here.
@@ -629,7 +914,7 @@ function App() {
             <pre>{JSON.stringify(quote.body, null, 2)}</pre>
             <p>
               Approval sends this body once. Expires in five minutes. No
-              automatic retries.
+              automatic retries. Sending replaces the previous reply in memory.
             </p>
             <div className="inline">
               <button onClick={() => decide(false)}>Cancel</button>

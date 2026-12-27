@@ -97,7 +97,9 @@ async fn uncertain_reply_blocks_spend_until_matching_hold_is_counted() {
         StatusCode::CONFLICT
     );
     drop(guard);
-    assert!(dispatch(app.clone(), command()).await.is_err());
+    let Json(failed) = dispatch(app.clone(), command()).await.unwrap();
+    assert_eq!(failed["http"], 502);
+    assert_eq!(failed["problem"], "http");
     handle.abort();
     drop(app);
 
@@ -160,30 +162,20 @@ async fn approved_request_reaches_each_local_adapter_once_and_settles() {
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let text = r#"{"summary":"New module","next":"export const n=1;"}"#;
             let usage = json!({"input_tokens":50,"output_tokens":20});
-            let events = if openai {
-                vec![
-                    json!({"type":"response.created","response":{"id":"resp_fake"}}),
-                    json!({"type":"response.output_text.delta","delta":text}),
-                    json!({"type":"response.completed","response":{"id":"resp_fake","status":"completed","model":model,"usage":usage,
-                      "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}}),
-                ]
+            assert_eq!(body["stream"], false);
+            let schema = if openai {
+                &body["text"]["format"]["schema"]
             } else {
-                vec![
-                    json!({"type":"message_start","message":{"id":"msg_fake","model":model,"usage":usage}}),
-                    json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-                    json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}),
-                    json!({"type":"content_block_stop","index":0}),
-                    json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":usage}),
-                    json!({"type":"message_stop"}),
-                ]
+                &body["output_config"]["format"]["schema"]
             };
-            (
-                [("content-type", "text/event-stream")],
-                events
-                    .iter()
-                    .map(|e| format!("data: {e}\n\n"))
-                    .collect::<String>(),
-            )
+            assert_eq!(schema["additionalProperties"], false);
+            assert_eq!(schema["required"], json!(["summary", "next"]));
+            Json(if openai {
+                json!({"object":"response","id":"resp_fake","status":"completed","model":model,"usage":usage,
+                    "output":[{"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":text}]}]})
+            } else {
+                json!({"type":"message","id":"msg_fake","role":"assistant","model":model,"usage":usage,"stop_reason":"end_turn","content":[{"type":"text","text":text}]})
+            })
         };
         let server = Router::new().route(url, post(handler));
         let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
@@ -251,4 +243,254 @@ async fn expire_or_replace_a_connection_before_approval() {
             .await
             .is_err()
     );
+}
+
+#[cfg(debug_assertions)]
+async fn approved_fixture(model: &str, response: Value) -> (Session, Value) {
+    let rate = tariff(model).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = Provider::loopback(rate.clone(), listener.local_addr().unwrap().port()).unwrap();
+    let mut session = Session::new(Ledger::open(&folder()).unwrap());
+    session.connection = Some((provider, rate));
+    let preview = session
+        .quote(
+            "review".into(),
+            "Check replay".into(),
+            "export const n=1".into(),
+        )
+        .unwrap();
+    let id = preview["id"].as_str().unwrap().to_owned();
+    let server = Router::new()
+        .fallback(move || async move { ([("request-id", "req_test")], Json(response)) });
+    let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let result = session.act(Command::Approve { id: id.clone() }).await;
+    handle.abort();
+    assert!(session.act(Command::Approve { id }).await.is_err());
+    (session, result.unwrap_or_default())
+}
+
+#[cfg(debug_assertions)]
+fn message(reply: &str) -> Value {
+    json!({"model":CLAUDE,"id":"msg_test","type":"message","role":"assistant","stop_reason":"end_turn",
+    "usage":{"input_tokens":500,"output_tokens":200}, "content":[{"type":"text","text":reply}]})
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn bad_json_still_charged_once_and_recoverable_offline() {
+    let (mut session, res) = approved_fixture(CLAUDE, message("broken")).await;
+    assert_eq!(session.ledger.data.spent, 4500);
+    assert_eq!(session.ledger.data.held, 0);
+    assert_eq!(res["problem"], "invalid_json");
+    assert_eq!(res["request_id"], "req_test");
+    assert!(!session.status().to_string().contains("broken"));
+    let local = |action: &str, answer: &str| {
+        serde_json::from_value::<Command>(json!({"action":action,"id":res["id"],"answer":answer}))
+            .unwrap()
+    };
+    let inspect =
+        || serde_json::from_value::<Command>(json!({"action":"inspect","id":res["id"]})).unwrap();
+    assert_eq!(session.act(inspect()).await.unwrap()["answer"], "broken");
+    let invalid = session.act(local("recheck", "broken")).await.unwrap();
+    assert_eq!(invalid["problem"], "invalid_json");
+    let fixed = session
+        .act(local(
+            "recheck",
+            r#"{"summary":"looks ok","next":"test replay"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(fixed["edited"], true);
+    assert_eq!(fixed["result"]["next"], "test replay");
+    assert_eq!(session.ledger.data.spent, 4500);
+    assert_eq!(session.act(inspect()).await.unwrap()["answer"], "broken");
+    session.act(Command::Disconnect).await.unwrap();
+    assert!(session.act(inspect()).await.is_err());
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn usage_requires_identity_and_known_pricing() {
+    for (field, value, problem) in [
+        ("model", json!("unrelated"), "identity"),
+        (
+            "usage",
+            json!({"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":8}),
+            "unpriced_usage",
+        ),
+        ("usage", json!({"input_tokens":10}), "usage"),
+        (
+            "usage",
+            json!({"input_tokens":10,"output_tokens":769}),
+            "usage",
+        ),
+    ] {
+        let mut reply = message("not JSON");
+        reply[field] = value;
+        let (s, r) = approved_fixture(CLAUDE, reply).await;
+        assert_eq!(s.ledger.data.held, 60672);
+        assert_eq!(s.ledger.data.spent, 0);
+        assert_eq!(r["problem"], problem);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn truncation_and_sensitive_replies_never_become_proposals() {
+    let mut truncated = message("partial answer");
+    truncated["stop_reason"] = json!("max_tokens");
+    for (reply, issue) in [
+        (truncated, "truncated"),
+        (message("sk-ant-test-secret"), "unsafe_text"),
+        (
+            message(r#"{"summary":"x","next":"y","extra":true}"#),
+            "fields",
+        ),
+    ] {
+        let (s, r) = approved_fixture(CLAUDE, reply).await;
+        assert_eq!(s.ledger.data.spent, 4500);
+        assert_eq!(r["problem"], issue);
+        assert!(r["result"].is_null());
+        if issue == "unsafe_text" {
+            assert_eq!(r["inspectable"], false);
+        }
+    }
+}
+
+#[tokio::test]
+async fn reported_usage_must_match_the_active_legacy_reservation() {
+    let dir = folder();
+    let mut ledger = Ledger::open(&dir).unwrap();
+    ledger.hold(60672).unwrap();
+    ledger.data.current_format = false;
+    let id = ledger.data.hold_id.clone();
+    let mut session = Session::new(ledger);
+    let reported = |hold: &str, model: &str, input: u64, output: u64| {
+        serde_json::from_value::<Command>(
+        json!({"action":"record_usage","hold_id":hold,"model":model,"input":input,"output":output})).ok()
+    };
+    assert!(reported(&id, CLAUDE, 500, 200).is_some());
+    for wrong in [
+        reported("stale", CLAUDE, 500, 200),
+        reported(&id, OPENAI, 500, 200),
+        reported(&id, CLAUDE, 0, 100),
+        reported(&id, CLAUDE, 10, 900),
+    ] {
+        assert!(session.act(wrong.unwrap()).await.is_err());
+        assert_eq!(session.ledger.data.held, 60672);
+    }
+    session
+        .act(reported(&id, CLAUDE, 500, 200).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        session
+            .act(reported(&id, CLAUDE, 500, 200).unwrap())
+            .await
+            .is_err()
+    );
+    drop(session);
+    let balance = Ledger::open(&dir).unwrap().data;
+    assert_eq!(balance.spent, 4500);
+    assert_eq!(balance.reported, 4500);
+    assert_eq!(balance.held, 0);
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn do_not_accept_discounted_or_ambiguous_pricing() {
+    for usage in [
+        json!({"input_tokens":5,"output_tokens":10,"service_tier":"priority"}),
+        json!({"input_tokens":5,"output_tokens":10,"input_tokens_details":"invalid"}),
+    ] {
+        let mut body = message("bad");
+        body["service_tier"] = json!("standard");
+        body["usage"] = usage;
+        let (s, r) = approved_fixture(CLAUDE, body).await;
+        assert_eq!(s.ledger.data.held, 60672);
+        assert_eq!(r["problem"], "unpriced_usage");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn allow_inspection_of_truncated_text_but_never_apply_it() {
+    let mut body = message("incomplete");
+    body["stop_reason"] = json!("max_tokens");
+    let (mut session, r) = approved_fixture(CLAUDE, body).await;
+    assert_eq!(r["inspectable"], true);
+    let inspect =
+        || serde_json::from_value::<Command>(json!({"action":"inspect","id":r["id"]})).unwrap();
+    assert_eq!(
+        session.act(inspect()).await.unwrap()["answer"],
+        "incomplete"
+    );
+    let discard =
+        serde_json::from_value::<Command>(json!({"action":"discard","id":r["id"]})).unwrap();
+    session.act(discard).await.unwrap();
+    assert!(session.act(inspect()).await.is_err());
+    assert_eq!(session.ledger.data.spent, 4500);
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn malformed_openai_answer_still_records_verified_usage() {
+    let reply = json!({"object":"response","id":"resp_bad","status":"completed","model":OPENAI,
+        "usage":{"input_tokens":400,"output_tokens":100},
+        "output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"no json"}]}]});
+    let (mut s, r) = approved_fixture(OPENAI, reply).await;
+    assert_eq!(r["problem"], "invalid_json");
+    assert_eq!(s.ledger.data.spent, 750);
+    assert_eq!(s.ledger.data.held, 0);
+    assert!(
+        s.act(Command::Recheck {
+            id: nonce(),
+            answer: "no json".into()
+        })
+        .await
+        .is_err()
+    );
+    assert!(s.act(Command::Discard { id: nonce() }).await.is_err());
+    s.act(Command::Disconnect).await.unwrap();
+    let balance = serde_json::to_string(&s.ledger.data).unwrap();
+    assert!(!balance.contains("no json") && !balance.contains("resp_bad"));
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn new_holds_cannot_be_lowered_by_reporting_usage() {
+    let (mut s, _) = approved_fixture(CLAUDE, json!({})).await;
+    let hold_id = s.ledger.data.hold_id.clone();
+    assert!(
+        s.act(Command::RecordUsage {
+            hold_id,
+            model: CLAUDE.into(),
+            input: 20,
+            output: 20
+        })
+        .await
+        .is_err()
+    );
+    assert_eq!(s.ledger.data.held, 60672);
+    assert_eq!(s.ledger.data.spent, 0);
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn limits_report_the_specific_field_and_preserve_original() {
+    for (field, len, issue) in [
+        ("summary", 2049, "summary_limit"),
+        ("next", 1025, "next_limit"),
+    ] {
+        let mut answer = json!({"summary":"ok","next":"ok"});
+        answer[field] = json!("x".repeat(len));
+        let (mut s, r) = approved_fixture(CLAUDE, message(&answer.to_string())).await;
+        assert_eq!(r["problem"], issue);
+        assert_eq!(s.ledger.data.held, 0);
+        let id = r["id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            s.act(Command::Inspect { id }).await.unwrap()["answer"],
+            answer.to_string()
+        );
+    }
 }

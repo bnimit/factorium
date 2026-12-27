@@ -9,6 +9,10 @@ pub struct Balance {
     pub spent: i64,
     pub held: i64,
     pub hold_id: String,
+    #[serde(default)]
+    pub current_format: bool,
+    #[serde(default)]
+    pub reported: i64,
 }
 
 pub struct Ledger {
@@ -35,12 +39,15 @@ impl Ledger {
                 spent: 0,
                 held: 0,
                 hold_id: String::new(),
+                current_format: true,
+                reported: 0,
             },
             Err(e) => return Err(e.into()),
         };
         ensure!(
             (1..=100_000_000).contains(&data.limit)
                 && (0..=data.limit).contains(&data.spent)
+                && (0..=data.spent).contains(&data.reported)
                 && (0..=data.limit - data.spent).contains(&data.held)
                 && (data.held == 0) == data.hold_id.is_empty()
         );
@@ -76,14 +83,37 @@ impl Ledger {
     pub fn hold(&mut self, max: i64) -> Result<()> {
         ensure!(self.data.held == 0 && max > 0 && max <= self.data.limit - self.data.spent);
         self.save(Balance {
+            current_format: true,
             held: max,
             hold_id: nonce(),
             ..self.data.clone()
         })
     }
+    // Old balances lack a model binding. Only accept explicit operator
+    // confirmation when the selected model has the same reservation.
+    pub fn record_usage(
+        &mut self,
+        hold: &str,
+        rate: &Tariff,
+        input: u64,
+        output: u64,
+    ) -> Result<()> {
+        ensure!(
+            !self.data.current_format
+                && self.data.hold_id == hold
+                && self.data.held == rate.maximum()?
+        );
+        ensure!(input > 0 && output > 0);
+        self.finish(rate.charge(input, output)?, true)
+    }
     pub fn settle(&mut self, amount: i64) -> Result<()> {
+        self.finish(amount, false)
+    }
+    fn finish(&mut self, amount: i64, reported: bool) -> Result<()> {
         ensure!(self.data.held > 0 && (0..=self.data.held).contains(&amount));
         self.save(Balance {
+            current_format: true,
+            reported: self.data.reported + if reported { amount } else { 0 },
             spent: self.data.spent + amount,
             held: 0,
             hold_id: String::new(),
