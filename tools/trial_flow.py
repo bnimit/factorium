@@ -551,11 +551,14 @@ def module_pair(args):
 
 
 def main():
+    from trial_checks import intent_continuity
+
     parser = argparse.ArgumentParser()
     cases = {
         "readiness": readiness,
         "exact_request": exact_request,
         "module_pair": module_pair,
+        "intent_continuity": intent_continuity,
     }
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)

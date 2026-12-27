@@ -455,3 +455,34 @@ main.engineering {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.trial {
+  margin: 28px 0;
+  color: #141821;
+}
+.trial .line {
+  border-color: #7641f4;
+  color: #4b28aa;
+}
+.trial fieldset {
+  margin: 12px 0;
+}
+.trial .trial-summary {
+  color: #111d33;
+  white-space: pre-wrap;
+}
+.trial .trial-limit {
+  color: #764000;
+  background: #fff4ce;
+  padding: 10px 14px;
+}
+.trial-question {
+  border-top: 1px solid #e3e6ed;
+  padding-bottom: 12px;
+}
+.trial-question h3 {
+  font-size: clamp(22px, 3vw, 30px);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  margin: 18px 0;
+}

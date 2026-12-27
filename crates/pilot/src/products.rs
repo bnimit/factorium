@@ -42,6 +42,8 @@ pub(crate) mod routing;
 mod tasks;
 #[path = "products/tools.rs"]
 pub(crate) mod tools;
+#[path = "products/trials.rs"]
+pub(in crate::pilot) mod trials;
 #[path = "products/verdicts.rs"]
 mod verdicts;
 #[path = "products/verification.rs"]
@@ -62,6 +64,8 @@ pub struct Policy {
     pub workspace: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub creator: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trials: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub design_evaluator: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,6 +105,7 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .merge(agents::routes())
         .merge(creation::routes())
+        .merge(trials::routes())
         .merge(contract::routes())
         .merge(authoring::routes())
         .route(
@@ -330,7 +335,7 @@ impl<'a> Session<'a> {
 async fn index(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json<Value>> {
     let mut s = Session::begin(&app, &h).await?;
     let items = s.book(json!({"op":"index"})).await?;
-    let out = json!({"creator":creator::enabled(&app),"sessions":cfg!(debug_assertions) && app.policy.discovery.as_ref().is_some_and(|d|d.sessions),"items":items,"build_review":app.policy.products.as_ref().is_some_and(|p|p.engineering_lead.is_some()&&p.trial_build_cap_micros==Some(0)),"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
+    let out = json!({"trials":app.policy.products.as_ref().is_some_and(|p|p.trials),"creator":creator::enabled(&app),"sessions":cfg!(debug_assertions) && app.policy.discovery.as_ref().is_some_and(|d|d.sessions),"items":items,"build_review":app.policy.products.as_ref().is_some_and(|p|p.engineering_lead.is_some()&&p.trial_build_cap_micros==Some(0)),"generation":s.generation,"sources":app.policy.products.as_ref().unwrap().sources,"simulation":cfg!(debug_assertions),"valid_for":s.until.saturating_sub(now()),"engineering":app.policy.engineering.is_some(),"project":app.policy.project});
     s.finish(out).await
 }
 async fn read(

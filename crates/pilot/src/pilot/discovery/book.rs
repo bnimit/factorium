@@ -665,6 +665,7 @@ pub(in crate::pilot) async fn handle(
             cancel(c, id).await?;
         }
         "delete" => {
+            products::trials::erase(c, app, id).await?;
             cancel(c, id).await?;
             sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2")
                 .bind(id)

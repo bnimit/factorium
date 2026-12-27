@@ -251,6 +251,8 @@ async fn apply_turn(s: &mut Session<'_>, d: &mut Value, run: &str) -> Api<()> {
     }
     c["suggestion"] = json!(q);
     c["suggestion"]["run"] = json!(run);
+    c["suggestion"]["prompt"] = json!(r.grant.prompt);
+    c["suggestion"]["generation"] = json!(s.generation);
     Ok(())
 }
 pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Value> {
@@ -260,6 +262,7 @@ pub(super) async fn edit(s: &mut Session<'_>, mut d: Value, a: &Value) -> Api<Va
         creator_preview::erase(s, &id).await?;
     }
     if matches!(edit, Edit::Delete {}) {
+        trials::erase(&mut s.tx, s.app, &id).await?;
         erase(s, &id).await?;
         sqlx::query("UPDATE discovery_versions SET content=NULL WHERE id=$1 AND owner=$2")
             .bind(&id)

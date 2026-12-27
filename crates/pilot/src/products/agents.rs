@@ -720,6 +720,7 @@ async fn settle(
 pub(in crate::pilot) async fn sweep(app: &App) -> Api<()> {
     let mut s = scope(app).await?;
     tools::purge(&mut s).await?;
+    trials::purge(&mut s).await?;
     let rows:Vec<sqlx::types::Json<RunV1>>=sqlx::query_scalar("SELECT snapshot FROM agent_runs WHERE (snapshot->>'state'='running' AND sent<clock_timestamp()-interval '95 seconds') OR (snapshot->>'state' IN ('review','ready','paused') AND expires<=clock_timestamp()) LIMIT 50")
         .fetch_all(&mut *s.tx).await.map_err(offline)?;
     for sqlx::types::Json(mut r) in rows {

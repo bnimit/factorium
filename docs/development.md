@@ -39,6 +39,16 @@ python3 tools/check_public_docs.py --history
 
 The commit hook checks the Git index. The push hook checks every commit reachable from the outgoing branches and tags, including documents removed later. For a new product guide, review its path in [the publication check](../tools/check_public_docs.py) and link it from the existing guides. If a check flags private material, keep it out of every outgoing revision. The checks recognize paths and common headings. They cannot determine the audience for every paragraph. CI runs after upload.
 
+## Guided discovery API
+
+Enable `products.trials` alongside `products.workspace` in the pilot policy and migrate the pilot database. The local product demo includes this option. Use an operator assertion for the current tenant and project, `X-Factorium: pilot` and JSON for writes. Browsers must use the same origin. See the [operator guide](products.md#guided-discovery).
+
+Under `/v1/products/{id}/trials`, POST a fresh UUID in `command_id`, the saved product ID in `note_ref`, its `expected_revision`, `confirmed: true` and a `mode` of `manual`, `simulated` or `live`. Confirmation applies only to the referenced note. Simulated mode requires an accepted local intake suggestion. Live intent returns a blocked manual plan. All modes have zero dispatch authority.
+
+GET the collection for `current`, GET `/{run}` for the latest plan or GET `/{run}/events?after=0` for redacted changes. POST to `/{run}/commands` with `command_id`, `expected_seq`, `subject_digest`, `action` and `payload`. Supply `{"text":"..."}` for `correct`, `answer` or `resolve`. Use `{}` for `skip`, `pause`, `resume`, `confirm`, `withdraw` or `delete`. Repeat the identical command ID and body after a lost response. Reload on 409 and correct invalid fields on 422. Encrypted revisions follow the source retention window. Erasure leaves the receipt and redacted event metadata.
+
+Run `python3 -B tools/trial_flow.py --case intent_continuity --browser --faults` with the local prerequisites below.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.

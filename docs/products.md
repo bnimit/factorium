@@ -12,6 +12,14 @@ Use **Save brief** for partial answers. Keep the original note visible as you co
 
 The standard demo uses manual entry. Debug workspaces with both the creator and simulated agent policies can preview an exact intake request, keep it private or request independent review. A separate test reviewer and worker must process that request. Refresh it, inspect the reply, accept it and choose **Add to draft**. Answer, skip or mark one question unsure at a time. Three skips or unsure answers leave a provisional brief. Resolve conflicts before confirming. The simulator cannot make paid requests.
 
+### Guided discovery
+
+In the local demo, open a saved note and select **Confirm note and start** under **Guided discovery**. Manual mode uses local question prompts. For example, a voice journal prompts questions about recording offline, transcription, privacy and grouping. Confirming the summary cannot generate an app or approve a model request. Device features stay in planning.
+
+The original note stays visible. **Correct summary** starts the questions again. Select **Skip for now** when unsure. After three skips, use **Resolve open questions** in the provisional summary. Check **Source and answers** before confirming. **Pause discovery** keeps your saved answers. Open the same note revision to resume. Saving a new version of the source draft starts a separate plan.
+
+If a reviewer has accepted a simulated intake suggestion and you have added it to the draft, you can reuse its question and quotes without another call. Selecting the unavailable live option keeps the plan manual. **Withdraw and erase** removes the plan's content and leaves the source note. The server retains command receipts and activity metadata. A local demo ends when its disposable database stops.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

@@ -1,3 +1,4 @@
+import { Trial } from "./Trial";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DiscoveryImport } from "../discovery-import";
@@ -34,6 +35,7 @@ export type Product = Draft &
     review?: { decision: string; until: number };
   };
 type Index = {
+  trials: boolean;
   creator: boolean;
   sessions: boolean;
   build_review: boolean;
@@ -292,6 +294,7 @@ function Workspace() {
   )
     return (
       <Creator
+        trials={index.trials}
         key={current?.id + "-" + current?.revision}
         doc={current}
         save={change}
@@ -457,6 +460,13 @@ function Workspace() {
                 <DiscoveryImport
                   copy={(goal) => edit({ note: goal })}
                   workspace
+                />
+              )}
+              {index.trials && current && ready && !dirty && (
+                <Trial
+                  key={current.id + "-" + current.revision}
+                  doc={current}
+                  disabled={!!editing || writing || changed}
                 />
               )}
               {current?.module_lab &&

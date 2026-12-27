@@ -1,3 +1,4 @@
+import { Trial } from "./Trial";
 import { useEffect, useState } from "react";
 import { request, send, type Product } from "./Workspace";
 import type { Command, CreatorEvidence } from "./Evidence";
@@ -582,7 +583,8 @@ function StartProduct() {
       <h1>What would you like to make?</h1>
       <p>
         Start with one sentence. Use fictional details only. You can write the
-        brief yourself without an API key.
+        brief yourself without an API key. Simulated suggestions use fictional
+        replies. Live product creation is closed.
       </p>
       <fieldset disabled={busy}>
         {from ? (
@@ -898,12 +900,14 @@ function Clarify({
   );
 }
 export function Creator({
+  trials,
   doc,
   save,
   disabled,
   changed,
 }: {
   doc?: Product;
+  trials: boolean;
   save: (a: string, f: object) => Promise<void>;
   disabled: boolean;
   changed: boolean;
@@ -996,6 +1000,9 @@ export function Creator({
                 </span>
               </div>
               <blockquote>{doc.note}</blockquote>
+              {trials && !expired && c.phase !== "paused" && (
+                <Trial doc={doc} disabled={disabled || busy || dirty} />
+              )}
               {c.simulation && !expired && c.phase !== "paused" && (
                 <CreatorIteration
                   doc={doc}

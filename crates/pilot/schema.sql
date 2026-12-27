@@ -210,6 +210,16 @@ CREATE TABLE IF NOT EXISTS creation_outbox (
  PRIMARY KEY(tenant,project,owner,product,run),
  FOREIGN KEY(tenant,project,owner,product,run) REFERENCES creation_steps
 );
+-- Append-only content with a separate erasure privilege for the owner.
+CREATE TABLE IF NOT EXISTS trial_revisions (
+ tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
+ revision bigint NOT NULL, run uuid NOT NULL, seq bigint NOT NULL CHECK(seq>0),
+ command uuid NOT NULL, fingerprint text NOT NULL, action text NOT NULL,
+ origin text NOT NULL CHECK(origin IN ('manual','simulated','live')),
+ saved timestamptz NOT NULL DEFAULT clock_timestamp(), sealed jsonb,
+ PRIMARY KEY(tenant,project,owner,product,run,seq),
+ UNIQUE(tenant,project,owner,command)
+);
 CREATE TABLE IF NOT EXISTS creation_commands (
  tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
  run uuid NOT NULL, command uuid NOT NULL, fingerprint text NOT NULL, receipt jsonb NOT NULL,
@@ -237,7 +247,7 @@ CREATE TABLE IF NOT EXISTS creation_versions (
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['creation_runs','creation_commands','creation_events','creation_steps','creation_outbox','creation_artifacts','creation_versions','agent_runs','agent_events','source_events','agent_commands','agent_prompts','agent_labs','creator_previews'] LOOP
+ FOREACH tab IN ARRAY ARRAY['trial_revisions','creation_runs','creation_commands','creation_events','creation_steps','creation_outbox','creation_artifacts','creation_versions','agent_runs','agent_events','source_events','agent_commands','agent_prompts','agent_labs','creator_previews'] LOOP
   EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
   EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
   EXECUTE format('DROP POLICY IF EXISTS agent_scope ON %I',tab);
@@ -249,6 +259,10 @@ BEGIN
   EXECUTE format('GRANT SELECT,INSERT ON %I TO pilot_api',tab);
  END LOOP;
 END $$;
+GRANT UPDATE(sealed) ON trial_revisions TO pilot_api;
+DROP POLICY IF EXISTS trial_erase ON trial_revisions;
+CREATE POLICY trial_erase ON trial_revisions AS RESTRICTIVE FOR UPDATE TO pilot_api
+ USING (true) WITH CHECK (sealed IS NULL);
 GRANT UPDATE(snapshot) ON creation_runs TO pilot_api;
 GRANT UPDATE(balance) ON creation_steps TO pilot_api;
 GRANT UPDATE(lease,deadline,result) ON creation_outbox TO pilot_api;
