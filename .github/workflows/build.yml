@@ -63,6 +63,7 @@ jobs:
               python3 -B tools/trial_flow.py --case readiness --browser --faults
               cargo +1.94.0 test --locked --release -p factorium-pilot --lib provider::trial::tests
               python3 -B tools/trial_flow.py --case exact_request --browser --faults
+              RUSTUP_TOOLCHAIN=1.94.0 python3 -B tools/trial_flow.py --case release_dispatch --browser --faults
               python3 -B tools/trial_flow.py --case module_pair --browser --faults
               python3 -B tools/trial_flow.py --case intent_continuity --browser --faults
               python3 -B tools/trial_flow.py --case evidence_rights --browser --faults

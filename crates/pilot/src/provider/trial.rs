@@ -51,6 +51,7 @@ impl ReviewedTurnV2 {
                 && scope.issued_ms <= now_ms
                 && now_ms < self.expires_ms
                 && scope.actors.get("reviewer") == Some(&self.approver)
+                && self.binding_generation > 0
                 && self.binding_generation == scope.binding_generation
                 && self.model == tariff.model
                 && self.tariff == hash(json!(tariff).to_string())
@@ -132,7 +133,7 @@ impl Provider {
         match review.origin.as_str() {
             "live" => ensure!(
                 self.endpoint == self.adapter.direct_endpoint()
-                    && !self.tariff.model.contains("test")
+                    && !self.tariff.model.to_ascii_lowercase().contains("test")
             ),
             #[cfg(debug_assertions)]
             "fixture" => ensure!(
@@ -395,6 +396,35 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn absent_reviewer_is_a_denial_even_for_a_matching_scope_digest() {
+        let (p, mut s, mut r, body) = fixture("openai");
+        s.actors.clear();
+        r.scope = hash(json!(s).to_string());
+        assert!(
+            p.exchange(&r, &s, &body, |_, _| async {
+                panic!("unexpected dispatch")
+            })
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn unversioned_binding_is_never_dispatchable() {
+        let (p, mut s, mut r, body) = fixture("openai");
+        s.binding_generation = 0;
+        r.binding_generation = 0;
+        r.scope = hash(json!(s).to_string());
+        assert!(
+            p.exchange(&r, &s, &body, |_, _| async {
+                panic!("unexpected dispatch")
+            })
+            .await
+            .is_err()
+        );
     }
 
     #[tokio::test]

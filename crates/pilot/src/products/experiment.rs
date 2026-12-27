@@ -25,6 +25,8 @@ use std::{
     path::PathBuf,
 };
 
+#[path = "module_release.rs"]
+mod module_release;
 #[path = "readiness.rs"]
 mod readiness;
 
@@ -136,6 +138,15 @@ fn parse(raw: &[u8]) -> Result<Value> {
     ensure!(v.to_string().as_bytes() == raw);
     Ok(v)
 }
+fn public_key_id(raw: &[u8]) -> Result<Vec<u8>> {
+    let data = std::str::from_utf8(raw)?
+        .trim()
+        .strip_prefix("-----BEGIN PUBLIC KEY-----")
+        .and_then(|s| s.strip_suffix("-----END PUBLIC KEY-----"))
+        .context("SPKI")?;
+    Ok(STANDARD.decode(data.split_whitespace().collect::<String>())?)
+}
+
 struct Gate {
     root: PathBuf,
     scope: Scope,
@@ -144,6 +155,7 @@ struct Gate {
     keys: BTreeMap<String, DecodingKey>,
     signer: Option<EncodingKey>,
     reviewed: bool,
+    operator: bool,
 }
 impl Gate {
     fn check(&self, role: &str, s: &Signed, expected: &Value) -> Result<()> {
@@ -239,7 +251,7 @@ impl Gate {
         {
             ensure!(
                 scope.origin == "live"
-                    && !scope.tariff.model.contains("test")
+                    && !scope.tariff.model.to_ascii_lowercase().contains("test")
                     && scope.region != "test"
             );
             let endpoint =
@@ -252,13 +264,7 @@ impl Gate {
         for role in ROLES {
             let raw = fs::read(root.join(format!("{role}.pub")))?;
             ensure!(scope.identities.get(role) == Some(&hash(&raw)));
-            let pem = std::str::from_utf8(&raw)?;
-            let data = pem
-                .trim()
-                .strip_prefix("-----BEGIN PUBLIC KEY-----")
-                .and_then(|s| s.strip_suffix("-----END PUBLIC KEY-----"))
-                .context("SPKI")?;
-            ensure!(distinct.insert(STANDARD.decode(data.split_whitespace().collect::<String>())?));
+            ensure!(distinct.insert(public_key_id(&raw)?));
             keys.insert(role.to_owned(), DecodingKey::from_rsa_pem(&raw)?);
         }
         let signer = if signing && cfg!(debug_assertions) {
@@ -276,6 +282,7 @@ impl Gate {
             keys,
             signer,
             reviewed: false,
+            operator: false,
         };
         for role in ["custodian", "isolation"] {
             gate.check(role, &serde_json::from_value(grant[role].clone())?, value)?;
@@ -476,12 +483,13 @@ impl Gate {
             .await?;
             ensure!(seen);
         }
-        // The release command can verify both signed decisions but has no
+        // The release preview can verify both signed decisions but has no
         // activation grant. Do not create a reservation, lease or charge.
-        if !cfg!(debug_assertions) {
+        if !cfg!(debug_assertions) && !self.operator {
             ensure!(self.reviewed);
             return Ok(json!({"verified":true,"subject":lease,"dispatch":false}));
         }
+        let activation = self.operator.then(|| self.activation(quote)).transpose()?;
         let max = self.scope.tariff.maximum()?;
         let inserted = sqlx::query(
             "INSERT INTO module_attempt(stage,scope,lease,quote,reserved,state)
@@ -504,7 +512,13 @@ impl Gate {
             .fetch_one(&mut *db)
             .await?;
             ensure!(same);
+            if let Some(subject) = activation {
+                Self::check_reservation(db, &subject).await?;
+            }
         } else {
+            if let Some(subject) = activation {
+                audit(db, "activation", &subject).await?;
+            }
             audit(db, "reserved", quote).await?;
         }
 
@@ -649,11 +663,14 @@ impl Gate {
             anyhow::bail!("dispatch")
         };
         ensure!(
-            cfg!(debug_assertions) && self.scope.origin == "loopback",
+            (cfg!(debug_assertions) && self.scope.origin == "loopback") || self.operator,
             "live execution closed"
         );
         ensure!(claimed == &lease);
-        let provider = self.provider()?;
+        if self.operator {
+            // Fail before taking a hold if the key has already been revoked.
+            self.approved_binding(&mut tx, &quote).await?;
+        }
         // Commit the worst-case exposure BEFORE I/O. A crash at either boundary
         // leaves a hold. A second process cannot win this transition.
         let claimed = sqlx::query(
@@ -668,13 +685,12 @@ impl Gate {
         ensure!(claimed.rows_affected() == 1);
         audit(&mut tx, "held", &quote).await?;
         tx.commit().await?;
-        self.send_held(db, provider, input, body, quote).await
+        self.send_held(db, input, body, quote).await
     }
 
     async fn send_held(
         &self,
         mut db: PgConnection,
-        provider: Provider,
         input: &Input,
         body: Value,
         quote: Value,
@@ -700,12 +716,20 @@ impl Gate {
         .await?;
         ensure!(outstanding);
         self.active()?;
+        let provider = if self.operator {
+            self.approved_binding(&mut tx, &quote).await?
+        } else {
+            self.provider()?
+        };
         let mut turn = None;
         let response = if self.reviewed {
             let review: ReviewedTurnV2 = serde_json::from_value(quote["review"].clone())?;
             let (scope, pin) = readiness::current(self)?;
             ensure!(pin == review.scope);
+            #[cfg(not(test))]
             let result = provider.trial_turn(&review, &scope, &body).await;
+            #[cfg(test)]
+            let result = tests::in_memory(self, provider, &review, &scope, &body);
             let record = json!(TurnReceiptV2::new(&review, &lease, result.as_ref().ok()));
             let Ok(response) = result else {
                 let receipt = self.sign(record)?;
@@ -714,6 +738,9 @@ impl Gate {
                 return Ok(json!({"state":"held","held":max,"receipt":receipt}));
             };
             ensure!(readiness::current(self)?.1 == pin);
+            if self.operator {
+                self.approved_binding(&mut tx, &quote).await?;
+            }
             turn = Some(record);
             response
         } else {
@@ -803,7 +830,7 @@ pub(crate) async fn run(command: &str) -> Result<()> {
         let dir = PathBuf::from(args.next().context("root")?);
         (dir.clone(), dir, "postgres")
     } else {
-        ensure!(reviewed || command == "module-evaluate");
+        ensure!(reviewed || matches!(command, "module-evaluate" | "trial-dispatch"));
         (
             PathBuf::from("/etc/factorium/module-evaluation"),
             PathBuf::from("/run/factorium-module"),
@@ -813,15 +840,33 @@ pub(crate) async fn run(command: &str) -> Result<()> {
     ensure!(args.next().is_none());
     let mut raw = Vec::new();
     std::io::stdin().take(32769).read_to_end(&mut raw)?;
-    let cmd: Command = serde_json::from_value(parse(&raw)?)?;
+    println!("{}", execute(command, root, socket, database, &raw).await?);
+    Ok(())
+}
+
+async fn execute(
+    command: &str,
+    root: PathBuf,
+    socket: PathBuf,
+    database: &str,
+    raw: &[u8],
+) -> Result<Value> {
+    let cmd: Command = serde_json::from_value(parse(raw)?)?;
+    let reviewed = command == "trial-review";
+    let operator = command == "trial-dispatch";
+    ensure!(!operator || (!cfg!(debug_assertions) && !matches!(cmd, Command::Preview { .. })));
     ensure!(
         cfg!(debug_assertions)
+            || operator
             || matches!(cmd, Command::Preview { .. })
             || (reviewed && matches!(cmd, Command::Reserve { .. })),
         "release preview only"
     );
     let mut gate = Gate::open(root, true)?;
-    gate.reviewed = reviewed;
+    gate.reviewed = reviewed || operator;
+    if operator {
+        gate.enable_operator()?;
+    }
     let db = PgConnection::connect_with(
         &PgConnectOptions::new()
             .socket(socket)
@@ -830,13 +875,65 @@ pub(crate) async fn run(command: &str) -> Result<()> {
             .username("module_gateway"),
     )
     .await?;
-    println!("{}", gate.handle(db, cmd).await?);
-    Ok(())
+    gate.handle(db, cmd).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only this unit-test binary has a substitute for the outbound boundary.
+    pub(super) fn in_memory(
+        g: &Gate,
+        _provider: Provider,
+        review: &ReviewedTurnV2,
+        scope: &factorium_domain::creation::TrialScopeV2,
+        body: &Value,
+    ) -> Result<factorium_pilot::provider::Receipt> {
+        use std::io::Write;
+        review.validate(scope, &g.scope.tariff, body, now() * 1000)?;
+        let mut log = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(g.root.join("probe.calls"))?;
+        writeln!(log, "{}", digest(body))?;
+        ensure!(env::var("PROBE_RESPONSE")? == "received");
+        Ok(factorium_pilot::provider::Receipt {
+            message_id: format!("fixture-{}", review.task),
+            input_tokens: 25,
+            output_tokens: 5,
+            micros: 150,
+            answer: json!({"kind":"proposal","next":"export const result = 1;"}),
+        })
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[tokio::test]
+    #[ignore = "only with the disposable module ledger"]
+    async fn release_command_probe() {
+        let dir = PathBuf::from(env::var_os("PROBE_ROOT").unwrap());
+        assert!(
+            dir.parent() == Some(std::path::Path::new("/tmp"))
+                && dir
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("pilot-")
+                && !dir.is_symlink()
+        );
+        let mut raw = Vec::new();
+        std::io::stdin().read_to_end(&mut raw).unwrap();
+        let result = execute(
+            &env::var("PROBE_COMMAND").unwrap(),
+            dir.clone(),
+            dir,
+            "postgres",
+            &raw,
+        )
+        .await;
+        println!("PROBE {}", json!(result.ok()));
+    }
 
     #[test]
     fn original_link_requires_the_exact_sealed_source_and_response_digest() {

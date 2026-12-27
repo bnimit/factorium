@@ -575,11 +575,13 @@ def main():
     from trial_checks import portable_product
 
     from trial_checks import cohort_integrity
+    from test_release_dispatch import release_dispatch
 
     parser = argparse.ArgumentParser()
     cases = {
         "readiness": readiness,
         "exact_request": exact_request,
+        "release_dispatch": release_dispatch,
         "module_pair": module_pair,
         "intent_continuity": intent_continuity,
         "evidence_rights": evidence_rights,

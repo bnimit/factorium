@@ -60,7 +60,7 @@ To see what happens when a response is lost, [rehearse a module change and a los
 
 The read-only `trial-readiness` command checks signed evidence without opening a database, reading a gateway private key or sending a request. Run the release binary in the isolated operator environment with only PATH and locale variables. It uses the fixed directory `/etc/factorium/module-evaluation`. The debug binary requires a temporary fixture directory argument and a loopback scope. Neither accepts a provider key or a network destination on the command line.
 
-Read the JSON `status`, `blockers` and `checks` even on exit code zero. Each check identifies its accountable role and the expiry of valid evidence in UTC milliseconds. `verified` means the signed local evidence was current at inspection. Dispatch remains disabled. A custodian must independently verify the people, host separation, artifact and actual teardown. A signature alone cannot establish these facts.
+Read the JSON `status`, `blockers` and `checks` even on exit code zero. Each check identifies its accountable role and the expiry of valid evidence in UTC milliseconds. `verified` means the signed local evidence was current at inspection. This inspection grants no dispatch authority. A custodian must independently verify the people, host separation, artifact and actual teardown. A signature alone cannot establish these facts.
 
 The operator directory contains the original signed module scope, nine distinct role public keys, the active module digest and the following additional records. Use canonical JSON with sorted keys and no whitespace. All signed files contain `payload` and a standard base64 RS256 `signature` over that payload. Use independently managed trust roots for each environment.
 
@@ -73,13 +73,36 @@ See the [offline regression](development.md#check-module-readiness) for a dispos
 
 ## Review an exact module request
 
-Use `trial-review` only in the separate module evaluation environment with [current readiness evidence](#inspect-module-readiness). In release builds the command can preview a request and verify a pair of signed decisions. **Live dispatch stays disabled.** No API key or payment is needed. This command does not change what a saved pilot key enables.
+Use `trial-review` only in the separate module evaluation environment with [current readiness evidence](#inspect-module-readiness). In release builds the command can preview a request and verify a pair of signed decisions. **This command cannot send a request.** No API key or payment is needed. This command does not change what a saved pilot key enables.
 
 1. The operator and reviewer each authenticate a preview of the same fictional input. Check the full body, destination, model, purpose, input and prompt digests, permitted file, estimate, hard maximum and expiry. The quote also binds the project, assignment, tariff, credential generation and current scope.
 2. Each role independently signs its decision on the exact quote. A verifier signs the baseline for the input tree. The release command checks those signatures and both preview records. Success returns `verified` and `dispatch: false`. It creates no lease and sends nothing.
 3. Request a new preview after any change to the input, scope, prompt, recipient, permissions or price. Never reuse an earlier decision or a fixture signature. A follow-up must use the same project scope, review mode and settled source as its original.
 
-Only the [local regression](development.md#test-reviewed-module-requests) exercises the complete send and receipt path. The fixture reserves the maximum in a disposable ledger and records a hold before sending. A valid receipt links the reviewed subject and unique effect to the provider response and reported usage. Redirects, oversized output, incompatible replies and interrupted sends leave the exposure on hold. A hold requires verified reconciliation. Do not repeat the send.
+### Operator dispatch for a reviewed module
+
+The separate release-only `trial-dispatch` command can incur real charges. It is closed by default. It has no web endpoint, key argument or user-selected destination. Keep the demo, saved pilot credentials and the module lab separate. Use the [offline checks](development.md#test-reviewed-module-requests) for practice.
+
+Before use, obtain independent review of the dedicated host, restore on a second host, destination, transport, disclosure and export. Require explicit owner authorization, a capped direct provider binding for one model and a dedicated [assignment database](../crates/pilot/module.sql). Grant access to the gateway service account only. Keep the fixed directory and socket under independent administrator control. Protect all trust roots, signed files, standard input and output from other users. The command relies on that operating system boundary.
+
+1. Complete both previews and signatures in `trial-review`. Keep the quote and input together. Use the same canonical JSON encoding as the readiness files. Put the separate owner's public SPKI PEM in `owner.pub`. The owner must be independent of all nine existing roles. Keep the matching private key off this host.
+2. Provision `gateway.pem` and `binding.key` as private regular files readable only by the gateway account, with no group or other permissions. The latter contains exactly the credential bytes without a trailing newline. Keep credentials, fingerprints and authorizations out of logs and Git.
+3. The owner and custodian independently sign the same payload for one quote. Install `activation.json` with exactly two signed records named `owner` and `custodian`. Each contains `payload` and `signature`. Use the [exact fields](../crates/pilot/src/products/module_release.rs) below.
+
+| Payload field | Signed value |
+|---|---|
+| `schema` | `trial.activation.v1` |
+| `scope`, `subject` | SHA-256 of the canonical trial overlay payload and complete quote respectively |
+| `binding`, `generation` | Module binding UUID and current positive overlay binding generation |
+| `key_sha256` | SHA-256 of the exact credential file bytes, in lowercase hex |
+| `maximum` | Quoted per-request ceiling in integer microdollars |
+| `issued_ms`, `expires_ms` | UTC milliseconds within the signed scope window, with exclusive expiry |
+
+Run the operator command once per action, with the same minimal environment as readiness and one canonical JSON object on standard input. Submit the approved `reserve` object with `input`, `operator`, `reviewer` and `baseline`. A successful reservation returns a `lease` and `reserved` amount. To use it, submit `action` set to `dispatch`, the identical `input` and the returned `lease`. Preserve the original authorization through receipt. A changed authorization cannot reuse the reservation. Each stage can send at most once.
+
+A hold commits before network I/O. A successful response remains held pending independently signed usage. A timeout, invalid response, interruption or lost receipt can leave the full amount held. **Never resend an uncertain request.** Reconcile using the provider's records and `action` set to `settle` with the usage reviewer's signed `usage`. A settlement does not imply a successful build.
+
+For an emergency stop, fence gateway egress and place `STOP` in the operator directory. To withdraw permanently, submit `action` set to `withdraw` with an operator-signed `decision` covering the array `["withdraw", module_scope_digest]`. This cancels outstanding reservations. Already transmitted data cannot be recalled. Keep the signed assignment, trust roots and gateway signer available for late settlement. A fresh change requires separate preview, acceptance, verification and authorization.
 
 ### Verify an original module and a change
 
