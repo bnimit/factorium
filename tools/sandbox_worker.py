@@ -109,6 +109,53 @@ def run(host, source, steps, cancel=None):
             "run.mjs": RUNNER,
         }
     )
+    result = container(host, payload, SCRIPT, cancel)
+    validate_frame(result)
+    return result
+
+
+def trace(source, labels, clock, cancel=None):
+    require(isinstance(source, str) and 0 < len(source.encode()) <= 1024)
+    require(isinstance(labels, list) and len(labels) <= 32)
+    require(
+        all(isinstance(a, str) and a.strip() and len(a.encode()) <= 64 for a in labels)
+    )
+    require(isinstance(clock, int) and not isinstance(clock, bool) and clock in (0, 1))
+    profile = Path(__file__).with_name("sandbox_profile.mjs")
+    admitted = subprocess.run(
+        ["node", "--max-old-space-size=128", str(profile)],
+        input=source.encode(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={"PATH": os.environ["PATH"]},
+        timeout=3,
+    )
+    require(admitted.returncode == 0)
+    payload = archive(
+        {
+            "app.mjs": source.encode(),
+            "steps.json": json.dumps({"labels": labels, "clock": clock}).encode(),
+            "run.mjs": Path(__file__).with_name("sandbox_trace.mjs").read_bytes(),
+        }
+    )
+    script = SCRIPT.replace("node --max", "node --experimental-vm-modules --max")
+    result = container(LOCAL, payload, script, cancel)
+    require(isinstance(result, dict) and set(result) == {"steps", "frame", "error"})
+    steps = result["steps"]
+    require(isinstance(steps, list) and len(steps) <= len(labels) + 1)
+    require(all(isinstance(x, str) and re.fullmatch("[a-f0-9]{64}", x) for x in steps))
+    if result["error"] is None:
+        require(len(steps) == len(labels) + 1)
+        validate_frame(result["frame"])
+    else:
+        require(
+            result["error"] in ("state", "view", "action") and result["frame"] is None
+        )
+        require(len(steps) <= len(labels) and (steps or result["error"] == "view"))
+    return result
+
+
+def container(host, payload, script, cancel):
     # Ignore ambient Docker contexts, client proxy settings and registry credentials.
     with tempfile.TemporaryDirectory() as config:
         env = {
@@ -145,7 +192,7 @@ def run(host, source, steps, cancel=None):
             "4",
             "sh",
             "-ec",
-            SCRIPT,
+            script,
         ]
         try:
             result = execute(command, payload, env, cancel=cancel)
@@ -159,6 +206,10 @@ def run(host, source, steps, cancel=None):
                 stderr=subprocess.DEVNULL,
             )
             raise
+    return result
+
+
+def validate_frame(result):
     require(isinstance(result, dict) and set(result) == {"title", "body", "actions"})
 
     def valid(s, limit):
@@ -172,15 +223,26 @@ def run(host, source, steps, cancel=None):
         and all(valid(a, 64) for a in actions)
         and len(set(actions)) == len(actions)
     )
-    return result
 
 
 if __name__ == "__main__":
     try:
-        managed = sys.argv[2:] == ["--managed"]
         stream = sys.stdin.buffer
-        request = json.loads(stream.readline(8192) if managed else stream.read(8192))
-        frame = run(sys.argv[1], request["source"], request["steps"], stream if managed else None)
-        print(json.dumps(frame))
+        mode = sys.argv[2:]
+        if mode == ["--trace"]:
+            require(sys.argv[1] == LOCAL)
+            req = json.loads(stream.readline(16384))
+            require(set(req) == {"source", "labels", "clock"})
+            frame = trace(req["source"], req["labels"], req["clock"], stream)
+        else:
+            require(mode in ([], ["--managed"]))
+            request = json.loads(stream.readline(8192) if mode else stream.read(8192))
+            frame = run(
+                sys.argv[1],
+                request["source"],
+                request["steps"],
+                stream if mode else None,
+            )
+        print(json.dumps(frame, ensure_ascii=False, separators=(",", ":")))
     except Exception:
         sys.exit(1)

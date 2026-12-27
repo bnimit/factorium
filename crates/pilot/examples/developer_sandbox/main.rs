@@ -1,4 +1,5 @@
 //! Standalone localhost developer console. No pilot, session or release grants.
+pub mod checks;
 mod driver;
 mod ledger;
 mod recovery;

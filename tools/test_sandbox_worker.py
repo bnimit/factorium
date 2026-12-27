@@ -1,6 +1,8 @@
 """No remote access. Only the optional integration test runs a local container."""
+import json
 import os
 import sys
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,6 +14,64 @@ export function update(s,a){return {n:(s.n||0)+2}}"""
 
 
 class WorkerTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("SANDBOX_DOCKER_TEST"), "requires local Docker")
+    def test_workflow_hidden_clock(self):
+        hidden = SAMPLE.replace("n:(s.n", "stamp:Date.now(),n:(s.n")
+        transient = SAMPLE.replace("n:(s.n", "stamp:s.n?0:Date.now(),n:(s.n")
+        for source, same in [
+            (SAMPLE, [True] * 3),
+            (hidden, [True, False, False]),
+            (transient, [True, False, True]),
+        ]:
+            a, b = [worker.trace(source, ["Add", "Add"], clock) for clock in (0, 1)]
+            self.assertEqual(a["frame"], b["frame"])
+            self.assertEqual(a["frame"]["body"], "4")
+            self.assertEqual([x == y for x, y in zip(a["steps"], b["steps"])], same)
+
+    @unittest.skipUnless(os.getenv("SANDBOX_DOCKER_TEST"), "requires local Docker")
+    def test_workflow_trace_bounds_and_labels(self):
+        largest = (
+            SAMPLE.replace("'Pairs'", repr("T" * 96))
+            .replace("String(s.n||0)", repr("B" * 512))
+            .replace("['Add']", "'01234567'.split('').map(x=>x+'" + ("a" * 63) + "')")
+        )
+        trace = worker.trace(largest, ["0" + "a" * 63] * 32, 0)
+        self.assertEqual(len(trace["steps"]), 33)
+        self.assertLessEqual(len(json.dumps(trace).encode()), 8192)
+        self.assertEqual(worker.trace(SAMPLE, ["Gone"], 0)["error"], "action")
+        duplicate = SAMPLE.replace("['Add']", "['Add','Add']")
+        self.assertEqual(worker.trace(duplicate, [], 0)["error"], "view")
+        invalid = SAMPLE.replace("n:(s.n||0)+2", "n:0/0")
+        self.assertEqual(worker.trace(invalid, ["Add"], 0)["error"], "state")
+        changing = SAMPLE.replace("['Add']", "s.n?['Next']:['Add']")
+        self.assertEqual(
+            worker.trace(changing, ["Add", "Next"], 0)["frame"]["body"], "4"
+        )
+
+    def test_workflow_rejects_unsupported_modules_before_execution(self):
+        with patch.object(worker, "execute") as execute:
+            for source in [
+                "import x from './other.mjs';" + SAMPLE,
+                SAMPLE + ";fetch('url')",
+                SAMPLE.replace("String(s.n||0)", "process.cwd()"),
+                SAMPLE.replace("n:(s.n||0)+2", "n:import('node:fs')"),
+            ]:
+                with self.assertRaises(ValueError):
+                    worker.trace(source, [], 0)
+            with self.assertRaises(ValueError):
+                worker.trace(SAMPLE, ["Add"] * 33, 0)
+            execute.assert_not_called()
+
+    def test_failed_execution_forces_named_container_cleanup(self):
+        for failure in (InterruptedError(), subprocess.TimeoutExpired("docker", 7)):
+            with patch.object(worker, "execute", side_effect=failure) as execute:
+                with patch.object(worker.subprocess, "run") as cleanup:
+                    with self.assertRaises(type(failure)):
+                        worker.run(worker.LOCAL, SAMPLE, [])
+                command = execute.call_args.args[0]
+                name = command[command.index("--name") + 1]
+                self.assertEqual(cleanup.call_args.args[0][-3:], ["rm", "-f", name])
+
     def test_worker_stops_when_owner_releases_pipe(self):
         read_fd, write_fd = os.pipe()
         os.close(write_fd)

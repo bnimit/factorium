@@ -166,7 +166,7 @@ npm --prefix apps/console test
 For the [Developer Sandbox](ai.md#developer-sandbox), use the same target directory, Chrome, Python 3.10+ and the pinned [Node worker image](#worker-images) on local Docker. These checks use loopback provider fixtures and exercise the Docker CLI's SSH transport with a local stand-in for SSH. They need no provider key or VM.
 
 ```sh
-cargo test --locked -p factorium-pilot --example developer_sandbox
+SANDBOX_DOCKER_TEST=1 cargo test --locked -p factorium-pilot --example developer_sandbox
 cargo build --locked -p factorium-pilot --example developer_sandbox
 SANDBOX_DOCKER_TEST=1 python3 -B tools/test_sandbox_worker.py
 npm --prefix apps/console run build:sandbox
@@ -178,6 +178,8 @@ The standalone sandbox requests a single structured JSON response. Test each dir
 The sandbox example also tests typed role handoffs with local provider fixtures. Run `cargo test --locked -p factorium-pilot --example developer_sandbox workflow_` to exercise both provider envelopes. A valid meter settles independently of content validation. Role-specific replies belong to the run that requested them. A diagnostic entry contains no module or review findings. Keep the versioned templates in `config/sandbox-workflow.json` aligned with the role IDs and prompts in `config/agents.json`.
 
 The same test filter covers single-use workflow approvals, local worker cancellation and late usage. The workflow commands are disabled in the HTTP API. The tests inject loopback responses into the Rust driver and use temporary balances. For local worker tests, keep the managed worker’s input pipe open after its request line. Closing the pipe signals cancellation and container cleanup. Managed mode only accepts the local Docker socket.
+
+The local replay tests use the console’s locked TypeScript parser to admit a restricted JavaScript module with exported `view` and `update` functions. The host parses the module without executing it. Each scenario runs in two fresh offline containers under different clocks. Rust compares the state and screen at every action and checks the final expected value. The trace worker receives only source, action labels and a clock selection. Each revision allows up to three scenarios of 32 actions each. Infrastructure failures and malformed traces leave verification incomplete. Interactive sandbox previews still use the separate single-run worker.
 
 For integration tests use a non-root account, PostgreSQL 17 tools on PATH, OpenSSL and Chrome. Some tests expect the Temporal CLI at `.factorium/bin/temporal`. If absent, link your installed CLI once.
 

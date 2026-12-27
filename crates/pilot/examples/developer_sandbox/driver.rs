@@ -6,7 +6,6 @@ use factorium_domain::{
 };
 use factorium_pilot::provider::sandbox::{SandboxReply, WorkflowTurn, workflow_templates};
 
-const WORKER: &[u8] = include_bytes!("../../../../tools/sandbox_worker.py");
 const PREVIEW: Duration = Duration::from_secs(300);
 const RETENTION: Duration = Duration::from_secs(900);
 const CALL: Duration = Duration::from_secs(30);
@@ -130,7 +129,7 @@ impl Driver {
 
 // Probe only the built-in starter. A cloud destination is never eligible.
 pub(super) fn preflight() -> Result<Option<std::process::Child>> {
-    ensure!(fs::read("tools/sandbox_worker.py")? == WORKER);
+    checks::verify_runner()?;
     let recipe: Value = serde_json::from_str(MODULE)?;
     let mut cmd = Process::new("python3");
     cmd.env_clear();
@@ -158,7 +157,7 @@ fn binding(s: &Session, worker: &str) -> Result<Value> {
     ensure!(worker == LOCAL);
     let (_, rate) = s.connection.as_ref().context("connect first")?;
     Ok(
-        json!({"worker":worker,"worker_digest":hash(WORKER),"tariff":rate,
+        json!({"worker":worker,"worker_digest":checks::runner_digest(),"tariff":rate,
         "endpoint":Adapter::direct(&rate.provider)?.direct_endpoint(),
         "generation":s.generation,"templates":workflow_templates()?}),
     )

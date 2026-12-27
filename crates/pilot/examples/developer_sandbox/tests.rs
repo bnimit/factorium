@@ -633,6 +633,7 @@ fn reviewed_base() -> Artifacts {
     }
     let subject = run.candidate_subject().unwrap();
     run.record_checks(Checks {
+        trace_digest: nonce(),
         subject,
         observations: vec!["2".into()],
         failed: vec!["AC1".into()],
@@ -1103,5 +1104,43 @@ mod grants {
             issue(&app, Control::Snapshot).await.unwrap()["state"],
             "idle"
         );
+    }
+}
+
+#[tokio::test]
+async fn workflow_check_evidence() {
+    let mut run = Artifacts::new(nonce(), "Count taps".into(), None).unwrap();
+    let rate = tariff(CLAUDE).unwrap();
+    for (role, value) in [
+        (Role::Intake, brief()),
+        (
+            Role::Frontend,
+            json!({
+                "source":"export function view(s){return {title:'Taps',body:String(s.n||0),actions:['Add']}} export function update(s){return {n:1,t:Date.now()}}","addressed":[]
+            }),
+        ),
+    ] {
+        rate.workflow_body(&run, role)
+            .unwrap()
+            .capture(&mut run, &workflow_answer(value))
+            .unwrap();
+    }
+    let (stop, signal) = tokio::sync::oneshot::channel();
+    stop.send(()).unwrap();
+    assert!(
+        checks::check(&run, Instant::now() + Duration::from_secs(20), signal)
+            .await
+            .is_err()
+    );
+    let (_stop, signal) = tokio::sync::oneshot::channel();
+    assert!(checks::check(&run, Instant::now(), signal).await.is_err());
+    if env::var_os("SANDBOX_DOCKER_TEST").is_some() {
+        let (_stop, signal) = tokio::sync::oneshot::channel();
+        let report = checks::check(&run, Instant::now() + Duration::from_secs(20), signal)
+            .await
+            .unwrap();
+        assert_eq!(report.failed, ["replay"]);
+        assert!(report.observations[0].contains("step 1"));
+        run.record_checks(report).unwrap();
     }
 }

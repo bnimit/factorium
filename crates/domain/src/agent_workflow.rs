@@ -26,10 +26,10 @@ impl Role {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Example {
-    actions: Vec<String>,
-    field: String,
-    comparison: String,
-    expected: String,
+    pub actions: Vec<String>,
+    pub field: String,
+    pub comparison: String,
+    pub expected: String,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +76,7 @@ pub struct Subject {
 }
 #[derive(Clone, Serialize)]
 pub struct Checks {
+    pub trace_digest: String,
     pub subject: Subject,
     pub observations: Vec<String>,
     pub failed: Vec<String>,
@@ -138,11 +139,20 @@ fn validate_brief(b: &BriefV1) -> Result<()> {
         _ => false,
     });
     for case in &b.examples {
-        ensure!(bounded(&case.actions, 32, 80) && text(&case.expected, 256));
+        ensure!(bounded(&case.actions, 32, 64) && text(&case.expected, 256));
         ensure!(matches!(case.comparison.as_str(), "equals" | "contains"));
         if case.field == "actions" {
             let labels: Vec<String> = serde_json::from_str(&case.expected)?;
-            ensure!(case.comparison == "equals" && !labels.is_empty() && bounded(&labels, 8, 80));
+            ensure!(
+                case.comparison == "equals"
+                    && !labels.is_empty()
+                    && bounded(&labels, 8, 64)
+                    && labels
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == labels.len()
+            );
         } else {
             ensure!(matches!(case.field.as_str(), "body" | "title"))
         }
@@ -204,6 +214,14 @@ impl Artifacts {
     pub fn receipts(&self) -> &[Receipt] {
         &self.receipts
     }
+    pub fn check_plan(&self) -> Result<(&str, &[Example])> {
+        let round = self.rounds.last().context("missing candidate")?;
+        ensure!(round.checks.is_none());
+        Ok((
+            &round.candidate.source,
+            &self.brief.as_ref().context("brief")?.examples,
+        ))
+    }
     pub fn candidate_subject(&self) -> Result<Subject> {
         let current = self.rounds.last().context("missing candidate")?;
         Ok(Subject {
@@ -216,7 +234,11 @@ impl Artifacts {
     pub fn record_checks(&mut self, checks: Checks) -> Result<()> {
         ensure!(checks.subject == self.candidate_subject()?);
         let n = self.brief.as_ref().context("brief")?.examples.len();
-        ensure!(checks.observations.len() == n && bounded(&checks.observations, 3, 256));
+        ensure!(
+            checks.trace_digest.len() == 64
+                && checks.trace_digest.bytes().all(|b| b.is_ascii_hexdigit())
+        );
+        ensure!(checks.observations.len() == n && bounded(&checks.observations, 3, 1024));
         ensure!(checks.failed.len() <= n + 2 && checks.failed.iter().all(|id| check_id(id, n)));
         let current = self.rounds.last_mut().context("missing candidate")?;
         ensure!(current.checks.is_none());
