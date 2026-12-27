@@ -551,7 +551,7 @@ def module_pair(args):
 
 
 def main():
-    from trial_checks import evidence_rights, intent_continuity
+    from trial_checks import evidence_rights, intent_continuity, scope_trace
 
     parser = argparse.ArgumentParser()
     cases = {
@@ -560,6 +560,7 @@ def main():
         "module_pair": module_pair,
         "intent_continuity": intent_continuity,
         "evidence_rights": evidence_rights,
+        "scope_trace": scope_trace,
     }
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)

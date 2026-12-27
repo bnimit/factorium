@@ -30,6 +30,14 @@ After **Confirm summary**, use **Add hypothesis** for an assumption you still ne
 
 **Withdraw source** works while paused. Confirming withdrawal erases the excerpt and its citations. Expired evidence drops out automatically. Recheck feasibility whenever the evidence changes. Correcting the summary clears attached research. Saving a new version of the original draft removes the previous plan’s snapshots and citations.
 
+#### Check a first release
+
+After **Check feasibility**, review **First release**. The local planner treats positive sentences in the confirmed summary as goals. It carries forward explicit exclusions such as “No chart” and shows the other answers as constraints. Review the wording, units and rules yourself. Use **Correct summary** if a rule misses your intent. To remove an earlier exclusion, withdraw the plan and start again with the intended note.
+
+Give each goal an example with the result you expect. The local checker can preserve text, add whole amounts or split an amount. For a split of 1,001 cents, enter `1001:101` when only the first and third people shared the item. The expected shares are `501,0,500`. Extra cents go to the first eligible people. With no eligible recipients, expect `reject`. These checks cover just those rules.
+
+Choose how long to keep records, describe a smaller alternative and state a risk. Select **Check examples and save**. Compare the goals, exclusions and checks under **Trace requirements and checks** before confirming the numbered revision. Editing scope or changing evidence requires a fresh decision. Confirmation spends nothing and starts no build.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

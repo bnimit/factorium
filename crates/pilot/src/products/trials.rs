@@ -260,6 +260,7 @@ fn apply(r: &mut Value, c: &Command) -> Api<()> {
             *slot = json!(text);
         }
         "correct" => {
+            r["prior_exclusions"] = definition::trial_terms(r)["exclusions"].clone();
             r["summary"] = json!(text);
             r["origin"] = json!("manual");
             r["confidence"] = json!("unconfirmed");
@@ -375,6 +376,7 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
         r["revision"] == d["revision"] && r["product"] == id && r["run"] == run && r["seq"] == seq,
     )?;
     memory::project_evidence(s, &mut r).await?;
+    contract::project_scope(&mut r);
     r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
     Ok(r)
 }
@@ -520,17 +522,22 @@ async fn command(
     }
     r.as_object_mut().ok_or(BAD)?.remove("subject_digest");
     match c.action.as_str() {
+        "save_scope" | "confirm_scope" => {
+            contract::trial_scope(&mut r, &c.action, c.payload)?;
+        }
         "approve_snapshot" | "cite" | "hypothesis" | "withdraw_source" | "assess" => {
             check(
                 r["state"] == "confirmed"
                     && (r["paused"] == false || c.action == "withdraw_source"),
             )?;
             research::trial_action(&mut s, &mut r, &c.action, c.payload).await?;
+            contract::invalidate_scope(&mut r);
         }
         _ => {
             apply(&mut r, &c)?;
             if matches!(c.action.as_str(), "correct" | "withdraw" | "delete") {
                 memory::forget_evidence(&mut s, &r, None).await?;
+                contract::invalidate_scope(&mut r);
                 r["assessment"] = Value::Null;
                 r["needs"] = json!([]);
                 r["hypotheses"] = json!([]);
@@ -539,6 +546,7 @@ async fn command(
     }
     // Source text is only in the separately erasable evidence records.
     r.as_object_mut().ok_or(BAD)?.remove("research");
+    r.as_object_mut().ok_or(BAD)?.remove("terms");
     append(s, r, &c.command_id, &fp, &c.action).await
 }
 

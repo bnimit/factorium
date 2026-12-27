@@ -1126,3 +1126,273 @@ export function ReleaseChoice({
     </>
   );
 }
+
+type Term = { id: string; text: string; source: string };
+type Operation = "split" | "sum" | "save";
+export type Terms = {
+  goals: (Term & { operation: Operation; unit: string })[];
+  constraints: Term[];
+  exclusions: Term[];
+};
+type Check = {
+  goal: string;
+  operation: Operation;
+  unit: string;
+  input: string;
+  expected: string;
+};
+export type TrialContract = {
+  version: number;
+  digest: string;
+  confirmed: boolean;
+  data: { storage: string };
+  risk: string;
+  smaller: string;
+  gap: boolean;
+  conflict: boolean;
+  examples: (Check & { id: string; story: string })[];
+};
+const instructions = {
+  save: "Save text unchanged. Enter a fictional value and the text you expect to read back.",
+  sum: "Add whole amounts. For example, 2,3 should give 5.",
+  split:
+    "Enter the whole amount, a colon and one digit per person (1 included, 0 excluded). For 1001:101 expect 501,0,500. Give leftover units to the first eligible people. With nobody eligible, expect reject.",
+};
+export function TrialScope({
+  terms,
+  contract: c,
+  act,
+}: {
+  terms: Terms;
+  contract?: TrialContract;
+  act: import("./Evidence").TrialAction;
+}) {
+  const [editing, edit] = useState(!c),
+    [accepted, accept] = useState(false);
+  const [storage, store] = useState(c?.data.storage ?? "session"),
+    [risk, explain] = useState(c?.risk ?? ""),
+    [smaller, offer] = useState(c?.smaller ?? "");
+  const [rows, setRows] = useState<Check[]>(() =>
+    c
+      ? c.examples.map(({ goal, operation, unit, input, expected }) => ({
+          goal,
+          operation,
+          unit,
+          input,
+          expected,
+        }))
+      : terms.goals.map((g) => ({
+          goal: g.id,
+          unit: g.unit,
+          operation: g.operation,
+          input: "",
+          expected: "",
+        })),
+  );
+  const revise = (i: number, patch: Partial<Check>) =>
+    setRows(rows.map((r, j) => (i === j ? { ...r, ...patch } : r)));
+  const ready =
+    smaller.trim() &&
+    risk.trim() &&
+    rows.length &&
+    rows.every((r) => r.input.trim() && r.expected.trim());
+  return (
+    <section className="trial-study trial-scope" aria-label="First release">
+      <h2>First release</h2>
+      {c && !editing && (
+        <h3 role="status">
+          {c.confirmed ? "Confirmed" : "Review"} revision {c.version}
+        </h3>
+      )}
+      <p>
+        Check each example against your goal. These rules test the examples
+        only. If a goal or rule is wrong, correct the summary before continuing.
+      </p>
+      {!terms.goals.length && (
+        <p role="alert">Add a positive goal to the summary.</p>
+      )}
+      {terms.goals.map((g) => (
+        <div className="trial-goal" key={g.id}>
+          <strong>{g.text}</strong>
+          <small>
+            {g.operation} · {g.unit} · {g.source}
+          </small>
+          <p>{instructions[g.operation]}</p>
+          {rows.map(
+            (r, i) =>
+              r.goal === g.id &&
+              (editing ? (
+                <div key={i}>
+                  <label>
+                    Example input
+                    <input
+                      maxLength={120}
+                      value={r.input}
+                      onChange={(e) => revise(i, { input: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Expected result
+                    <input
+                      maxLength={256}
+                      value={r.expected}
+                      onChange={(e) => revise(i, { expected: e.target.value })}
+                    />
+                  </label>
+                  {rows.filter((x) => x.goal === g.id).length > 1 && (
+                    <button
+                      onClick={() => setRows(rows.filter((_, j) => i !== j))}
+                    >
+                      Remove example
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p key={i}>
+                  {r.input} → <strong>{r.expected}</strong>
+                </p>
+              )),
+          )}
+          {editing && (
+            <button
+              disabled={rows.length >= 24}
+              onClick={() =>
+                setRows([
+                  ...rows,
+                  {
+                    goal: g.id,
+                    unit: g.unit,
+                    operation: g.operation,
+                    input: "",
+                    expected: "",
+                  },
+                ])
+              }
+            >
+              Add example
+            </button>
+          )}
+        </div>
+      ))}
+      <h3>Constraints</h3>
+      {terms.constraints.map((x) => (
+        <p key={x.id}>{x.text}</p>
+      ))}
+      <h3>Out of scope</h3>
+      {terms.exclusions.map((x) => (
+        <p key={x.id}>{x.text}</p>
+      ))}
+      {!terms.exclusions.length && (
+        <p>No exclusions identified. Check before confirming.</p>
+      )}
+      {editing ? (
+        <>
+          <label>
+            Keep records
+            <select value={storage} onChange={(e) => store(e.target.value)}>
+              <option value="session">Until the tab closes</option>
+              <option value="local">In this browser across visits</option>
+            </select>
+          </label>
+          <label>
+            Smaller alternative
+            <input
+              value={smaller}
+              maxLength={350}
+              onChange={(e) => offer(e.target.value)}
+            />
+          </label>
+          <label>
+            Unresolved risk
+            <input
+              value={risk}
+              maxLength={350}
+              onChange={(e) => explain(e.target.value)}
+            />
+          </label>
+          {c && <p>Saving a new revision clears prior approvals.</p>}
+          <button
+            className="primary"
+            disabled={!ready}
+            onClick={() =>
+              act("save_scope", {
+                terms,
+                storage,
+                risk,
+                smaller,
+                examples: rows,
+              })
+            }
+          >
+            Check examples and save
+          </button>
+        </>
+      ) : (
+        c && (
+          <>
+            <p>
+              Storage ·{" "}
+              {storage === "local"
+                ? "This browser across visits"
+                : "Until the tab closes"}
+            </p>
+            <p>Smaller alternative · {smaller}</p>
+            <p>Open risk · {risk}</p>
+            {c.gap && <p>No cited evidence. Demand remains unverified.</p>}
+            {c.conflict && (
+              <p>Evidence conflicts. Compare sources before proceeding.</p>
+            )}
+            <details>
+              <summary>Trace requirements and checks</summary>
+              {[...terms.goals, ...terms.constraints, ...terms.exclusions].map(
+                (x) => (
+                  <p key={x.id}>
+                    {x.id} · {x.source} · {x.text}
+                  </p>
+                ),
+              )}
+              {c.examples.map((x) => (
+                <p key={x.id}>
+                  {x.story} → {x.id} · {x.input} → {x.expected}
+                </p>
+              ))}
+              <small>{c.digest}</small>
+            </details>
+            {!c.confirmed && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={accepted}
+                    onChange={(e) => accept(e.target.checked)}
+                  />{" "}
+                  I accept the scope, examples and limits. No build or spend.
+                </label>
+                <button
+                  disabled={!accepted}
+                  className="primary"
+                  onClick={() =>
+                    act("confirm_scope", {
+                      digest: c.digest,
+                      accept_limits: true,
+                    })
+                  }
+                >
+                  Confirm revision {c.version}
+                </button>
+              </>
+            )}
+            <button
+              onClick={() => {
+                accept(false);
+                edit(true);
+              }}
+            >
+              Edit scope
+            </button>
+          </>
+        )
+      )}
+    </section>
+  );
+}

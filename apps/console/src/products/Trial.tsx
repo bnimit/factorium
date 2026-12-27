@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
+import { TrialScope, type TrialContract, type Terms } from "./Definition";
 import { request, type Product } from "./Workspace";
 
 import { TrialEvidence, type Study } from "./Evidence";
 import { TrialFeasibility, type Assessment } from "./Architecture";
 
 type Draft = {
+  terms?: Terms;
+  contract?: TrialContract;
   research?: Study;
   assessment?: Assessment;
   needs?: string[];
@@ -226,7 +229,15 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                       review={d.assessment}
                       saved={d.needs}
                       act={act}
-                    />
+                    >
+                      {d.terms && (
+                        <TrialScope
+                          terms={d.terms}
+                          contract={d.contract}
+                          act={act}
+                        />
+                      )}
+                    </TrialFeasibility>
                   )}
                 </>
               ))}

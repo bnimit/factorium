@@ -215,3 +215,179 @@ async fn handle(app: &App, h: &HeaderMap, a: Command, evaluator: bool) -> Api<Js
     audit(&mut s.tx, &actor, event, &fp).await?;
     s.finish(json!({"id":id,"revision":revision})).await
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Example {
+    goal: String,
+    operation: String,
+    unit: String,
+    input: String,
+    expected: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scope {
+    terms: Value,
+    examples: Vec<Example>,
+    storage: String,
+    risk: String,
+    smaller: String,
+}
+
+fn number(value: &str) -> Option<u32> {
+    let n = value.parse::<u32>().ok()?;
+    (n <= 1_000_000_000 && n.to_string() == value).then_some(n)
+}
+
+// A small executable specification language. No user expressions or code.
+fn outcome(op: &str, input: &str) -> Option<String> {
+    match op {
+        "save" if input.trim() == input && !input.is_empty() => Some(input.to_owned()),
+        "sum" => {
+            let mut total = 0u32;
+            for item in input.split(',') {
+                total = total.checked_add(number(item)?)?;
+            }
+            Some(total.to_string())
+        }
+        "split" => {
+            let (amount, mask) = input.split_once(':')?;
+            let amount = number(amount)?;
+            if mask.is_empty() || mask.len() > 32 || !mask.bytes().all(|v| matches!(v, b'0' | b'1'))
+            {
+                return None;
+            }
+            let count = mask.matches('1').count() as u32;
+            if count == 0 {
+                return Some("reject".to_owned());
+            }
+            let mut extra = amount % count;
+            Some(
+                mask.bytes()
+                    .map(|bit| {
+                        if bit == b'0' {
+                            return "0".to_owned();
+                        }
+                        let share = amount / count + u32::from(extra > 0);
+                        extra = extra.saturating_sub(1);
+                        share.to_string()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn project_scope(r: &mut Value) {
+    if r["state"] == "confirmed" {
+        r["terms"] = definition::trial_terms(r);
+    }
+    if r["contract"].is_object()
+        && (r["assessment"].is_null()
+            || r["contract"]["basis"] != r["research"]["basis"]
+            || r["contract"]["terms"] != r["terms"])
+    {
+        invalidate_scope(r);
+    }
+}
+pub(super) fn invalidate_scope(r: &mut Value) {
+    for key in ["contract", "design", "tasks", "quote"] {
+        r[key] = Value::Null;
+    }
+}
+
+pub(super) fn trial_scope(r: &mut Value, action: &str, payload: Value) -> Api<()> {
+    check(r["state"] == "confirmed" && r["paused"] == false && r["assessment"].is_object())?;
+    if action == "confirm_scope" {
+        let c = &mut r["contract"];
+        check(
+            c["confirmed"] == false
+                && payload == json!({"digest":c["digest"],"accept_limits":true}),
+        )?;
+        c["confirmed"] = json!(true);
+        return Ok(());
+    }
+    let draft: Scope = serde_json::from_value(payload).map_err(|_| BAD)?;
+    check(draft.terms == r["terms"])?;
+    let goals = draft.terms["goals"].as_array().ok_or(BAD)?;
+    if goals.is_empty()
+        || draft.examples.len() > 24
+        || !matches!(draft.storage.as_str(), "session" | "local")
+        || !creator::safe(&draft.risk)
+        || !creator::safe(&draft.smaller)
+        || draft.smaller == r["summary"]
+    {
+        return Err(BAD);
+    }
+    let mut examples = Vec::new();
+    let mut stories = Vec::new();
+    for g in goals {
+        let goal = field(g, "id")?;
+        let title = field(g, "text")?;
+        let mut rows = draft.examples.iter().filter(|x| x.goal == goal).peekable();
+        let first = *rows.peek().ok_or(BAD)?;
+        if g["operation"] != first.operation || g["unit"] != first.unit {
+            return Err(BAD);
+        }
+        let story = format!("story-{goal}");
+        stories.push(json!({"id":story,"goal":goal,"text":title,"operation":first.operation,"unit":first.unit}));
+        for row in rows {
+            if row.operation != first.operation
+                || row.unit != first.unit
+                || !text(&row.input, 120)
+                || !(if row.operation == "save" {
+                    discovery::permitted(&row.input)
+                } else {
+                    row.input.split([',', ':']).all(discovery::permitted)
+                })
+                || outcome(&row.operation, &row.input).as_deref() != Some(&row.expected)
+            {
+                return Err(BAD);
+            }
+            let id = format!(
+                "check-{}",
+                &hash(json!([goal, row.operation, row.unit, row.input]).to_string())[..16]
+            );
+            if examples.iter().any(|v: &Value| v["id"] == id) {
+                return Err(BAD);
+            }
+            let mut example = json!(row);
+            example["id"] = json!(id);
+            example["story"] = json!(story);
+            examples.push(example);
+        }
+    }
+    if examples.len() != draft.examples.len() {
+        return Err(BAD);
+    }
+    let version = r["scope_version"].as_u64().unwrap_or_default() + 1;
+    let mut c = json!({"schema":"scope.v1","version":version,"run":r["run"],"revision":r["revision"],
+        "terms":draft.terms,"stories":stories,"examples":examples,"basis":r["research"]["basis"],
+        "assessment":r["assessment"],"gap":r["research"]["gap"],"conflict":r["research"]["conflict"],
+        "data":{"id":format!("data-{}",draft.storage),"storage":draft.storage},
+        "risk":draft.risk,"smaller":draft.smaller,"origin":"manual","dispatch":false});
+    c["digest"] = json!(hash(c.to_string()));
+    c["confirmed"] = json!(false);
+    invalidate_scope(r);
+    r["scope_version"] = json!(version);
+    r["contract"] = c;
+    Ok(())
+}
+
+#[cfg(test)]
+mod scenario_tests {
+    use super::*;
+    #[test]
+    fn integer_examples_are_bounded_and_deterministic() {
+        assert_eq!(outcome("split", "1001:101").as_deref(), Some("501,0,500"));
+        assert_eq!(outcome("split", "1001:000").as_deref(), Some("reject"));
+        assert_eq!(outcome("sum", "2,3").as_deref(), Some("5"));
+        assert!(outcome("sum", "1.5,3").is_none());
+        assert!(outcome("split", "1:12").is_none());
+        assert!(outcome("sum", &["1000000000"; 5].join(",")).is_none());
+    }
+}

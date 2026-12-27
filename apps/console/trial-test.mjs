@@ -148,6 +148,30 @@ try {
     await page.reload();
     await see("Confirmed summary");
     assert.equal(await area.getByText("Check feasibility").count(), 0);
+  } else if (stage === "scope") {
+    await see("First release");
+    await see("No chart.");
+    await area.getByLabel("Example input").fill("1001:101");
+    await area.getByLabel("Expected result").fill("501,0,500");
+    await area.getByLabel("Smaller alternative").fill("One grocery bill");
+    await area.getByLabel("Unresolved risk").fill("Loss of browser data");
+    await click("Check examples and save");
+    await see("Review revision 1");
+    await see("501,0,500");
+    const sign = area.getByRole("button", { name: "Confirm revision 1" });
+    assert(await sign.isDisabled());
+    await area.getByLabel("I accept the scope").check();
+    await sign.press("Enter");
+    await see("Confirmed revision 1");
+    await page.reload();
+    await see("Confirmed revision 1");
+    await click("Edit scope");
+    await area
+      .getByLabel("Unresolved risk")
+      .fill("Local data loss after clearing");
+    await click("Check examples and save");
+    await see("Review revision 2");
+    await see("No chart.");
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

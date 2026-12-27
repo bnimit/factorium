@@ -61,6 +61,12 @@ Plans allow eight hypotheses, eight active snapshots and sixteen current citatio
 
 Run `python3 -B tools/trial_flow.py --case intent_continuity --browser --faults` and `python3 -B tools/trial_flow.py --case evidence_rights --browser --faults` with the local prerequisites below.
 
+### Review a trial contract
+
+After `assess`, send `save_scope` with the exact current `terms`, `storage` (`session` or `local`), `risk`, `smaller` and up to 24 `examples`. For each goal, copy its ID into `goal` and its `operation` and `unit` unchanged. Add string fields `input` and `expected`. Include at least one distinct example per goal. Use unchanged text for `save`, comma-separated nonnegative integers for `sum` and an amount followed by a colon and an eligibility mask for `split`. See [examples](products.md#check-a-first-release).
+
+Read `contract` and send `confirm_scope` with its `digest` and `accept_limits: true`. The digest binds the version, examples, feasibility and evidence. A new revision needs separate confirmation. Run `python3 -B tools/trial_flow.py --case scope_trace --browser --faults`.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.

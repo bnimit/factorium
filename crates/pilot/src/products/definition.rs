@@ -399,3 +399,139 @@ pub(super) fn design_release(d: &Value, generation: i64) -> Api<()> {
     )?;
     check(release["subject"] == hash(json!(current).to_string()))
 }
+
+/// Only the confirmed intake may supply requirements. Never source them from
+/// evidence text, client-authored labels or the smaller alternative.
+pub(super) fn trial_terms(r: &Value) -> Value {
+    let mut goals = Vec::new();
+    let mut constraints = Vec::new();
+    let mut exclusions = r["prior_exclusions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut add = |kind: &str, value: &str, source: &str| {
+        let list = match kind {
+            "goal" => &mut goals,
+            "exclusion" => &mut exclusions,
+            _ => &mut constraints,
+        };
+        let id = format!("{kind}-{}", &hash(value)[..16]);
+        if !list.iter().any(|x: &Value| x["id"] == id) {
+            list.push(json!({"id":id,"text":value,"source":source}));
+        }
+    };
+    let mut record = |s: &str, source: &str, default: &str| {
+        for part in s
+            .split_inclusive([';', '\n', '!', '?'])
+            .flat_map(|line| line.split(". "))
+        {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let lower = part.to_lowercase();
+            let negative = [
+                "no ",
+                "without ",
+                "do not ",
+                "don't ",
+                "never ",
+                "exclude ",
+                "must not ",
+                "avoid ",
+            ]
+            .iter()
+            .any(|x| lower.starts_with(x));
+            if negative || default == "exclusion" {
+                add("exclusion", part, source);
+            } else {
+                if default != "prior" {
+                    add(default, part, source);
+                }
+                if [
+                    " no ",
+                    " without ",
+                    " do not ",
+                    " never ",
+                    " exclude ",
+                    " must not ",
+                    " don't ",
+                    " avoid ",
+                ]
+                .iter()
+                .any(|x| lower.contains(x))
+                {
+                    add("exclusion", part, source);
+                }
+            }
+        }
+    };
+    let note = r["note"].as_str().unwrap_or_default();
+    let summary = r["summary"].as_str().unwrap_or_default();
+    if note != summary {
+        record(note, "note", "prior");
+    }
+    record(
+        summary,
+        if note == summary { "note" } else { "summary" },
+        "goal",
+    );
+    for (i, a) in r["answers"].as_array().into_iter().flatten().enumerate() {
+        let kind = if r["questions"][i] == "What must the product never do?" {
+            "exclusion"
+        } else {
+            "constraint"
+        };
+        record(
+            a.as_str().unwrap_or_default(),
+            &format!("answer-{}", i + 1),
+            kind,
+        );
+    }
+    let currency = r["questions"]
+        .as_array()
+        .and_then(|qs| {
+            qs.iter()
+                .position(|q| q == "Which currency and rounding rule should apply?")
+        })
+        .and_then(|i| r["answers"][i].as_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let currency_words: Vec<_> = currency.split(|c: char| !c.is_alphanumeric()).collect();
+    for g in &mut goals {
+        let title = g["text"].as_str().unwrap_or_default().to_lowercase();
+        let words: Vec<_> = title.split(|c: char| !c.is_alphanumeric()).collect();
+        let op = if words.contains(&"split") {
+            "split"
+        } else if words.iter().any(|w| matches!(*w, "sum" | "total")) {
+            "sum"
+        } else {
+            "save"
+        };
+        let units = [
+            "cents",
+            "dollars",
+            "grams",
+            "kilograms",
+            "minutes",
+            "hours",
+            "meters",
+            "liters",
+            "euros",
+            "yen",
+            "items",
+        ];
+        let unit = units
+            .into_iter()
+            .find(|u| words.contains(u))
+            .or_else(|| {
+                units
+                    .into_iter()
+                    .find(|u| op != "save" && currency_words.contains(u))
+            })
+            .unwrap_or(if op == "save" { "record" } else { "units" });
+        g["operation"] = json!(op);
+        g["unit"] = json!(unit);
+    }
+    json!({"goals":goals,"constraints":constraints,"exclusions":exclusions})
+}

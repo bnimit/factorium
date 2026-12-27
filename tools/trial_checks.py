@@ -394,3 +394,127 @@ def evidence_rights(args):
         if args.browser:
             confirmed(t, "Organize a private seed inventory")
             browser(t, "research")
+
+
+def grocery(t):
+    d = confirmed(t, "Split grocery costs in cents. No chart.")
+    return send(t, d, "assess", needs=[])
+
+
+def scope(d):
+    terms = d["terms"]
+    return dict(
+        terms=terms,
+        storage="local",
+        risk="A device reset loses balances",
+        smaller="Try one bill only",
+        examples=[
+            dict(
+                goal=terms["goals"][0]["id"],
+                operation="split",
+                unit="cents",
+                input="1001:101",
+                expected="501,0,500",
+            )
+        ],
+    )
+
+
+def sign_scope(t, d):
+    return send(
+        t, d, "confirm_scope", digest=d["contract"]["digest"], accept_limits=True
+    )
+
+
+def scope_trace(args):
+    with workspace() as t:
+        d = grocery(t)
+        assert d.get("terms"), "confirmed intake needs traceable terms"
+        data = scope(d)
+        terms = data["terms"]
+        assert any("No chart" in x["text"] for x in terms["exclusions"])
+        for changed in [
+            dict(exclusions=[]),
+            dict(goals=terms["goals"] + [dict(id="x", text="Invented login")]),
+        ]:
+            send(t, d, "save_scope", 409, **(data | dict(terms=terms | changed)))
+        example = data["examples"][0]
+        for invalid in [
+            [],
+            [example | dict(unit="dollars")],
+            [example | dict(operation="save", expected="1001:101")],
+            [example, example | dict(expected="500,0,501")],
+            [example | dict(goal="invented")],
+        ]:
+            send(t, d, "save_scope", 422, **(data | dict(examples=invalid)))
+        data["examples"] += [
+            example | dict(input="1001:111", expected="334,334,333"),
+            example | dict(input="1001:000", expected="reject"),
+        ]
+        first = send(t, d, "save_scope", **data)
+        c = first["contract"]
+        assert c["terms"] == terms and c["version"] == 1 and not c["confirmed"]
+        assert (
+            c["stories"][0]["goal"] == example["goal"]
+            and len({x["id"] for x in c["examples"]}) == 3
+        )
+        assert c["stories"][0]["id"] and c["data"]["id"] and c["gap"]
+        send(t, first, "confirm_scope", 409, digest="0" * 64, accept_limits=True)
+        send(t, first, "confirm_scope", 409, digest=c["digest"], accept_limits=False)
+        signed = sign_scope(t, first)
+        assert signed["contract"]["confirmed"] and not signed["dispatch"]
+        t.restart()
+        assert t.api(t.run) == signed
+        updated = send(
+            t, signed, "save_scope", **(data | dict(risk="No shared devices"))
+        )
+        newer = updated["contract"]
+        assert (
+            newer["version"] == 2
+            and not newer["confirmed"]
+            and newer["digest"] != c["digest"]
+        )
+        for key in ("terms", "stories", "data", "examples"):
+            assert newer[key] == c[key]
+        send(t, updated, "confirm_scope", 409, digest=c["digest"], accept_limits=True)
+        corrected = send(
+            t, sign_scope(t, updated), "correct", text="Split only one bill in cents"
+        )
+        assert not corrected.get("contract")
+        send(t, signed, "confirm_scope", 409, digest=c["digest"], accept_limits=True)
+        while corrected["question"]:
+            corrected = send(t, corrected, "answer", text="Keep it private")
+        corrected = send(t, corrected, "confirm")
+        assert "No chart" in json.dumps(corrected["terms"]["exclusions"])
+        d = confirmed(t, "Save seed names. Save garden names.")
+        d = send(t, d, "assess", needs=[])
+        assert len(d["terms"]["goals"]) == 2
+        other = scope(d)
+        other["examples"][0].update(
+            operation="save", unit="record", input="Pea", expected="Pea"
+        )
+        send(t, d, "save_scope", 422, **other)
+        d = start(t, "Split a bill")
+        while d["question"]:
+            answer = (
+                "Use cents"
+                if "currency" in d["question"]
+                else "No chart"
+                if "never" in d["question"]
+                else "One household"
+            )
+            d = send(t, d, "answer", text=answer)
+        d = send(t, d, "confirm")
+        assert d["terms"]["goals"][0]["unit"] == "cents"
+        d = send(t, d, "correct", text="Split a bill in cents")
+        while d["question"]:
+            d = send(t, d, "answer", text="One household")
+        d = send(t, d, "confirm")
+        assert "No chart" in json.dumps(d["terms"]["exclusions"])
+        assert not Stream.calls
+        print(
+            "PASS exact scope, exclusion, coverage, units, conflicting examples, replay and stale approval"
+        )
+        if args.browser:
+            grocery(t)
+            browser(t, "scope")

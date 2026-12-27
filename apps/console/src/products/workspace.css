@@ -505,3 +505,18 @@ main.engineering {
   padding: 0;
   white-space: pre-wrap;
 }
+
+.trial-scope {
+  border-color: #7738f5;
+}
+.trial-goal {
+  background: #f4f2ff;
+  border-left: 4px solid #7738f5;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.trial-goal > strong {
+  display: block;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
