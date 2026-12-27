@@ -7,7 +7,7 @@ use factorium_domain::{
 use std::io::Read;
 use tokio::sync::oneshot;
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+pub(super) const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const FILES: [(&str, &[u8]); 3] = [
     (
         "tools/sandbox_worker.py",
@@ -170,6 +170,7 @@ fn compare(
     }
     let frame = a.frame.as_ref().context("missing view")?;
     let actual = match case.field.as_str() {
+        "invariant" => return Ok("Replay and interface passed".into()),
         "title" => frame.title.clone(),
         "body" => frame.body.clone(),
         "actions" => serde_json::to_string(&frame.actions)?,

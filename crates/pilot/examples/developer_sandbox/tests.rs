@@ -603,12 +603,12 @@ fn workflow_answer(value: Value) -> SandboxReply {
 }
 
 fn brief() -> Value {
-    json!({"outcome":"ready","intent":"Count taps","assumptions":[],"exclusions":[],
+    json!({"profile":"buttons","outcome":"ready","intent":"Count taps","assumptions":[],"exclusions":[],
        "examples":[{"actions":["Add"],"field":"body","comparison":"contains","expected":"1"}]})
 }
 
 fn review(fix: &str) -> Value {
-    json!({"verdict":"revise","findings":[{
+    json!({"verdict":"revise","resolved":[],"findings":[{
         "criterion":"AC1","severity":"blocker","category":"state","location":"update",
         "actions":["Add"],"expected":"1","observed":"2","evidence":"AC1","fix":fix,
         "test":"Add once and check total"}]})
@@ -643,7 +643,7 @@ fn reviewed_base() -> Artifacts {
         .unwrap()
         .capture(
             &mut run,
-            &workflow_answer(json!({"verdict":"pass","findings":[]})),
+            &workflow_answer(json!({"verdict":"pass","resolved":[],"findings":[]})),
         )
         .unwrap();
     run
@@ -809,7 +809,7 @@ mod grants {
             count.fetch_add(1, Ordering::SeqCst);
             seen.notify_one();
             gate.notified().await;
-            Json(message(&brief().to_string()))
+            Json(message(&json!({"profile":"unknown","outcome":"question","intent":"Which total should be shown?","assumptions":[],"exclusions":[],"examples":[]}).to_string()))
         });
         tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
         (
@@ -1144,3 +1144,7 @@ async fn workflow_check_evidence() {
         run.record_checks(report).unwrap();
     }
 }
+
+#[cfg(debug_assertions)]
+#[path = "workflow_tests.rs"]
+mod journey;

@@ -247,7 +247,9 @@ fn single_text(v: &Value, openai: bool, partial: bool) -> Check<&str> {
     Ok(answer)
 }
 
-use factorium_domain::agent_workflow::{Artifacts, Receipt as WorkflowReceipt, Role};
+use factorium_domain::agent_workflow::{
+    Artifacts, Event, NextEffect, Receipt as WorkflowReceipt, Role, advance,
+};
 
 const WORKFLOW: &str = include_str!("../../../../config/sandbox-workflow.json");
 
@@ -264,13 +266,13 @@ fn workflow_schema(role: Role) -> Value {
     let list = json!({"type":"array","items":s});
     match role {
         Role::Intake => object(json!({
-            "outcome":{"type":"string","enum":["ready","question","unsupported"]},
+            "profile":{"type":"string","enum":["buttons","native","audio","network","other","unknown"]},"outcome":{"type":"string","enum":["ready","question","unsupported"]},
             "intent":s,"assumptions":list,"exclusions":list,
             "examples":{"type":"array","items":object(json!({"actions":list,"field":s,"comparison":s,"expected":s}))}
         })),
         Role::Frontend => object(json!({"source":s,"addressed":list})),
         Role::Automation | Role::Review => object(json!({
-            "verdict":{"type":"string","enum":["pass","revise","blocked"]},
+            "verdict":{"type":"string","enum":["pass","revise","blocked"]},"resolved":list,
             "findings":{"type":"array","items":object(json!({
                 "criterion":s,"severity":{"type":"string","enum":["blocker","suggestion"]},
                 "category":s,"location":s,"actions":list,"expected":s,"observed":s,"evidence":s,"fix":s,"test":s
@@ -325,7 +327,7 @@ impl Tariff {
         let input = serde_json::to_string(&run.input(role)?)?;
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v1");
+            format["name"] = json!("workflow_v2");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":MAX_OUTPUT,
                 "instructions":template["system"],"input":input,"text":{"format":format}})
@@ -354,6 +356,10 @@ impl WorkflowTurn {
         &self.input_digest
     }
     pub fn capture(self, run: &mut Artifacts, reply: &SandboxReply) -> Result<()> {
+        *run = self.complete(run.clone(), reply)?.0;
+        Ok(())
+    }
+    pub fn complete(self, run: Artifacts, reply: &SandboxReply) -> Result<(Artifacts, NextEffect)> {
         let expected = if self.rate.provider == "openai" {
             "completed"
         } else {
@@ -370,6 +376,9 @@ impl WorkflowTurn {
             request_digest: hash(serde_json::to_vec(&self.body)?),
             micros: meter.micros,
         };
-        run.validate_output(receipt, reply.answer.as_deref().context("missing result")?)
+        advance(
+            run,
+            Event::Reply(receipt, reply.answer.as_deref().context("missing result")?),
+        )
     }
 }

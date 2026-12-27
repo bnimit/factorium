@@ -181,6 +181,8 @@ The same test filter covers single-use workflow approvals, local worker cancella
 
 The local replay tests use the console’s locked TypeScript parser to admit a restricted JavaScript module with exported `view` and `update` functions. The host parses the module without executing it. Each scenario runs in two fresh offline containers under different clocks. Rust compares the state and screen at every action and checks the final expected value. The trace worker receives only source, action labels and a clock selection. Each revision allows up to three scenarios of 32 actions each. Infrastructure failures and malformed traces leave verification incomplete. Interactive sandbox previews still use the separate single-run worker.
 
+Run `SANDBOX_DOCKER_TEST=1 cargo test --locked -p factorium-pilot --example developer_sandbox workflow_` to exercise the repair driver. The tests use fictional provider replies and include a real local worker round trip. A revision keeps its parent digest, frozen examples and both sets of findings. Each assessor receives the current checks and its own earlier blockers. A passing revision needs successful replay, two fresh passes and explicit resolution of earlier blockers. Unsupported requests, conflicting expectations, invalid evidence, repeated failures or exhausted limits stop the run. The fixture results do not establish live provider performance.
+
 For integration tests use a non-root account, PostgreSQL 17 tools on PATH, OpenSSL and Chrome. Some tests expect the Temporal CLI at `.factorium/bin/temporal`. If absent, link your installed CLI once.
 
 ```sh

@@ -1,7 +1,7 @@
 //! Server-owned grants. A quote is volatile. A claim is durable before any network I/O.
 use super::*;
 use factorium_domain::{
-    agent_workflow::{Artifacts, Role},
+    agent_workflow::{Artifacts, Event, NextEffect, Role, advance},
     catalog::hash,
 };
 use factorium_pilot::provider::sandbox::{SandboxReply, WorkflowTurn, workflow_templates};
@@ -25,6 +25,10 @@ pub(super) enum Control {
         id: String,
     },
     Snapshot,
+    Inspect {
+        run: String,
+        revision: usize,
+    },
     Cancel {
         run: String,
     },
@@ -46,6 +50,9 @@ struct Grant {
 }
 
 struct Active {
+    next: NextEffect,
+    interrupt: Option<tokio::sync::oneshot::Sender<()>>,
+    transitions: Vec<Value>,
     worker: Option<std::process::ChildStdin>,
     grant: Grant,
     deadline: Instant,
@@ -56,9 +63,30 @@ struct Active {
 }
 
 impl Active {
+    fn apply(&mut self, now: Instant, (artifacts, next): (Artifacts, NextEffect)) {
+        self.grant.artifacts = artifacts;
+        self.state = "ready";
+        self.next = next;
+        match &self.next {
+            NextEffect::Stop(reason) => self.stop(now, reason),
+            NextEffect::Verified(_) => self.stop(now, "verified"),
+            NextEffect::Send(_) if self.effects.len() >= self.grant.calls => {
+                self.stop(now, "repair_limit")
+            }
+            _ => {}
+        }
+    }
+    fn transition(&mut self, stage: &str, digest: &str) {
+        self.transitions.push(
+            json!({"sequence":self.transitions.len()+1,"stage":stage,"effect":digest,
+            "revision":self.grant.artifacts.versions().count()}),
+        );
+    }
+
     fn stop(&mut self, now: Instant, reason: &'static str) {
         if self.stopped.is_none() {
             self.worker.take();
+            self.interrupt.take();
             self.stopped = Some(now);
             self.state = reason;
         }
@@ -67,6 +95,8 @@ impl Active {
 
 #[derive(Default)]
 pub(super) struct Driver {
+    #[cfg(test)]
+    pub test_check: Option<fn(&Artifacts) -> Result<factorium_domain::agent_workflow::Checks>>,
     preview: Option<Grant>,
     active: Option<Active>,
     #[cfg(test)]
@@ -113,6 +143,16 @@ impl Driver {
         if let Some(r) = &self.active {
             s["run"] = json!(r.grant.run);
             s["state"] = json!(r.state);
+            s["transitions"] = json!(r.transitions);
+            s["checks"] = json!(r.grant.artifacts.checks_count());
+            if let NextEffect::Verified(subject) = &r.next
+                && r.state == "verified"
+            {
+                s["verified"] = json!(subject);
+            }
+            if matches!(r.state, "question" | "unsupported") {
+                s["clarification"] = json!(r.grant.artifacts.brief().map(|b| &b.intent));
+            }
             s["artifacts"] = json!(r.grant.artifacts.receipts().len());
             s["calls"] = json!(r.effects.len());
             s["run_spent"] = json!(r.spent);
@@ -132,19 +172,19 @@ pub(super) fn preflight() -> Result<Option<std::process::Child>> {
     checks::verify_runner()?;
     let recipe: Value = serde_json::from_str(MODULE)?;
     let mut cmd = Process::new("python3");
-    cmd.env_clear();
+    cmd.env_clear().current_dir(checks::ROOT);
     for k in ["PATH", "HOME"] {
         if let Some(v) = env::var_os(k) {
             cmd.env(k, v);
         }
     }
     let mut child = cmd
-        .args(["-I", "-B", "tools/sandbox_worker.py", LOCAL, "--managed"])
+        .args(["-I", "-B", "tools/sandbox_worker.py", LOCAL, "--trace"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let data = json!({"source":recipe["starter"],"steps":[]});
+    let data = json!({"source":recipe["starter"],"labels":[],"clock":0});
     if let Err(e) = writeln!(child.stdin.as_mut().context("probe")?, "{data}") {
         drop(child.stdin.take());
         let _ = child.wait();
@@ -221,6 +261,9 @@ fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
     let run = q.run.clone();
     s.pending = None;
     s.workflow.active = Some(Active {
+        next: NextEffect::Send(Role::Intake),
+        interrupt: None,
+        transitions: vec![],
         worker: None,
         deadline: s.workflow.now() + q.duration,
         grant: q,
@@ -252,7 +295,7 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
     } else {
         [Role::Frontend, Role::Automation, Role::Review][(next - 1) % 3]
     };
-    ensure!(expected == role && next < r.grant.calls);
+    ensure!(expected == role && next < r.grant.calls && r.next == NextEffect::Send(role));
     let turn = rate.workflow_body(&r.grant.artifacts, role)?;
     let body = hash(serde_json::to_vec(turn.body())?);
     ensure!(next != 0 || body == r.grant.first);
@@ -279,6 +322,7 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
         .ledger
         .hold_workflow(max, role, &rate.model, effect.clone())?;
     r.effects.push(effect.clone());
+    r.transition(role.id(), &effect);
     r.state = "reserved";
     Ok(Claim {
         run: run.into(),
@@ -295,7 +339,7 @@ fn matches_claim(r: &Active, c: &Claim) -> bool {
 
 fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
     s.workflow.expire();
-    let now = s.workflow.now();
+
     let valid = s
         .workflow
         .active
@@ -303,7 +347,7 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         .is_some_and(|r| matches_claim(r, &c) && r.state == "sending");
     let mut captured = None;
     if valid {
-        let mut artifacts = s
+        let artifacts = s
             .workflow
             .active
             .as_ref()
@@ -311,13 +355,15 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
             .grant
             .artifacts
             .clone();
-        if c.turn.capture(&mut artifacts, &reply).is_ok() {
-            captured = Some(artifacts);
+        if let Ok(step) = c.turn.complete(artifacts, &reply) {
+            captured = Some(step);
         } else if reply.problem.is_none() {
             reply.problem = Some("workflow_output");
         }
     }
     let settled = s.ledger.finish_workflow(&c.hold, Some(&reply));
+    s.workflow.expire();
+    let now = s.workflow.now();
     let Some(r) = s
         .workflow
         .active
@@ -335,8 +381,7 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
     }
     if r.stopped.is_none() {
         if let Some(artifacts) = captured {
-            r.grant.artifacts = artifacts;
-            r.state = "ready";
+            r.apply(now, artifacts);
         } else {
             r.stop(
                 now,
@@ -458,24 +503,18 @@ pub(super) async fn control(
                 Ok(None) => cfg!(test),
                 Err(_) => false,
             };
-            let c = match if ready {
-                claim(&mut s, &app.worker, &run, Role::Intake)
-            } else {
-                Err(anyhow::anyhow!("worker unavailable"))
-            } {
-                Ok(c) => c,
-                Err(e) => {
-                    let now = s.workflow.now();
-                    if let Some(r) = &mut s.workflow.active {
-                        r.stop(now, "claim_failed");
-                    }
-                    sweep(&app, RETENTION);
-                    return Err(e);
+            if !ready {
+                let now = s.workflow.now();
+                if let Some(r) = &mut s.workflow.active {
+                    r.stop(now, "worker_unavailable");
                 }
-            };
+                sweep(&app, RETENTION);
+                anyhow::bail!("worker unavailable")
+            }
             drop(s);
-            send(&app, c).await?;
+            let outcome = drive(&app, &run).await;
             sweep(&app, RETENTION);
+            outcome?;
             s = app.session.lock().await;
         }
         Control::Cancel { run } => {
@@ -502,6 +541,15 @@ pub(super) async fn control(
                     || s.workflow.preview.as_ref().is_some_and(|q| q.run == run)
             );
             s.workflow.reset();
+        }
+        Control::Inspect { run, revision } => {
+            let active = s
+                .workflow
+                .active
+                .as_ref()
+                .filter(|r| r.grant.run == run)
+                .context("run")?;
+            return active.grant.artifacts.inspect_version(revision);
         }
         Control::Snapshot => {}
     }
@@ -556,5 +604,93 @@ mod tests {
         assert_eq!(s.ledger.data.spent, 0);
         assert_eq!(s.ledger.data.held, 0);
         assert_eq!(s.status()["balance"]["history"][0]["resolution"], "unsent");
+    }
+}
+
+/// Single owner of an approved run. Never hold the session across a worker or provider wait.
+async fn drive(app: &App, run: &str) -> Result<()> {
+    loop {
+        let mut s = app.session.lock().await;
+        s.workflow.expire();
+        let now = s.workflow.now();
+        #[cfg(test)]
+        let fixture = s.workflow.test_check;
+        let binding_now = binding(&s, &app.worker).ok().map(|v| hash(v.to_string()));
+        let Some(r) = s
+            .workflow
+            .active
+            .as_mut()
+            .filter(|r| r.grant.run == run && r.stopped.is_none())
+        else {
+            return Ok(());
+        };
+        if binding_now.as_ref() != Some(&r.grant.binding) {
+            r.stop(now, "revoked");
+            return Ok(());
+        }
+        ensure!(r.state == "ready");
+        match r.next {
+            NextEffect::Send(role) => {
+                let c = match claim(&mut s, &app.worker, run, role) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        if let Some(r) = &mut s.workflow.active {
+                            r.stop(now, "claim_failed");
+                        }
+                        return Err(e);
+                    }
+                };
+                drop(s);
+                send(app, c).await?;
+            }
+            NextEffect::Verify => {
+                // Leave room for QA, independent review and worker cleanup.
+                let checks_deadline = r.deadline - CALL * 2 - CLEANUP;
+                if now >= checks_deadline {
+                    r.stop(now, "insufficient_time");
+                    return Ok(());
+                }
+                let copy = r.grant.artifacts.clone();
+                let subject = copy.candidate_subject()?;
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                r.interrupt = Some(tx);
+                r.state = "checking";
+                r.transition("worker", &subject.source_digest);
+                drop(s);
+                let check = checks::check(&copy, checks_deadline, rx);
+                #[cfg(test)]
+                let evidence = if let Some(f) = fixture {
+                    drop(check);
+                    f(&copy)
+                } else {
+                    check.await
+                };
+                #[cfg(not(test))]
+                let evidence = check.await;
+                let mut s = app.session.lock().await;
+                s.workflow.expire();
+                let now = s.workflow.now();
+                let Some(r) = s
+                    .workflow
+                    .active
+                    .as_mut()
+                    .filter(|r| r.grant.run == run && r.state == "checking")
+                else {
+                    return Ok(());
+                };
+                r.interrupt = None;
+                if now >= checks_deadline || r.grant.artifacts.candidate_subject()? != subject {
+                    r.stop(now, "stale_checks");
+                    return Ok(());
+                }
+                let step = evidence
+                    .and_then(|report| advance(r.grant.artifacts.clone(), Event::Checked(report)));
+                match step {
+                    Ok(step) => r.apply(now, step),
+                    Err(_) => r.stop(now, "inconclusive_checks"),
+                }
+            }
+            NextEffect::Stop(_) | NextEffect::Verified(_) => anyhow::bail!("terminal workflow"),
+        }
     }
 }
