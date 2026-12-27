@@ -163,6 +163,16 @@ npm --prefix apps/console run build
 npm --prefix apps/console test
 ```
 
+For the [Developer Sandbox](ai.md#developer-sandbox), use the same target directory, Chrome, Python 3.10+ and the pinned [Node worker image](#worker-images) on local Docker. These checks use loopback provider fixtures and exercise the Docker CLI's SSH transport with a local stand-in for SSH. They need no provider key or VM.
+
+```sh
+cargo test --locked -p factorium-pilot --example developer_sandbox
+cargo build --locked -p factorium-pilot --example developer_sandbox
+SANDBOX_DOCKER_TEST=1 python3 -B tools/test_sandbox_worker.py
+npm --prefix apps/console run build:sandbox
+npm --prefix apps/console run test:sandbox
+```
+
 For integration tests use a non-root account, PostgreSQL 17 tools on PATH, OpenSSL and Chrome. Some tests expect the Temporal CLI at `.factorium/bin/temporal`. If absent, link your installed CLI once.
 
 ```sh

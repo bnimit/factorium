@@ -2,7 +2,7 @@
 
 ## What a provider key enables
 
-Keys and model choices apply to the pilot. Saving a key leaves local Ideas, Quick plans and the orchestration replay unchanged. The local pilot simulates provider responses. A configured release pilot can incur charges for each approved request, including synthetic tests.
+The [Developer Sandbox](#developer-sandbox) has its own temporary connection for real requests. Settings in the pilot apply to that pilot alone. Saving a key leaves local Ideas, Quick plans and the orchestration replay unchanged. The local pilot simulates provider responses. A configured release pilot can incur charges for each approved request, including synthetic tests.
 
 | Pilot action | Input sent on approval | Result to review |
 |---|---|---|
@@ -15,6 +15,51 @@ Keys and model choices apply to the pilot. Saving a key leaves local Ideas, Quic
 | Synthetic test | A fixed fictional exercise | A sample response for the selected role |
 
 Each live provider request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
+
+## Developer Sandbox
+
+Try an idea with a single agent at a time. The console and Rust service run on your computer. Each **Approve & send** can make a paid API call, including when you run in debug mode. Use fictional inputs and a dedicated key with a provider-side budget. Leave secrets, personal data and private project files out of requests.
+
+Use a trusted checkout on your Mac with Rust 1.94, a C compiler, `protoc`, Node.js 22, npm and Python 3.10 or later. For local execution start Docker Desktop with the socket available at `/var/run/docker.sock`. From the repository root, install the console dependencies and pull the pinned worker image once. For remote execution skip the local pull and follow [Use a cloud worker](#use-a-cloud-worker).
+
+```sh
+npm --prefix apps/console ci
+docker --host unix:///var/run/docker.sock pull node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+./tools/developer-sandbox
+```
+
+Open the full private link printed by the launcher. Keep the link and terminal output private. The service binds to a random port on `127.0.0.1`. Anyone with access to the session can approve requests. Avoid sharing your screen during setup. Use **Disconnect** to drop the connection and **Ctrl+C** to stop the server. Closing a tab leaves the server running.
+
+1. Try **Load example**, **Run locally**, then **Add glass**. The count should read **1 of 8 glasses**. This works without a key. Use **Start over** to begin with an empty workspace.
+2. Select a model, set a cumulative USD limit and enter the matching direct API key. **Connect** checks the format locally. The service keeps the key in memory until disconnect or shutdown. The first approved call checks it with the provider.
+3. Choose **Clarify** to ask the intake analyst for one question, **Build** to generate or revise a module, or **Review** to ask for a gap and a test. For example, try “Track cups of tea with add, undo and reset buttons.” Include the decisions you want carried forward in each request. Clarify sends the note, Build includes a starter or current source and Review includes the current source. Notes allow 1,500 UTF-8 bytes.
+4. Select **Review request**. Check the exact JSON, endpoint, model and maximum. Cancel for free or approve one send within five minutes. Approval never starts the module. Each new preview replaces the previous one. There are no automatic retries.
+5. Inspect **Source** before running it. The workspace displays text and up to eight buttons. Each click replays up to 32 steps from empty state in a fresh container with networking disabled. Run again to reset. Use **Swap version** to compare with the previous source. **Download source** saves the unverified `app.mjs` file. Reloading loses the workspace.
+
+Modules are limited to 1,024 UTF-8 bytes. They export `view(state)` returning a title, body and distinct button labels in `actions`, and `update(state, action)` returning the next JSON object. The initial state is `{}` and the action is a label. Treat generated code and replies as untrusted. The sandbox grants no repository, deployment or independent review approval.
+
+### Account for spending
+
+The sandbox uses standard USD rates per million input and output tokens. It reserves at most 16,384 input and 768 output tokens using $3 and $15 for [Claude Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview), or $0.75 and $4.50 for [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Check current provider pricing before approval. Provider billing, other clients and cloud infrastructure costs are separate.
+
+The default limit is $1 per checkout. Disconnect and reconnect to change it up to $100. The limit, spent amount, outstanding reservation and its identifier persist in `.factorium/developer-sandbox/balance.json`. Switching models or restarting preserves the total. Only one sandbox can run in a checkout.
+
+An interrupted call or unsupported response can leave a hold even if the provider charged you. New paid requests are blocked. Check provider activity before choosing **Count maximum as spent** to record the entire reservation locally. This action sends nothing and makes no change to your provider invoice.
+
+### Use a cloud worker
+
+On a smaller computer, offload module execution to a dedicated Linux VM you control. You still build and run the console and Rust service locally. Install the Docker CLI and SSH client locally. The VM needs a running Docker Engine and a user authorized to run Docker. Verify the host identity and set up noninteractive [Docker access over SSH](https://docs.docker.com/engine/security/protect-access/) first. Use a trusted disposable VM without sensitive workloads or credentials. Docker access is privileged.
+
+Replace `runner@your-vm` with your SSH user and host. Use a host name or IPv4 address, with no password, port or path in the URL. Pull the pinned image once on that worker.
+
+```sh
+docker --host ssh://runner@your-vm pull node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+./tools/developer-sandbox --cloud ssh://runner@your-vm
+```
+
+Confirm the displayed destination and check the box before choosing **Run on cloud worker**. The worker receives the fixed runner, current source and button indices on each click. Anything embedded in the source is visible to the VM operator. The VM receives no provider key, request history or spending ledger. The local service uses the key directly with the selected AI provider when you approve a request. Changing the module clears consent. To change workers, restart the launcher.
+
+Both worker modes require the pinned image and run with a read-only container filesystem, temporary scratch space, one CPU and 192 MiB of memory. No host directories are mounted. If execution fails, check the selected host, image and module interface. There is no fallback. After a connection failure inspect the VM for leftover `factorium-sandbox-` containers. You manage the VM, its billing and shutdown.
 
 ## Desktop sign-in and billing
 

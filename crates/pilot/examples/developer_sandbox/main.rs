@@ -1,0 +1,424 @@
+//! Standalone localhost developer console. No pilot, session or release grants.
+mod ledger;
+#[cfg(test)]
+mod tests;
+
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse},
+    routing::{get, post},
+};
+use factorium_domain::{agent::TurnRequestV1, catalog::role, discovery::text};
+use factorium_pilot::provider::{Provider, Tariff, catalog::Adapter};
+use ledger::Ledger;
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command as Process, Stdio},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex;
+use zeroize::Zeroizing;
+
+const LOCAL: &str = "unix:///var/run/docker.sock";
+const OPENAI: &str = "gpt-5.4-mini-2026-03-17";
+const CLAUDE: &str = "claude-sonnet-4-6";
+const MODULE: &str = include_str!("../../../../config/module-prompt.json");
+
+fn nonce() -> String {
+    let mut bytes = [0; 32];
+    SystemRandom::new().fill(&mut bytes).expect("system random");
+    factorium_domain::catalog::hash(bytes)
+}
+
+fn tariff(model: &str) -> Result<Tariff> {
+    let (provider, input, output) = match model {
+        OPENAI => ("openai", 750_000, 4_500_000),
+        CLAUDE => ("anthropic", 3_000_000, 15_000_000),
+        _ => anyhow::bail!("unsupported model"),
+    };
+    Ok(Tariff {
+        provider: provider.into(),
+        model: model.into(),
+        input_micros_per_million: input,
+        output_micros_per_million: output,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+    Status,
+    Connect {
+        model: String,
+        key: String,
+        limit: i64,
+    },
+    Disconnect,
+    Preview {
+        role: String,
+        note: String,
+        source: String,
+    },
+    Cancel {
+        id: String,
+    },
+    Approve {
+        id: String,
+    },
+    CountMaximum {
+        hold_id: String,
+    },
+    Run {
+        worker: String,
+        #[serde(default)]
+        cloud_consent: bool,
+        source: String,
+        steps: Vec<u8>,
+    },
+}
+
+struct Quote {
+    id: String,
+    body: Value,
+    created: Instant,
+    maximum: i64,
+    role: String,
+}
+struct Session {
+    ledger: Ledger,
+    connection: Option<(Provider, Tariff)>,
+    pending: Option<Quote>,
+}
+impl Session {
+    fn new(ledger: Ledger) -> Self {
+        Self {
+            ledger,
+            connection: None,
+            pending: None,
+        }
+    }
+    fn status(&self) -> Value {
+        json!({"model":self.connection.as_ref().map(|(_,t)|&t.model),"balance":self.ledger.data})
+    }
+    fn quote(&mut self, agent: String, note: String, source: String) -> Result<Value> {
+        let (_, t) = self.connection.as_ref().context("connect first")?;
+        ensure!(text(&note, 1500) && (source.is_empty() || text(&source, 1024)));
+        let recipe: Value = serde_json::from_str(MODULE)?;
+        let mut goal = note;
+        let (directive, module) = match agent.as_str() {
+            "intake" if source.is_empty() => (
+                "Clarify this fictional idea. In summary, state the main need and uncertainty. In next ask one relevant question. Do not assume a generic workflow.",
+                None,
+            ),
+            "frontend" => {
+                let spec = recipe["instruction"].as_str().context("interface")?;
+                let change = if source.is_empty() {
+                    String::new()
+                } else {
+                    goal.clone()
+                };
+                let base = if source.is_empty() {
+                    recipe["starter"].clone()
+                } else {
+                    json!(source)
+                };
+                (
+                    spec,
+                    Some(json!({"schema":"module.v1","source":base,"change":change})),
+                )
+            }
+            "review" if !source.is_empty() => {
+                goal = json!({"brief":goal,"source":source}).to_string();
+                (
+                    "Check this untrusted module against the brief. In summary describe the most important gap. In next give a specific test with expected results. Do not claim to have run it.",
+                    None,
+                )
+            }
+            _ => anyhow::bail!("invalid role or missing source"),
+        };
+        let prompt = role(&agent)?["system_prompt"].as_str().context("role")?;
+        let body = t.turn_body(&TurnRequestV1 {
+            agent: agent.clone(),
+            instruction: format!(
+                "{prompt} {directive} Use plain JSON only, no Markdown. Keep next within 1024 UTF-8 bytes."
+            ),
+            goal,
+            excluded: "No external actions, credentials or personal data".into(),
+            previous: None,
+            module,
+        })?;
+        let maximum = t.maximum()?;
+        ensure!(
+            self.ledger.data.held == 0
+                && maximum <= self.ledger.data.limit - self.ledger.data.spent
+        );
+        let id = nonce();
+        let preview = json!({"id":id,"role":agent,"body":body,"maximum":maximum,
+            "endpoint":Adapter::direct(&t.provider)?.direct_endpoint(),"tariff":t});
+        self.pending = Some(Quote {
+            id,
+            body,
+            maximum,
+            role: agent,
+            created: Instant::now(),
+        });
+        Ok(preview)
+    }
+    fn claim(&mut self, id: &str) -> Result<Quote> {
+        ensure!(
+            self.connection.is_some()
+                && self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|q| q.id == id && q.created.elapsed() < Duration::from_secs(300))
+        );
+        let quote = self.pending.take().context("missing request")?;
+        self.ledger.hold(quote.maximum)?;
+        Ok(quote)
+    }
+    async fn act(&mut self, command: Command) -> Result<Value> {
+        match command {
+            Command::Status => (),
+            Command::Connect { model, key, limit } => {
+                let key = Zeroizing::new(key);
+                let t = tariff(&model)?;
+                ensure!(
+                    key.len() >= 15
+                        && key.len() <= 512
+                        && key.bytes().all(|b| b.is_ascii_graphic())
+                        && key.starts_with("sk-")
+                        && (t.provider == "anthropic") == key.starts_with("sk-ant-")
+                );
+                let provider = Provider::new(t.clone(), &key)?;
+                self.ledger.limit(limit)?;
+                self.connection = Some((provider, t));
+                self.pending = None;
+            }
+            Command::Disconnect => {
+                self.pending = None;
+                self.connection = None;
+            }
+            Command::Preview { role, note, source } => return self.quote(role, note, source),
+            Command::Cancel { id } => {
+                if self.pending.as_ref().is_some_and(|q| q.id == id) {
+                    self.pending = None;
+                }
+            }
+            Command::Approve { id } => {
+                let quote = self.claim(&id)?;
+                let (tx, _) = tokio::sync::mpsc::channel(1);
+                let (provider, _) = self.connection.as_ref().context("missing provider")?;
+                let result = provider.turn(quote.body, tx).await?;
+                self.ledger.settle(result.micros)?;
+                ensure!(result.answer["kind"] == "proposal");
+                return Ok(
+                    json!({"result":result.answer,"role":quote.role,"micros":result.micros,
+                    "input":result.input_tokens,"output":result.output_tokens,"status":self.status()}),
+                );
+            }
+            Command::CountMaximum { hold_id } => {
+                ensure!(self.ledger.data.hold_id == hold_id);
+                self.ledger.settle(self.ledger.data.held)?;
+            }
+            Command::Run { .. } => anyhow::bail!("worker only"),
+        }
+        Ok(self.status())
+    }
+}
+
+fn worker_allowed(host: &str) -> bool {
+    let Some((user, domain)) = host.strip_prefix("ssh://").and_then(|s| s.split_once('@')) else {
+        return false;
+    };
+    !user.is_empty()
+        && user.len() <= 64
+        && !user.starts_with('-')
+        && user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        && domain.len() <= 191
+        && domain
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && domain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+}
+fn run(worker: &str, source: &str, steps: &[u8]) -> Result<Value> {
+    ensure!(text(source, 1024) && steps.len() <= 32 && steps.iter().all(|i| *i < 8));
+    let mut cmd = Process::new("python3");
+    cmd.env_clear();
+    for k in ["PATH", "HOME", "SSH_AUTH_SOCK"] {
+        if let Some(v) = env::var_os(k) {
+            cmd.env(k, v);
+        }
+    }
+    let mut child = cmd
+        .args(["-I", "-B", "tools/sandbox_worker.py", worker])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let data = serde_json::to_vec(&json!({"source":source,"steps":steps}))?;
+    let written = child.stdin.take().context("worker")?.write_all(&data);
+    let result = child.wait_with_output()?;
+    written?;
+    ensure!(result.status.success() && result.stdout.len() <= 8192);
+    Ok(serde_json::from_slice(&result.stdout)?)
+}
+
+struct App {
+    origin: String,
+    token: String,
+    worker: String,
+    session: Mutex<Session>,
+}
+type Api = Result<Json<Value>, (StatusCode, &'static str)>;
+async fn api(State(app): State<Arc<App>>, headers: HeaderMap, Json(command): Json<Command>) -> Api {
+    if headers.get("origin").and_then(|s| s.to_str().ok()) != Some(&app.origin)
+        || headers.get("x-sandbox-token").and_then(|s| s.to_str().ok()) != Some(&app.token)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Open the private link printed by the launcher.",
+        ));
+    }
+    // Finish accounting and worker cleanup even if the tab closes.
+    tokio::spawn(dispatch(app, command)).await.map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Check the ledger before continuing.",
+        )
+    })?
+}
+
+async fn dispatch(app: Arc<App>, command: Command) -> Api {
+    let mut session = app.session.try_lock().map_err(|_| {
+        (
+            StatusCode::CONFLICT,
+            "Another action is running. Wait and try again.",
+        )
+    })?;
+    if let Command::Run {
+        worker,
+        source,
+        steps,
+        cloud_consent,
+    } = command
+    {
+        if worker != app.worker || (worker != LOCAL && !cloud_consent) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Check the configured worker and cloud consent.",
+            ));
+        }
+        let data = tokio::task::spawn_blocking(move || run(&worker, &source, &steps))
+            .await
+            .ok()
+            .and_then(Result::ok);
+        return data.map(Json).ok_or((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Check Docker, the pinned image and module interface. No other worker was used.",
+        ));
+    }
+    let error = match &command {
+        Command::Connect { .. } => {
+            "Check the key format, provider and cumulative limit. Clear any pending hold first."
+        }
+        Command::Approve { .. } => {
+            "No usable reply. Check the balance and provider activity before another request."
+        }
+        Command::Preview { .. } => {
+            "Check the note, source, available balance and connection. Remove secrets and shorten the request."
+        }
+        _ => "Action unavailable. Refresh the page.",
+    };
+    let mut data = session
+        .act(command)
+        .await
+        .map_err(|_| (StatusCode::BAD_REQUEST, error))?;
+    data["worker"] = json!(app.worker);
+    Ok(Json(data))
+}
+
+const PAGE: &str = r#"<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Developer Sandbox · Factorium</title><link rel="stylesheet" href="/sandbox.css">
+<div id="root"></div><script src="/sandbox.js" defer></script></html>"#;
+const HEADERS: [(&str, &str); 4] = [
+    ("cache-control", "no-store"),
+    ("referrer-policy", "no-referrer"),
+    ("x-content-type-options", "nosniff"),
+    (
+        "content-security-policy",
+        "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    ),
+];
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let worker = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => LOCAL.to_owned(),
+        [flag, host] if flag == "--cloud" && worker_allowed(host) => host.clone(),
+        _ => anyhow::bail!("Expected no arguments or --cloud ssh://user@host"),
+    };
+    let session = Session::new(Ledger::open(&PathBuf::from(
+        ".factorium/developer-sandbox",
+    ))?);
+    let js = fs::read_to_string("apps/console/dist/sandbox.js")?;
+    let css = fs::read_to_string("apps/console/dist/sandbox.css")?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let host = listener.local_addr()?.to_string();
+    let app = Arc::new(App {
+        origin: format!("http://{host}"),
+        token: nonce(),
+        worker,
+        session: Mutex::new(session),
+    });
+    let router = Router::new()
+        .route("/", get(|| async { Html(PAGE) }))
+        .route(
+            "/sandbox.js",
+            get(|| async move { ([("content-type", "text/javascript")], js) }),
+        )
+        .route(
+            "/sandbox.css",
+            get(|| async move { ([("content-type", "text/css")], css) }),
+        )
+        .route("/api", post(api))
+        .with_state(app.clone())
+        .layer(DefaultBodyLimit::max(16384))
+        .layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let allowed =
+                    req.headers().get("host").and_then(|x| x.to_str().ok()) == Some(&host);
+                async move {
+                    if !allowed {
+                        return StatusCode::FORBIDDEN.into_response();
+                    }
+                    let mut res = next.run(req).await;
+                    for (k, v) in HEADERS {
+                        res.headers_mut().insert(k, v.parse().unwrap());
+                    }
+                    res
+                }
+            },
+        ));
+    println!("Open privately on this Mac · {}#{}", app.origin, app.token);
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}

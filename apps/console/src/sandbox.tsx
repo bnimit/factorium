@@ -1,0 +1,646 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "./sandbox.css";
+
+const token = location.hash.slice(1) || sessionStorage.getItem("sandbox") || "";
+if (location.hash) {
+  history.replaceState(null, "", "/");
+  sessionStorage.setItem("sandbox", token);
+}
+const options = [
+  ["claude-sonnet-4-6", "Anthropic · Sonnet 4.6"],
+  ["gpt-5.4-mini-2026-03-17", "OpenAI · GPT-5.4 mini"],
+];
+const roles = [
+  [
+    "intake",
+    "Clarify",
+    "Intake analyst",
+    "Describe your idea. The analyst will ask one question.",
+  ],
+  [
+    "frontend",
+    "Build",
+    "Frontend engineer",
+    "Describe a single screen with a title, text and up to eight buttons.",
+  ],
+  [
+    "review",
+    "Review",
+    "Code reviewer",
+    "Describe the behavior to check. The reviewer will also see the source.",
+  ],
+];
+const example = `export function view(s) {
+  return {
+    title: "Water tracker",
+    body: (s.glasses || 0) + " of 8 glasses",
+    actions: ["Add glass", "Undo", "Reset"]
+  };
+}
+export function update(s, action) {
+  const n = s.glasses || 0;
+  return {
+    glasses: action === "Reset" ? 0
+      : Math.max(0, n + (action === "Add glass" ? 1 : -1))
+  };
+}`;
+type Status = {
+  model: string | null;
+  worker: string;
+  balance: { limit: number; spent: number; held: number; hold_id: string };
+};
+type Quote = {
+  role: string;
+  id: string;
+  maximum: number;
+  endpoint: string;
+  body: object;
+  tariff: {
+    model: string;
+    input_micros_per_million: number;
+    output_micros_per_million: number;
+  };
+};
+type Result = {
+  role: string;
+  micros: number;
+  input: number;
+  output: number;
+  result: { summary: string; next: string };
+};
+type Frame = { title: string; body: string; actions: string[] };
+const usd = (v: number) => "$" + (v / 1e6).toFixed(6).replace(/0{1,4}$/, "");
+async function api<T>(data: object): Promise<T> {
+  const r = await fetch("/api", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-sandbox-token": token },
+    body: JSON.stringify(data),
+  });
+  if (!r.ok)
+    throw Error(
+      r.headers.get("content-type")?.startsWith("application/json")
+        ? "Check your input."
+        : await r.text(),
+    );
+  return r.json();
+}
+function App() {
+  const [status, setStatus] = useState<Status>();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [model, setModel] = useState(options[0][0]);
+  const [limit, setLimit] = useState("1.00");
+  const key = useRef<HTMLInputElement>(null);
+  const [agent, setAgent] = useState(1);
+  const [note, setNote] = useState("");
+  const [code, setCode] = useState("");
+  const [previous, setPrevious] = useState("");
+  const [source, setSource] = useState(false);
+  const [quote, setQuote] = useState<Quote>();
+  const [last, setLast] = useState<Result>();
+  const [frame, setFrame] = useState<Frame>();
+  const [steps, setSteps] = useState<number[]>([]);
+  const [consent, setConsent] = useState(false);
+  const [sample, setSample] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const remote = status?.worker.startsWith("ssh://");
+  const balance = status?.balance;
+  const role = roles[agent];
+  const connected = !!status?.model;
+  const locked = !!busy || !!quote;
+  async function refresh() {
+    const value = await api<Status>({ action: "status" });
+    setStatus(value);
+    setLimit(String(value.balance.limit / 1e6));
+    if (value.model) setModel(value.model);
+  }
+  async function work(name: string, action: () => Promise<void>) {
+    setBusy(name);
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Sandbox unavailable. Reopen the launch link.",
+      );
+      try {
+        await refresh();
+      } catch {}
+    } finally {
+      setBusy("");
+    }
+  }
+  useEffect(() => {
+    void work("Connecting to localhost", refresh);
+  }, []);
+  useEffect(() => {
+    if (quote) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [quote]);
+  function load(value: string, isSample = false) {
+    setPrevious(code);
+    setCode(value);
+    setFrame(undefined);
+    setSource(!isSample);
+    setSteps([]);
+    setConsent(false);
+    setSample(isSample);
+    setError("");
+  }
+  function review() {
+    void work("Preparing request", async () => {
+      setQuote(
+        await api<Quote>({
+          action: "preview",
+          role: role[0],
+          source: agent === 0 ? "" : code,
+          note,
+        }),
+      );
+    });
+  }
+  function decide(approve: boolean) {
+    const id = quote?.id;
+    setQuote(undefined);
+    void work(approve ? "Waiting for " + role[2] : "Cancelling", async () => {
+      if (!approve) {
+        await api({ action: "cancel", id });
+        return;
+      }
+      setLast(undefined);
+      const response = await api<Result>({ action: "approve", id });
+      setLast(response);
+      if (response.role === "frontend") load(response.result.next);
+      await refresh();
+    });
+  }
+  function run(next: number[]) {
+    if (remote && !consent) return;
+    void work("Running isolated check", async () => {
+      const result = await api<Frame>({
+        action: "run",
+        worker: status?.worker,
+        cloud_consent: !!remote && consent,
+        source: code,
+        steps: next,
+      });
+      setFrame(result);
+      setSteps(next);
+      setSource(false);
+    });
+  }
+  function download() {
+    const url = URL.createObjectURL(new Blob([code], { type: "text/plain" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "app.mjs";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  const runButton = (
+    <button
+      className="primary"
+      disabled={locked || !code || (!!remote && !consent)}
+      onClick={() => run([])}
+    >
+      {remote ? "Run on cloud worker" : "Run locally"}
+    </button>
+  );
+  return (
+    <>
+      <header>
+        <div className="bar">
+          <div className="brand">
+            <span className="mark" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            Factorium
+          </div>
+          <span className="slash">/</span>Developer Sandbox
+          <span className="local">Local session</span>
+        </div>
+      </header>
+      <main>
+        <div className="intro">
+          <div>
+            <h1>
+              Module lab<span>.</span>
+            </h1>
+            <p>
+              Test a single idea with a real agent, one approved request at a
+              time.
+            </p>
+          </div>
+          <div className="budget">
+            <span>AI spend · this checkout</span>
+            <strong>
+              {balance ? usd(balance.spent) : "—"}{" "}
+              <small>/ {balance ? usd(balance.limit) : "—"}</small>
+            </strong>
+          </div>
+        </div>
+        <div role="status" className={busy ? "message" : ""}>
+          {busy && busy + "…"}
+        </div>
+        {error && (
+          <div role="alert" className="message warn">
+            {error}
+          </div>
+        )}
+        {!!balance?.held && (
+          <div className="message warn">
+            Unconfirmed charge · {usd(balance.held)} held. Check provider usage
+            first. Counting the maximum consumes the hold without sending again.{" "}
+            <button
+              disabled={locked}
+              onClick={() =>
+                work("Updating balance", async () => {
+                  await api({
+                    action: "count_maximum",
+                    hold_id: balance.hold_id,
+                  });
+                  await refresh();
+                })
+              }
+            >
+              Count maximum as spent
+            </button>
+          </div>
+        )}
+        <div className="columns">
+          <div className="controls">
+            <section>
+              <h2>
+                <small>01</small>Connection
+              </h2>
+              {connected ? (
+                <div className="inline">
+                  <span className="linked">
+                    {options.find((o) => o[0] === status?.model)?.[1]}
+                  </span>
+                  <button
+                    disabled={locked}
+                    onClick={() =>
+                      work("Disconnecting", async () => {
+                        await api({ action: "disconnect" });
+                        await refresh();
+                      })
+                    }
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              ) : (
+                <form
+                  autoComplete="off"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const secret = key.current!.value;
+                    key.current!.value = "";
+                    void work("Saving for this session", async () => {
+                      await api({
+                        action: "connect",
+                        model,
+                        key: secret,
+                        limit: Math.round(Number(limit) * 1e6),
+                      });
+                      await refresh();
+                    });
+                  }}
+                >
+                  <div className="settings">
+                    <label>
+                      Provider & model
+                      <select
+                        disabled={locked}
+                        value={model}
+                        onChange={(e) => {
+                          setModel(e.target.value);
+                          key.current!.value = "";
+                        }}
+                      >
+                        {options.map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Limit · USD
+                      <input
+                        type="number"
+                        required
+                        min="0.01"
+                        max="100"
+                        step="0.01"
+                        value={limit}
+                        onChange={(e) => setLimit(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label htmlFor="key">API key</label>
+                  <div className="row">
+                    <input
+                      id="key"
+                      ref={key}
+                      required
+                      type="password"
+                      placeholder={
+                        model === options[0][0] ? "sk-ant-…" : "sk-…"
+                      }
+                      autoComplete="off"
+                    />
+                    <button
+                      className="ink"
+                      disabled={!status || locked || !!balance?.held}
+                    >
+                      Connect
+                    </button>
+                  </div>
+                  <p>
+                    Key stays in memory until disconnect. Connecting makes no
+                    model call.
+                  </p>
+                </form>
+              )}
+            </section>
+            <section>
+              <h2>
+                <small>02</small>Agent task
+              </h2>
+              <div className="tasks">
+                {roles.map(([id, name], i) => (
+                  <button
+                    key={id}
+                    disabled={locked || (i === 2 && !code)}
+                    aria-pressed={agent === i}
+                    onClick={() => setAgent(i)}
+                  >
+                    <i />
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <h3>{role[2]}</h3>
+              <p>
+                {agent === 1 && code
+                  ? "Describe a change to the current module. Its source will be included."
+                  : role[3]}
+              </p>
+              <label>
+                Your request
+                <textarea
+                  disabled={locked}
+                  maxLength={1500}
+                  rows={4}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={
+                    code
+                      ? "Add a button to undo the last action…"
+                      : "I want a tiny tracker for my daily habits…"
+                  }
+                />
+              </label>
+              <div className="inline">
+                <p>Fictional data only. Exclude secrets.</p>
+                <button
+                  className="primary"
+                  onClick={review}
+                  disabled={
+                    locked || !connected || !note.trim() || !!balance?.held
+                  }
+                >
+                  Review request
+                </button>
+              </div>
+            </section>
+          </div>
+          <div className="output">
+            <section className="stage">
+              <div className="inline">
+                <h2>
+                  <small>03</small>Workspace
+                </h2>
+                {code && (
+                  <div className="tabs">
+                    <button
+                      aria-pressed={!source}
+                      onClick={() => setSource(false)}
+                    >
+                      Preview
+                    </button>
+                    <button
+                      aria-pressed={source}
+                      onClick={() => setSource(true)}
+                    >
+                      Source
+                    </button>
+                  </div>
+                )}
+              </div>
+              {!code ? (
+                <div className="empty">
+                  <svg viewBox="0 0 220 138" aria-hidden="true">
+                    <path
+                      d="M30 73h160M110 18v100"
+                      stroke="#c1c8d7"
+                      strokeDasharray="4 4"
+                    />
+                    <rect
+                      x="30"
+                      y="32"
+                      width="66"
+                      height="66"
+                      rx="11"
+                      fill="#7641F4"
+                    />
+                    <circle cx="129" cy="47" r="30" fill="#087DF5" />
+                    <path d="M105 82h73v46h-73z" fill="#ff8315" />
+                    <circle cx="165" cy="83" r="19" fill="#00b782" />
+                    <path
+                      d="M48 65h30M63 50v30"
+                      stroke="white"
+                      strokeWidth="4"
+                    />
+                  </svg>
+                  <h3>Try a water tracker</h3>
+                  <p>
+                    Explore the workspace with sample code.
+                    <br />
+                    No API key or model call required.
+                  </p>
+                  <button
+                    disabled={locked || !status}
+                    onClick={() => {
+                      load(example, true);
+                      setNote("Add a button to set a new daily goal.");
+                    }}
+                  >
+                    Load example
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="inline mini">
+                    <span>
+                      {sample ? "Built-in example" : "Unverified source"} ·
+                      app.mjs
+                    </span>
+                    <button onClick={download}>Download source</button>
+                  </div>
+                  {source ? (
+                    <pre>{code}</pre>
+                  ) : (
+                    <div className="screen">
+                      {frame ? (
+                        <>
+                          <h3>{frame.title}</h3>
+                          <strong>{frame.body}</strong>
+                          <div className="actions">
+                            {frame.actions.map((a, i) => (
+                              <button
+                                disabled={
+                                  locked ||
+                                  steps.length >= 32 ||
+                                  (!!remote && !consent)
+                                }
+                                key={i}
+                                onClick={() => run([...steps, i])}
+                              >
+                                {a}
+                              </button>
+                            ))}
+                          </div>
+                          <p>{steps.length} / 32 steps · Run again to reset.</p>
+                        </>
+                      ) : (
+                        <>
+                          <h3>Ready for a test run</h3>
+                          <p>
+                            Review the source first. Each click replays the
+                            steps in a fresh offline container.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {remote && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        disabled={locked}
+                        checked={consent}
+                        onChange={(e) => setConsent(e.target.checked)}
+                      />
+                      Allow this module and button history to go to{" "}
+                      {status?.worker} for each test click. Cloud charges may
+                      apply.
+                    </label>
+                  )}
+                  <div className="inline">
+                    <div className="actions">
+                      {previous && (
+                        <button
+                          disabled={locked}
+                          onClick={() => load(previous)}
+                        >
+                          Swap version
+                        </button>
+                      )}
+                      <button
+                        disabled={locked}
+                        onClick={() => {
+                          load("");
+                          setPrevious("");
+                          setAgent(1);
+                          setNote("");
+                          setLast(undefined);
+                        }}
+                      >
+                        Start over
+                      </button>
+                    </div>
+                    {runButton}
+                  </div>
+                </>
+              )}
+              <p className="worker">
+                Docker worker · {remote ? status?.worker : "This Mac"} · Network
+                off inside container
+              </p>
+            </section>
+            <section>
+              <h2>
+                <small>04</small>Agent response
+              </h2>
+              {last ? (
+                <>
+                  <h3>{roles.find((r) => r[0] === last.role)?.[2]}</h3>
+                  <p className="answer">{last.result.summary}</p>
+                  {last.role !== "frontend" && (
+                    <p className="answer">{last.result.next}</p>
+                  )}
+                  <p>
+                    {last.input} input · {last.output} output tokens ·{" "}
+                    {usd(last.micros)}
+                  </p>
+                </>
+              ) : (
+                <p>
+                  After approval, the reply and token costs will appear here.
+                </p>
+              )}
+            </section>
+          </div>
+        </div>
+        <footer>
+          Developer testing only · No publishing or production approvals.
+          Download any source you want to keep before reloading.
+        </footer>
+      </main>
+      <dialog
+        ref={dialog}
+        onCancel={(e) => {
+          e.preventDefault();
+          decide(false);
+        }}
+      >
+        {quote && (
+          <>
+            <h2>Review one paid request</h2>
+            <p>
+              {role[2]} · {quote.tariff.model}
+            </p>
+            <p>{quote.endpoint}</p>
+            <h3>Maximum {usd(quote.maximum)}</h3>
+            <p>
+              Standard USD per million tokens ·{" "}
+              {usd(quote.tariff.input_micros_per_million)} input /{" "}
+              {usd(quote.tariff.output_micros_per_million)} output. Verify your
+              provider pricing.
+            </p>
+            <pre>{JSON.stringify(quote.body, null, 2)}</pre>
+            <p>
+              Approval sends this body once. Expires in five minutes. No
+              automatic retries.
+            </p>
+            <div className="inline">
+              <button onClick={() => decide(false)}>Cancel</button>
+              <button className="primary" onClick={() => decide(true)}>
+                Approve & send
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

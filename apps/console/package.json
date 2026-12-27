@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outfile=dist/index.js && esbuild src/products/Workspace.tsx --bundle --minify --outfile=dist/products.js",
-    "test": "node test.mjs"
+    "test": "node test.mjs",
+    "build:sandbox": "esbuild src/sandbox.tsx --bundle --minify --outfile=dist/sandbox.js",
+    "test:sandbox": "node sandbox-test.mjs"
   },
   "dependencies": {
     "react": "^19.2.0",

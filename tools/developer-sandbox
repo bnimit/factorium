@@ -1,0 +1,12 @@
+#!/bin/sh
+# Start the private workbench in this checkout. No provider or Docker calls.
+set -eu
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="$PWD/target"
+if [ ! -x apps/console/node_modules/.bin/esbuild ]; then
+    printf '%s\n' "Install console dependencies first with npm --prefix apps/console ci" >&2
+    exit 1
+fi
+npm --prefix apps/console run build:sandbox
+cargo build --locked -p factorium-pilot --example developer_sandbox
+exec "$CARGO_TARGET_DIR/debug/examples/developer_sandbox" "$@"

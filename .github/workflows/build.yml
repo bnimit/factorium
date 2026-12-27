@@ -55,6 +55,11 @@ jobs:
           set -x
           case "$SUITE" in
             provider-product)
+              cargo +1.94.0 test --locked -p factorium-pilot --example developer_sandbox
+              cargo +1.94.0 build --locked -p factorium-pilot --example developer_sandbox
+              SANDBOX_DOCKER_TEST=1 python3 -B tools/test_sandbox_worker.py
+              npm --prefix apps/console run build:sandbox
+              npm --prefix apps/console run test:sandbox
               python3 -B tools/provider_flow.py --all --browser --faults
               python3 -B tools/product_flow.py --all --browser
               ;;

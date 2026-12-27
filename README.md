@@ -4,7 +4,7 @@
 
 Start with a rough idea, choose a first set of features and review a release plan. Try a working local preview for lending, booking or task tracking. The visual workflow shows 20 roles, their handoffs and the decisions waiting for you.
 
-**v0.1 · Local preview** · [Try the demo](#quick-start) · [How it works](#operating-model) · [Explore the engineering pilot](docs/engineering.md)
+**v0.1 · Local preview** · [Try the demo](#quick-start) · [Developer Sandbox](docs/ai.md#developer-sandbox) · [How it works](#operating-model) · [Explore the engineering pilot](docs/engineering.md)
 
 ![Factorium showing a QA failure returning to the backend engineer on a map of 20 agent roles](design/factorium-replay.png)
 
@@ -108,6 +108,10 @@ flowchart TD
 In the [product workspace](docs/products.md), an approved browser definition can become an interactive design. A trial approval or a download never starts a build. A [repository change](docs/engineering.md) needs a separately configured engineering pilot and its own approvals.
 
 ## Quick start
+
+### Try a real agent
+
+Run `./tools/developer-sandbox` after [setting up the sandbox](docs/ai.md#developer-sandbox). Open the private link printed in your terminal. Load a water tracker without a key or approve an Anthropic or OpenAI request to build a small interactive module. You can run the module in local Docker or [send it to a dedicated cloud worker](docs/ai.md#use-a-cloud-worker). This separate tool keeps the dashboard and spending controls on your computer.
 
 ### Explore without installing anything
 
