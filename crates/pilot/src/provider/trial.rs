@@ -175,6 +175,13 @@ pub struct ProductKeys {
 }
 
 impl ProductKeys {
+    pub fn independent(&self, key: &str) -> bool {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        key != self.reviewer
+            && key != self.gateway
+            && STANDARD.decode(key).is_ok_and(|k| k.len() == 32)
+    }
+
     pub fn valid(&self) -> bool {
         use base64::{Engine, engine::general_purpose::STANDARD};
         self.reviewer != self.gateway

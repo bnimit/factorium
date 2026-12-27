@@ -337,6 +337,111 @@ pub(super) async fn worker(
     s.finish(out).await
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TrialEvaluator {
+    pub(super) key: String,
+    pub(super) suite: String,
+    pub(super) harness: String,
+}
+
+fn evaluator(app: &App) -> Option<&TrialEvaluator> {
+    app.policy
+        .products
+        .as_ref()?
+        .trial_gate
+        .as_ref()?
+        .evaluator
+        .as_ref()
+}
+
+pub(super) fn trial_policy(app: &App) -> Value {
+    evaluator(app).map_or(Value::Null, |e| json!(hash(json!(e).to_string())))
+}
+
+fn latest(w: &Value) -> Api<&Value> {
+    Ok(&w["versions"]
+        .as_array()
+        .and_then(|v| v.last())
+        .ok_or(S::CONFLICT)?["inventory"])
+}
+
+pub(super) fn trial_target(app: &App, r: &Value) -> Api<Value> {
+    let w = &r["tasks"];
+    let Some(e) = evaluator(app) else {
+        return Ok(Value::Null);
+    };
+    if r["paused"] != false || w["state"] != "blocked" || !w["verdict"].is_null() {
+        return Ok(Value::Null);
+    }
+    let stage = match w["receipts"].as_array().ok_or(BAD)?.len() {
+        7 => "verification",
+        10 => "retest",
+        _ => return Ok(Value::Null),
+    };
+    let inv = latest(w)?;
+    let mut criteria = json!(verdicts::TRIAL_CHECKS);
+    let mut examples = vec![];
+    for item in r["contract"]["examples"].as_array().ok_or(BAD)? {
+        criteria.as_array_mut().ok_or(BAD)?.push(item["id"].clone());
+        let expected = field(item, "expected")?;
+        examples.push(json!({"id":item["id"],"operation":item["operation"],"input":item["input"],
+            "output":hash(if expected=="reject" && item["operation"]=="split" {"Invalid"}else{expected})}));
+    }
+    Ok(
+        json!({"schema":"source.target.v2","origin":factorium_pilot::provider::trial::PRODUCT_ORIGIN,
+        "plan":w["digest"],"stage":stage,"head":w["head"],"tree":inv["tree"],"inventory":inv["digest"],
+        "until":w["graph"]["until"],"suite":e.suite,"harness":e.harness,"criteria":criteria,"examples":examples,
+        "storage":r["contract"]["data"]["storage"],"finding":w["finding"],"change":w["change"]}),
+    )
+}
+
+pub(super) fn trial_action(app: &App, r: &mut Value, action: &str, payload: Value) -> Api<()> {
+    use tasks::trial_plan;
+    let w = &r["tasks"];
+    check(r["paused"] == false && w["state"] == "blocked")?;
+    let evaluator = evaluator(app).ok_or(S::CONFLICT)?;
+    if action == "critique" {
+        let stage = match w["receipts"].as_array().ok_or(BAD)?.len() {
+            6 => "critique",
+            9 => "change_critique",
+            _ => return Err(S::CONFLICT),
+        };
+        let inv = latest(w)?;
+        let input = json!({"tree":inv["tree"],"inventory":inv["digest"],"stage":stage});
+        let finding = field(&payload, "finding")?;
+        check(
+            payload.as_object().is_some_and(|v| v.len() == 2)
+                && matches!(finding, "clear" | "concern" | "critical"),
+        )?;
+        let request = trial_plan::request(r, stage, "review", &input, &json!([]));
+        let proof = &payload["proof"];
+        let cost = trial_plan::verify(
+            app,
+            r,
+            &request,
+            proof,
+            &hash(json!({"finding":finding}).to_string()),
+        )?;
+        trial_plan::charge(r, proof, cost)?;
+        r["tasks"]["finding"] = json!(finding);
+        r["tasks"]["verdict"] = Value::Null;
+        return trial_plan::advance(r, stage, payload);
+    }
+    let target = trial_target(app, r)?;
+    check(target.is_object() && payload.as_object().is_some_and(|m| m.len() == 2))?;
+    let report = &payload["report"];
+    let mut result = verdicts::trial_result(&target, report)?;
+    tasks::parallel::protected::trial_signatures(&evaluator.key, report, &payload["signatures"])?;
+    result["target"] = target.clone();
+    result["proof"] = payload;
+    if result["outcome"] == "pass" {
+        trial_plan::advance(r, field(&target, "stage")?, result.clone())?;
+    }
+    r["tasks"]["verdict"] = result;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

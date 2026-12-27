@@ -202,6 +202,34 @@ pub(in crate::pilot::products) fn authenticate_report(
     .map_err(|_| S::CONFLICT)
 }
 
+/// Each signature commits to the full set too, so rows from separate
+/// observations cannot be spliced into a passing report.
+pub(in crate::pilot::products) fn trial_signatures(
+    key: &str,
+    report: &Value,
+    signatures: &Value,
+) -> Api<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ring::signature::{ED25519, UnparsedPublicKey};
+    let public = UnparsedPublicKey::new(&ED25519, STANDARD.decode(key).map_err(|_| BAD)?);
+    let digest = hash(report.to_string());
+    let checks = report["checks"].as_object().ok_or(BAD)?;
+    check(
+        !checks.is_empty()
+            && signatures
+                .as_object()
+                .is_some_and(|m| m.len() == checks.len()),
+    )?;
+    for name in checks.keys() {
+        let bytes = STANDARD
+            .decode(field(signatures, name)?)
+            .map_err(|_| S::CONFLICT)?;
+        let data = json!(["source.verdict.v2", digest, name]);
+        check(public.verify(data.to_string().as_bytes(), &bytes).is_ok())?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

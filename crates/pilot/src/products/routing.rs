@@ -264,6 +264,8 @@ pub(crate) fn recommendation(
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProductGate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) evaluator: Option<verification::TrialEvaluator>,
     pub(super) keys: factorium_pilot::provider::trial::ProductKeys,
     binding: String,
     epoch: u64,
@@ -284,6 +286,11 @@ struct Measurement {
 impl ProductGate {
     pub(super) fn valid(&self) -> bool {
         self.keys.valid()
+            && self.evaluator.as_ref().is_none_or(|e| {
+                self.keys.independent(&e.key)
+                    && candidate::digest(&e.suite)
+                    && candidate::digest(&e.harness)
+            })
             && self.ceiling > 0
             && self.epoch > 0
             && uuid(&self.binding)

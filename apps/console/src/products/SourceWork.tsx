@@ -468,13 +468,24 @@ export type TrialVersion = {
   };
 };
 
+export type TrialVerdict = {
+  outcome: string;
+  target: { tree: string };
+  proof: { report: { checks: Record<string, string> } };
+};
 export function TrialSource({
+  verdict,
   versions = [],
   ready,
 }: {
   versions?: TrialVersion[];
+  verdict?: TrialVerdict;
   ready: string[];
 }) {
+  const current =
+    verdict?.target.tree === versions[versions.length - 1]?.inventory.tree
+      ? verdict
+      : undefined;
   return (
     <section className="trial-lineage" aria-label="Source history">
       <h3>Source history</h3>
@@ -485,6 +496,24 @@ export function TrialSource({
           The starter is blank. Signed planning results are required before
           authoring.
         </p>
+      ) : current ? (
+        <div>
+          <h4>Independent verification</h4>
+          <strong>
+            {current.outcome === "pass"
+              ? "All required checks passed"
+              : "Verification stopped · " + current.outcome}
+          </strong>
+          <ul>
+            {Object.entries(current.proof.report.checks).map(
+              ([name, status]) => (
+                <li key={name}>
+                  {name} · {status}
+                </li>
+              ),
+            )}
+          </ul>
+        </div>
       ) : (
         <p>Source recorded. Independent verification is still required.</p>
       )}

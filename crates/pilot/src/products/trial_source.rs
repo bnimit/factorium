@@ -162,6 +162,8 @@ pub(in crate::pilot::products) fn action(
     if name == "begin_change" {
         check(
             w["receipts"].as_array().ok_or(BAD)?.len() == 8
+                && w["verdict"]["outcome"] == "pass"
+                && w["verdict"]["target"]["tree"] == payload["parent"]
                 && w["change"].is_null()
                 && payload["parent"].is_string()
                 && payload["parent"] == w["versions"][0]["inventory"]["tree"]

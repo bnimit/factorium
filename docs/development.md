@@ -87,9 +87,19 @@ After signed interpretation, scope, feasibility, sketch and planning records, th
 
 Send `submit_patch` with a `proof` over the exact context and result and a `batch` containing `schema` set to `source.patch.v2`, `role` and `patches`. Each patch supplies the context's task, tree as `input_tree`, checks as `criteria`, owned path, operation (`create` or `replace`), `base_hash`, UTF-8 content up to 8192 bytes and `output_hash`. Use SHA-256 of empty bytes for a new path. Refresh the command sequence after a parallel submission. Reuse a signed batch only if its context is unchanged.
 
-The original requires all six owned files. Once both parallel batches are recorded, integration gets the merged tree. Its submission seals the inventory in `tasks.versions`. Debug controls can exercise `begin_change` with a short `request` and original tree as `parent` after separately signed critique and verification controls. A change uses updated preimages and each author submits only changed files. Production cannot use these controls.
+The original requires all six owned files. Once both parallel batches are recorded, integration gets the merged tree. Its submission seals the inventory in `tasks.versions`. Debug controls can exercise `begin_change` with a short `request` and original tree as `parent` after a signed critique and a passing independent report. A change uses updated preimages and each author submits only changed files. Production cannot use these controls.
 
 Run `python3 -B tools/trial_flow.py --case source_lineage --browser --faults` for the two-version example. It uses separate disposable keys, the pinned browser starter and offline Docker workers for author tests and builds. Known fixture fingerprints and simple constant results are screened during import. Build success and source attribution alone cannot verify product behavior.
+
+### Verify a trial candidate
+
+The optional `products.trial_gate.evaluator` policy contains a distinct Ed25519 public `key` in base64, the SHA-256 digest of a private case set in `suite` and the digest returned by `creation_verifier.trial_harness()` in `harness`. Update the pin and review the new plan whenever worker code or tests change. Keep signing keys and protected cases outside the product service, browser and source workspace.
+
+After integration send `critique` with a signed `proof` over the current tree, inventory and stage and a `finding` of `clear`, `concern` or `critical`. Read the resulting `verification_target`. The offline verifier takes this target, `tasks.versions`, the protected suite and an evaluator signing function. Only the rebuilt assets and input actions enter the browser. This observer supports one text field, a button and an output for one operation. Mixed operations and changes without private cases require separate review.
+
+Submit the returned `report` and `signatures` with `evaluate_source`. Every signature covers the complete report digest and its criterion ID. The pilot rechecks identity, plan, current tree and exact criteria. An invalid or incomplete submission is rejected. A failed check, inconclusive result or safety finding stops advancement. Read `tasks.verdict` for the result. The same procedure applies to the revised tree.
+
+Run `python3 -B tools/trial_flow.py --case independent_verdict --browser --faults` for the disposable browser example.
 
 ## Local checks
 

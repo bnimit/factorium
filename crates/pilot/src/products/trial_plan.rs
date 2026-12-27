@@ -45,7 +45,7 @@ async fn graph(s: &mut Session<'_>, r: &Value, revision: i64, limits: &Value) ->
         "generation":s.generation,"policy":s.app.pin,"limits":limits,"scope":r["contract"]["digest"],
         "design":r["design"]["digest"],"until":until,"routes":routes,"budget":budget,"nodes":nodes,
         "starter":hash(build::shell()?.to_string()),"image":build::shell_image(),"stages":TRIAL_STAGES,
-        "ceiling":ceiling}),
+        "ceiling":ceiling,"verification":verification::trial_policy(s.app)}),
     )
 }
 
@@ -57,6 +57,8 @@ pub(in crate::pilot::products) async fn refresh(s: &mut Session<'_>, r: &mut Val
     let g = &w["graph"];
     if !eligible(r)
         || g["until"].as_u64().is_none_or(|t| t <= now())
+        || g.get("verification").is_none()
+        || g["verification"] != verification::trial_policy(s.app)
         || g["generation"] != s.generation
         || g["policy"] != s.app.pin
         || g["scope"] != r["contract"]["digest"]
@@ -88,15 +90,6 @@ fn stage_input(r: &Value, stage: &str) -> Value {
         "feasibility" => r["assessment"].clone(),
         "design" => r["design"]["subject"].clone(),
         "planning" => r["tasks"]["graph"].clone(),
-        // Only the offline control can rehearse the transition to a change.
-        // A release requires a separate independent verdict.
-        "critique" | "verification" if cfg!(debug_assertions) => {
-            let inv = &r["tasks"]["versions"][0]["inventory"];
-            if !inv["digest"].is_string() {
-                return Value::Null;
-            }
-            json!({"tree":inv["tree"],"inventory":inv["digest"],"stage":stage})
-        }
         _ => Value::Null,
     }
 }

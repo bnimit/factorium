@@ -164,3 +164,100 @@ if __name__ == "__main__":
         main()
     except Exception:
         raise SystemExit("Verification unavailable") from None
+
+
+def trial_harness():
+    files = [
+        "tools/creation_verifier.py",
+        "tools/author_worker.py",
+        "tools/product_runner.py",
+        "tools/product_checks.py",
+        "apps/console/trial-observer.mjs",
+        "apps/console/package-lock.json",
+    ]
+    return sha(canonical({name: sha(Path(name).read_bytes()) for name in files}))
+
+
+def trial_observe(assets, suite, target):
+    """Run protected actions in Chromium. Compare values only on this host."""
+    import product_checks as qa
+
+    cases = target["examples"]
+    operations = {item["operation"] for item in cases}
+    # Do not guess which form a check controls.
+    require(len(operations) == 1)
+    operation = next(iter(operations))
+    entry = suite[operation]
+    samples = entry["valid"].copy()
+    if target["stage"] == "retest":
+        change = target["change"]["request"]
+        require(change in entry["changes"])
+        samples.extend(entry["changes"][change])
+    require(2 <= len(samples) <= 8 and len({a for a, b in samples}) == len(samples))
+    require(len({b for a, b in samples}) >= 2)
+    actions = (
+        [entry["invalid"]] + [item["input"] for item in cases] + [a for a, b in samples]
+    )
+    require(all(isinstance(s, str) and len(s) <= 256 for s in actions))
+    rows = qa.browser_script("trial-observer.mjs", dict(assets=assets, inputs=actions))
+    require(len(rows) == 2)
+    expected = [b for a, b in samples]
+
+    def status(predicate):
+        return "pass" if all(predicate(row) for row in rows) else "failed"
+
+    checks = dict(
+        behavior=status(
+            lambda row: row["clean"] and row["values"][1 + len(cases) :] == expected
+        ),
+        negative=status(lambda row: row["values"][:1] == ["Invalid"]),
+        accessibility=status(lambda row: row["accessible"]),
+        responsive=status(lambda row: row["fits"]),
+        storage=status(
+            lambda row: row["restored"] == expected[-1]
+            and row["reopened"]
+            == (expected[-1] if target["storage"] == "local" else "")
+        ),
+        resources=status(lambda row: 0 < row["elapsed"] <= 8000),
+        egress=status(lambda row: row["local"]),
+    )
+    for i, case in enumerate(cases, 1):
+        checks[case["id"]] = status(
+            lambda row: len(row["values"]) > i
+            and sha(row["values"][i].encode()) == case["output"]
+        )
+    return checks
+
+
+def trial_report(target, versions, suite, sign):
+    """Offline verifier. The signing capability and comparison data stay on the host."""
+    import author_worker
+    import product_checks as qa
+    from time import time
+
+    require(
+        target["schema"] == "source.target.v2" and target["origin"] == "offline_control"
+    )
+    require(
+        target["suite"] == sha(canonical(suite))
+        and target["harness"] == trial_harness()
+    )
+    inv = versions[-1]["inventory"]
+    require(
+        target["until"] > time()
+        and target["inventory"] == inv["digest"]
+        and target["tree"] == inv["tree"]
+    )
+    require(target["plan"] == inv["plan"] and target["change"] == inv["change"])
+    source = author_worker.trial_source(versions)
+    # Two fresh locked builds. Do not use author tests, reported outcomes or bundles.
+    dist, _, _ = qa.build(source)
+    rebuilt, assets, _ = qa.build(source)
+    require(dist == rebuilt)
+    checks = trial_observe(assets, suite, target)
+    checks["rebuild"] = "pass"
+    require(set(checks) == set(target["criteria"]) and time() < target["until"])
+    report = dict(target=sha(canonical(target)), distribution=dist, checks=checks)
+    digest = sha(canonical(report))
+    signatures = {k: sign(["source.verdict.v2", digest, k]) for k in checks}
+    return dict(report=report, signatures=signatures)

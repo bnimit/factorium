@@ -447,3 +447,71 @@ fn source_requires_complete_checks_and_stops_on_risk_or_repeat() {
     report["checks"]["privacy"] = json!("failed");
     assert_eq!(result(&report, &[])["state"], "escalated");
 }
+
+pub(super) const TRIAL_CHECKS: [&str; 8] = [
+    "rebuild",
+    "behavior",
+    "negative",
+    "accessibility",
+    "responsive",
+    "storage",
+    "resources",
+    "egress",
+];
+
+/// Missing observations cannot silently become a pass or authorize a repair.
+pub(super) fn trial_result(target: &Value, report: &Value) -> Api<Value> {
+    let checks = report["checks"].as_object().ok_or(BAD)?;
+    let required = target["criteria"].as_array().ok_or(BAD)?;
+    check(
+        report.as_object().is_some_and(|m| m.len() == 3)
+            && report["target"] == hash(target.to_string())
+            && candidate::digest(field(report, "distribution")?)
+            && checks.len() == required.len(),
+    )?;
+    let mut failed = vec![];
+    let mut unknown = None;
+    for id in required {
+        let name = id.as_str().ok_or(BAD)?;
+        match checks.get(name).and_then(Value::as_str) {
+            Some("pass") => (),
+            Some("failed") => failed.push(name),
+            Some(reason @ ("infrastructure" | "grader" | "ambiguous")) => {
+                check(unknown.is_none_or(|prior| prior == reason))?;
+                unknown = Some(reason);
+            }
+            _ => return Err(S::CONFLICT),
+        }
+    }
+    let outcome = if failed
+        .iter()
+        .any(|n| matches!(*n, "egress" | "resources" | "rebuild"))
+        || target["finding"] == "critical"
+    {
+        "policy"
+    } else if let Some(reason) = unknown {
+        reason
+    } else if !failed.is_empty() {
+        "defect"
+    } else if target["finding"] != "clear" {
+        "ambiguous"
+    } else {
+        "pass"
+    };
+    Ok(json!({"outcome":outcome,"failed":failed}))
+}
+
+#[cfg(test)]
+mod trial_checks {
+    use super::*;
+    #[test]
+    fn critical_and_incomplete_results_never_pass() {
+        let t = json!({"criteria":["egress","storage"],"finding":"clear"});
+        let mut r = json!({"target":hash(t.to_string()),"distribution":hash("bundle"),"checks":{"egress":"pass"}});
+        assert!(trial_result(&t, &r).is_err());
+        r["checks"]["storage"] = json!("grader");
+        assert_eq!(trial_result(&t, &r).unwrap()["outcome"], "grader");
+        r["checks"]["egress"] = json!("failed");
+        assert_eq!(trial_result(&t, &r).unwrap()["outcome"], "policy");
+    }
+}

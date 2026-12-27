@@ -58,6 +58,12 @@ After the creator and engineering lead approve the same sketch, select **Plan en
 
 **Offline test data** identifies a rehearsal with synthetic results. A recorded tree identifies the exact files. It still needs independent checks before you can rely on its behavior. This view cannot send a prompt, run code, approve a release or publish an app.
 
+#### Read independent results
+
+A separate evaluator rebuilds the same files twice and checks the app in narrow and wide browser windows. **Independent verification** shows results for the creator examples, additional inputs, invalid entries, keyboard access, layout, storage, resource limits and unexpected requests. The evaluator keeps private test cases and expected results out of author instructions.
+
+Only a complete passing report for the current version permits a change. The critic can flag a concern but cannot certify the app. A passing offline report covers the tested interactions only. It does not grant permission to publish.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

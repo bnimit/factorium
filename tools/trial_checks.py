@@ -843,7 +843,7 @@ def signing_gate(t):
     import time
 
     keys = {}
-    for who in ("reviewer", "gateway"):
+    for who in ("reviewer", "gateway", "judge"):
         key = t.tmp / (who + ".control.pem")
         subprocess.run(
             ["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True
@@ -854,7 +854,23 @@ def signing_gate(t):
         keys[who] = base64.b64encode(raw[-32:]).decode()
     t.policy["cap_micros"] = 2000000
     roles = "intake product feasibility design lead backend frontend integration review automation uat docs release".split()
+    from product_runner import canonical, sha
+    from creation_verifier import trial_harness
+
+    t.suite = dict(
+        salt=uid(),
+        split=dict(
+            invalid="9:000",
+            valid=[["13:101", "7,0,6"], ["8:0111", "0,3,3,2"]],
+            changes={"Trim spaces around a bill": [[" 17:110 ", "9,8,0"]]},
+        ),
+    )
     t.policy["products"]["trial_gate"] = dict(
+        evaluator=dict(
+            key=keys.pop("judge"),
+            suite=sha(canonical(t.suite)),
+            harness=trial_harness(),
+        ),
         keys=keys,
         binding=uid(),
         epoch=1,
@@ -869,29 +885,32 @@ def signing_gate(t):
     t.restart()
 
 
+def control_signature(t, who, value):
+    import base64
+    from product_runner import canonical
+
+    path = t.tmp / "to-sign"
+    path.write_bytes(canonical(value))
+    return base64.b64encode(
+        subprocess.check_output(
+            [
+                "openssl",
+                "pkeyutl",
+                "-sign",
+                "-rawin",
+                "-inkey",
+                t.tmp / (who + ".control.pem"),
+                "-in",
+                path,
+            ]
+        )
+    ).decode()
+
+
 def signed_control(
     t, d, stage, role, data, result, files=None, *, origin="offline_control", cost=18
 ):
-    import base64
     from product_runner import canonical, sha
-
-    def sign(who, value):
-        path = t.tmp / "to-sign"
-        path.write_bytes(canonical(value))
-        return base64.b64encode(
-            subprocess.check_output(
-                [
-                    "openssl",
-                    "pkeyutl",
-                    "-sign",
-                    "-rawin",
-                    "-inkey",
-                    t.tmp / (who + ".control.pem"),
-                    "-in",
-                    path,
-                ]
-            )
-        ).decode()
 
     work = d["tasks"]
     route = work["graph"]["routes"][role]
@@ -922,8 +941,8 @@ def signed_control(
     )
     return dict(
         receipt=receipt,
-        review=sign("reviewer", req),
-        signature=sign("gateway", receipt),
+        review=control_signature(t, "reviewer", req),
+        signature=control_signature(t, "gateway", receipt),
     )
 
 
@@ -957,7 +976,7 @@ def signed_prefix(t, worker):
     return d
 
 
-def source_lineage(args):
+def source_lineage(args, exercise=None, mutate=None):
     import copy
     import author_worker
     import author_checks
@@ -1004,10 +1023,13 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
 
         d = signed_prefix(t, worker)
         assert "source_work" in d, "missing signed role contexts"
-        author_checks.rejected(author_worker.run_source, browser_starter())
+        if not exercise:
+            author_checks.rejected(author_worker.run_source, browser_starter())
         for changed in (False, True):
             stage = "change" if changed else "code"
             content = files(changed)
+            if mutate:
+                mutate(content)
             initial = d
             contexts = d["source_work"]
             assert set(contexts) == {"backend", "frontend"}
@@ -1154,19 +1176,17 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
             damaged = copy.deepcopy(versions)
             damaged[-1]["inventory"]["tree"] = "0" * 64
             author_checks.rejected(author_worker.trial_source, damaged)
+            if exercise:
+                return exercise(t, d, content)
             dist, _ = author_worker.run_source(author_worker.trial_source(versions))
             if not changed:
                 original = version
                 old_dist = dist
                 change = dict(parent=inv["tree"], request="Trim spaces around a bill")
                 send(t, d, "begin_change", 409, **change)
-                for name, role in [
-                    ("critique", "review"),
-                    ("verification", "automation"),
-                ]:
-                    data = dict(tree=inv["tree"], inventory=inv["digest"], stage=name)
-                    proof = signed_control(t, d, name, role, data, data)
-                    d = send(t, d, "record_stage", proof=proof)
+                from verification_checks import evaluated
+
+                d = evaluated(t, d)
                 send(t, d, "begin_change", 409, **(change | dict(parent="0" * 64)))
                 d = send(t, d, "begin_change", **change)
             else:
@@ -1177,6 +1197,8 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
                 )
                 assert inv["origins"]["src/domain.mjs"]["generation"] == 2
                 assert inv["origins"]["src/storage.mjs"]["generation"] == 1
+                d = evaluated(t, d)
+                assert len(d["tasks"]["receipts"]) == 11
         t.restart()
         assert t.api(t.run)["tasks"]["versions"] == versions
         assert not Stream.calls and "domain.mjs" not in json.dumps(
@@ -1191,3 +1213,16 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
         print(
             "PASS blank control, isolated tests and builds, scoped authoring, overlap, lineage and restart"
         )
+
+
+def independent_verdict(args):
+    from verification_checks import check_trial
+
+    def check(t, d, content):
+        inv = d["tasks"]["versions"][-1]["inventory"]
+        data = dict(tree=inv["tree"], inventory=inv["digest"], stage="critique")
+        proof = signed_control(t, d, "critique", "review", data, data)
+        send(t, d, "record_stage", 409, proof=proof)
+        check_trial(t, d, args)
+
+    source_lineage(args, check)

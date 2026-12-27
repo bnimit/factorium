@@ -562,6 +562,8 @@ def main():
 
     from trial_checks import source_lineage
 
+    from trial_checks import independent_verdict
+
     parser = argparse.ArgumentParser()
     cases = {
         "readiness": readiness,
@@ -573,6 +575,7 @@ def main():
         "design_match": design_match,
         "execution_graph": execution_graph,
         "source_lineage": source_lineage,
+        "independent_verdict": independent_verdict,
     }
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)

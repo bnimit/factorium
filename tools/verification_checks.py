@@ -169,3 +169,124 @@ def mutations(job, private):
     print(
         "PASS cents, empty value, exclusions, keyboard, storage denial and restart mutations"
     )
+
+
+def critiqued(t, d, finding="clear"):
+    from trial_checks import signed_control, send
+
+    stage = "critique" if len(d["tasks"]["versions"]) == 1 else "change_critique"
+    inv = d["tasks"]["versions"][-1]["inventory"]
+    data = dict(tree=inv["tree"], inventory=inv["digest"], stage=stage)
+    proof = signed_control(t, d, stage, "review", data, dict(finding=finding))
+    return send(t, d, "critique", proof=proof, finding=finding)
+
+
+def signed_report(t, d):
+    from trial_checks import control_signature
+
+    return verifier.trial_report(
+        d["verification_target"],
+        d["tasks"]["versions"],
+        t.suite,
+        lambda message: control_signature(t, "judge", message),
+    )
+
+
+def evaluated(t, d):
+    from trial_checks import send
+
+    d = critiqued(t, d)
+    d = send(t, d, "evaluate_source", **signed_report(t, d))
+    assert d["tasks"]["verdict"]["outcome"] == "pass", d["tasks"]["verdict"]["failed"]
+    return d
+
+
+def check_trial(t, d, args):
+    from trial_checks import send, browser, control_signature
+    from author_checks import rejected
+    import product_checks as qa
+    from product_runner import browser_starter
+
+    assert not d["verification_target"]
+    send(t, d, "evaluate_source", 409, report={}, signatures={})
+    d = critiqued(t, d)
+    target = d["verification_target"]
+    assert target and target["finding"] == "clear"
+    versions = d["tasks"]["versions"]
+    assert "13:101" not in json.dumps(d)
+    proof = signed_report(t, d)
+    assert set(proof["report"]["checks"].values()) == {"pass"}, proof["report"][
+        "checks"
+    ]
+    if args.faults:
+        broken = deepcopy(versions)
+        broken[-1]["proposals"]["backend"]["batch"]["patches"][0]["content"] += "bad"
+        rejected(verifier.trial_report, target, broken, t.suite, lambda v: None)
+        rejected(verifier.trial_report, target, versions, {}, lambda v: None)
+        for field in (
+            "target",
+            "distribution",
+            "missing",
+            "extra",
+            "unknown",
+            "wrong-key",
+        ):
+            altered = deepcopy(proof)
+            report = altered["report"]
+            if field == "missing":
+                del report["checks"]["egress"]
+            elif field == "extra":
+                report["checks"]["other"] = "pass"
+            elif field == "unknown":
+                report["checks"]["storage"] = "skipped"
+            elif field == "wrong-key":
+                altered["signatures"]["storage"] = control_signature(
+                    t,
+                    "gateway",
+                    [
+                        "source.verdict.v2",
+                        verifier.sha(verifier.canonical(report)),
+                        "storage",
+                    ],
+                )
+            else:
+                report[field] = "a" * 64
+            send(t, d, "evaluate_source", 409, **altered)
+        _, blank, _ = qa.build(browser_starter())
+        assert verifier.trial_observe(blank, t.suite, target)["behavior"] == "failed"
+        source = author_worker.trial_source(versions)
+        # Author tests still pass for a useless UI and an incorrect allocation.
+        constant = (
+            source[VIEW]
+            .replace(b"show(v)", b"show('6,5,0')")
+            .replace(b"useState(load())", b"useState('')")
+            .replace(b"<label>", b'<img src="/unexpected"/><div>')
+            .replace(b"</label>", b"</div>")
+        )
+        for files, failures in [
+            (
+                {VIEW: constant, "src/style.css": b"section{min-width:900px}"},
+                ["behavior", "storage", "accessibility", "responsive", "egress"],
+            ),
+            (
+                {
+                    "src/domain.mjs": source["src/domain.mjs"].replace(
+                        b"const n=", b"if(mask.length>3)return '0'; const n="
+                    )
+                },
+                ["behavior"],
+            ),
+        ]:
+            _, assets = author_worker.run_source(source | files)
+            seen = verifier.trial_observe(assets, t.suite, target)
+            assert all(seen[k] == "failed" for k in failures), seen
+    d = send(t, d, "evaluate_source", **proof)
+    assert d["tasks"]["verdict"]["outcome"] == "pass" and not d["verification_target"]
+    send(t, d, "evaluate_source", 409, **proof)
+    t.restart()
+    assert t.api(t.run)["tasks"]["verdict"] == d["tasks"]["verdict"]
+    if args.browser:
+        browser(t, "verdict")
+    print(
+        "PASS independent rebuild, alternate cases, inaccessible controls, lost storage, tampering and signed criteria"
+    )

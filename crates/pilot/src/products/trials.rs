@@ -356,6 +356,7 @@ async fn append(
         "research",
         "subject_digest",
         "source_work",
+        "verification_target",
         "can_sketch",
         "has_reviewer",
     ] {
@@ -390,7 +391,7 @@ async fn append(
     let p = &s.app.policy;
     let effect = match action {
         "preflight" | "review_work" => r["tasks"]["effect"].as_str(),
-        "record_stage" | "submit_patch" => r["tasks"]["effects"]
+        "record_stage" | "submit_patch" | "critique" => r["tasks"]["effects"]
             .as_array()
             .and_then(|a| a.last())
             .and_then(Value::as_str),
@@ -485,6 +486,7 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
     }
     trial_plan::refresh(s, &mut r).await?;
     r["source_work"] = authoring::trial_source::contexts(&r)?;
+    r["verification_target"] = verification::trial_target(s.app, &r)?;
     r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
     Ok(r)
 }
@@ -635,6 +637,9 @@ async fn command(
         }
     }
     match c.action.as_str() {
+        "critique" | "evaluate_source" => {
+            verification::trial_action(s.app, &mut r, &c.action, c.payload)?
+        }
         "submit_patch" | "begin_change" => {
             authoring::trial_source::action(s.app, &mut r, &c.action, c.payload)?;
         }

@@ -242,6 +242,10 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+  } else if (stage === "verdict") {
+    await see("Independent verification");
+    await see("All required checks passed");
+    await area.getByText("storage · pass", { exact: true }).first().waitFor();
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {
