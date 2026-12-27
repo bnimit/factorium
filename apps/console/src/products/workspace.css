@@ -558,3 +558,15 @@ main.engineering {
   color: #204ad9;
   font-weight: 700;
 }
+.trial-lineage article {
+  border-left: 3px solid #204ad9;
+  padding: 4px 0 4px 16px;
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.trial-lineage article + article {
+  border-left-color: #8139db;
+}
+.trial-lineage h4 {
+  margin: 0 0 6px;
+}

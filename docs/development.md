@@ -81,6 +81,16 @@ With agents configured, the worker POSTs `{"action":"next"}` to `/v1/products/tr
 
 The optional `products.trial_gate` policy pins `keys.reviewer` and `keys.gateway` (distinct base64 Ed25519 public keys), a binding UUID, positive epoch, Unix expiry in `until`, microdollar `ceiling` and `measurements` with role, model, passed, total and report digest. Only fully passing measurements in the recommended class qualify. Leave it absent for ordinary local planning. The `record_stage` command imports a `proof` with a review signature, receipt and gateway signature over the exact ordered inputs and result. It never sends requests. Debug signatures use a separate offline origin and cannot be used in release. Run `python3 -B tools/trial_flow.py --case execution_graph --browser --faults` for a disposable example.
 
+### Inspect signed source proposals
+
+After signed interpretation, scope, feasibility, sketch and planning records, the owner can read `source_work` by role. Use only that role's context as its input. Never forward the full owner response. It includes other roles' artifacts and the private planning session. Each context lists its prompt version, tree, writable paths, preimages, authorized reads, criterion IDs and fixed sandbox recipe.
+
+Send `submit_patch` with a `proof` over the exact context and result and a `batch` containing `schema` set to `source.patch.v2`, `role` and `patches`. Each patch supplies the context's task, tree as `input_tree`, checks as `criteria`, owned path, operation (`create` or `replace`), `base_hash`, UTF-8 content up to 8192 bytes and `output_hash`. Use SHA-256 of empty bytes for a new path. Refresh the command sequence after a parallel submission. Reuse a signed batch only if its context is unchanged.
+
+The original requires all six owned files. Once both parallel batches are recorded, integration gets the merged tree. Its submission seals the inventory in `tasks.versions`. Debug controls can exercise `begin_change` with a short `request` and original tree as `parent` after separately signed critique and verification controls. A change uses updated preimages and each author submits only changed files. Production cannot use these controls.
+
+Run `python3 -B tools/trial_flow.py --case source_lineage --browser --faults` for the two-version example. It uses separate disposable keys, the pinned browser starter and offline Docker workers for author tests and builds. Known fixture fingerprints and simple constant results are screened during import. Build success and source attribution alone cannot verify product behavior.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.

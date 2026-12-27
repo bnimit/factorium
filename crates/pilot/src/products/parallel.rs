@@ -558,3 +558,32 @@ impl Review {
         Ok(trace)
     }
 }
+
+/// Apply a parallel wave against one immutable parent. No last-writer wins.
+pub(in crate::pilot::products) fn trial_merge(
+    base: &Value,
+    pending: &Value,
+    roles: &[&str],
+) -> Api<Value> {
+    let tree = hash(base.to_string());
+    let mut files = base.clone();
+    let mut seen = std::collections::BTreeSet::new();
+    for role in roles {
+        let batch = &pending[*role]["batch"];
+        check(batch["role"] == *role)?;
+        for patch in batch["patches"].as_array().ok_or(BAD)? {
+            let path = field(patch, "path")?;
+            check(
+                seen.insert(path)
+                    && patch["input_tree"] == tree
+                    && patch["base_hash"]
+                        == base[path]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| hash([])),
+            )?;
+            files[path] = patch["output_hash"].clone();
+        }
+    }
+    Ok(files)
+}

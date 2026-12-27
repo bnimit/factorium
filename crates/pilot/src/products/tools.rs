@@ -486,3 +486,27 @@ pub(super) async fn command(
     save(&mut s, &id, &mut w, &who, &op).await?;
     s.finish(out).await
 }
+
+/// Read only reviewed source from this run. Omit author tests from the
+/// integration context and never forward evidence or evaluator examples.
+pub(super) fn trial_reads(w: &Value, role: &str, files: &Value, write: &[&str]) -> Api<Value> {
+    let mut reads = json!({});
+    for wave in [&w["versions"][0]["proposals"], &w["pending"]] {
+        let Some(proposals) = wave.as_object() else {
+            continue;
+        };
+        for item in proposals.values() {
+            for patch in item["batch"]["patches"].as_array().ok_or(BAD)? {
+                let path = field(patch, "path")?;
+                if (write.contains(&path)
+                    || (role == "integration" && !path.ends_with(".test.mjs")))
+                    && files[path] == patch["output_hash"]
+                {
+                    check(hash(field(patch, "content")?) == files[path])?;
+                    reads[path] = patch["content"].clone();
+                }
+            }
+        }
+    }
+    Ok(reads)
+}

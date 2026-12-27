@@ -1,6 +1,8 @@
 //! Creator source stays encrypted in the draft log. Only reviewed tasks can
 //! enter the inventory. No source is executed by the pilot.
 use super::*;
+#[path = "trial_source.rs"]
+pub(super) mod trial_source;
 use axum::{extract::State, routing::post};
 use factorium_domain::{agent::RunV1, creation::PatchV1, task_graph::WorkTask};
 

@@ -52,6 +52,12 @@ After the creator and engineering lead approve the same sketch, select **Plan en
 
 **Confirm plan for local checks** authorizes a local preflight only. The panel shows recorded costs, remaining allowance, the time and calls reserved through handoff and what is blocking execution. An operator can run a local worker to check the queue. Without one, the review stays local. No provider request, charge, build or publication occurs. Changes to the design, prompts or routing policy require a fresh review. Open the activity history to investigate a run without repeating its actions.
 
+#### Inspect source history
+
+**Source history** starts with a blank browser project. In a signed offline exercise the backend and frontend authors work from the same starting files. Integration receives the combined result. Expand **File history** to see which files came with the starter and which role, model, prompt version and submission produced each change. A revised version keeps the original visible. Unchanged files retain their earlier attribution.
+
+**Offline test data** identifies a rehearsal with synthetic results. A recorded tree identifies the exact files. It still needs independent checks before you can rely on its behavior. This view cannot send a prompt, run code, approve a release or publish an app.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

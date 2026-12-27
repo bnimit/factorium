@@ -165,3 +165,50 @@ pub(super) fn creator_tree(work: &Value) -> Api<Value> {
     seal["digest"] = json!(hash(seal.to_string()));
     Ok(seal)
 }
+
+/// Keep inherited producer records intact on a change. The gateway and
+/// reviewer signed the proposals. The server derives every inventory field.
+pub(super) fn trial_inventory(w: &Value, files: Value) -> Api<Value> {
+    let first = &w["versions"][0]["inventory"];
+    let changed = first.is_object();
+    let base = if changed {
+        first["files"].clone()
+    } else {
+        build::shell()?
+    };
+    let parent = hash(base.to_string());
+    let tree = hash(files.to_string());
+    check(parent != tree)?;
+    let mut origins = if changed {
+        first["origins"].clone()
+    } else {
+        json!({})
+    };
+    for path in base.as_object().ok_or(BAD)?.keys() {
+        if !changed {
+            origins[path] = json!({"kind":"supplied"});
+        }
+    }
+    for (role, item) in w["pending"].as_object().ok_or(BAD)? {
+        let receipt = &item["proof"]["receipt"];
+        let route = &w["graph"]["routes"][role];
+        for patch in item["batch"]["patches"].as_array().ok_or(BAD)? {
+            let path = field(patch, "path")?;
+            origins[path] = json!({"kind":"generated","role":role,"generation":if changed{2}else{1},
+                "model":route["model"],"prompt":route["prompt"],"input":item["context"],
+                "effect":receipt["effect"],"request":receipt["subject"],"response":receipt["response"],
+                "origin":receipt["origin"],"patch":hash(patch.to_string()),"before":patch["base_hash"]});
+        }
+    }
+    let mut counts = json!({"generated":0,"supplied":0,"repaired":0,"human":0});
+    for path in files.as_object().ok_or(BAD)?.keys() {
+        let kind = field(&origins[path], "kind")?;
+        counts[kind] = json!(counts[kind].as_u64().ok_or(BAD)? + 1);
+    }
+    check(counts["generated"] == 6)?;
+    let mut inv = json!({"schema":"source.inventory.v2","plan":w["digest"],"parent":parent,"tree":tree,
+        "recipe":build::trial_recipe(),"files":files,"origins":origins,"counts":counts,
+        "change":w["change"],"head":w["head"]});
+    inv["digest"] = json!(hash(inv.to_string()));
+    Ok(inv)
+}

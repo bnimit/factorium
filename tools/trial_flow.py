@@ -560,6 +560,8 @@ def main():
 
     from trial_checks import execution_graph
 
+    from trial_checks import source_lineage
+
     parser = argparse.ArgumentParser()
     cases = {
         "readiness": readiness,
@@ -570,6 +572,7 @@ def main():
         "scope_trace": scope_trace,
         "design_match": design_match,
         "execution_graph": execution_graph,
+        "source_lineage": source_lineage,
     }
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)

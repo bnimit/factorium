@@ -1,3 +1,4 @@
+import { TrialSource, type TrialVersion } from "./SourceWork";
 import { TrialPlan, type TrialWork } from "./WorkPlan";
 import { TrialWalkthrough, type TrialDesign } from "./Walkthrough";
 import { useEffect, useState } from "react";
@@ -9,7 +10,8 @@ import { TrialFeasibility, type Assessment } from "./Architecture";
 
 type Draft = {
   design?: TrialDesign;
-  tasks?: TrialWork;
+  tasks?: TrialWork & { versions?: TrialVersion[] };
+  source_work?: Record<string, unknown>;
   can_sketch?: boolean;
   has_reviewer?: boolean;
   terms?: Terms;
@@ -257,7 +259,12 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                                   path={root + "/" + d.run}
                                   work={d.tasks}
                                   act={act}
-                                />
+                                >
+                                  <TrialSource
+                                    versions={d.tasks?.versions}
+                                    ready={Object.keys(d.source_work ?? {})}
+                                  />
+                                </TrialPlan>
                               )}
                             </>
                           )}

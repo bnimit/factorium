@@ -955,3 +955,239 @@ def signed_prefix(t, worker):
         d = send(t, d, "record_stage", proof=proof)
     assert d["tasks"]["settled"] == 90 and len(d["tasks"]["receipts"]) == 5
     return d
+
+
+def source_lineage(args):
+    import copy
+    import author_worker
+    import author_checks
+    from product_runner import sha, browser_starter
+
+    def files(changed):
+        return {
+            "src/domain.mjs": """export function split(s){
+const [amount,mask]=s.split(':');
+if(!/^[0-9]+$/.test(amount)||!/^([01]*1[01]*)$/.test(mask))throw Error('Invalid');
+const n=mask.split('1').length-1;
+let rem=Number(amount)%n;
+return Array.from(mask,d=>d==='1'?Math.floor(Number(amount)/n)+Number(rem-- > 0):0).join(',')}"""
+            if not changed
+            else """export function split(s){
+const [c,m]=s.trim().split(':');
+if(!/^[0-9]+$/.test(c)||!/^[01]*1[01]*$/.test(m))throw Error('Invalid');
+const count=m.replaceAll('0','').length;let i=0;
+return [...m].map(x=>x==='0'?0:Math.floor(+c/count)+Number(i++ < +c%count)).join(',')}""",
+            "src/storage.mjs": "export const save=x=>localStorage.setItem('last',x); export const load=()=>localStorage.getItem('last')||''",
+            "src/domain.test.mjs": """import test from 'node:test';import assert from 'node:assert/strict';import {split} from './domain.mjs';
+test('shares',()=>{assert.equal(split('11:110'),'6,5,0');assert.throws(()=>split('0:000'))})""",
+            "src/View.tsx": """import {useState} from 'react'; import {split} from './domain.mjs'; import {load,save} from './storage.mjs';import './style.css';
+export default function Bill(){const [value,set]=useState('');const [out,show]=useState(load());
+return <section><label>LABEL<input value={value} onChange={e=>set(e.target.value)}/></label>
+<button onClick={()=>{try{const v=split(value);save(v);show(v)}catch{show('Invalid')}}}>Split</button>
+<output>{out}</output></section>}""".replace(
+                "LABEL", "Bill with optional spaces" if changed else "Cents and mask"
+            ),
+            "src/style.css": "section{display:grid;gap:1rem}input{max-width:100%}",
+            "src/main.tsx": """import {createRoot} from 'react-dom/client';import Bill from './View';
+createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
+                "<Bill/>", "<article><Bill/></article>" if changed else "<Bill/>"
+            ),
+        }
+
+    with workspace() as t:
+        configure_graph(t)
+
+        def worker(action="next", **kw):
+            return t.api(
+                "/v1/products/trial-worker", dict(action=action, **kw), "turn-worker"
+            )
+
+        d = signed_prefix(t, worker)
+        assert "source_work" in d, "missing signed role contexts"
+        author_checks.rejected(author_worker.run_source, browser_starter())
+        for changed in (False, True):
+            stage = "change" if changed else "code"
+            content = files(changed)
+            initial = d
+            contexts = d["source_work"]
+            assert set(contexts) == {"backend", "frontend"}
+            for role in ("frontend", "backend", "integration"):
+                ctx = d["source_work"][role]
+                assert (
+                    ctx["role"] == role
+                    and ctx["prompt"] == d["tasks"]["graph"]["routes"][role]["prompt"]
+                )
+                assert not any(
+                    s in json.dumps(ctx)
+                    for s in [
+                        "501,0,500",
+                        "1001:101",
+                        "expected",
+                        "system_prompt",
+                        "private_key",
+                    ]
+                )
+                if role == "integration":
+                    assert (
+                        "sandbox.assemble" in ctx["tools"]
+                        and "sandbox.patch" not in ctx["tools"]
+                    )
+                    assert "src/domain.test.mjs" not in ctx["read"]
+                    assert (
+                        "src/domain.mjs" in ctx["read"]
+                        and "src/View.tsx" in ctx["read"]
+                    )
+                else:
+                    assert contexts[role] == ctx and set(ctx["read"]) <= set(
+                        ctx["write"]
+                    )
+
+                def batch(inputs):
+                    patches = []
+                    for name, value in inputs.items():
+                        base = ctx["preimages"].get(name)
+                        patches.append(
+                            dict(
+                                path=name,
+                                content=value,
+                                output_hash=sha(value.encode()),
+                                input_tree=ctx["tree"],
+                                criteria=ctx["checks"],
+                                task=ctx["task"],
+                                operation="replace" if base else "create",
+                                base_hash=base or sha(b""),
+                            )
+                        )
+                    return dict(schema="source.patch.v2", role=role, patches=patches)
+
+                def signed(b, origin="offline_control"):
+                    return dict(
+                        batch=b,
+                        proof=signed_control(
+                            t, d, stage, role, ctx, b, ctx["write"], origin=origin
+                        ),
+                    )
+
+                owned = {
+                    k: content[k]
+                    for k in ctx["write"]
+                    if sha(content[k].encode()) != ctx["preimages"].get(k)
+                }
+                proposal = batch(owned)
+                args_ok = signed(proposal)
+                if args.faults:
+                    bad = copy.deepcopy(proposal)
+                    bad["patches"][0]["base_hash"] = "a" * 64
+                    send(t, d, "submit_patch", 409, **signed(bad))
+                    bad = copy.deepcopy(proposal)
+                    bad["patches"][0]["input_tree"] = "a" * 64
+                    send(t, d, "submit_patch", 409, **signed(bad))
+                    send(
+                        t, d, "submit_patch", 409, **signed(proposal, "simulated_model")
+                    )
+                    send(
+                        t,
+                        d,
+                        "submit_patch",
+                        409,
+                        **signed(batch(owned | {"package.json": "{}"})),
+                    )
+                    send(t, d, "submit_patch", 409, **signed(batch({})))
+                    other = batch({path: value + " " for path, value in owned.items()})
+                    send(t, d, "submit_patch", 409, batch=other, proof=args_ok["proof"])
+                    wrong = copy.deepcopy(proposal)
+                    wrong["patches"][0]["path"] = "package.json"
+                    send(t, d, "submit_patch", 409, **signed(wrong))
+                    if role == "backend":
+                        send(
+                            t,
+                            d,
+                            "submit_patch",
+                            409,
+                            **signed(
+                                batch(
+                                    owned
+                                    | {
+                                        "src/domain.mjs": "export const split=s=>'501,0,500'"
+                                    }
+                                )
+                            ),
+                        )
+                        send(
+                            t,
+                            d,
+                            "submit_patch",
+                            409,
+                            **signed(
+                                batch(
+                                    owned
+                                    | {
+                                        "src/domain.mjs": author_checks.replies(
+                                            "Steps"
+                                        )["src/domain.mjs"]
+                                    }
+                                )
+                            ),
+                        )
+                        send(t, initial, "submit_patch", 409, **args_ok)
+                        send(
+                            t,
+                            d,
+                            "submit_patch",
+                            409,
+                            **signed(batch(owned | {"src/View.tsx": "overlap"})),
+                        )
+                d = send(t, d, "submit_patch", **args_ok)
+                send(t, d, "submit_patch", 409, **args_ok)
+            versions = d["tasks"]["versions"]
+            version = versions[-1]
+            inv = version["inventory"]
+            assert inv["counts"] == dict(
+                generated=6, repaired=0, human=0, supplied=len(browser_starter()) - 1
+            )
+            assert all(
+                inv["origins"][p]["role"] == who and inv["origins"][p]["effect"]
+                for who, paths in author_worker.PATHS.items()
+                for p in paths
+            )
+            assert not d["source_work"] and not d["dispatch"]
+            damaged = copy.deepcopy(versions)
+            damaged[-1]["inventory"]["tree"] = "0" * 64
+            author_checks.rejected(author_worker.trial_source, damaged)
+            dist, _ = author_worker.run_source(author_worker.trial_source(versions))
+            if not changed:
+                original = version
+                old_dist = dist
+                change = dict(parent=inv["tree"], request="Trim spaces around a bill")
+                send(t, d, "begin_change", 409, **change)
+                for name, role in [
+                    ("critique", "review"),
+                    ("verification", "automation"),
+                ]:
+                    data = dict(tree=inv["tree"], inventory=inv["digest"], stage=name)
+                    proof = signed_control(t, d, name, role, data, data)
+                    d = send(t, d, "record_stage", proof=proof)
+                send(t, d, "begin_change", 409, **(change | dict(parent="0" * 64)))
+                d = send(t, d, "begin_change", **change)
+            else:
+                assert (
+                    versions[0] == original
+                    and inv["parent"] == original["inventory"]["tree"] != inv["tree"]
+                    and old_dist != dist
+                )
+                assert inv["origins"]["src/domain.mjs"]["generation"] == 2
+                assert inv["origins"]["src/storage.mjs"]["generation"] == 1
+        t.restart()
+        assert t.api(t.run)["tasks"]["versions"] == versions
+        assert not Stream.calls and "domain.mjs" not in json.dumps(
+            t.api(t.run + "/events")
+        )
+        if args.browser:
+            browser(t, "source")
+        if args.faults:
+            revoked = send(t, d, "withdraw_design")
+            assert not revoked["source_work"] and not revoked["tasks"]
+            send(t, revoked, "submit_patch", 409, **args_ok)
+        print(
+            "PASS blank control, isolated tests and builds, scoped authoring, overlap, lineage and restart"
+        )

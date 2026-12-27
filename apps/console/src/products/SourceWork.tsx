@@ -446,3 +446,87 @@ export function SourceWork({
     </section>
   );
 }
+
+export type TrialVersion = {
+  inventory: {
+    parent: string;
+    tree: string;
+    digest: string;
+    counts: Record<"supplied" | "generated" | "repaired" | "human", number>;
+    origins: Record<
+      string,
+      {
+        kind: string;
+        role?: string;
+        generation?: number;
+        model?: string;
+        prompt?: string;
+        effect?: string;
+        origin?: string;
+      }
+    >;
+  };
+};
+
+export function TrialSource({
+  versions = [],
+  ready,
+}: {
+  versions?: TrialVersion[];
+  ready: string[];
+}) {
+  return (
+    <section className="trial-lineage" aria-label="Source history">
+      <h3>Source history</h3>
+      {ready.length > 0 ? (
+        <p>Awaiting signed files from {ready.join(" and ")}.</p>
+      ) : !versions.length ? (
+        <p>
+          The starter is blank. Signed planning results are required before
+          authoring.
+        </p>
+      ) : (
+        <p>Source recorded. Independent verification is still required.</p>
+      )}
+      {versions.map(({ inventory: v }, i) => (
+        <article key={v.digest}>
+          <h4>{i === 0 ? "Original" : "Change"}</h4>
+          <small>
+            Parent {v.parent.slice(0, 12)} → Tree {v.tree.slice(0, 12)}
+          </small>
+          <p>
+            {v.counts.generated} generated · {v.counts.supplied} supplied ·{" "}
+            {v.counts.repaired} repaired · {v.counts.human} human
+          </p>
+          {Object.values(v.origins).some(
+            (o) => o.origin === "offline_control",
+          ) && <strong>Offline test data</strong>}
+          <details>
+            <summary>File history</summary>
+            {Object.entries(v.origins).map(([path, o]) => (
+              <p key={path}>
+                <strong>{path}</strong>
+                <small>
+                  {o.role
+                    ? [
+                        o.role,
+                        o.generation === 1 ? "Original" : "Change",
+                        o.model,
+                      ].join(" · ")
+                    : "Supplied starter"}
+                </small>
+                {o.prompt && (
+                  <small>
+                    Prompt {o.prompt.slice(0, 12)} · Effect{" "}
+                    {o.effect?.slice(0, 12)}
+                  </small>
+                )}
+              </p>
+            ))}
+            <small>Inventory {v.digest}</small>
+          </details>
+        </article>
+      ))}
+    </section>
+  );
+}

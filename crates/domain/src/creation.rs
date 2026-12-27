@@ -247,19 +247,32 @@ impl PatchV1 {
         tree: &str,
         base: Option<&str>,
     ) -> bool {
+        self.criteria == ["AC1"]
+            && self.valid_preimage(&task.role, &task.id, &task.write, &task.checks, tree, base)
+    }
+
+    pub fn valid_preimage(
+        &self,
+        owner: &str,
+        id: &str,
+        write: &[String],
+        checks: &[String],
+        tree: &str,
+        base: Option<&str>,
+    ) -> bool {
         let owned = crate::task_graph::OWNERS
             .iter()
-            .any(|(role, paths)| *role == task.role && paths.contains(&self.path.as_str()));
+            .any(|(role, paths)| *role == owner && paths.contains(&self.path.as_str()));
         owned
-            && self.task == task.id
+            && self.task == id
             && self.input_tree == tree
-            && task.write.contains(&self.path)
+            && write.contains(&self.path)
             && self.operation == if base.is_some() { "replace" } else { "create" }
             && self.base_hash == base.map(str::to_owned).unwrap_or_else(|| hash([]))
             && self.output_hash != self.base_hash
             && self.output_hash == hash(self.content.as_bytes())
-            && self.criteria == task.checks
-            && self.criteria == ["AC1"]
+            && !checks.is_empty()
+            && self.criteria == checks
             && !self.content.trim().is_empty()
             && self.content.len() <= 8192
             && !self.content.contains('\0')

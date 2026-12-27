@@ -396,3 +396,9 @@ pub(super) fn shell() -> Api<Value> {
 pub(super) fn shell_image() -> Value {
     CATALOG["image"].clone()
 }
+
+/// Fixed sandbox operations. A proposal cannot select an image or command.
+pub(super) fn trial_recipe() -> Value {
+    json!({"schema":"source.tools.v2","runtime":RUNTIME,"starter":hash(PINS),
+        "image":shell_image(),"network":"none","test":"domain","build":"browser"})
+}

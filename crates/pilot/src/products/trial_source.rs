@@ -1,0 +1,239 @@
+//! Validate signed source proposals. The application never runs submitted code.
+use super::*;
+use factorium_domain::task_graph::OWNERS;
+use tasks::{parallel::trial_merge, trial_plan};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    schema: String,
+    role: String,
+    patches: Vec<PatchV1>,
+}
+
+fn base(w: &Value) -> Api<Value> {
+    let prior = &w["versions"][0]["inventory"];
+    if prior.is_null() {
+        return build::shell();
+    }
+    check(w["change"]["parent"] == prior["tree"])?;
+    Ok(prior["files"].clone())
+}
+
+pub(in crate::pilot::products) fn contexts(r: &Value) -> Api<Value> {
+    let w = &r["tasks"];
+    let mut result = json!({});
+    if w["state"] != "blocked" || r["paused"] != false {
+        return Ok(result);
+    }
+    let stage = match w["receipts"].as_array().ok_or(BAD)?.len() {
+        5 => "code",
+        8 if w["change"].is_object() => "change",
+        _ => return Ok(result),
+    };
+    let pending = &w["pending"];
+    let together = pending["backend"].is_object() && pending["frontend"].is_object();
+    let mut files = base(w)?;
+    if together {
+        files = trial_merge(&files, pending, &["backend", "frontend"])?;
+    }
+    let goals = r["contract"]["stories"]
+        .as_array()
+        .ok_or(BAD)?
+        .iter()
+        .map(|s| json!({"id":s["id"],"operation":s["operation"],"unit":s["unit"],"text":s["text"]}))
+        .collect::<Vec<_>>();
+    for (index, (role, write)) in OWNERS.iter().copied().enumerate() {
+        if (role == "integration") != together || !pending[role].is_null() {
+            continue;
+        }
+        let node = &w["graph"]["nodes"][index];
+        check(node["role"] == role && node["write"] == json!(write))?;
+        let mut preimages = json!({});
+        for path in write {
+            preimages[*path] = files[*path].clone();
+        }
+        let op = if role == "integration" {
+            "sandbox.assemble"
+        } else {
+            "sandbox.patch"
+        };
+        let allowed = ["repo.read", op, "sandbox.test"];
+        let catalog = factorium_domain::catalog::role(role).map_err(offline)?;
+        check(allowed.iter().all(|tool| {
+            catalog["tools"]
+                .as_array()
+                .is_some_and(|a| a.contains(&json!(tool)))
+        }))?;
+        result[role] = json!({"schema":"source.context.v2","stage":stage,"task":node["id"],
+            "role":role,"prompt":w["graph"]["routes"][role]["prompt"],"tree":hash(files.to_string()),
+            "goals":goals,"storage":r["contract"]["data"]["storage"],"change":w["change"],
+            "checks":node["checks"],"write":write,"preimages":preimages,
+            "read":tools::trial_reads(w,role,&files,write)?,
+            "tools":allowed,"recipe":build::trial_recipe()});
+    }
+    Ok(result)
+}
+
+// A negative screen, never a claim that a program is correct.
+fn original(p: &PatchV1, examples: &Value) -> bool {
+    let compact = p.content.split_whitespace().collect::<String>();
+    let digest = hash(&compact);
+    if compact.is_empty()
+        || include_str!("../../../../config/author-fixtures.sha256")
+            .lines()
+            .any(|v| v == digest)
+    {
+        return false;
+    }
+    match p.path.as_str() {
+        "src/domain.mjs" => {
+            let executable = compact.contains("export")
+                && (compact.contains("function") || compact.contains("=>"));
+            // Decline simple constant functions even when the literal differs
+            // from the creator's example. Behavioral grading is separate.
+            let body = compact
+                .split_once("=>")
+                .or_else(|| compact.split_once("return"))
+                .map(|(_, body)| body.trim_end_matches([';', '}']));
+            let constant = body.is_some_and(|v| {
+                matches!(v, "true" | "false" | "null" | "undefined" | "[]")
+                    || v.parse::<f64>().is_ok()
+                    || ['\'', '"']
+                        .into_iter()
+                        .any(|q| v.starts_with(q) && v.ends_with(q) && v.matches(q).count() == 2)
+            });
+            executable
+                && !constant
+                && !examples.as_array().is_some_and(|cases| {
+                    cases.iter().any(|c| {
+                        let Some(answer) = c["expected"].as_str() else {
+                            return true;
+                        };
+                        let value = answer.split_whitespace().collect::<String>();
+                        ["'", "\"", "`"]
+                            .iter()
+                            .any(|quote| compact.contains(&format!("{quote}{value}{quote}")))
+                    })
+                })
+        }
+        "src/domain.test.mjs" => compact.contains("test(") && compact.contains("./domain.mjs"),
+        "src/View.tsx" => compact.contains("./domain.mjs") && compact.contains("export"),
+        "src/main.tsx" => compact.contains("./View") && compact.contains("render("),
+        _ => true,
+    }
+}
+
+fn validate(batch: &Batch, ctx: &Value, examples: &Value) -> Api<()> {
+    let write: Vec<String> = serde_json::from_value(ctx["write"].clone()).map_err(offline)?;
+    let checks: Vec<String> = serde_json::from_value(ctx["checks"].clone()).map_err(offline)?;
+    let mut paths = std::collections::BTreeSet::new();
+    check(
+        batch.schema == "source.patch.v2"
+            && !batch.patches.is_empty()
+            && batch.patches.len() <= write.len()
+            && (ctx["stage"] == "change" || batch.patches.len() == write.len()),
+    )?;
+    for p in &batch.patches {
+        check(
+            paths.insert(&p.path)
+                && p.valid_preimage(
+                    &batch.role,
+                    field(ctx, "task")?,
+                    &write,
+                    &checks,
+                    field(ctx, "tree")?,
+                    ctx["preimages"][&p.path].as_str(),
+                )
+                && original(p, examples),
+        )?;
+    }
+    Ok(())
+}
+
+pub(in crate::pilot::products) fn action(
+    app: &App,
+    r: &mut Value,
+    name: &str,
+    payload: Value,
+) -> Api<()> {
+    let w = &r["tasks"];
+    check(w["state"] == "blocked" && r["paused"] == false)?;
+    if name == "begin_change" {
+        check(
+            w["receipts"].as_array().ok_or(BAD)?.len() == 8
+                && w["change"].is_null()
+                && payload["parent"].is_string()
+                && payload["parent"] == w["versions"][0]["inventory"]["tree"]
+                && payload.as_object().is_some_and(|p| p.len() == 2)
+                && factorium_domain::product_design::label(field(&payload, "request")?),
+        )?;
+        r["tasks"]["change"] = payload;
+        return Ok(());
+    }
+    let raw = &payload["batch"];
+    let proof = &payload["proof"];
+    check(payload.as_object().is_some_and(|m| m.len() == 2) && raw.to_string().len() <= 32768)?;
+    let b: Batch = serde_json::from_value(raw.clone()).map_err(|_| BAD)?;
+    let role = &b.role;
+    let ctx = &r["source_work"][role];
+    check(ctx.is_object() && ctx["role"] == *role)?;
+    validate(&b, ctx, &r["contract"]["examples"])?;
+    let stage = field(ctx, "stage")?.to_owned();
+    let request = trial_plan::request(r, &stage, role, ctx, &ctx["write"]);
+    let price = trial_plan::verify(app, r, &request, proof, &hash(raw.to_string()))?;
+    let item = json!({"context":hash(ctx.to_string()),"batch":raw,"proof":proof});
+    trial_plan::charge(r, proof, price)?;
+    let w = &mut r["tasks"];
+    w["pending"][role] = item;
+    if role == "integration" {
+        let both = trial_merge(&base(w)?, &w["pending"], &["backend", "frontend"])?;
+        let files = trial_merge(&both, &w["pending"], &["integration"])?;
+        let inventory = candidate::trial_inventory(w, files)?;
+        let proposals = w["pending"].take();
+        w["pending"] = json!({});
+        w["versions"]
+            .as_array_mut()
+            .ok_or(BAD)?
+            .push(json!({"inventory":inventory,"proposals":proposals}));
+        trial_plan::advance(
+            r,
+            &stage,
+            json!({"tree":inventory["tree"],"inventory":inventory["digest"],"proposals":hash(proposals.to_string())}),
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_constant_results_and_unowned_preimages() {
+        let context = json!({"task":"domain","stage":"change","write":["src/domain.mjs"],
+            "checks":["story-a"],"tree":hash("parent"),"preimages":{"src/domain.mjs":hash("before")}});
+        let mut proposal = json!({"schema":"source.patch.v2","role":"backend","patches":[{
+            "task":"domain","path":"src/domain.mjs","criteria":["story-a"],"input_tree":hash("parent"),
+            "operation":"replace","base_hash":hash("before"),"output_hash":"","content":""}]});
+        for (src, ok) in [
+            ("export const apply = v => 42;", false),
+            ("export function apply(){return 'ok'}", false),
+            ("export const apply = v => v.trim();", true),
+        ] {
+            proposal["patches"][0]["content"] = json!(src);
+            proposal["patches"][0]["output_hash"] = json!(hash(src));
+            let batch = serde_json::from_value(proposal.clone()).unwrap();
+            assert_eq!(validate(&batch, &context, &json!([])).is_ok(), ok);
+        }
+        proposal["role"] = json!("frontend");
+        assert!(
+            validate(
+                &serde_json::from_value(proposal).unwrap(),
+                &context,
+                &json!([])
+            )
+            .is_err()
+        );
+    }
+}

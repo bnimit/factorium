@@ -88,6 +88,15 @@ fn stage_input(r: &Value, stage: &str) -> Value {
         "feasibility" => r["assessment"].clone(),
         "design" => r["design"]["subject"].clone(),
         "planning" => r["tasks"]["graph"].clone(),
+        // Only the offline control can rehearse the transition to a change.
+        // A release requires a separate independent verdict.
+        "critique" | "verification" if cfg!(debug_assertions) => {
+            let inv = &r["tasks"]["versions"][0]["inventory"];
+            if !inv["digest"].is_string() {
+                return Value::Null;
+            }
+            json!({"tree":inv["tree"],"inventory":inv["digest"],"stage":stage})
+        }
         _ => Value::Null,
     }
 }
@@ -183,7 +192,7 @@ pub(in crate::pilot::products) fn charge(r: &mut Value, proof: &Value, price: i6
     Ok(())
 }
 
-pub(super) fn advance(r: &mut Value, stage: &str, record: Value) -> Api<()> {
+pub(in crate::pilot::products) fn advance(r: &mut Value, stage: &str, record: Value) -> Api<()> {
     let w = &mut r["tasks"];
     let index = w["receipts"].as_array().ok_or(BAD)?.len();
     check(
@@ -223,7 +232,7 @@ pub(in crate::pilot::products) async fn action(
                         .is_some_and(|n| Some(n) <= g["ceiling"].as_i64()),
             )?;
             r["tasks"] = json!({"digest":digest,"graph":g,"state":"review","dispatch":false,
-              "settled":settled,"held":0,"head":digest,"receipts":[],"effects":effects,"messages":messages,"worker":s.app.policy.products.as_ref().is_some_and(|p|p.agents.is_some())});
+              "settled":settled,"held":0,"head":digest,"receipts":[],"pending":{},"versions":[],"effects":effects,"messages":messages,"worker":s.app.policy.products.as_ref().is_some_and(|p|p.agents.is_some())});
         }
         "review_work" => {
             let w = &r["tasks"];

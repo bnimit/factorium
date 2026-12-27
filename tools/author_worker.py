@@ -161,3 +161,94 @@ if __name__ == "__main__":
             "/v1/products/source-builder",
         )
     )
+
+
+def trial_source(versions):
+    """Reconstruct an owner-supplied offline candidate for isolated tests only.
+
+    This checks byte lineage, never grants authority or certifies a verdict.
+    """
+    require(1 <= len(versions) <= 2)
+    source = runner.browser_starter()
+    origins = {name: dict(kind="supplied") for name in source}
+    effects = set()
+    for generation, version in enumerate(versions, 1):
+        inv = version["inventory"]
+        require(inv["schema"] == "source.inventory.v2")
+        require(
+            inv["digest"]
+            == sha(canonical({k: v for k, v in inv.items() if k != "digest"}))
+        )
+        require(
+            inv["recipe"]
+            == dict(
+                schema="source.tools.v2",
+                runtime=PROFILE,
+                starter=sha(runner.PINS),
+                image=runner.POLICY["image"],
+                network="none",
+                test="domain",
+                build="browser",
+            )
+        )
+        require(inv["parent"] == sha(canonical(inventory(source))))
+        require(generation == 1 or inv["change"]["parent"] == inv["parent"])
+        proposals = version["proposals"]
+        require(set(proposals) == set(PATHS))
+        for roles in (("backend", "frontend"), ("integration",)):
+            tree = sha(canonical(inventory(source)))
+            for role in roles:
+                item = proposals[role]
+                batch = item["batch"]
+                receipt = item["proof"]["receipt"]
+                require(receipt["effect"] not in effects)
+                effects.add(receipt["effect"])
+                require(batch["schema"] == "source.patch.v2" and batch["role"] == role)
+                require(sha(canonical(batch)) == receipt["response"])
+                seen = set()
+                for patch in batch["patches"]:
+                    path = patch["path"]
+                    require(path in PATHS[role] and path not in seen)
+                    seen.add(path)
+                    require(patch["input_tree"] == tree and patch["criteria"])
+                    require(
+                        patch["operation"]
+                        == ("replace" if path in source else "create")
+                    )
+                    data = patch["content"].encode()
+                    require(0 < len(data) <= 8192 and b"\0" not in data)
+                    require(
+                        sha(data)
+                        == patch["output_hash"]
+                        != patch["base_hash"]
+                        == sha(source.get(path, b""))
+                    )
+                    origin = inv["origins"][path]
+                    require(
+                        origin["kind"] == "generated"
+                        and origin["role"] == role
+                        and origin["generation"] == generation
+                    )
+                    require(
+                        origin["patch"] == sha(canonical(patch))
+                        and origin["before"] == patch["base_hash"]
+                    )
+                    require(
+                        origin["input"] == item["context"]
+                        and origin["request"] == receipt["subject"]
+                    )
+                    require(origin["origin"] == receipt["origin"] == "offline_control")
+                    require(
+                        origin["effect"] == receipt["effect"]
+                        and origin["response"] == receipt["response"]
+                    )
+                    origins[path] = origin
+                    source[path] = data
+                require(seen and (generation == 2 or seen == PATHS[role]))
+        require(inv["origins"] == origins and inv["files"] == inventory(source))
+        require(inv["tree"] == sha(canonical(inventory(source))) != inv["parent"])
+        require(
+            inv["counts"]
+            == dict(supplied=len(source) - 6, generated=6, human=0, repaired=0)
+        )
+    return source

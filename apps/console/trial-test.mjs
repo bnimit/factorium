@@ -232,6 +232,16 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+  } else if (stage === "source") {
+    await see("Source history");
+    await see("Original");
+    await see("Change");
+    await area.getByText("6 generated", { exact: false }).first().waitFor();
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {
