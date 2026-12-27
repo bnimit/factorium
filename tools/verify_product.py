@@ -418,10 +418,16 @@ def pack(files):
 
 def verify(archive, expected, acceptance=None, creator_key=None):
     require(len(archive) <= 400000 and sha(archive) == expected)
-    files = {}
     allowed = (
         CREATOR_FILES if creator_key is not None else set.union(*PROFILES.values())
     )
+    files = unpack(archive, allowed)
+    check_files(files, acceptance, creator_key)
+    return files
+
+
+def unpack(archive, allowed):
+    files = {}
     # Parse only plain headers. Never follow links, extension records or paths.
     pos = 0
     while pos < len(archive) - 1024:
@@ -434,7 +440,6 @@ def verify(archive, expected, acceptance=None, creator_key=None):
         files[name] = archive[pos : pos + size]
         pos += (size + 511) // 512 * 512
     require(archive == pack(files))
-    check_files(files, acceptance, creator_key)
     return files
 
 

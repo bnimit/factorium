@@ -291,6 +291,11 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+  } else if (stage === "package") {
+    await see("Independent reproduction pending");
+    const download = page.waitForEvent("download");
+    await click("Download signed archive");
+    assert.match((await download).suggestedFilename(), /\.tar$/);
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

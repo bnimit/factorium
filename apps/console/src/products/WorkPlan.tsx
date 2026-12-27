@@ -414,6 +414,8 @@ export type TrialWork = {
   previous?: TrialSnapshot;
   backup?: TrialSnapshot;
   restored?: boolean;
+  delivery?: string;
+  replay_consent?: boolean;
   graph: {
     stages: [string, string][];
     profile?: string;

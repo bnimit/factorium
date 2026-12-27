@@ -346,9 +346,7 @@ pub(super) async fn download(
 
 // The creator package has a distinct format and no repository delivery route.
 // Reconstruct the final files only. Never serialize drafts, runs or cases.
-fn creator_source(w: &Value) -> Api<Files> {
-    let inv = candidate::creator_tree(w)?;
-    check(inv == w["inventory"] && inv["runtime"] == build::RUNTIME)?;
+fn browser_files() -> Files {
     let mut src = Files::new();
     macro_rules! fixed {
         ($($path:literal),*) => {$(src.insert($path.into(),include_str!(concat!(
@@ -362,6 +360,12 @@ fn creator_source(w: &Value) -> Api<Files> {
         "package-lock.json",
         "tsconfig.json"
     );
+    src
+}
+fn creator_source(w: &Value) -> Api<Files> {
+    let inv = candidate::creator_tree(w)?;
+    check(inv == w["inventory"] && inv["runtime"] == build::RUNTIME)?;
+    let mut src = browser_files();
     let patches = w["patches"].as_object().ok_or(BAD)?;
     let edits = w["edits"].as_array().ok_or(BAD)?;
     let paths = [
@@ -494,6 +498,129 @@ pub(super) async fn creator_download(
         tasks::iteration::event(&mut s, &id, 0, "docs", &event, None).await?;
     }
     s.finish(data).await
+}
+
+// Assemble from reviewed paths only. Trial data is a separate owner decision.
+pub(super) fn trial_package(app: &App, r: &Value) -> Api<Package> {
+    use factorium_domain::task_graph::OWNERS;
+    use ring::signature::KeyPair;
+    let signer = app.vault.creator_signer.as_ref().ok_or(S::CONFLICT)?;
+    let w = &r["tasks"];
+    let inv = &w["versions"][1]["inventory"];
+    let a = &w["accepted"];
+    check(
+        r["paused"] == false
+            && w["restored"].is_null()
+            && r["incident"].is_null()
+            && w["held"] == 0
+            && w["verdict"]["outcome"] == "pass"
+            && w["receipts"][11]["stage"] == "acceptance"
+            && w["receipts"][11]["record"]["snapshot"] == a["digest"]
+            && a["parent"] == w["previous"]["digest"]
+            && a["tree"] == inv["tree"]
+            && a["distribution"] == w["last_verified"]["distribution"]
+            && inv["digest"] == w["last_verified"]["inventory"]
+            && inv["counts"]["human"] == 0,
+    )?;
+    let mut src = browser_files();
+    if inv["recipe"]["runtime"] == build::RECORDS {
+        let imports = src["imports.mjs"].replace(
+            "\"./storage.mjs\",",
+            "\"./storage.mjs\",\n    \"./records.mjs\",",
+        );
+        src.insert("imports.mjs".into(), imports);
+        src.insert(
+            "src/records.mjs".into(),
+            include_str!(
+                "../../../../fixtures/product-starters/browser-records-v2/src/records.mjs"
+            )
+            .into(),
+        );
+    }
+    let mut provenance = json!({});
+    for (role, paths) in OWNERS {
+        let contents = tools::trial_reads(w, role, &inv["files"], paths)?;
+        for path in paths {
+            let origin = &inv["origins"][*path];
+            let code = field(&contents, path)?;
+            check(
+                origin["role"] == role
+                    && matches!(origin["kind"].as_str(), Some("generated" | "repaired"))
+                    && origin["origin"] == "offline_control"
+                    && shareable(&code.replace(['[', '{', '|'], " ")),
+            )?;
+            provenance[*path] =
+                json!({"kind":origin["kind"],"role":role,"receipt":hash(origin.to_string())});
+            src.insert((*path).into(), code.into());
+        }
+    }
+    check(json!(digests(&src)) == inv["files"] && hash(inv["files"].to_string()) == inv["tree"])?;
+    let mut files = base_files(src)?;
+    let example = &r["contract"]["examples"][0];
+    let op = field(example, "operation")?;
+    let unit = field(example, "unit")?;
+    let usage = match op {
+        "split" => {
+            "Enter a bill in cents and the participant mask. Check the remainder, exclusions and the updated balances against the approved examples."
+        }
+        _ => {
+            "Enter one local record. Check the displayed result against the approved examples and reopen the browser to test persistence."
+        }
+    };
+    let guide = format!(
+        r#"# Private browser app · {op} ({unit})
+
+{usage}
+
+This revision adds a locally persisted rule. Read app/src/domain.test.mjs for public examples, app/src/View.tsx for controls and app/src/storage.mjs for the saved format. Only one browser profile is supported. No account, server sync or hosted deployment is included.
+
+## Install and test
+
+Verify the archive and manifest with the separately supplied acceptance and public key first. Use a disposable offline host with the locked npm cache. From app run `sh ci.sh` then `npm test`. From the parent run `node serve.mjs` and open http://127.0.0.1:4173 in an isolated browser. Stop with Ctrl+C.
+
+## Backup and restore
+
+Keep the source archive and separately authorized replay file private. Use a fresh profile and replay the inputs in order. Check the final result after reload. Replaying restores the tested actions only. Keep a separate copy of your browser profile before replacing any data.
+
+## Troubleshooting
+
+If offline installation fails, verify the cache and lockfile on a clean host. If verification, reload or a result differs, stop and keep the prior copy. Do not edit the signed files.
+"#
+    );
+    files.insert("README.md".into(), guide);
+    files.insert(
+        "serve.mjs".into(),
+        include_str!("../../../../fixtures/creator-handoff/serve.mjs").into(),
+    );
+    files.insert("LICENSE".into(), LICENSE.into());
+    let receipt = field(a, "digest")?;
+    let key = hash(signer.public_key().as_ref());
+    let manifest = json!({"schema":"trial.browser.v2","origin":"offline_control","receipt":receipt,
+      "key":key,"source":inv["digest"],"tree":a["tree"],"distribution":a["distribution"],
+      "recipe":inv["recipe"],"provenance":provenance,"verification":hash(w["verdict"].to_string()),
+      "files":digests(&files)});
+    let bytes = manifest.to_string();
+    files.insert(
+        "manifest.sig".into(),
+        STANDARD.encode(signer.sign(bytes.as_bytes()).as_ref()),
+    );
+    files.insert("manifest.json".into(), bytes);
+    let raw = archive(&files)?;
+    check(raw.len() <= 400000)?;
+    let statement=json!({"schema":"trial.reproduction.v2","origin":"offline_control","archive":hash(&raw),
+      "manifest":hash(&files["manifest.json"]),"tree":a["tree"],"distribution":a["distribution"],
+      "receipt":receipt,"claim":"Separate operator and clean host rebuilt the exact source offline, passed public tests, reproduced accepted output and persistence without edits or assistance."}).to_string();
+    let independent = if app.vault.attested(statement.as_bytes()) {
+        "attested"
+    } else {
+        "pending"
+    };
+    let info = json!({"schema":manifest["schema"],"bytes":raw.len(),"digest":hash(&raw),"key":key,"statement":statement,
+       "receipt":receipt,"tree":a["tree"],"guide":hash(&files["README.md"]),"independent":independent});
+    Ok(Package {
+        info,
+        archive: STANDARD.encode(raw),
+    })
 }
 
 #[cfg(test)]

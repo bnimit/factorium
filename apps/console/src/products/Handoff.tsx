@@ -580,3 +580,114 @@ export function CreatorHandoff({
     </fieldset>
   );
 }
+
+export type TrialPackage = {
+  digest: string;
+  tree: string;
+  receipt: string;
+  bytes: number;
+  independent: string;
+  statement: string;
+  key: string;
+};
+export function TrialHandoff({
+  info,
+  work,
+  path,
+  act,
+}: {
+  info: TrialPackage;
+  work: import("./WorkPlan").TrialWork;
+  path: string;
+  act: import("./Evidence").TrialAction;
+}) {
+  const [error, fail] = useState(false);
+  async function download() {
+    try {
+      const { request } = await import("./Workspace");
+      const data = await request<{ archive: string }>(path + "/package");
+      await save(data.archive, info);
+      fail(false);
+    } catch {
+      fail(true);
+    }
+  }
+  function replay() {
+    const blob = new Blob([JSON.stringify([work.previous, work.accepted])], {
+      type: "application/json",
+    });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "private-replay.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+  }
+  return (
+    <section className="trial-source">
+      <h3>Private handoff</h3>
+      <strong>
+        {work.receipts.length === 15 && info.independent === "attested"
+          ? "Reproduced · Offline exercise"
+          : "Independent reproduction pending"}
+      </strong>
+      <p>
+        Accepted source, public tests, dependency lock, licences and guide.
+        Review before sharing. No publication or deployment.
+      </p>
+      <details>
+        <summary>Verification details</summary>
+        <p>Archive · {info.digest}</p>
+        <p>Source · {info.tree}</p>
+        <p>Acceptance · {info.receipt}</p>
+        <p>Signing key · {info.key}</p>
+      </details>
+      {!work.delivery ? (
+        <button
+          onClick={() =>
+            act("export_version", { digest: info.digest, consent: true })
+          }
+        >
+          Approve private source export
+        </button>
+      ) : (
+        <>
+          <button onClick={download}>Download signed archive</button>
+          {error && (
+            <p role="alert">
+              Download failed. Refresh and verify the accepted version.
+            </p>
+          )}
+          <p>
+            Optional replay includes both versions’ fictional inputs and
+            results. Keep it separate and private.
+          </p>
+          {!work.replay_consent ? (
+            <button
+              onClick={() =>
+                act("share_replay", { snapshot: info.receipt, consent: true })
+              }
+            >
+              Allow separate data export
+            </button>
+          ) : (
+            <button onClick={replay}>Download private replay</button>
+          )}
+          {info.independent === "attested" &&
+            work.receipts.length === 14 &&
+            work.replay_consent && (
+              <button
+                onClick={() =>
+                  act("confirm_reproduction", {
+                    digest: info.digest,
+                    statement: info.statement,
+                  })
+                }
+              >
+                Record offline reproduction
+              </button>
+            )}
+        </>
+      )}
+    </section>
+  );
+}

@@ -978,7 +978,7 @@ def signed_prefix(t, worker):
     return d
 
 
-def source_lineage(args, exercise=None, mutate=None, finish=None):
+def source_lineage(args, exercise=None, mutate=None, finish=None, export=False):
     import copy
     import author_worker
     import author_checks
@@ -1001,7 +1001,7 @@ const parts=[...m].map(x=>x==='0'?0:Math.floor(+c/count)+Number(i++ < +c%count))
 if(!/^[0-9]+$/.test(p)||+p>parts[0])throw Error('Invalid'); parts[0]-=+p;return parts.join(',')}""",
             "src/storage.mjs": "export const save=x=>localStorage.setItem('last',x); export const load=()=>localStorage.getItem('last')||''",
             "src/domain.test.mjs": """import test from 'node:test';import assert from 'node:assert/strict';import {split} from './domain.mjs';
-test('shares',()=>{assert.equal(split('11:110'),'6,5,0');assert.throws(()=>split('0:000'))})""",
+test('shares',()=>{assert.equal(split('11:110'), '6,5,0'); assert.throws(()=>split('0:000'))})""",
             "src/View.tsx": """import {useState} from 'react'; import {split} from './domain.mjs'; import {load,save} from './storage.mjs';import './style.css';
 export default function Bill(){const [value,set]=useState('');const [out,show]=useState(load());
 return <section><label>LABEL<input value={value} onChange={e=>set(e.target.value)}/></label>
@@ -1017,6 +1017,23 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
         }
 
     with workspace() as t:
+        if export:
+            t.policy["products"].update(
+                generation=True, build_broker="builder", evaluator="judge", preview=True
+            )
+            subprocess.run(
+                [
+                    "openssl",
+                    "genpkey",
+                    "-algorithm",
+                    "ED25519",
+                    "-outform",
+                    "DER",
+                    "-out",
+                    t.tmp / "creator-export.der",
+                ],
+                check=True,
+            )
         configure_graph(t)
 
         def worker(action="next", **kw):
@@ -1041,7 +1058,7 @@ export const load=()=>localStorage.getItem('last')||''"""
                 )
                 content[
                     "src/domain.test.mjs"
-                ] += ";test('payment',()=>assert.equal(split('11:11-3'),'3,5'))"
+                ] += "; test('payment',()=>assert.equal(split('11:11-3'), '3,5'))"
             if mutate:
                 mutate(content)
             initial = d
@@ -1606,3 +1623,158 @@ def behavior_change(args):
         print("PASS accepted change, backup, explicit rollback and preserved versions")
 
     source_lineage(args, finish=finish)
+
+
+def portable_product(args):
+    with workspace() as t:
+        d = start(t, NOTES[0])
+        assert d["handoff"] is None, "A draft cannot offer a source archive"
+
+    source_lineage(
+        args,
+        export=True,
+        finish=lambda t, d: delivery_check(t, accept_preview(t, d, "11:11-2"), args),
+    )
+
+
+def delivery_check(t, d, args):
+    import base64
+    import trial_evidence as proof
+    import verify_product
+    from author_checks import rejected
+    from portable_checks import attestations
+
+    path = t.run + "/package"
+    info = d["handoff"]
+    assert info and info["independent"] == "pending"
+    t.api(path, status=409)
+    grant = dict(digest=info["digest"], consent=True)
+    send(t, d, "export_version", 409, **(grant | dict(consent=False)))
+    send(t, d, "export_version", 409, **(grant | dict(digest="a" * 64)))
+    d = send(t, d, "export_version", **grant)
+    t.api(path, role="reviewer", status=403)
+    data = t.api(path)
+    assert data == t.api(path)
+    raw = base64.b64decode(data["archive"], validate=True)
+    assert all(
+        v not in raw
+        for v in (
+            b"11:11-2",
+            b"17:110-4",
+            b"private_key",
+            t.suite["salt"].encode(),
+            d["note"].encode(),
+        )
+    )
+    key = t.tmp / "public.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "pkey",
+            "-in",
+            t.tmp / "creator-export.der",
+            "-inform",
+            "DER",
+            "-pubout",
+            "-out",
+            key,
+        ],
+        check=True,
+    )
+    pins = [info["digest"], info["tree"], info["receipt"], key]
+    files, manifest = proof.inspect(raw, *pins)
+    candidate = t.tmp / "trial.tar"
+    candidate.write_bytes(raw)
+    dest = t.tmp / "trial-extracted"
+    subprocess.run(
+        [
+            "python3",
+            "-B",
+            "tools/trial_evidence.py",
+            candidate,
+            "--sha256",
+            pins[0],
+            "--tree",
+            pins[1],
+            "--receipt",
+            pins[2],
+            "--public-key",
+            key,
+            "--extract",
+            dest,
+        ],
+        check=True,
+    )
+    assert all((dest / path).read_bytes() == body for path, body in files.items())
+    from copy import deepcopy
+
+    source = "app/src/domain.mjs"
+    for kind in ("missing", "human", "shallow"):
+        altered = deepcopy(manifest)
+        if kind == "missing":
+            del altered["provenance"][source[4:]]
+        elif kind == "human":
+            altered["provenance"][source[4:]]["kind"] = "manual"
+        else:
+            altered.pop("verification")
+        message = t.tmp / "changed-manifest"
+        message.write_bytes(proof.canonical(altered))
+        sig = subprocess.check_output(
+            [
+                "openssl",
+                "pkeyutl",
+                "-sign",
+                "-rawin",
+                "-inkey",
+                t.tmp / "creator-export.der",
+                "-keyform",
+                "DER",
+                "-in",
+                message,
+            ]
+        )
+        bad = verify_product.pack(
+            files
+            | {
+                "manifest.json": message.read_bytes(),
+                "manifest.sig": base64.b64encode(sig),
+            }
+        )
+        rejected(proof.inspect, bad, proof.sha(bad), *pins[1:])
+    rejected(proof.inspect, raw, info["digest"], "0" * 64, *pins[2:])
+    for name in (
+        "app/package-lock.json",
+        "../data",
+        "private.txt",
+        "manifest.json",
+        "app/src/domain.mjs",
+        "manifest.sig",
+    ):
+        bad = verify_product.pack(files | {name: b"tampered"})
+        rejected(proof.inspect, bad, proof.sha(bad), *pins[1:])
+    w = d["tasks"]
+    denied = dict(snapshot=info["receipt"], consent=False)
+    send(t, d, "share_replay", 409, **denied)
+    d = send(t, d, "share_replay", snapshot=info["receipt"], consent=True)
+    replay = [w["previous"], w["accepted"]]
+    rejected(proof.reproduce, raw, *pins, [w["previous"], w["previous"]])
+    report = proof.reproduce(raw, *pins, replay)
+    assert (
+        report["independent"] == "pending"
+        and report["identical"]
+        and report["replay"] == "passed"
+    )
+    if args.browser:
+        browser(t, "package")
+    action = dict(digest=info["digest"], statement=info["statement"])
+    send(t, d, "confirm_reproduction", 409, **action)
+
+    def record():
+        d = send(t, t.api(t.run), "confirm_reproduction", **action)
+        assert len(d["tasks"]["receipts"]) == 15
+        send(t, d, "confirm_reproduction", 409, **action)
+
+    attestations(t, path, info, report, record)
+    print(
+        "PASS signed handoff, scoped replay, clean install, new behavior and pending independence"
+    )

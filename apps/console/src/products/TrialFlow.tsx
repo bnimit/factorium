@@ -321,6 +321,7 @@ export function TrialChanges({
       )}
       {a &&
         work.previous &&
+        !work.delivery &&
         !work.restored &&
         (!work.backup ? (
           <button onClick={() => act("backup_version", { snapshot: a.digest })}>

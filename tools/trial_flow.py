@@ -572,6 +572,8 @@ def main():
 
     from trial_checks import behavior_change
 
+    from trial_checks import portable_product
+
     parser = argparse.ArgumentParser()
     cases = {
         "readiness": readiness,
@@ -588,6 +590,7 @@ def main():
         "record_rules": record_rules,
         "preview_identity": preview_identity,
         "behavior_change": behavior_change,
+        "portable_product": portable_product,
     }
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)

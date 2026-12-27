@@ -13,6 +13,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         )
         .route("/v1/products/{id}/trials", get(current).post(create))
         .route("/v1/products/{id}/trials/{run}", get(view))
+        .route("/v1/products/{id}/trials/{run}/package", get(package))
         .route("/v1/products/{id}/trials/{run}/events", get(events))
         .route("/v1/products/{id}/trials/{run}/commands", post(command))
 }
@@ -357,6 +358,7 @@ async fn append(
         "subject_digest",
         "source_work",
         "verification_target",
+        "handoff",
         "repair_work",
         "can_sketch",
         "has_reviewer",
@@ -496,6 +498,7 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
     r["source_work"] = authoring::trial_source::contexts(&r)?;
     r["verification_target"] = verification::trial_target(s.app, &r)?;
     r["repair_work"] = repair::context(&r)?;
+    r["handoff"] = export::trial_package(s.app, &r).map_or(Value::Null, |p| p.info);
     r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
     Ok(r)
 }
@@ -585,6 +588,20 @@ async fn view(
     let r = load(&mut s, &d, Some(&run)).await?;
     s.finish(r).await
 }
+async fn package(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path((id, run)): Path<(String, String)>,
+) -> Api<Json<Value>> {
+    let (mut s, d) = access(&app, &h, &id, false).await?;
+    let r = load(&mut s, &d, Some(&run)).await?;
+    check(d["expired"] != true && d["creator"]["phase"] != "paused")?;
+    let package = export::trial_package(&app, &r)?;
+    check(r["tasks"]["delivery"] == package.info["digest"])?;
+    let mut out = package.info;
+    out["archive"] = json!(package.archive);
+    s.finish(out).await
+}
 async fn events(
     State(app): State<Arc<App>>,
     h: HeaderMap,
@@ -646,6 +663,41 @@ async fn command(
         }
     }
     match c.action.as_str() {
+        "export_version" => {
+            let info = r["handoff"].clone();
+            check(
+                info.is_object()
+                    && r["tasks"]["delivery"].is_null()
+                    && c.payload == json!({"digest":info["digest"],"consent":true}),
+            )?;
+            trial_plan::advance(&mut r, "documentation", json!({"guide":info["guide"]}))?;
+            trial_plan::advance(&mut r, "export", json!({"archive":info["digest"]}))?;
+            r["tasks"]["delivery"] = info["digest"].clone();
+        }
+        "share_replay" => {
+            let w = &r["tasks"];
+            check(
+                r["handoff"].is_object()
+                    && w["delivery"] == r["handoff"]["digest"]
+                    && w["replay_consent"].is_null()
+                    && c.payload == json!({"snapshot":w["accepted"]["digest"],"consent":true}),
+            )?;
+            r["tasks"]["replay_consent"] = json!(true);
+        }
+        "confirm_reproduction" => {
+            let info = r["handoff"].clone();
+            check(
+                info["independent"] == "attested"
+                    && r["tasks"]["delivery"] == info["digest"]
+                    && r["tasks"]["replay_consent"] == true
+                    && c.payload == json!({"digest":info["digest"],"statement":info["statement"]}),
+            )?;
+            trial_plan::advance(
+                &mut r,
+                "reproduction",
+                json!({"statement":hash(info["statement"].to_string())}),
+            )?;
+        }
         "accept_version" | "backup_version" | "restore_previous" => {
             trial_versions::action(&mut r, &c.action, c.payload)?
         }

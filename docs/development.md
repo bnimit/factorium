@@ -129,6 +129,20 @@ For `accept_version`, supply the current preview's `tree`, `lease`, `revision` a
 
 A second acceptance requires a successful migration and a signed preview of the new example. For `backup_version` provide the accepted digest as `snapshot`. For `restore_previous` send that backup digest as `backup`, the current accepted `revision` and `accept_loss` set to true after review. The revision increases on restore. Run `python3 -B tools/trial_flow.py --case behavior_change --browser --faults` to test both versions.
 
+### Verify a private handoff
+
+In a disposable debug workspace with creator signing enabled, send `export_version` with the current `handoff.digest` as `digest` and explicit `consent`. Read `GET /v1/products/{id}/trials/{run}/package` as the same owner. For optional replay, separately send `share_replay` with the accepted digest as `snapshot` and explicit `consent`. Keep both files private. Obtain the public key and three fingerprints independently of the archive.
+
+From a clean Factorium checkout with the pinned npm cache, Docker images and console dependencies provisioned, run this command in an isolated environment. Supply a new extraction directory.
+
+```sh
+python3 -B tools/trial_evidence.py product.tar --sha256 "$ARCHIVE" --tree "$TREE" --receipt "$ACCEPTED" --public-key public.pem --extract verified
+```
+
+Add `--replay private-replay.json` only with data consent. This runs the public tests, rebuilds the files and checks the original and changed examples, reload and reopen. A build difference is reported separately and stops confirmation. Inspect the included README before running anything. Stop on a missing pin, failed test, output mismatch or unexpected file. Never patch an accepted package in place.
+
+Independent confirmation uses the [creator handoff](products.md#download-an-accepted-counter) trust files. The operator and clean host must independently sign the exact returned statement after checking the source, tests, changed behavior and data outcome. A second key alone cannot establish host independence. Submit `confirm_reproduction` with the current digest and statement to record the offline exercise. Test with `python3 -B tools/trial_flow.py --case portable_product --browser --faults`.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.

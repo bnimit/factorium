@@ -150,7 +150,7 @@ def download(t, activity, op):
     )
 
 
-def attestations(t, path, info, report):
+def attestations(t, path, info, report, confirm=None):
     # Exercise only fictional, temporary trust roots. A replay never signs itself.
     statement = t.tmp / "statement"
     statement.write_bytes(info["statement"].encode())
@@ -208,6 +208,8 @@ def attestations(t, path, info, report):
     assert state() == "pending"
     install("host", "test-two")
     assert state() == "attested"
+    if confirm:
+        confirm()
     statement.write_bytes(b"different archive")
     install("reproducer", "test-one")
     assert state() == "pending"

@@ -1,3 +1,4 @@
+import { TrialHandoff, type TrialPackage } from "./Handoff";
 import { TrialRepair, type RepairState } from "./Changes";
 import {
   TrialSource,
@@ -14,6 +15,7 @@ import { TrialEvidence, type Study } from "./Evidence";
 import { TrialFeasibility, type Assessment } from "./Architecture";
 
 type Draft = {
+  handoff?: TrialPackage;
   design?: TrialDesign;
   tasks?: TrialWork & {
     recovery?: RepairState;
@@ -273,6 +275,15 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                                   work={d.tasks}
                                   act={act}
                                 >
+                                  {d.handoff && d.tasks && (
+                                    <TrialHandoff
+                                      key={d.handoff.digest}
+                                      info={d.handoff}
+                                      path={root + "/" + d.run}
+                                      work={d.tasks}
+                                      act={act}
+                                    />
+                                  )}
                                   <TrialRepair
                                     recovery={d.tasks?.recovery}
                                     last={d.tasks?.last_verified}

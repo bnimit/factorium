@@ -1,0 +1,199 @@
+"""Offline validation of a private browser handoff. No deployment authority."""
+import json
+import re
+from pathlib import Path
+
+import verify_product as archive
+from verify_product import canonical, require, sha
+
+
+def digest(s):
+    return isinstance(s, str) and re.fullmatch("[a-f0-9]{64}", s) is not None
+
+
+def pin(value):
+    return sha(canonical(value))
+
+
+def inspect(raw, expected, tree, acceptance, key):
+    import author_worker
+
+    require(len(raw) <= 400000 and sha(raw) == expected)
+    owned = {
+        path: role for role, paths in author_worker.PATHS.items() for path in paths
+    }
+    static = {
+        "ci.sh",
+        "imports.mjs",
+        "index.html",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+    }
+    support = {
+        "manifest.sig",
+        "manifest.json",
+        "README.md",
+        "LICENSE",
+        "DEPENDENCIES.json",
+        "serve.mjs",
+    }
+    files = archive.unpack(
+        raw, support | {"app/" + p for p in static | set(owned) | {"src/records.mjs"}}
+    )
+    require(support.issubset(files))
+    body = files["manifest.json"]
+    signer = archive.verify_signature(key, body, files["manifest.sig"])
+    m = json.loads(body, object_pairs_hook=archive.unique)
+    require(
+        canonical(m) == body
+        and set(m)
+        == set(
+            "schema origin receipt key source tree distribution recipe provenance verification files".split()
+        )
+    )
+    require(
+        m["schema"] == "trial.browser.v2"
+        and m["origin"] == "offline_control"
+        and signer == m["key"]
+    )
+    require(
+        m["tree"] == tree
+        and m["receipt"] == acceptance
+        and all(
+            digest(m[k])
+            for k in ("source", "distribution", "verification", "receipt", "tree")
+        )
+    )
+    require(
+        m["files"]
+        == {
+            k: sha(v)
+            for k, v in files.items()
+            if k not in ("manifest.sig", "manifest.json")
+        }
+    )
+    require(
+        files["serve.mjs"] == Path("fixtures/creator-handoff/serve.mjs").read_bytes()
+    )
+    source = archive.sources_of(files)
+    starter = author_worker.trial_starter(m["recipe"])
+    require(
+        set(source) == set(starter) | set(owned)
+        and pin(author_worker.inventory(source)) == tree
+    )
+    require(all(source[k] == v for k, v in starter.items() if k not in owned))
+    require(set(m["provenance"]) == set(owned))
+    for path, role in owned.items():
+        record = m["provenance"][path]
+        require(
+            set(record) == {"kind", "role", "receipt"}
+            and record["role"] == role
+            and record["kind"] in ("generated", "repaired")
+            and digest(record["receipt"])
+        )
+    return files, m
+
+
+def reproduce(raw, expected, tree, acceptance, key, replay):
+    import author_worker
+    import product_checks as qa
+
+    files, m = inspect(raw, expected, tree, acceptance, key)
+    require(isinstance(replay, list) and len(replay) == 2)
+    first, last = replay
+    for i, s in enumerate(replay, 1):
+        require(
+            s["schema"] == "trial.snapshot.v2"
+            and s["revision"] == i
+            and s["digest"] == pin({k: v for k, v in s.items() if k != "digest"})
+        )
+        require(
+            1 <= len(s["inputs"]) <= 8
+            and all(isinstance(v, str) and len(v.encode()) <= 256 for v in s["inputs"])
+        )
+    require(
+        first["digest"] == last["parent"]
+        and last["digest"] == acceptance
+        and last["tree"] == tree
+        and first["tree"] != tree
+        and last["distribution"] == m["distribution"]
+    )
+    actual, assets = author_worker.run_source(archive.sources_of(files))
+    rows = qa.browser_script(
+        "trial-observer.mjs",
+        dict(
+            assets=assets, prior=assets, prefix=first["inputs"], inputs=last["inputs"]
+        ),
+    )
+    require(
+        len(rows) == 2
+        and all(
+            r["clean"]
+            and r["local"]
+            and r["accessible"]
+            and r["fits"]
+            and len(r["values"]) == len(last["inputs"])
+            and r["before"] == r["migrated"] == first["output"]
+            and r["storage"]
+            and r["storage"] == rows[0]["storage"]
+            and r["values"][-1] == r["restored"] == r["reopened"] == last["output"]
+            for r in rows
+        )
+    )
+    return dict(
+        archive=expected,
+        manifest=sha(files["manifest.json"]),
+        receipt=acceptance,
+        tree=tree,
+        distribution=actual,
+        identical=actual == m["distribution"],
+        replay="passed",
+        independent="pending",
+    )
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--tree", required=True)
+    parser.add_argument("--receipt", required=True)
+    parser.add_argument("--public-key", type=Path, required=True)
+    parser.add_argument("--replay", type=Path)
+    parser.add_argument("--extract", type=Path)
+    args = parser.parse_args()
+    require(args.archive.stat().st_size <= 400000)
+    params = (
+        args.archive.read_bytes(),
+        args.sha256,
+        args.tree,
+        args.receipt,
+        args.public_key,
+    )
+    files, _ = inspect(*params)
+    if args.replay:
+        require(args.replay.stat().st_size <= 32000)
+        result = reproduce(
+            *params,
+            json.loads(args.replay.read_bytes(), object_pairs_hook=archive.unique),
+        )
+        print(json.dumps(result, sort_keys=True))
+        require(result["identical"])
+    if args.extract:
+        args.extract.mkdir(mode=0o700, exist_ok=False)
+        for name, data in files.items():
+            path = args.extract / name
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(data)
+    if not args.replay:
+        print(
+            "Manifest and accepted source verified. Rebuild and independent reproduction pending."
+        )
+
+
+if __name__ == "__main__":
+    main()

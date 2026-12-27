@@ -94,6 +94,12 @@ For example, ask to record a partial payment on a shared bill. Compare the origi
 
 Try the new example before accepting. If another tab changed the data, refresh and compare before continuing. **Back up current version** keeps a copy in this workspace. To roll back, review what will be replaced and confirm **Restore original**. The original becomes active and the newer snapshot remains in the backup. Deleting the trial removes access to both.
 
+#### Download an accepted change
+
+In a signed offline exercise, **Private handoff** appears after you accept the revised app and the operator enables signing. Compare the source, archive and acceptance fingerprints under **Verification details**. **Approve private source export** records your decision for those exact files. Download the signed archive and keep the fingerprints separately. The archive includes a private-use licence, dependency details, guide, public tests, locked source and manifest. Review generated files before sharing them. Approval finalizes this trial’s export. Review any rollback first.
+
+**Allow separate data export** makes a second download available for replay. It contains both versions’ fictional inputs, results and private identifiers. Keep this file separate from the archive. Deleting the trial cannot recall downloaded copies. A local replay leaves independent reproduction pending. Even an attested offline exercise cannot publish or deploy the app.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.
