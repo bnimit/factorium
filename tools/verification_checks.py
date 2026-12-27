@@ -189,6 +189,7 @@ def signed_report(t, d):
         d["tasks"]["versions"],
         t.suite,
         lambda message: control_signature(t, "judge", message),
+        d["tasks"].get("accepted"),
     )
 
 

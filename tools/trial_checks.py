@@ -862,7 +862,9 @@ def signing_gate(t):
         split=dict(
             invalid="9:000",
             valid=[["13:101", "7,0,6"], ["8:0111", "0,3,3,2"]],
-            changes={"Trim spaces around a bill": [[" 17:110 ", "9,8,0"]]},
+            changes={"Record a partial payment": [["17:110-4", "5,8,0"]]},
+            field="paid",
+            stored="2",
         ),
     )
     t.policy["products"]["trial_gate"] = dict(
@@ -976,7 +978,7 @@ def signed_prefix(t, worker):
     return d
 
 
-def source_lineage(args, exercise=None, mutate=None):
+def source_lineage(args, exercise=None, mutate=None, finish=None):
     import copy
     import author_worker
     import author_checks
@@ -992,10 +994,11 @@ let rem=Number(amount)%n;
 return Array.from(mask,d=>d==='1'?Math.floor(Number(amount)/n)+Number(rem-- > 0):0).join(',')}"""
             if not changed
             else """export function split(s){
-const [c,m]=s.trim().split(':');
+const [bill,p='0']=s.split('-');const [c,m]=bill.split(':');
 if(!/^[0-9]+$/.test(c)||!/^[01]*1[01]*$/.test(m))throw Error('Invalid');
 const count=m.replaceAll('0','').length;let i=0;
-return [...m].map(x=>x==='0'?0:Math.floor(+c/count)+Number(i++ < +c%count)).join(',')}""",
+const parts=[...m].map(x=>x==='0'?0:Math.floor(+c/count)+Number(i++ < +c%count));
+if(!/^[0-9]+$/.test(p)||+p>parts[0])throw Error('Invalid'); parts[0]-=+p;return parts.join(',')}""",
             "src/storage.mjs": "export const save=x=>localStorage.setItem('last',x); export const load=()=>localStorage.getItem('last')||''",
             "src/domain.test.mjs": """import test from 'node:test';import assert from 'node:assert/strict';import {split} from './domain.mjs';
 test('shares',()=>{assert.equal(split('11:110'),'6,5,0');assert.throws(()=>split('0:000'))})""",
@@ -1028,6 +1031,17 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
         for changed in (False, True):
             stage = "change" if changed else "code"
             content = files(changed)
+            if changed:
+                content["src/storage.mjs"] = """export function save(x,s){localStorage.setItem('last',x);localStorage.setItem('paid',s.split('-')[1]||'0')}
+export const load=()=>localStorage.getItem('last')||''"""
+                content["src/View.tsx"] = (
+                    content["src/View.tsx"]
+                    .replace("optional spaces", "optional partial payment")
+                    .replace("save(v)", "save(v,value)")
+                )
+                content[
+                    "src/domain.test.mjs"
+                ] += ";test('payment',()=>assert.equal(split('11:11-3'),'3,5'))"
             if mutate:
                 mutate(content)
             initial = d
@@ -1095,6 +1109,14 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
                     for k in ctx["write"]
                     if sha(content[k].encode()) != ctx["preimages"].get(k)
                 }
+                if changed and role == "backend":
+                    send(
+                        t,
+                        d,
+                        "submit_patch",
+                        409,
+                        **signed(batch({"src/domain.mjs": owned["src/domain.mjs"]})),
+                    )
                 proposal = batch(owned)
                 args_ok = signed(proposal)
                 if args.faults:
@@ -1182,11 +1204,27 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
             if not changed:
                 original = version
                 old_dist = dist
-                change = dict(parent=inv["tree"], request="Trim spaces around a bill")
+                change = dict(
+                    parent=inv["tree"],
+                    request="Record a partial payment",
+                    example="11:11-2",
+                    expected="4,5",
+                    consent=True,
+                    local_only=True,
+                )
                 send(t, d, "begin_change", 409, **change)
                 from verification_checks import evaluated
 
                 d = evaluated(t, d)
+                send(t, d, "begin_change", 409, **change)
+                d = accept_preview(t, d, "11:11")
+                change["base"] = d["tasks"]["accepted"]["digest"]
+                for key, value in [
+                    ("consent", False),
+                    ("local_only", False),
+                    ("base", "a" * 64),
+                ]:
+                    send(t, d, "begin_change", 409, **(change | {key: value}))
                 send(t, d, "begin_change", 409, **(change | dict(parent="0" * 64)))
                 d = send(t, d, "begin_change", **change)
             else:
@@ -1196,9 +1234,11 @@ createRoot(document.querySelector('#app')!).render(<Bill/>);""".replace(
                     and old_dist != dist
                 )
                 assert inv["origins"]["src/domain.mjs"]["generation"] == 2
-                assert inv["origins"]["src/storage.mjs"]["generation"] == 1
+                assert inv["origins"]["src/storage.mjs"]["generation"] == 2
                 d = evaluated(t, d)
                 assert len(d["tasks"]["receipts"]) == 11
+        if finish:
+            return finish(t, d)
         t.restart()
         assert t.api(t.run)["tasks"]["versions"] == versions
         assert not Stream.calls and "domain.mjs" not in json.dumps(
@@ -1453,6 +1493,7 @@ def preview_step(t, d, value="1001:101"):
         d["tasks"]["preview"],
         d["tasks"]["versions"],
         lambda msg: control_signature(t, "judge", msg),
+        d["tasks"].get("accepted"),
     )
     return d, report
 
@@ -1513,3 +1554,55 @@ def preview_identity(args):
         print("PASS private preview, stale scope, pause, cancellation and withdrawal")
 
     source_lineage(args, exercise)
+
+
+def accept_preview(t, d, value):
+    tree = d["tasks"]["last_verified"]["tree"]
+    d = send(t, d, "open_preview", tree=tree)
+    d, proof = preview_step(t, d, value)
+    d = send(t, d, "apply_frame", **proof)
+    p = d["tasks"]["preview"]
+    data = dict(
+        tree=tree,
+        lease=p["lease"],
+        revision=p["revision"],
+        observation=p["observation"],
+    )
+    send(t, d, "accept_version", 409, **(data | dict(revision=0)))
+    return send(t, d, "accept_version", **data)
+
+
+def behavior_change(args):
+    def finish(t, d):
+        from author_checks import rejected
+        from creation_verifier import migration_checks
+        from unittest.mock import patch
+
+        w = d["tasks"]
+        snap = w["accepted"]
+        params = [{}, {}, snap, w["change"], t.suite["split"]]
+        rejected(migration_checks, {}, {}, snap | {"output": "lost"}, *params[3:])
+        with patch("product_checks.browser_script", return_value=[]) as interrupted:
+            rejected(migration_checks, *params)
+            assert interrupted.called
+        assert t.api(t.run)["tasks"]["accepted"] == snap
+        d = accept_preview(t, d, "11:11-2")
+        w = d["tasks"]
+        assert w["accepted"]["output"] == "4,5" and w["previous"]["output"] == "6,5"
+        if args.browser:
+            browser(t, "accepted")
+        d = send(t, d, "backup_version", snapshot=w["accepted"]["digest"])
+        key = d["tasks"]["backup"]["digest"]
+        data = dict(backup=key, revision=w["accepted"]["revision"], accept_loss=True)
+        send(t, d, "restore_previous", 409, **(data | dict(revision=0)))
+        send(t, d, "restore_previous", 409, **(data | dict(accept_loss=False)))
+        send(t, d, "restore_previous", 409, **(data | dict(backup="0" * 64)))
+        restored = send(t, d, "restore_previous", **data)["tasks"]
+        assert (
+            restored["accepted"]["output"] == "6,5"
+            and restored["backup"]["output"] == "4,5"
+        )
+        assert len(restored["versions"]) == 2
+        print("PASS accepted change, backup, explicit rollback and preserved versions")
+
+    source_lineage(args, finish=finish)

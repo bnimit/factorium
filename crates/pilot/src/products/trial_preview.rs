@@ -17,6 +17,7 @@ fn eligible(r: &Value) -> bool {
         && r["paused"] == false
         && r["incident"].is_null()
         && w["held"] == 0
+        && w["restored"].is_null()
         && w["verdict"]["outcome"] == "pass"
         && v["tree"] == w["verdict"]["target"]["tree"]
         && w["versions"]
@@ -35,6 +36,7 @@ fn current(r: &Value, actor: &str, at: u64) -> bool {
         && p["actor"] == actor
         && p["product"] == r["product"]
         && p["run"] == r["run"]
+        && p["base"] == w["accepted"]["digest"]
         && p["head"] == w["head"]
         && p["tree"] == w["last_verified"]["tree"]
         && p["inventory"] == w["last_verified"]["inventory"]
@@ -55,11 +57,15 @@ pub(super) fn action(app: &App, r: &mut Value, name: &str, payload: Value, key: 
     let e = verification::evaluator(app).ok_or(S::CONFLICT)?;
     check(eligible(r))?;
     if name == "open_preview" {
-        check(p.is_null() && payload == json!({"tree":v["tree"]}))?;
+        check(
+            w["accepted"]["tree"] != v["tree"]
+                && p.is_null()
+                && payload == json!({"tree":v["tree"]}),
+        )?;
         let until = (now() + 900).min(w["graph"]["until"].as_u64().ok_or(BAD)?);
         let target = json!({"schema":"trial.preview.v2","actor":actor,"product":r["product"],"run":r["run"],
           "lease":key,"until":until,"tree":v["tree"],"inventory":v["inventory"],"distribution":v["distribution"],
-          "head":w["head"],"harness":e.harness,"revision":0,"inputs":[],"pending":false});
+          "base":w["accepted"]["digest"],"head":w["head"],"harness":e.harness,"revision":0,"inputs":[],"pending":false});
         r["tasks"]["preview"] = target;
         return Ok(());
     }

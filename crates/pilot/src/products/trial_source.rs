@@ -165,18 +165,7 @@ pub(in crate::pilot::products) fn action(
     let w = &r["tasks"];
     check(w["state"] == "blocked" && r["paused"] == false)?;
     if name == "begin_change" {
-        check(
-            w["receipts"].as_array().ok_or(BAD)?.len() == 8
-                && w["verdict"]["outcome"] == "pass"
-                && w["verdict"]["target"]["tree"] == payload["parent"]
-                && w["change"].is_null()
-                && payload["parent"].is_string()
-                && payload["parent"] == w["versions"][0]["inventory"]["tree"]
-                && payload.as_object().is_some_and(|p| p.len() == 2)
-                && factorium_domain::product_design::label(field(&payload, "request")?),
-        )?;
-        r["tasks"]["change"] = payload;
-        return Ok(());
+        return trial_versions::begin(r, payload);
     }
     let raw = &payload["batch"];
     let proof = &payload["proof"];
@@ -186,6 +175,13 @@ pub(in crate::pilot::products) fn action(
     let ctx = &r["source_work"][role];
     check(ctx.is_object() && ctx["role"] == *role)?;
     validate(&b, ctx, &r["contract"]["examples"])?;
+    if ctx["stage"] == "change" {
+        for path in ["src/domain.mjs", "src/storage.mjs", "src/View.tsx"] {
+            if ctx["write"].as_array().ok_or(BAD)?.contains(&json!(path)) {
+                check(b.patches.iter().any(|patch| patch.path == path))?;
+            }
+        }
+    }
     let stage = field(ctx, "stage")?.to_owned();
     let request = trial_plan::request(r, &stage, role, ctx, &ctx["write"]);
     let price = trial_plan::verify(app, r, &request, proof, &hash(raw.to_string()))?;

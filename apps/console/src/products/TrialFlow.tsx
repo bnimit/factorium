@@ -12,6 +12,7 @@ export type Lease = {
   inputs: string[];
   pending: boolean;
   output?: string;
+  observation?: string;
 };
 
 export function TrialPreview({
@@ -38,6 +39,7 @@ export function TrialPreview({
   )
     return null;
   const tree = work.verdict.target.tree;
+  if (work.restored || work.accepted?.tree === tree) return null;
   if (!p)
     return (
       <button onClick={() => act("open_preview", { tree })}>
@@ -175,6 +177,180 @@ export function TrialFlow({ work }: { work: TrialWork }) {
             .join(" → ")}
         </p>
       )}
+    </section>
+  );
+}
+
+export type TrialSnapshot = {
+  digest: string;
+  revision: number;
+  tree: string;
+  output: string;
+  inputs: string[];
+};
+export function TrialChanges({
+  work,
+  act,
+}: {
+  work: TrialWork;
+  act: TrialAction;
+}) {
+  const a = work.accepted,
+    p = work.preview,
+    change = work.change;
+  const [request, write] = useState(""),
+    [example, enter] = useState(""),
+    [expected, predict] = useState(""),
+    [consent, approve] = useState(false),
+    [loss, review] = useState(false);
+  const ready =
+    p?.observation &&
+    Date.now() < p.until * 1000 &&
+    !p.pending &&
+    p.output &&
+    p.tree !== a?.tree &&
+    (!change || p.inputs.at(-1) === change.example);
+  if (!a && !ready) return null;
+  return (
+    <section className="trial-source">
+      {a && (
+        <>
+          <h3>
+            {work.restored
+              ? "Original restored"
+              : work.previous
+                ? "Accepted revision"
+                : "Accepted original"}
+          </h3>
+          <p>
+            Version {a.tree.slice(0, 12)} · Data revision {a.revision}
+          </p>
+          <p>
+            {a.inputs.at(-1)} → <output>{a.output}</output>
+          </p>
+          {work.previous && !work.restored && (
+            <>
+              <h4>Before the change</h4>
+              <p>
+                {work.previous.inputs.at(-1)} →{" "}
+                <output>{work.previous.output}</output>
+              </p>
+            </>
+          )}
+        </>
+      )}
+      {ready && (
+        <button
+          className="primary"
+          onClick={() =>
+            act("accept_version", {
+              lease: p.lease,
+              tree: p.tree,
+              revision: p.revision,
+              observation: p.observation,
+            })
+          }
+        >
+          Accept this version
+        </button>
+      )}
+      {a && !p && !change && (
+        <>
+          <h4>What should change?</h4>
+          <label>
+            Describe one new rule
+            <input
+              value={request}
+              maxLength={100}
+              onChange={(e) => write(e.target.value)}
+            />
+          </label>
+          <label>
+            New fictional input
+            <input
+              value={example}
+              maxLength={100}
+              onChange={(e) => enter(e.target.value)}
+            />
+          </label>
+          <label>
+            Expected result
+            <input
+              value={expected}
+              maxLength={100}
+              onChange={(e) => predict(e.target.value)}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => approve(e.target.checked)}
+            />{" "}
+            I agree to share the request and example for local review and test a
+            copy of this snapshot. No new services or device access.
+          </label>
+          <button
+            disabled={
+              !consent || !request.trim() || !example.trim() || !expected.trim()
+            }
+            onClick={() =>
+              act("begin_change", {
+                parent: a.tree,
+                base: a.digest,
+                request,
+                example,
+                expected,
+                local_only: true,
+                consent,
+              })
+            }
+          >
+            Request change
+          </button>
+        </>
+      )}
+      {a && change && !work.previous && (
+        <p>
+          Requested · {change.request}. After verification, try {change.example}{" "}
+          and compare the result before accepting.
+        </p>
+      )}
+      {work.restored && (
+        <p>The newer result remains in the backup · {work.backup?.output}</p>
+      )}
+      {a &&
+        work.previous &&
+        !work.restored &&
+        (!work.backup ? (
+          <button onClick={() => act("backup_version", { snapshot: a.digest })}>
+            Back up current version
+          </button>
+        ) : (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={loss}
+                onChange={(e) => review(e.target.checked)}
+              />{" "}
+              I reviewed the backup. Restoring replaces current data with the
+              original snapshot and removes later edits from the active version.
+            </label>
+            <button
+              disabled={!loss}
+              onClick={() =>
+                act("restore_previous", {
+                  backup: work.backup?.digest,
+                  revision: a.revision,
+                  accept_loss: loss,
+                })
+              }
+            >
+              Restore original
+            </button>
+          </>
+        ))}
     </section>
   );
 }

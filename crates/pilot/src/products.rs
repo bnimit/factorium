@@ -44,6 +44,8 @@ mod tasks;
 pub(crate) mod tools;
 #[path = "products/trial_preview.rs"]
 mod trial_preview;
+#[path = "products/trial_versions.rs"]
+mod trial_versions;
 #[path = "products/trials.rs"]
 pub(in crate::pilot) mod trials;
 #[path = "products/verdicts.rs"]

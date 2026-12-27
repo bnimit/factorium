@@ -279,6 +279,18 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+  } else if (stage === "accepted") {
+    await see("Accepted revision");
+    await see("4,5");
+    await see("6,5");
+    await area
+      .getByRole("button", { name: "Back up current version" })
+      .waitFor();
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

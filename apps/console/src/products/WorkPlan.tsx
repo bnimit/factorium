@@ -1,4 +1,10 @@
-import { TrialFlow, TrialPreview, type Lease } from "./TrialFlow";
+import {
+  TrialFlow,
+  TrialPreview,
+  TrialChanges,
+  type Lease,
+  type TrialSnapshot,
+} from "./TrialFlow";
 import { useState, useEffect } from "react";
 import { ReviewedTurn, type Commit } from "./Conversation";
 import type { Product } from "./Workspace";
@@ -403,7 +409,11 @@ export type TrialWork = {
   preview?: Lease;
   verdict?: import("./SourceWork").TrialVerdict;
   versions?: import("./SourceWork").TrialVersion[];
-  change?: { request: string };
+  change?: { request: string; example: string };
+  accepted?: TrialSnapshot;
+  previous?: TrialSnapshot;
+  backup?: TrialSnapshot;
+  restored?: boolean;
   graph: {
     stages: [string, string][];
     profile?: string;
@@ -515,6 +525,7 @@ export function TrialPlan({
         <>
           <TrialHealth work={work} />
           <TrialPreview work={work} act={act} />
+          <TrialChanges work={work} act={act} />
           <TrialFlow work={work} />
           {work.graph.profile === "browser-records-v2" && (
             <strong>Related records · Local</strong>

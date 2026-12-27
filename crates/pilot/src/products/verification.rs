@@ -381,6 +381,14 @@ pub(super) fn trial_target(app: &App, r: &Value) -> Api<Value> {
     };
     let inv = latest(w)?;
     let mut criteria = json!(verdicts::TRIAL_CHECKS);
+    if stage == "retest" {
+        check(
+            w["accepted"]["digest"].is_string() && w["change"]["base"] == w["accepted"]["digest"],
+        )?;
+        for test in ["baseline", "migration", "new_field", "change_example"] {
+            criteria.as_array_mut().ok_or(BAD)?.push(json!(test));
+        }
+    }
     let mut examples = vec![];
     for item in r["contract"]["examples"].as_array().ok_or(BAD)? {
         criteria.as_array_mut().ok_or(BAD)?.push(item["id"].clone());

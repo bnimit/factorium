@@ -70,7 +70,7 @@ Use a separate storage scope per app on an origin you control. This requires bro
 
 A separate evaluator rebuilds the same files twice and checks the app in narrow and wide browser windows. **Independent verification** shows results for the creator examples, additional inputs, invalid entries, keyboard access, layout, storage, resource limits and unexpected requests. The evaluator keeps private test cases and expected results out of author instructions.
 
-Only a complete passing report for the current version permits a change. The critic can flag a concern but cannot certify the app. A passing offline report covers the tested interactions only. It does not grant permission to publish.
+Only a complete passing report for the current version permits a preview. The critic can flag a concern but cannot certify the app. A passing offline report covers the tested interactions only. It does not grant permission to publish.
 
 #### Review a repair
 
@@ -85,6 +85,14 @@ A worker interruption allows one request to recheck the same files without chang
 **Agent handoffs** shows all 20 roles. Zoom or select a role with the keyboard to inspect recorded work. **Review activity** lists saved events and timing. If the history is incomplete, reload and ask the operator to check the audit trail before continuing. Simulated costs describe the offline exercise.
 
 After a pass, **Open private preview** lets you try fictional inputs. Each result comes from the rebuilt app running in an isolated browser. Only the resulting text appears here. A separate offline evaluator must be running to answer. Check the version and expiry above the input. **Close preview** discards the current session. Pausing, withdrawing or changing the reviewed version also ends access. Inputs remain in encrypted history until removal. A preview is private and has no deployment URL.
+
+#### Accept a result and request a change
+
+Try a valid example in **Verified preview** and choose **Accept this version**. Factorium saves an encrypted snapshot of the fictional inputs, result and exact version. For a local app, describe one new rule, give an input that distinguishes it and enter the expected result. Confirm which details can be shared for local review. New permissions or services require a new scope review. The request starts no model call.
+
+For example, ask to record a partial payment on a shared bill. Compare the original shares with the remaining balances. The independent evaluator must show that the original fails the new example, the updated app preserves the old result during migration, and the new field and outcome survive reopening. A separate evaluator must provide checks for the requested change. An unsupported request cannot pass by changing only a label.
+
+Try the new example before accepting. If another tab changed the data, refresh and compare before continuing. **Back up current version** keeps a copy in this workspace. To roll back, review what will be replaced and confirm **Restore original**. The original becomes active and the newer snapshot remains in the backup. Deleting the trial removes access to both.
 
 ### Choose the first release
 

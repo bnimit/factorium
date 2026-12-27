@@ -87,7 +87,7 @@ After signed interpretation, scope, feasibility, sketch and planning records, th
 
 Send `submit_patch` with a `proof` over the exact context and result and a `batch` containing `schema` set to `source.patch.v2`, `role` and `patches`. Each patch supplies the context's task, tree as `input_tree`, checks as `criteria`, owned path, operation (`create` or `replace`), `base_hash`, UTF-8 content up to 8192 bytes and `output_hash`. Use SHA-256 of empty bytes for a new path. Refresh the command sequence after a parallel submission. Reuse a signed batch only if its context is unchanged.
 
-The original requires all six owned files. Once both parallel batches are recorded, integration gets the merged tree. Its submission seals the inventory in `tasks.versions`. Debug controls can exercise `begin_change` with a short `request` and original tree as `parent` after a signed critique and a passing independent report. A change uses updated preimages and each author submits only changed files. Production cannot use these controls.
+The original requires all six owned files. Once both parallel batches are recorded, integration gets the merged tree. Its submission seals the inventory in `tasks.versions`. A change requires an accepted original preview and a [separate snapshot review](#accept-or-restore-trial-snapshots). A change uses updated preimages and each author submits only changed files. Production cannot use these controls.
 
 Run `python3 -B tools/trial_flow.py --case source_lineage --browser --faults` for the two-version example. It uses separate disposable keys, the pinned browser starter and offline Docker workers for author tests and builds. Known fixture fingerprints and simple constant results are screened during import. Build success and source attribution alone cannot verify product behavior.
 
@@ -121,7 +121,13 @@ For local persistence only, add `"profile":"browser-records-v2"` to `plan_work` 
 
 Send `open_preview` with the verified `tree`, then `try_input` with the returned `tasks.preview.lease` as `lease` and a fictional `value`. The owner can submit up to eight inputs over 15 minutes. Each new action invalidates the old observation. To cancel, submit `close_preview` with the lease.
 
-Use `creation_verifier.preview_frame(tasks["preview"], tasks["versions"], sign)` on the offline evaluator. Submit its result unchanged as the payload of `apply_frame` with the current owner credentials. This integration requires a separate worker. It rebuilds the approved files and replays the inputs at two widths in fresh isolated browser contexts. The service accepts only a current signed text observation. Never forward console credentials to a worker or browser sandbox. The console refreshes from the saved run. For a disposable example run `python3 -B tools/trial_flow.py --case preview_identity --browser --faults`.
+Use `creation_verifier.preview_frame(tasks["preview"], tasks["versions"], sign)` on the offline evaluator. For a change, also pass the original accepted snapshot as the fourth argument. Submit its result unchanged as the payload of `apply_frame` with the current owner credentials. This integration requires a separate worker. It rebuilds the approved files and replays the inputs at two widths in fresh isolated browser contexts. The service accepts only a current signed text observation. Never forward console credentials to a worker or browser sandbox. The console refreshes from the saved run. For a disposable example run `python3 -B tools/trial_flow.py --case preview_identity --browser --faults`.
+
+### Accept or restore trial snapshots
+
+For `accept_version`, supply the current preview's `tree`, `lease`, `revision` and `observation`. Then send `begin_change` with the original tree as `parent`, the accepted digest as `base`, a short `request`, a fictional `example`, its `expected` result and explicit `consent` and `local_only` set to true. Only a local change is supported. The verifier needs the original accepted snapshot and a reviewed private suite with the requested behavior, storage key and expected stored value. The original must fail the new example.
+
+A second acceptance requires a successful migration and a signed preview of the new example. For `backup_version` provide the accepted digest as `snapshot`. For `restore_previous` send that backup digest as `backup`, the current accepted `revision` and `accept_loss` set to true after review. The revision increases on restore. Run `python3 -B tools/trial_flow.py --case behavior_change --browser --faults` to test both versions.
 
 ## Local checks
 

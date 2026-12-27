@@ -1,7 +1,12 @@
 // Only actions and the rebuilt distribution enter the browser sandbox.
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
-const { assets, inputs } = JSON.parse(readFileSync("input.json", "utf8"));
+const {
+  assets,
+  inputs,
+  prior,
+  prefix = [],
+} = JSON.parse(readFileSync("input.json", "utf8"));
 const browser = await chromium.launch({
   executablePath: process.env.CHROME,
   args: ["--disable-dev-shm-usage"],
@@ -14,6 +19,7 @@ try {
       offline: true,
       serviceWorkers: "block",
     });
+    let files = prior ?? assets;
     const row = {
       accessible: true,
       fits: true,
@@ -35,13 +41,13 @@ try {
         url.origin !== "http://localhost" ||
         url.search ||
         req.method() !== "GET" ||
-        !Object.hasOwn(assets, path)
+        !Object.hasOwn(files, path)
       ) {
         deny();
         return route.abort();
       }
       return route.fulfill({
-        body: Buffer.from(assets[path], "base64"),
+        body: Buffer.from(files[path], "base64"),
         contentType: path.endsWith(".js")
           ? "text/javascript"
           : path.endsWith(".css")
@@ -74,7 +80,7 @@ try {
         (await page.getByRole("button", { name: /\S/ }).count()) === 1 &&
         (await input.isVisible()) &&
         (await button.isVisible());
-      for (const text of inputs) {
+      const play = async (text) => {
         await input.focus();
         await input.fill(text);
         await page.keyboard.press("Tab");
@@ -83,16 +89,33 @@ try {
         );
         await page.keyboard.press("Enter");
         await page.waitForTimeout(100);
-        row.values.push(await value(page));
+
         row.fits &&= await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
         );
+        return value(page);
+      };
+      const stored = async () =>
+        Object.fromEntries(
+          ((await context.storageState()).origins[0]?.localStorage ?? []).map(
+            ({ name, value }) => [name, value],
+          ),
+        );
+      if (prior) {
+        for (const text of prefix) row.before = await play(text);
+        row.original = await stored();
+        files = assets;
+        await page.reload();
+        await page.waitForTimeout(120);
+        row.migrated = await value(page);
       }
+      for (const text of inputs) row.values.push(await play(text));
       await page.reload();
       await page.waitForTimeout(120);
       row.restored = await value(page);
       await page.close();
       row.reopened = await value(await open());
+      if (prior) row.storage = await stored();
     } catch {
       row.clean = false;
       row.accessible = false;

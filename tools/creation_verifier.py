@@ -229,7 +229,63 @@ def trial_observe(assets, suite, target):
     return checks
 
 
-def trial_report(target, versions, suite, sign):
+def migration_checks(assets, old, snapshot, change, entry):
+    import product_checks as qa
+
+    example = change["example"]
+    require(
+        snapshot["digest"] == change["base"] and snapshot["tree"] == change["parent"]
+    )
+    body = {k: v for k, v in snapshot.items() if k != "digest"}
+    require(sha(canonical(body)) == snapshot["digest"])
+
+    def observe(files, **options):
+        rows = qa.browser_script(
+            "trial-observer.mjs", dict(assets=files, inputs=[example], **options)
+        )
+        require(
+            len(rows) == 2
+            and all(
+                row["clean"]
+                and row["local"]
+                and row["accessible"]
+                and row["fits"]
+                and len(row["values"]) == 1
+                for row in rows
+            )
+        )
+        return rows
+
+    baseline = observe(old)
+    rows = observe(assets, prior=old, prefix=snapshot["inputs"])
+
+    def matches(v):
+        return sha(v.encode()) == change["output"]
+
+    def grade(predicate):
+        return "pass" if all(predicate(row) for row in rows) else "failed"
+
+    return dict(
+        baseline="pass"
+        if all(not matches(row["values"][0]) for row in baseline)
+        else "failed",
+        migration=grade(
+            lambda r: r["before"] == r["migrated"] == snapshot["output"]
+            and bool(r["original"])
+        ),
+        new_field=grade(
+            lambda r: entry["field"] not in r["original"]
+            and r["storage"].get(entry["field"]) == entry["stored"]
+        ),
+        change_example=grade(
+            lambda r: matches(r["values"][0])
+            and matches(r["restored"])
+            and matches(r["reopened"])
+        ),
+    )
+
+
+def trial_report(target, versions, suite, sign, snapshot=None):
     """Offline verifier. The signing capability and comparison data stay on the host."""
     import author_worker
     import product_checks as qa
@@ -255,6 +311,19 @@ def trial_report(target, versions, suite, sign):
     rebuilt, assets, _ = qa.build(source)
     require(dist == rebuilt)
     checks = trial_observe(assets, suite, target)
+    if target["stage"] == "retest":
+        require(snapshot is not None and len(versions) == 2)
+        prior, old, _ = qa.build(author_worker.trial_source(versions[:1]))
+        require(prior == snapshot["distribution"])
+        checks.update(
+            migration_checks(
+                assets,
+                old,
+                snapshot,
+                target["change"],
+                suite[target["examples"][0]["operation"]],
+            )
+        )
     checks["rebuild"] = "pass"
     require(set(checks) == set(target["criteria"]) and time() < target["until"])
     report = dict(target=sha(canonical(target)), distribution=dist, checks=checks)
@@ -263,7 +332,7 @@ def trial_report(target, versions, suite, sign):
     return dict(report=report, signatures=signatures)
 
 
-def preview_frame(target, versions, sign):
+def preview_frame(target, versions, sign, snapshot=None):
     """Run a bounded fictional interaction in a fresh, offline browser."""
     from time import time
     import author_worker
@@ -286,7 +355,26 @@ def preview_frame(target, versions, sign):
     )
     dist, assets, _ = qa.build(author_worker.trial_source(versions))
     require(dist == target["distribution"])
-    rows = qa.browser_script("trial-observer.mjs", dict(assets=assets, inputs=inputs))
+    options = {}
+    if len(versions) == 2:
+        require(
+            snapshot is not None
+            and target["base"] == snapshot["digest"] == inv["change"]["base"]
+            and sha(canonical({k: v for k, v in snapshot.items() if k != "digest"}))
+            == snapshot["digest"]
+        )
+        original, old, _ = qa.build(author_worker.trial_source(versions[:1]))
+        require(original == snapshot["distribution"])
+        options = dict(prior=old, prefix=snapshot["inputs"])
+    rows = qa.browser_script(
+        "trial-observer.mjs", dict(assets=assets, inputs=inputs, **options)
+    )
+    if options:
+        require(
+            all(
+                r.get("before") == r.get("migrated") == snapshot["output"] for r in rows
+            )
+        )
     require(
         len(rows) == 2
         and all(

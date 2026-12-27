@@ -646,6 +646,9 @@ async fn command(
         }
     }
     match c.action.as_str() {
+        "accept_version" | "backup_version" | "restore_previous" => {
+            trial_versions::action(&mut r, &c.action, c.payload)?
+        }
         "open_preview" | "try_input" | "apply_frame" | "close_preview" => {
             trial_preview::action(s.app, &mut r, &c.action, c.payload, &c.command_id)?;
         }
