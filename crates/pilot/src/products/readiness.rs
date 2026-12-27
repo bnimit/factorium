@@ -91,6 +91,17 @@ fn evidence(g: &Gate, s: &TrialScopeV2, pin: &str, name: &str, role: &str) -> Re
     Ok(c.expires_ms)
 }
 
+/// Re-read the complete signed file set at each decision boundary.
+pub(super) fn current(gate: &Gate) -> Result<(TrialScopeV2, String)> {
+    let current = Gate::open(gate.root.clone(), false)?;
+    ensure!(current.pin == gate.pin);
+    let (scope, pin) = overlay(&current)?;
+    for (name, role) in CHECKS {
+        evidence(&current, &scope, &pin, name, role)?;
+    }
+    Ok((scope, pin))
+}
+
 pub(super) fn report(root: PathBuf) -> Value {
     let mut report = json!({"schema":"trial.readiness.v2","origin":ORIGIN,"dispatch":false,
         "status":"blocked","expires_ms":null,"checks":{},"blockers":["module"]});

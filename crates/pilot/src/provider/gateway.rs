@@ -3,9 +3,17 @@ use super::*;
 pub struct Provider {
     pub(super) adapter: Adapter,
     client: reqwest::Client,
-    endpoint: String,
+    pub(super) endpoint: String,
     key: reqwest::header::HeaderValue,
     pub(super) tariff: Tariff,
+}
+impl Adapter {
+    pub fn direct_endpoint(self) -> &'static str {
+        match self {
+            Self::Openai => "https://api.openai.com/v1/responses",
+            Self::Anthropic => "https://api.anthropic.com/v1/messages",
+        }
+    }
 }
 impl Provider {
     pub fn new(tariff: Tariff, key: &str) -> Result<Self> {
@@ -27,12 +35,7 @@ impl Provider {
         Ok(Self {
             adapter,
             client: client()?,
-            endpoint: if openai {
-                "https://api.openai.com/v1/responses"
-            } else {
-                "https://api.anthropic.com/v1/messages"
-            }
-            .into(),
+            endpoint: adapter.direct_endpoint().into(),
             tariff,
             key,
         })

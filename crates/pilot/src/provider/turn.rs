@@ -248,10 +248,22 @@ impl Tariff {
             .unwrap_or(i64::MAX)
     }
 }
+pub(super) enum TurnMode {
+    Advisory(mpsc::Sender<usize>),
+    Reviewed,
+}
+
 impl Provider {
     pub async fn turn(&self, body: Value, progress: mpsc::Sender<usize>) -> Result<Receipt> {
+        let res = self.prepare(&body)?.send().await?;
+        self.read_turn(res, TurnMode::Advisory(progress)).await
+    }
+    pub(super) async fn read_turn(
+        &self,
+        mut res: reqwest::Response,
+        mode: TurnMode,
+    ) -> Result<Receipt> {
         let openai = self.adapter == Adapter::Openai;
-        let mut res = self.prepare(&body)?.send().await?;
         ensure!(
             res.status().is_success()
                 && res
@@ -270,13 +282,26 @@ impl Provider {
             buf.extend_from_slice(&chunk);
             while let Some(pos) = buf.iter().position(|c| *c == b'\n') {
                 let line = buf.drain(..=pos).collect::<Vec<_>>();
-                if let Some(data) = std::str::from_utf8(&line)?.strip_prefix("data:") {
+                let line = std::str::from_utf8(&line)?;
+                if let Some(data) = line.strip_prefix("data:") {
+                    if matches!(mode, TurnMode::Reviewed) {
+                        ensure!(!stream.done);
+                    }
                     stream.event(serde_json::from_str(data.trim())?, openai)?;
                     let size = stream.content.len();
                     if size > 0 && last.is_none_or(|n| size >= n + 512) {
-                        let _ = progress.try_send(size);
+                        if let TurnMode::Advisory(p) = &mode {
+                            let _ = p.try_send(size);
+                        }
                         last = Some(size);
                     }
+                } else if matches!(mode, TurnMode::Reviewed) {
+                    ensure!(
+                        line == "\n"
+                            || line == "\r\n"
+                            || (!stream.done
+                                && (line.starts_with("event:") || line.starts_with(':')))
+                    );
                 }
             }
         }

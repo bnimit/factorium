@@ -131,6 +131,19 @@ Build both pilot profiles with `cargo build --locked -p factorium-pilot` and `ca
 
 Run `python3 -B tools/trial_flow.py --case readiness --browser --faults` for the [signed report](ai.md#inspect-module-readiness), stop and quarantine tests. The harness creates short-lived test identities and uses local containers. A passing test cannot certify an independent host or authorize paid execution.
 
+### Test reviewed module requests
+
+After [building both pilot profiles](#check-module-readiness), run these checks from the repository root.
+
+```sh
+cargo test --locked --release -p factorium-pilot --lib provider::trial::tests
+python3 -B tools/trial_flow.py --case exact_request --browser --faults
+```
+
+The Rust tests inspect the HTTP request in memory and inject synthetic OpenAI and Anthropic responses. The Python check uses a disposable PostgreSQL ledger and a loopback HTTP peer. It races two dispatchers and checks that a malformed reply, redirect or oversized response leaves exactly one held reservation. Use `--all` in place of `--case exact_request` to include worker isolation and readiness.
+
+The [review command](ai.md#review-an-exact-module-request) reads canonical JSON on standard input. The debug form takes a temporary directory. Release uses the fixed module evaluation directory, the socket at `/run/factorium-module` and the dedicated [module database](../crates/pilot/module.sql). Use the [offline test](../tools/trial_flow.py) as the request example. Each `preview` signs the array of `trial-preview`, overlay digest, role and input digest. The `reserve` action in release verifies decisions only. Each decision covers the action `send`, the role and the complete returned quote. The command rejects release dispatch and alternate roots. Keep the authenticated request and response bodies private.
+
 ### Check isolated module execution
 
 Run `python3 -B tools/creation_flow.py --case isolated_build --browser --faults` from the repository root. Use Python 3.10+, OpenSSL, the locked console dependencies and a local Linux Docker engine with cgroup v2. Prepare the [Node worker image](#worker-images) and [Chromium image](products.md#independent-record-checks) first. The harness uses the local Docker socket and never pulls an image. Run container suites sequentially on a disposable development machine.

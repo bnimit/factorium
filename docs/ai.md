@@ -71,6 +71,16 @@ The operator directory contains the original signed module scope, nine distinct 
 
 See the [offline regression](development.md#check-module-readiness) for a disposable example.
 
+## Review an exact module request
+
+Use `trial-review` only in the separate module evaluation environment with [current readiness evidence](#inspect-module-readiness). In release builds the command can preview a request and verify a pair of signed decisions. **Live dispatch stays disabled.** No API key or payment is needed. This command does not change what a saved pilot key enables.
+
+1. The operator and reviewer each authenticate a preview of the same fictional input. Check the full body, destination, model, purpose, input and prompt digests, permitted file, estimate, hard maximum and expiry. The quote also binds the project, assignment, tariff, credential generation and current scope.
+2. Each role independently signs its decision on the exact quote. A verifier signs the baseline for the input tree. The release command checks those signatures and both preview records. Success returns `verified` and `dispatch: false`. It creates no lease and sends nothing.
+3. Request a new preview after any change to the input, scope, prompt, recipient, permissions or price. Never reuse an earlier decision or a fixture signature. A follow-up must use the same project scope, review mode and settled source as its original.
+
+Only the [local regression](development.md#test-reviewed-module-requests) exercises the complete send and receipt path. The fixture reserves the maximum in a disposable ledger and records a hold before sending. A valid receipt links the reviewed subject and unique effect to the provider response and reported usage. Redirects, oversized output, incompatible replies and interrupted sends leave the exposure on hold. A hold requires verified reconciliation. Do not repeat the send.
+
 ## Score agent outcomes offline
 
 Use the [Python scorer](../tools/evaluate_agents.py) to summarize an independently reviewed evaluation. It reads two private JSON files and prints aggregate JSON. It has no provider, database or GitHub connection. It checks consistency and integrity against the digests you supply. The reviewer must check the underlying receipts, provenance and approvals independently.

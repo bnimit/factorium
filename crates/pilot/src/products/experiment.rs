@@ -13,6 +13,7 @@ use factorium_domain::{
     catalog::hash,
     discovery::{text, uuid},
 };
+use factorium_pilot::provider::trial::{ReviewedTurnV2, TurnReceiptV2};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, crypto};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -142,6 +143,7 @@ struct Gate {
     pin: String,
     keys: BTreeMap<String, DecodingKey>,
     signer: Option<EncodingKey>,
+    reviewed: bool,
 }
 impl Gate {
     fn check(&self, role: &str, s: &Signed, expected: &Value) -> Result<()> {
@@ -240,11 +242,9 @@ impl Gate {
                     && !scope.tariff.model.contains("test")
                     && scope.region != "test"
             );
-            let endpoint = match scope.tariff.provider.as_str() {
-                "openai" => "https://api.openai.com/v1/responses",
-                "anthropic" => "https://api.anthropic.com/v1/messages",
-                _ => anyhow::bail!("route"),
-            };
+            let endpoint =
+                factorium_pilot::provider::catalog::Adapter::direct(&scope.tariff.provider)?
+                    .direct_endpoint();
             ensure!(scope.endpoint == endpoint);
         }
         let mut keys = BTreeMap::new();
@@ -275,6 +275,7 @@ impl Gate {
             pin,
             keys,
             signer,
+            reviewed: false,
         };
         for role in ["custodian", "isolation"] {
             gate.check(role, &serde_json::from_value(grant[role].clone())?, value)?;
@@ -298,7 +299,7 @@ impl Gate {
         }
         #[cfg(not(debug_assertions))]
         {
-            anyhow::bail!("no live module transport")
+            anyhow::bail!("release credential binding closed")
         }
     }
     fn preview(&self, input: &Input) -> Result<(Value, Value)> {
@@ -323,7 +324,7 @@ impl Gate {
             previous: None,
             module: Some(json!({"schema":"module.v1","source":base,"change":input.change})),
         })?;
-        let quote = json!({
+        let mut quote = json!({
             "schema":"module.quote.v1", "scope":self.pin, "assignment":s.assignment,
             "origin":s.origin, "endpoint":s.endpoint, "region":s.region, "model":s.tariff.model,
             "purpose":"app.mjs", "stage":u8::from(changed), "request":digest(&body),
@@ -331,6 +332,33 @@ impl Gate {
             "estimate":s.tariff.turn_estimate(body.to_string().len()),
             "maximum":s.tariff.maximum()?, "expires":s.expires
         });
+        if self.reviewed {
+            let (scope, pin) = readiness::current(self)?;
+            quote["schema"] = json!("trial.quote.v2");
+            quote["review"] = json!(ReviewedTurnV2 {
+                schema: "trial.turn.v2".into(),
+                scope: pin,
+                tenant: scope.tenant,
+                project: scope.project,
+                product: scope.product,
+                assignment: s.assignment.clone(),
+                role: self.recipe.role.clone(),
+                task: if changed { "change" } else { "original" }.into(),
+                prompt: s.prompt.clone(),
+                input: digest(&json!(input)),
+                permitted_files: vec!["app.mjs".into()],
+                request: digest(&body),
+                endpoint: s.endpoint.clone(),
+                model: s.tariff.model.clone(),
+                tariff: digest(&json!(s.tariff)),
+                binding: s.binding.clone(),
+                binding_generation: scope.binding_generation,
+                approver: scope.actors["reviewer"].clone(),
+                maximum: s.tariff.maximum()?,
+                expires_ms: scope.expires_ms,
+                origin: scope.origin,
+            });
+        }
         Ok((body, quote))
     }
 }
@@ -424,6 +452,12 @@ impl Gate {
             .await?;
             ensure!(seen);
         }
+        // The release command can verify both signed decisions but has no
+        // activation grant. Do not create a reservation, lease or charge.
+        if !cfg!(debug_assertions) {
+            ensure!(self.reviewed);
+            return Ok(json!({"verified":true,"subject":lease,"dispatch":false}));
+        }
         let max = self.scope.tariff.maximum()?;
         let inserted = sqlx::query(
             "INSERT INTO module_attempt(stage,scope,lease,quote,reserved,state)
@@ -498,14 +532,20 @@ impl Gate {
         let (body, quote) = self.preview(input)?;
         let stage = i16::from(!input.change.is_empty());
         if stage == 1 {
-            let prior: String = sqlx::query_scalar(
-                "SELECT source_digest FROM module_attempt
+            let (prior, original): (String, Value) = sqlx::query_as(
+                "SELECT source_digest,quote FROM module_attempt
              WHERE stage=0 AND scope=$1 AND state='settled' AND source_digest IS NOT NULL",
             )
             .bind(&self.pin)
             .fetch_one(&mut *tx)
             .await?;
-            ensure!(prior == hash(&input.prior));
+            // The legacy scope does not include tenant or project. Never
+            // carry a settled source across overlays or command modes.
+            ensure!(
+                prior == hash(&input.prior)
+                    && original["schema"] == quote["schema"]
+                    && original["review"]["scope"] == quote["review"]["scope"]
+            );
         }
         let lease = digest(&quote);
         if let Command::Preview {
@@ -515,20 +555,21 @@ impl Gate {
         } = cmd
         {
             ensure!(matches!(role.as_str(), "operator" | "reviewer"));
-            self.check(
-                role,
-                access,
-                &json!(["preview", self.pin, role, quote["input"]]),
-            )?;
+            let subject = if self.reviewed {
+                json!([
+                    "trial-preview",
+                    quote["review"]["scope"],
+                    role,
+                    quote["input"]
+                ])
+            } else {
+                json!(["preview", self.pin, role, quote["input"]])
+            };
+            self.check(role, access, &subject)?;
             audit(&mut tx, &format!("preview.{role}"), &quote).await?;
             tx.commit().await?;
             return Ok(json!({"quote":quote,"input":input,"body":body}));
         }
-        // No release binary may reserve or send a module request in this revision.
-        ensure!(
-            cfg!(debug_assertions) && self.scope.origin == "loopback",
-            "live execution closed"
-        );
         if let Command::Reserve {
             ref operator,
             ref reviewer,
@@ -548,6 +589,10 @@ impl Gate {
         else {
             anyhow::bail!("dispatch")
         };
+        ensure!(
+            cfg!(debug_assertions) && self.scope.origin == "loopback",
+            "live execution closed"
+        );
         ensure!(claimed == &lease);
         let provider = self.provider()?;
         // Commit the worst-case exposure BEFORE I/O. A crash at either boundary
@@ -596,9 +641,28 @@ impl Gate {
         .await?;
         ensure!(outstanding);
         self.active()?;
-        let (sender, _) = tokio::sync::mpsc::channel(1);
-        let Ok(response) = provider.turn(body, sender).await else {
-            return Ok(json!({"state":"held","held":max}));
+        let mut turn = None;
+        let response = if self.reviewed {
+            let review: ReviewedTurnV2 = serde_json::from_value(quote["review"].clone())?;
+            let (scope, pin) = readiness::current(self)?;
+            ensure!(pin == review.scope);
+            let result = provider.trial_turn(&review, &scope, &body).await;
+            let record = json!(TurnReceiptV2::new(&review, &lease, result.as_ref().ok()));
+            let Ok(response) = result else {
+                let receipt = self.sign(record)?;
+                audit(&mut tx, "uncertain", &receipt).await?;
+                tx.commit().await?;
+                return Ok(json!({"state":"held","held":max,"receipt":receipt}));
+            };
+            ensure!(readiness::current(self)?.1 == pin);
+            turn = Some(record);
+            response
+        } else {
+            let (sender, _) = tokio::sync::mpsc::channel(1);
+            let Ok(response) = provider.turn(body, sender).await else {
+                return Ok(json!({"state":"held","held":max}));
+            };
+            response
         };
         self.active()?;
         let source = response.answer["next"].as_str().context("module")?;
@@ -621,11 +685,16 @@ impl Gate {
         };
         let fp = digest(&json!(usage));
         let response_hash = digest(&json!(response));
-        let evidence = self.sign(json!({
+        let mut payload = json!({
             "schema":"module.gateway.v1","scope":self.pin,"origin":self.scope.origin,
             "quote":quote,"lease":lease,"usage":fp,"response":response_hash,
             "source":hash(source),"tree":tree,"at":now()
-        }))?;
+        });
+        if let Some(receipt) = turn {
+            payload["schema"] = json!("trial.gateway.v2");
+            payload["turn"] = receipt;
+        }
+        let evidence = self.sign(payload)?;
         sqlx::query(
             "UPDATE module_attempt SET provider_id=$1,usage_digest=$2,response_digest=$3,source_digest=$4,tree_digest=$5
              WHERE lease=$6",
@@ -659,12 +728,13 @@ pub(crate) async fn run(command: &str) -> Result<()> {
         println!("{}", readiness::report(root));
         return Ok(());
     }
+    let reviewed = command == "trial-review";
     let (root, socket, database) = if cfg!(debug_assertions) {
-        ensure!(command == "module-rehearsal");
+        ensure!(reviewed || command == "module-rehearsal");
         let dir = PathBuf::from(args.next().context("root")?);
         (dir.clone(), dir, "postgres")
     } else {
-        ensure!(command == "module-evaluate");
+        ensure!(reviewed || command == "module-evaluate");
         (
             PathBuf::from("/etc/factorium/module-evaluation"),
             PathBuf::from("/run/factorium-module"),
@@ -676,10 +746,13 @@ pub(crate) async fn run(command: &str) -> Result<()> {
     std::io::stdin().take(32769).read_to_end(&mut raw)?;
     let cmd: Command = serde_json::from_value(parse(&raw)?)?;
     ensure!(
-        cfg!(debug_assertions) || matches!(cmd, Command::Preview { .. }),
+        cfg!(debug_assertions)
+            || matches!(cmd, Command::Preview { .. })
+            || (reviewed && matches!(cmd, Command::Reserve { .. })),
         "release preview only"
     );
-    let gate = Gate::open(root, true)?;
+    let mut gate = Gate::open(root, true)?;
+    gate.reviewed = reviewed;
     let db = PgConnection::connect_with(
         &PgConnectOptions::new()
             .socket(socket)

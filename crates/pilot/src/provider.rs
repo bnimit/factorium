@@ -2,6 +2,7 @@
 pub mod accounting;
 pub mod catalog;
 mod gateway;
+pub mod trial;
 use catalog::Adapter;
 pub use gateway::{Provider, review_trial};
 pub use turn::offline_dispatch;

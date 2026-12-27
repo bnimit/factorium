@@ -383,7 +383,7 @@ async fn start() -> Result<()> {
     if let Some(command) = env::args().nth(1)
         && matches!(
             command.as_str(),
-            "module-rehearsal" | "module-evaluate" | "trial-readiness"
+            "module-rehearsal" | "module-evaluate" | "trial-readiness" | "trial-review"
         )
     {
         return pilot::products::experiment::run(&command).await;

@@ -161,9 +161,193 @@ def readiness(args):
     print("PASS signed readiness, revocation, isolation, restore and closed dispatch")
 
 
+def exact_request(args):
+    for mode in ["ok", "bad", "redirect", "oversize"] if args.faults else ["ok"]:
+        reviewed_case(mode)
+
+
+def reviewed_case(mode):
+    from agent_flow import Stream
+    from test_creation_evidence import BRIEF, BLANK
+    from concurrent.futures import ThreadPoolExecutor
+    from phase6 import sql
+
+    class Peer(Destination):
+        def do_POST(self):
+            if mode not in ("redirect", "oversize"):
+                super().do_POST()
+                return
+            Stream.calls.append(
+                json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            )
+            if mode == "redirect":
+                self.send_response(307)
+                self.send_header("Location", "/unexpected")
+                self.end_headers()
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"x" * 262145)
+
+    with fixture(remote=Peer) as f:
+        t = Experiment(f)
+        Stream.mode = mode
+        s = scope_for(t)
+        provision(t, s)
+        data = dict(brief=BRIEF, prior="", change="")
+
+        def call(msg, fail=False):
+            p = subprocess.run(
+                [DEBUG, "trial-review", t.root],
+                env=t.env,
+                input=canonical(msg),
+                capture_output=True,
+                timeout=15,
+            )
+            if fail:
+                assert p.returncode and not p.stdout and BRIEF.encode() not in p.stderr
+                return
+            assert p.returncode == 0, "reviewed turn unavailable"
+            return json.loads(p.stdout)
+
+        def preview(role):
+            auth = worker.sign(
+                t.keys[role][0], ["trial-preview", pin(s), role, pin(data)]
+            )
+            return call(dict(action="preview", role=role, input=data, access=auth))
+
+        a = preview("operator")
+        assert a == preview("reviewer")
+        quote = a["quote"]
+        review = quote["review"]
+        assert review["request"] == pin(a["body"]) == quote["request"]
+        assert review["scope"] == pin(s) and review["project"] == s["project"]
+        assert review["approver"] == s["actors"]["reviewer"]
+        assert (
+            review["permitted_files"] == ["app.mjs"]
+            and review["maximum"] == quote["maximum"]
+        )
+        approvals = {
+            role: worker.sign(
+                t.keys[role][0], dict(action="send", role=role, quote=quote)
+            )
+            for role in ("operator", "reviewer")
+        }
+        baseline = worker.sign(
+            t.keys["verifier"][0],
+            dict(
+                schema="module.baseline.v1",
+                scope=t.pin,
+                stage=0,
+                base=sha(BLANK.encode()),
+                suite=t.scope["suites"][0],
+                passed=False,
+            ),
+        )
+        reserve = dict(action="reserve", input=data, baseline=baseline, **approvals)
+        call(reserve | {"reviewer": approvals["operator"]}, True)
+        for field, value in [
+            ("model", "changed"),
+            ("prompt", sha(b"other")),
+            ("tariff", sha(b"other")),
+            ("endpoint", "https://example.invalid"),
+            ("expires_ms", 1),
+            ("binding_generation", 4),
+            ("permitted_files", ["all"]),
+            ("project", "elsewhere"),
+        ]:
+            wrong = quote | {"review": review | {field: value}}
+            sig = worker.sign(
+                t.keys["reviewer"][0], dict(action="send", role="reviewer", quote=wrong)
+            )
+            call(reserve | {"reviewer": sig}, True)
+        lease = call(reserve)["lease"]
+        dispatch = dict(action="dispatch", input=data, lease=lease)
+        if mode != "ok":
+            rejected = call(dispatch)
+            receipt = worker.checked(t.trust["gateway"], rejected["receipt"])
+            assert receipt["outcome"] == "uncertain" and receipt["micros"] is None
+            assert receipt["effect"] == lease and receipt["subject"] == pin(review)
+            assert rejected["held"] == review["maximum"]
+            call(dispatch, True)
+            assert Stream.calls == [a["body"]]
+            assert sql(t.pg, "SELECT state FROM module_attempt") == "held"
+            print("PASS one held exposure after", mode)
+            return
+        call(dispatch | {"input": data | {"brief": "new note"}}, True)
+        for edit in [
+            dict(binding_generation=9),
+            dict(project="different"),
+            dict(revocation_epoch=6),
+        ]:
+            provision(t, s | edit)
+            call(dispatch, True)
+        provision(t, s)
+        (t.root / "STOP").touch()
+        call(dispatch, True)
+        (t.root / "STOP").unlink()
+        assert not Stream.calls
+
+        # Two CLI processes race the same durable effect.
+        def race(_):
+            return subprocess.run(
+                [DEBUG, "trial-review", t.root],
+                env=t.env,
+                input=canonical(dispatch),
+                capture_output=True,
+                timeout=15,
+            )
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(race, range(2)))
+        assert sorted(p.returncode for p in results) == [0, 1]
+        response = json.loads(next(p.stdout for p in results if p.returncode == 0))
+        receipt = worker.checked(t.trust["gateway"], response["gateway"])["turn"]
+        assert (
+            receipt["schema"] == "trial.receipt.v2" and receipt["origin"] == "fixture"
+        )
+        assert receipt["effect"] == lease and receipt["subject"] == pin(review)
+        assert receipt["response"] == pin(response["response"])
+        assert receipt["provider_id"] == response["response"]["message_id"]
+        assert receipt["micros"] == 150 and receipt["outcome"] == "received"
+        assert Stream.calls == [a["body"]]
+        call(dispatch, True)
+        assert sql(t.pg, "SELECT state FROM module_attempt") == "held"
+        assert len(Stream.calls) == 1
+        # Settle against the provider receipt. The original source must not
+        # authorize a new project or a change in the legacy rehearsal.
+        t.last = a
+        usage = t.usage(lease)
+        call(dict(action="settle", usage=worker.sign(t.keys["usage"][0], usage)))
+        data.update(
+            prior=response["response"]["answer"]["next"], change="Count backwards"
+        )
+        preview("operator")
+        s = s | {"project": "other-project"}
+        provision(t, s)
+        access = worker.sign(
+            t.keys["operator"][0], ["trial-preview", pin(s), "operator", pin(data)]
+        )
+        call(dict(action="preview", role="operator", input=data, access=access), True)
+        t.preview(change=True, fail=True)
+        for cmd in [reserve, dispatch]:
+            result = subprocess.run(
+                [RELEASE, "trial-review"],
+                env=t.env,
+                input=canonical(cmd),
+                capture_output=True,
+                timeout=8,
+            )
+            assert result.returncode and not result.stdout
+    print(
+        "PASS exact request, dual review, stale permissions, single dispatch and receipt"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
-    cases = {"readiness": readiness}
+    cases = {"readiness": readiness, "exact_request": exact_request}
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", choices=cases)
     group.add_argument("--all", action="store_true")
