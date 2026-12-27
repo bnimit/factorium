@@ -111,7 +111,7 @@ In the [product workspace](docs/products.md), an approved browser definition can
 
 ### Try a real agent
 
-Run `./tools/developer-sandbox` after [setting up the sandbox](docs/ai.md#developer-sandbox). Open the private link printed in your terminal. Load a water tracker without a key or approve an Anthropic or OpenAI request to build a small interactive module. You can run the module in local Docker or [send it to a dedicated cloud worker](docs/ai.md#use-a-cloud-worker). This separate tool keeps the dashboard and spending controls on your computer.
+Run `./tools/developer-sandbox` after [setting up the sandbox](docs/ai.md#developer-sandbox). Open the private link printed in your terminal. Load a water tracker without a key or approve an Anthropic or OpenAI request to build a small interactive module. You can run the module in local Docker or [send it to a dedicated cloud worker](docs/ai.md#use-a-cloud-worker). For a local Docker workflow, choose [Run with agents](docs/ai.md#run-with-agents) to approve a capped sequence of intake, generation, automatic checks, QA and code review. Follow the handoffs, compare repairs and try the result. Manual remains the default. This separate tool keeps the dashboard and spending controls on your computer.
 
 ### Explore without installing anything
 

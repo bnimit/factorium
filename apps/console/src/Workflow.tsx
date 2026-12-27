@@ -42,7 +42,7 @@ type Props = {
   connected: boolean;
   lost: boolean;
   reload: () => Promise<void>;
-  onTry: (src: string) => void;
+  onTry: (src: string, revision: number) => void;
   usd: (v: number) => string;
 };
 const tasks: Record<string, string> = {
@@ -268,6 +268,8 @@ export function Workflow({
           <p>
             Four agents can build and repair one local text and button module.
             Use fictional details only. Exclude personal data and secrets.
+            Review workflow tests the built-in starter in local Docker before
+            showing the approval. No model call is made until you approve.
           </p>
           <form
             onSubmit={(e) => {
@@ -308,6 +310,7 @@ export function Workflow({
                   max="1"
                   step=".01"
                   required
+                  disabled={pending}
                   value={limit}
                   onChange={(e) => setLimit(e.target.value)}
                 />
@@ -315,6 +318,7 @@ export function Workflow({
               <label>
                 Repairs
                 <select
+                  disabled={pending}
                   value={repairs}
                   onChange={(e) => setRepairs(e.target.value)}
                 >
@@ -330,15 +334,20 @@ export function Workflow({
                   min="4"
                   max="10"
                   required
+                  disabled={pending}
                   value={minutes}
                   onChange={(e) => setMinutes(e.target.value)}
                 />
               </label>
               <button className="primary" disabled={!available || !note.trim()}>
-                Review workflow
+                {pending ? "Checking local Docker…" : "Review workflow"}
               </button>
               {draft && (
-                <button type="button" onClick={() => setDraft(false)}>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => setDraft(false)}
+                >
                   Keep current run
                 </button>
               )}
@@ -441,7 +450,9 @@ export function Workflow({
               </button>
             ) : (
               <div className="actions">
-                <button onClick={() => choose()}>New idea</button>
+                <button disabled={pending} onClick={() => choose()}>
+                  New idea
+                </button>
                 <button
                   disabled={pending}
                   onClick={() =>
@@ -622,12 +633,15 @@ export function Workflow({
               <button
                 className="primary"
                 disabled={active || lost}
-                onClick={() => onTry(chosen.source)}
+                onClick={() => onTry(chosen.source, chosen.revision)}
               >
                 Try revision {chosen.revision}
               </button>
             )}
-            <button disabled={active || lost} onClick={() => choose(chosen)}>
+            <button
+              disabled={active || lost || pending}
+              onClick={() => choose(chosen)}
+            >
               Use revision {chosen.revision} as base
             </button>
             <button

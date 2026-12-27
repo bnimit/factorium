@@ -14,11 +14,11 @@ The [Developer Sandbox](#developer-sandbox) has its own temporary connection for
 | [Product advice](#reviewed-product-advice) | Saved goal, exclusions and optional accepted answer | A role-specific suggestion |
 | Synthetic test | A fixed fictional exercise | A sample response for the selected role |
 
-Each live provider request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
+Each live pilot request requires its own review. A model can propose an answer. The person reviewing the work decides whether to use it.
 
 ## Developer Sandbox
 
-Try an idea with a single agent at a time. The console and Rust service run on your computer. Each **Approve & send** can make a paid API call, including when you run in debug mode. Use fictional inputs and a dedicated key with a provider-side budget. Leave secrets, personal data and private project files out of requests.
+Start in **Manual** to work with one agent at a time, or [run with agents](#run-with-agents) to authorize a bounded local workflow. The console and Rust service run on your computer. **Approve & send** can make one paid API call. **Approve and start** can make several. This applies in debug mode too. Use fictional inputs and a dedicated key with a provider-side budget. Leave secrets, personal data and private project files out of requests.
 
 Use a trusted checkout on your Mac with Rust 1.94, a C compiler, `protoc`, Node.js 22, npm and Python 3.10 or later. For local execution start Docker Desktop with the socket available at `/var/run/docker.sock`. From the repository root, install the console dependencies and pull the pinned worker image once. For remote execution skip the local pull and follow [Use a cloud worker](#use-a-cloud-worker).
 
@@ -39,6 +39,18 @@ Open the full private link printed by the launcher. Keep the link and terminal o
 Modules are limited to 1,024 UTF-8 bytes. They export `view(state)` returning a title, body and distinct button labels in `actions`, and `update(state, action)` returning the next JSON object. The initial state is `{}` and the action is a label. Treat generated code and replies as untrusted. The sandbox grants no repository, deployment or independent review approval.
 
 To review a previously downloaded module, launch `./tools/developer-sandbox --review-file /path/to/app.mjs`. The sandbox reads the file into memory and opens **Review** with the local worker. Check the source and adjust the review question. Opening a file never executes it or contacts the provider. Reloading restores the original file supplied at launch.
+
+### Run with agents
+
+Use a local Docker worker and connect one direct Anthropic or OpenAI model. Choose **Run with agents** in Module lab. The SSH worker supports Manual only. For a first example enter “Make a journal with Happy, Neutral and Sad buttons. Show totals and the last five moods, newest first.” Keep the scope to a small text and button module. Native apps, network access and audio recording are outside this profile.
+
+1. Set the run limit, repair count and minutes. Choose **Review workflow** to check the built-in starter in local Docker and preview the grant without a provider call. Check the note, any selected base, endpoint, first request, templates and maximum. All four roles use the connected model. Later requests can include generated source, examples, observations and findings. Their exact wording depends on earlier replies. Use Manual if you need to see each request before it leaves your computer.
+2. **Approve and start** authorizes automatic local execution and up to $1, ten minutes, three repairs and thirteen model calls. The single-use preview expires in five minutes. The server admits only complete rounds that fit the available checkout balance, time and chosen limits. The first round allows four calls, each repair three more. Lower actual costs never expand this grant. Check the [spending rules](#account-for-spending) before approving.
+3. Follow the map or select a role to inspect its task and evidence. Intake can ask a question or stop for unsupported work. Otherwise the frontend engineer builds a candidate. Docker replays up to three examples twice with different clocks, comparing each state and screen. QA and code review assess the same revision independently. A failed check can trigger repair even when both reviewers pass. An actionable reviewer finding can also trigger repair after passing checks. Each repair receives the prior source and evidence, then goes through fresh checks and reviews.
+4. **Stop run** prevents further work. A sent request may still be billed. Closing or refreshing a tab leaves the server working within the grant. Reopen the private launch link to see the latest state. If the server restarts, use its new link and check the balance and history before another approval. The server never resumes a lost run. Resolve unconfirmed charges before continuing.
+5. **Verified locally** means the checks and reviews passed for the displayed revision. It grants no acceptance, publishing or deployment authority. **Try revision** opens that source in the manual workspace and runs it locally. In the journal, try Happy, Sad, Neutral, Happy, Happy, Sad. Expect totals of 3, 1 and 2, with Sad, Happy, Happy, Neutral, Sad most recent. If the workflow stops, inspect the reason, findings and request history. Choose **Compare revisions** or select an earlier revision as the base for a newly approved workflow.
+
+The server keeps one workflow in memory for up to 15 minutes after it ends. **Clear run**, replacement, disconnect or shutdown remove that run sooner. **Download revision** saves the selected source explicitly. Downloads and copies opened in Manual are separate from the workflow. The local balance and diagnostic history persist without the source or findings.
 
 ### Diagnose and recover a reply
 

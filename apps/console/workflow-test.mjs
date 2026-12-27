@@ -30,6 +30,10 @@ export async function workflowBrowser(browser, url) {
     state = "idle",
     cursor = 0,
     mode = "normal";
+  let releaseStart;
+  const blocked = new Promise((resolve) => {
+    releaseStart = resolve;
+  });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await context.route("**/api", async (route) => {
@@ -51,7 +55,7 @@ export async function workflowBrowser(browser, url) {
         balance: { limit: 1000000, spent: 31000, held: 0, history: [] },
         workflow: {
           cursor: mode === "old" ? 1 : ++cursor,
-          run: state === "idle" ? undefined : "local-one",
+          run: state === "idle" ? undefined : "local-" + starts,
           state,
           fixture: true,
           active: state === "sending",
@@ -73,7 +77,7 @@ export async function workflowBrowser(browser, url) {
     assert.equal(data.action, "workflow");
     if (control.kind === "preview")
       return send({
-        run: "local-one",
+        run: "local-" + (starts + 1),
         id: "once",
         calls: 13,
         repairs: 3,
@@ -87,9 +91,11 @@ export async function workflowBrowser(browser, url) {
       starts++;
       state = "sending";
       count = 5;
+      if (starts === 2) await blocked;
       return send({});
     }
     if (control.kind === "cancel") {
+      assert.equal(control.run, "local-2");
       state = "cancelled";
       return send({});
     }
@@ -227,8 +233,22 @@ export async function workflowBrowser(browser, url) {
     await tab.getByText("Launch link expired").waitFor({ timeout: 4000 });
     assert.equal(await tab.locator("[data-event]").count(), 0);
     assert.equal(starts, 1);
+    // Stop must work independently of the outstanding long-running start.
+    mode = "normal";
+    await page.getByText(/server restarted/).waitFor({ state: "hidden" });
+    await page
+      .getByLabel("Your idea", { exact: true })
+      .fill("Count taps again");
+    await btn("Review workflow").click();
+    await btn("Approve and start").click();
+    await page.locator('[data-current=true][data-agent="review"]').waitFor();
+    await btn("Stop run").click();
+    await page.getByText(/Stopped. In-flight/).waitFor();
+    assert.equal(starts, 2);
+    releaseStart();
     assert.deepEqual(errors, []);
   } finally {
+    releaseStart();
     await context.close();
   }
 }

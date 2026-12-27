@@ -955,16 +955,9 @@ mod grants {
     }
 
     #[tokio::test]
-    async fn workflow_stale_preview_and_disabled_api() {
+    async fn workflow_stale_preview_and_remote_api() {
         let (mut app, _, _, calls) = fixture(1_000_000).await;
         let q = issue(&app, preview()).await.unwrap();
-        assert_eq!(
-            dispatch(app.clone(), Command::Workflow { control: start(&q) })
-                .await
-                .unwrap_err()
-                .0,
-            StatusCode::FORBIDDEN
-        );
         app.session.lock().await.workflow.offset = Duration::from_secs(300);
         assert!(issue(&app, start(&q)).await.is_err());
         let q = issue(&app, preview()).await.unwrap();
@@ -985,6 +978,21 @@ mod grants {
             worker: "ssh://runner@cloud.example".into(),
             session: Mutex::new(replacement),
         });
+        assert_eq!(
+            dispatch(app.clone(), Command::Workflow { control: start(&q) })
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert!(
+            dispatch(app.clone(), Command::Status)
+                .await
+                .unwrap()
+                .0
+                .get("workflow")
+                .is_none()
+        );
         assert!(issue(&app, preview()).await.is_err());
         assert!(issue(&app, start(&q)).await.is_err());
         assert_eq!(app.session.lock().await.ledger.data.spent, old);
@@ -1079,6 +1087,11 @@ mod grants {
     #[tokio::test]
     async fn workflow_probe_failure_prevents_reservation() {
         let (app, _, _, calls) = fixture(1_000_000).await;
+        assert!(
+            driver::control(app.clone(), preview(), || anyhow::bail!("offline"))
+                .await
+                .is_err()
+        );
         let q = issue(&app, preview()).await.unwrap();
         assert!(
             driver::control(app.clone(), start(&q), || anyhow::bail!("offline"))

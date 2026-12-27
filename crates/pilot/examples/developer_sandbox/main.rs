@@ -336,6 +336,8 @@ fn run(worker: &str, source: &str, steps: &[u8]) -> Result<Value> {
     ensure!(text(source, 1024) && steps.len() <= 32 && steps.iter().all(|i| *i < 8));
     let mut cmd = Process::new("python3");
     cmd.env_clear();
+    #[cfg(test)]
+    cmd.current_dir(checks::ROOT);
     for k in ["PATH", "HOME", "SSH_AUTH_SOCK"] {
         if let Some(v) = env::var_os(k) {
             cmd.env(k, v);
@@ -382,19 +384,18 @@ async fn api(State(app): State<Arc<App>>, headers: HeaderMap, Json(command): Jso
 
 async fn dispatch(app: Arc<App>, command: Command) -> Api {
     if let Command::Workflow { control } = command {
-        // The full worker and verification path must pass before this can be enabled.
-        if !driver::ENABLED || app.worker != LOCAL {
+        if app.worker != LOCAL {
             return Err((StatusCode::FORBIDDEN, "Workflow unavailable."));
         }
+        let problem = if matches!(&control, driver::Control::Preview { .. }) {
+            "No workflow approved. Check the connection, note, limit, time and local Docker setup."
+        } else {
+            "Workflow unavailable. Check the current run."
+        };
         return driver::control(app, control, driver::preflight)
             .await
             .map(Json)
-            .map_err(|_| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    "Workflow unavailable. Check the current run.",
-                )
-            });
+            .map_err(|_| (StatusCode::BAD_REQUEST, problem));
     }
     let mut session = app.session.try_lock().map_err(|_| {
         (
@@ -452,7 +453,7 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         .act(command)
         .await
         .map_err(|_| (StatusCode::BAD_REQUEST, error))?;
-    if observing && driver::ENABLED && app.worker == LOCAL {
+    if observing && app.worker == LOCAL {
         let session = &mut *session;
         data["workflow"] = session.workflow.observe(&session.ledger);
     }
@@ -512,7 +513,18 @@ async fn main() -> Result<()> {
         worker,
         session: Mutex::new(session),
     });
-    let router = Router::new()
+    let router = sandbox_router(app.clone(), host, js, css);
+    println!("Open privately on this Mac · {}#{}", app.origin, app.token);
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+fn sandbox_router(app: Arc<App>, host: String, js: String, css: String) -> Router {
+    Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route(
             "/sandbox.js",
@@ -523,7 +535,7 @@ async fn main() -> Result<()> {
             get(|| async move { ([("content-type", "text/css")], css) }),
         )
         .route("/api", post(api))
-        .with_state(app.clone())
+        .with_state(app)
         .layer(DefaultBodyLimit::max(16384))
         .layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
@@ -540,12 +552,5 @@ async fn main() -> Result<()> {
                     res
                 }
             },
-        ));
-    println!("Open privately on this Mac · {}#{}", app.origin, app.token);
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
-    Ok(())
+        ))
 }

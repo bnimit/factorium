@@ -81,7 +81,7 @@ async function exercise(cloud, review = false) {
         assert.equal(res.status(), 400);
       }
     }
-    if(!cloud && !review) await workflowBrowser(browser,url);
+    if (!cloud && !review) await workflowBrowser(browser, url);
     await page.goto(url);
     const btn = (name) => page.getByRole("button", { name, exact: true });
     if (review) {
@@ -155,6 +155,9 @@ async function exercise(cloud, review = false) {
         .first()
         .waitFor();
     }
+    assert.equal(await btn("Run with agents").count(), cloud ? 0 : 1);
+    if (!cloud)
+      assert.equal(await btn("Manual").getAttribute("aria-pressed"), "true");
     await page
       .getByLabel("API key", { exact: true })
       .fill("sk-ant-fictional-key-for-browser");

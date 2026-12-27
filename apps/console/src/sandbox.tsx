@@ -118,6 +118,8 @@ async function api<T>(data: object, signal?: AbortSignal): Promise<T> {
   return r.json();
 }
 const explanation: Record<string, string> = {
+  workflow_output:
+    "The agent response did not match the required workflow format.",
   unconfirmed: "No final result was recorded. Delivery is uncertain.",
   legacy: "Older reservation. No diagnostic details were saved.",
   request: "Could not prepare the approved request.",
@@ -415,14 +417,14 @@ function App() {
   const [agent, setAgent] = useState(1);
   const [note, setNote] = useState("");
   const [code, setCode] = useState("");
-  const [previous, setPrevious] = useState("");
+  const [previous, setPrevious] = useState<{ source: string; label: string }>();
   const [source, setSource] = useState(false);
   const [quote, setQuote] = useState<Quote>();
   const [last, setLast] = useState<Result>();
   const [frame, setFrame] = useState<Frame>();
   const [steps, setSteps] = useState<number[]>([]);
   const [consent, setConsent] = useState(false);
-  const [sample, setSample] = useState(false);
+  const [sourceLabel, setSourceLabel] = useState("Unverified source");
   const dialog = useRef<HTMLDialogElement>(null);
   const remote = status?.worker.startsWith("ssh://");
   const balance = status?.balance;
@@ -509,14 +511,14 @@ function App() {
     );
     return () => clearInterval(interval);
   }, [observing, agents]);
-  function load(value: string, isSample = false) {
-    setPrevious(code);
+  function load(value: string, label = "Unverified source", showSource = true) {
+    setPrevious(code ? { source: code, label: sourceLabel } : undefined);
     setCode(value);
     setFrame(undefined);
-    setSource(!isSample);
+    setSource(showSource);
     setSteps([]);
     setConsent(false);
-    setSample(isSample);
+    setSourceLabel(label);
     setError("");
   }
   function review() {
@@ -906,7 +908,7 @@ function App() {
                     <button
                       disabled={locked || !status}
                       onClick={() => {
-                        load(example, true);
+                        load(example, "Built-in example", false);
                         setNote("Add a button to set a new daily goal.");
                       }}
                     >
@@ -916,10 +918,7 @@ function App() {
                 ) : (
                   <>
                     <div className="inline mini">
-                      <span>
-                        {sample ? "Built-in example" : "Unverified source"} ·
-                        app.mjs
-                      </span>
+                      <span>{sourceLabel} · app.mjs</span>
                       <button onClick={download}>Download source</button>
                     </div>
                     {source ? (
@@ -978,7 +977,9 @@ function App() {
                         {previous && (
                           <button
                             disabled={locked}
-                            onClick={() => load(previous)}
+                            onClick={() =>
+                              load(previous.source, previous.label)
+                            }
                           >
                             Swap version
                           </button>
@@ -987,7 +988,7 @@ function App() {
                           disabled={locked}
                           onClick={() => {
                             load("");
-                            setPrevious("");
+                            setPrevious(undefined);
                             setAgent(1);
                             setNote("");
                             if (last)
@@ -1040,8 +1041,14 @@ function App() {
               lost={lost}
               reload={() => refresh()}
               usd={usd}
-              onTry={(src) => {
-                load(src);
+              onTry={(src, revision) => {
+                load(
+                  src,
+                  (status.workflow?.fixture ? "Fixture" : "Workflow") +
+                    " · revision " +
+                    revision +
+                    " · local checks passed",
+                );
                 setAgents(false);
                 run([], src);
               }}

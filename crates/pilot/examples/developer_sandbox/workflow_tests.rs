@@ -27,41 +27,15 @@ fn record(run: &Artifacts) -> Result<Checks> {
 }
 
 async fn journey(script: Vec<Value>, repairs: u8, real: bool) -> (Value, Vec<(String, Value)>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let rate = tariff(CLAUDE).unwrap();
-    let provider = Provider::loopback(rate.clone(), listener.local_addr().unwrap().port()).unwrap();
-    let mut session = Session::new(Ledger::open(&folder()).unwrap());
-    session.connection = Some((provider.into(), rate));
-    if !real {
-        session.workflow.test_check = Some(record);
-    }
-    let app = Arc::new(App {
-        token: nonce(),
-        origin: String::new(),
-        worker: LOCAL.into(),
-        session: Mutex::new(session),
-    });
-    let log = Arc::new(Mutex::new(vec![]));
-    let seen = log.clone();
-    let replies = Arc::new(Mutex::new(VecDeque::from(script)));
-    let server = Router::new().fallback(move |Json(body): Json<Value>| async move {
-        let role = body["system"]
-            .as_str()
-            .unwrap()
-            .split_whitespace()
-            .nth(1)
-            .unwrap()
-            .to_owned();
-        let input = serde_json::from_str(body["messages"][0]["content"].as_str().unwrap()).unwrap();
-        seen.lock().await.push((role, input));
-        let reply = replies
-            .lock()
-            .await
-            .pop_front()
-            .expect("unexpected provider request");
-        Json(message(&reply.to_string()))
-    });
-    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    budget_journey(script, repairs, real, 1_000_000).await
+}
+async fn budget_journey(
+    script: Vec<Value>,
+    repairs: u8,
+    real: bool,
+    limit: i64,
+) -> (Value, Vec<(String, Value)>) {
+    let (app, log, server) = scripted(script, real, String::new()).await;
     let q = driver::control(
         app.clone(),
         Control::Preview {
@@ -69,7 +43,7 @@ async fn journey(script: Vec<Value>, repairs: u8, real: bool) -> (Value, Vec<(St
             base: None,
             repairs,
             seconds: 600,
-            limit: 1_000_000,
+            limit,
         },
         || Ok(None),
     )
@@ -340,4 +314,180 @@ async fn workflow_three_repairs_at_most() {
     assert_eq!(end["checks"], 4);
     assert_eq!(end["state"], "repair_limit");
     assert!(end["verified"].is_null());
+}
+
+type Turns = Arc<Mutex<Vec<(String, Value)>>>;
+async fn scripted(
+    script: Vec<Value>,
+    real: bool,
+    origin: String,
+) -> (Arc<App>, Turns, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rate = tariff(CLAUDE).unwrap();
+    let provider = Provider::loopback(rate.clone(), listener.local_addr().unwrap().port()).unwrap();
+    let log = Arc::new(Mutex::new(vec![]));
+    let seen = log.clone();
+    let replies = Arc::new(Mutex::new(VecDeque::from(script)));
+    let server = Router::new().fallback(move |Json(body): Json<Value>| async move {
+        let role = body["system"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .to_owned();
+        let input = serde_json::from_str(body["messages"][0]["content"].as_str().unwrap()).unwrap();
+        seen.lock().await.push((role, input));
+        let reply = replies
+            .lock()
+            .await
+            .pop_front()
+            .expect("unexpected provider request");
+        Json(message(&reply.to_string()))
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let mut session = Session::new(Ledger::open(&folder()).unwrap());
+    session.connection = Some((provider.into(), rate));
+    if !real {
+        session.workflow.test_check = Some(record);
+    }
+    let app = Arc::new(App {
+        token: nonce(),
+        origin,
+        worker: LOCAL.into(),
+        session: Mutex::new(session),
+    });
+    (app, log, server)
+}
+
+#[tokio::test]
+async fn workflow_journal_journey() -> Result<()> {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return Ok(());
+    }
+    let note = "Make a mood journal with Happy, Neutral and Sad buttons. Show totals and the last five moods newest first.";
+    let mut plan = brief();
+    plan["intent"] = json!(note);
+    plan["examples"] = json!([
+        {"actions":[],"field":"body","comparison":"equals","expected":"Happy 0, Neutral 0, Sad 0"},
+        {"actions":["Happy","Sad","Neutral","Happy","Happy","Sad"],"field":"body","comparison":"equals",
+        "expected":"Happy 3, Neutral 1, Sad 2. Recent Sad, Happy, Happy, Neutral, Sad"},
+        {"actions":vec!["Happy";32],"field":"body","comparison":"equals","expected":"Happy 32, Neutral 0, Sad 0. Recent Happy, Happy, Happy, Happy, Happy"}
+    ]);
+    let source = "export function view(s){const e=s.list||[];const labels=['Happy','Neutral','Sad'];return {title:'Journal',body:labels.map(m=>m+' '+e.filter(x=>x===m).length).join(', ')+(e.length?'. Recent '+e.slice(-5).reverse().join(', '):''),actions:labels}} export function update(s,a){return {list:[...(s.list||[]),a]}}";
+    let hidden = source.replace("{list:", "{stamp:Date.now(),list:");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let host = listener.local_addr()?.to_string();
+    let (app, log, provider) = scripted(
+        vec![
+            plan,
+            candidate(&hidden, &[]),
+            pass(&[]),
+            pass(&[]),
+            candidate(source, &[]),
+            pass(&[]),
+            pass(&[]),
+        ],
+        true,
+        format!("http://{host}"),
+    )
+    .await;
+    let console = PathBuf::from(checks::ROOT).join("apps/console");
+    let router = sandbox_router(
+        app.clone(),
+        host,
+        fs::read_to_string(console.join("dist/sandbox.js"))?,
+        fs::read_to_string(console.join("dist/sandbox.css"))?,
+    );
+    let http = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let input = json!({"url":format!("{}#{}",app.origin,app.token),"note":note});
+    let result = tokio::task::spawn_blocking(move || -> Result<bool> {
+        let mut child = Process::new("node")
+            .current_dir(console)
+            .arg("workflow-journey.mjs")
+            .env_clear()
+            .env("PATH", env::var_os("PATH").context("PATH")?)
+            .env("HOME", env::var_os("HOME").context("HOME")?)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        writeln!(child.stdin.take().context("browser")?, "{input}")?;
+        Ok(child.wait()?.success())
+    })
+    .await??;
+    http.abort();
+    provider.abort();
+    let end = driver::control(app, Control::Snapshot, || Ok(None)).await?;
+    let timings: Vec<_> = end["transitions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| (&e["stage"], &e["duration_ms"]))
+        .collect();
+    eprintln!(
+        "journal stage durations in ms {} total {} state {}",
+        json!(timings),
+        end["elapsed_ms"],
+        end["state"]
+    );
+    assert!(result);
+    let turns = log.lock().await;
+    assert_eq!(turns.len(), 7);
+    assert_eq!(turns[0].1["note"], note);
+    assert_eq!(turns[4].1["checks"]["failed"], json!(["replay"]));
+    assert_eq!(turns[4].1["source"], hidden);
+    assert_eq!(turns[5].1["checks"]["failed"], json!([]));
+    assert_eq!(turns[5].1, turns[6].1);
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["checks"], 2);
+    assert_eq!(end["spent"], 31500);
+    assert_eq!(end["held"], 0);
+    assert_eq!(timings.len(), 9);
+    assert!(timings.iter().all(|(_, ms)| ms.is_u64()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_review_only_repair_obeys_quoted_rounds() {
+    let mut finding = regression(2);
+    finding["findings"][0]["fix"] = json!("Preserve the count on the second Add");
+    finding["findings"][0]["observed"] = json!("Two Adds leave the count at one");
+    let stuck = GOOD.replace("(s.n||0)+1", "1");
+    let mut script = vec![brief(), candidate(&stuck, &[]), pass(&[]), finding];
+    // One microdollar short of admitting a repair. Cheaper actual
+    // completions never expand the number of approved calls.
+    let cost = tariff(CLAUDE).unwrap().maximum().unwrap();
+    let (stop, turns) = budget_journey(script.clone(), 3, false, 7 * cost - 1).await;
+    assert_eq!(stop["state"], "repair_limit");
+    assert_eq!(stop["call_limit"], 4);
+    assert_eq!(turns.len(), 4);
+    assert_eq!(stop["held"], 0);
+    assert_eq!(stop["spent"], 18000);
+    script.extend([
+        candidate(GOOD, &["review-1"]),
+        pass(&[]),
+        pass(&["review-1"]),
+    ]);
+    let (end, turns) = budget_journey(
+        script,
+        3,
+        env::var_os("SANDBOX_DOCKER_TEST").is_some(),
+        7 * cost,
+    )
+    .await;
+    assert_eq!(turns.len(), 7);
+    assert_eq!(turns[4].1["checks"]["failed"], json!([]));
+    assert_eq!(turns[4].1["automation"]["verdict"], "pass");
+    assert_eq!(
+        turns[4].1["review"]["findings"][0]["fix"],
+        "Preserve the count on the second Add"
+    );
+    assert_eq!(turns[4].1["finding_ids"], json!(["review-1"]));
+    assert_eq!(
+        turns[4].1["regressions"][0]["actions"],
+        json!(["Add", "Add"])
+    );
+    assert_eq!(turns[5].1["checks"]["failed"], json!([]));
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["held"], 0);
+    assert_eq!(end["spent"], 31500);
 }

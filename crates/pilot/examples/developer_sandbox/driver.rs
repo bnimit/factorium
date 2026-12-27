@@ -6,7 +6,6 @@ use factorium_domain::{
 };
 use factorium_pilot::provider::sandbox::{SandboxReply, WorkflowTurn, workflow_templates};
 
-pub(super) const ENABLED: bool = false;
 const PREVIEW: Duration = Duration::from_secs(300);
 const RETENTION: Duration = Duration::from_secs(900);
 const CALL: Duration = Duration::from_secs(30);
@@ -156,6 +155,10 @@ impl Driver {
         self.cursor += 1;
         let mut snapshot = self.snapshot(ledger);
         snapshot["cursor"] = json!(self.cursor);
+        #[cfg(test)]
+        {
+            snapshot["fixture"] = json!(true);
+        }
         snapshot
     }
     fn snapshot(&self, ledger: &Ledger) -> Value {
@@ -506,6 +509,24 @@ pub(super) async fn control(
             s.workflow.invalidate_preview();
             let q = quote(&mut s, &app.worker, note, base, limit, seconds, repairs)?;
             sweep(&app, PREVIEW);
+            // Probe the built-in starter only. Never reveal a grant if the worker
+            // is unavailable or another tab changed the binding during the probe.
+            drop(s);
+            let ready = tokio::task::spawn_blocking(move || -> Result<bool> {
+                let Some(mut child) = probe()? else {
+                    return Ok(cfg!(test));
+                };
+                let _input = child.stdin.take().context("worker input")?;
+                Ok(child.wait()?.success())
+            })
+            .await?;
+            s = app.session.lock().await;
+            s.workflow.expire();
+            ensure!(s.workflow.preview.as_ref().is_some_and(|g| q["id"] == g.id));
+            if !matches!(ready, Ok(true)) {
+                s.workflow.invalidate_preview();
+                anyhow::bail!("worker unavailable")
+            }
             return Ok(q);
         }
         Control::Start { id } => {
