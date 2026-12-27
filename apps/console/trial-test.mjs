@@ -253,6 +253,32 @@ try {
     await see("Waiting for a separately signed patch.");
   } else if (stage === "records") {
     await see("Related records · Local");
+  } else if (stage === "preview") {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await see("Verified preview");
+    await see("501,0,500");
+    const agents = area.locator(".trial-teams button");
+    assert.equal(await agents.count(), 20);
+    await agents.nth(7).press("Enter");
+    assert.equal(await agents.nth(7).getAttribute("aria-pressed"), "true");
+    await click("Zoom in");
+    await click("Zoom out");
+    await page.route(
+      "**/events?after=0",
+      (r) => r.fulfill({ json: { events: [], cursor: 3 } }),
+      { times: 1 },
+    );
+    await click("Review activity");
+    await see("History incomplete. Reload before continuing.");
+    await click("Review activity");
+    await area.getByText("apply_frame", { exact: false }).first().waitFor();
+    await page.reload();
+    await see("Verified preview");
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
   } else throw Error("unknown case");
   console.log("PASS mobile discovery", stage);
 } finally {

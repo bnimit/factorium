@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { TrialFlow, TrialPreview, type Lease } from "./TrialFlow";
+import { useState, useEffect } from "react";
 import { ReviewedTurn, type Commit } from "./Conversation";
 import type { Product } from "./Workspace";
 
@@ -398,8 +399,13 @@ export type TrialWork = {
   digest: string;
   settled: number;
   held: number;
-  receipts: unknown[];
+  receipts: { stage: string }[];
+  preview?: Lease;
+  verdict?: import("./SourceWork").TrialVerdict;
+  versions?: import("./SourceWork").TrialVersion[];
+  change?: { request: string };
   graph: {
+    stages: [string, string][];
     profile?: string;
     ceiling: number;
     budget: {
@@ -438,6 +444,7 @@ type Activity = {
   effect?: string;
 };
 export function TrialPlan({
+  sequence,
   local,
   path,
   work,
@@ -446,18 +453,24 @@ export function TrialPlan({
 }: {
   path: string;
   work?: TrialWork;
+  sequence: number;
   local?: boolean;
   act: import("./Evidence").TrialAction;
   children?: React.ReactNode;
 }) {
   const [events, set] = useState<Activity[]>(),
     [error, fail] = useState(false);
+  useEffect(() => {
+    set(undefined);
+    fail(false);
+  }, [path, sequence]);
   async function history() {
     try {
       const result = await request<{ events: Activity[]; cursor: number }>(
         path + "/events?after=0",
       );
       if (
+        result.cursor !== sequence ||
         result.events.length !== result.cursor ||
         result.events.some((e, i) => e.seq !== i + 1)
       )
@@ -465,6 +478,7 @@ export function TrialPlan({
       set(result.events);
       fail(false);
     } catch {
+      set(undefined);
       fail(true);
     }
   }
@@ -500,6 +514,8 @@ export function TrialPlan({
       ) : (
         <>
           <TrialHealth work={work} />
+          <TrialPreview work={work} act={act} />
+          <TrialFlow work={work} />
           {work.graph.profile === "browser-records-v2" && (
             <strong>Related records · Local</strong>
           )}
@@ -557,22 +573,64 @@ export function TrialPlan({
           {error && (
             <p role="alert">History incomplete. Reload before continuing.</p>
           )}
-          {events && (
-            <ol>
-              {events.map((e) => (
-                <li key={e.seq}>
-                  {e.role} · {e.action} · {e.origin}
-                  <small>
-                    {new Date(e.at).toLocaleString()} ·{" "}
-                    {e.decision.slice(0, 12)}
-                  </small>
-                </li>
-              ))}
-            </ol>
+          {events && events.length === sequence && (
+            <>
+              <p>
+                Elapsed between first and latest events ·{" "}
+                {Math.round(
+                  (Date.parse(events.at(-1)!.at) - Date.parse(events[0].at)) /
+                    1000,
+                )}{" "}
+                s
+              </p>
+              <Timing events={events} />
+              <ol>
+                {events.map((e) => (
+                  <li key={e.seq}>
+                    {e.role} · {e.action} · {e.origin}
+                    <small>
+                      {new Date(e.at).toLocaleString()} ·{" "}
+                      {e.decision.slice(0, 12)}
+                    </small>
+                  </li>
+                ))}
+              </ol>
+            </>
           )}
           {children}
         </>
       )}
     </section>
+  );
+}
+
+function Timing({ events }: { events: Activity[] }) {
+  const last = (action: string) =>
+    [...events].reverse().find((e) => e.action === action);
+  const wait = (from: string, to: string) => {
+    const start = last(from),
+      end = last(to);
+    if (!start) return "unavailable";
+    const done = end && end.seq > start.seq;
+    return (
+      Math.max(
+        0,
+        Math.round(
+          ((done ? Date.parse(end.at) : Date.now()) - Date.parse(start.at)) /
+            1000,
+        ),
+      ) +
+      " s" +
+      (done ? "" : " at refresh")
+    );
+  };
+  return (
+    <p>
+      Plan review · {wait("plan_work", "review_work")}
+      <br />
+      Queue to preflight · {wait("review_work", "preflight")}
+      <br />
+      Worker active time and provider latency · unavailable offline
+    </p>
   );
 }

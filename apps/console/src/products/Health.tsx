@@ -154,11 +154,14 @@ export function TrialHealth({
             ? "Waiting for the local preflight worker."
             : work.state === "cancelled"
               ? "Review a new plan to resume."
-              : "Preflight stopped before execution."}
+              : work.receipts.length
+                ? "Offline test data. Review recorded activity and verification before continuing."
+                : "Preflight stopped before execution."}
       </p>
       <p>
-        Spent {dollars(work.settled)} · Held {dollars(work.held)} · Remaining
-        planning limit {dollars(ceiling - work.settled - work.held)}
+        {work.receipts.length ? "Simulated spend" : "Spent"}{" "}
+        {dollars(work.settled)} · Held {dollars(work.held)} · Remaining planning
+        limit {dollars(ceiling - work.settled - work.held)}
       </p>
       <p>
         Reserved in the plan · {budget.required_calls} of {budget.calls} calls ·{" "}

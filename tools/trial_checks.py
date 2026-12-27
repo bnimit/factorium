@@ -1442,3 +1442,74 @@ export async function record(v){
             browser(t, "records")
         assert not Stream.calls
     subprocess.run(["node", "apps/console/record-rules.mjs"], check=True)
+
+
+def preview_step(t, d, value="1001:101"):
+    from creation_verifier import preview_frame
+
+    lease = d["tasks"]["preview"]["lease"]
+    d = send(t, d, "try_input", lease=lease, value=value)
+    report = preview_frame(
+        d["tasks"]["preview"],
+        d["tasks"]["versions"],
+        lambda msg: control_signature(t, "judge", msg),
+    )
+    return d, report
+
+
+def preview_identity(args):
+    from verification_checks import evaluated
+    from copy import deepcopy
+
+    def exercise(t, d, content):
+        tree = d["tasks"]["versions"][-1]["inventory"]["tree"]
+        send(t, d, "open_preview", 409, tree=tree)
+        d = evaluated(t, d)
+        send(t, d, "open_preview", 409, tree="0" * 64)
+        d = send(t, d, "open_preview", tree=tree)
+        p = d["tasks"]["preview"]
+        assert (
+            p["tree"] == tree and p["product"] == d["product"] and p["run"] == d["run"]
+        )
+        send(t, d, "try_input", 409, lease=uid(), value="example")
+        send(t, d, "try_input", 409, lease=p["lease"], value="a@b.com")
+        d, proof = preview_step(t, d)
+        send(t, d, "apply_frame", 409, **(proof | {"signatures": {"frame": "bad"}}))
+        if args.faults:
+            from product_checks import browser_script
+            import base64
+
+            page = base64.b64encode(
+                b'<img src="https://outside.invalid/"><label>Entry<input></label><button>Check</button><output>value</output>'
+            ).decode()
+            rows = browser_script(
+                "trial-observer.mjs",
+                dict(assets={"/index.html": page}, inputs=["item"]),
+            )
+            assert len(rows) == 2 and all(not row["local"] for row in rows)
+        for field, value in [
+            ("product", uid()),
+            ("tree", "b" * 64),
+            ("until", 0),
+            ("revision", 12),
+        ]:
+            bad = deepcopy(proof)
+            bad["report"]["target"][field] = value
+            send(t, d, "apply_frame", 409, **bad)
+        d = send(t, d, "apply_frame", **proof)
+        assert d["tasks"]["preview"]["output"] == "501,0,500"
+        send(t, d, "apply_frame", 409, **proof)
+        if args.browser:
+            browser(t, "preview")
+        d = send(t, d, "pause")
+        assert not d["tasks"].get("preview")
+        d = send(t, d, "resume")
+        send(t, d, "try_input", 409, lease=p["lease"], value="stale")
+        d = send(t, d, "open_preview", tree=tree)
+        d = send(t, d, "close_preview", lease=d["tasks"]["preview"]["lease"])
+        send(t, d, "apply_frame", 409, **proof)
+        d = send(t, d, "withdraw_design")
+        send(t, d, "open_preview", 409, tree=tree)
+        print("PASS private preview, stale scope, pause, cancellation and withdrawal")
+
+    source_lineage(args, exercise)

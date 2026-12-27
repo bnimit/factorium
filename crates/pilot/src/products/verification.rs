@@ -345,7 +345,7 @@ pub(super) struct TrialEvaluator {
     pub(super) harness: String,
 }
 
-fn evaluator(app: &App) -> Option<&TrialEvaluator> {
+pub(super) fn evaluator(app: &App) -> Option<&TrialEvaluator> {
     app.policy
         .products
         .as_ref()?

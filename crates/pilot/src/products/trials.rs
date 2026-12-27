@@ -492,6 +492,7 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
     if r["tasks"].is_object() {
         repair::refresh(&mut r["tasks"]);
     }
+    trial_preview::refresh(&mut r, &s.app.policy.operator);
     r["source_work"] = authoring::trial_source::contexts(&r)?;
     r["verification_target"] = verification::trial_target(s.app, &r)?;
     r["repair_work"] = repair::context(&r)?;
@@ -645,6 +646,9 @@ async fn command(
         }
     }
     match c.action.as_str() {
+        "open_preview" | "try_input" | "apply_frame" | "close_preview" => {
+            trial_preview::action(s.app, &mut r, &c.action, c.payload, &c.command_id)?;
+        }
         "diagnose" | "approve_repair" | "repair_patch" | "retry_checks" | "repair_incident" => {
             repair::action(s.app, &mut r, &c.action, c.payload)?
         }
@@ -694,6 +698,7 @@ async fn command(
             }
         }
     }
+    trial_preview::refresh(&mut r, &s.app.policy.operator);
     append(s, r, &c.command_id, &fp, &c.action).await
 }
 

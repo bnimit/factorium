@@ -115,6 +115,14 @@ Read `tasks.recovery` for the current decision, `tasks.last_verified` for the la
 
 Every decision requires a current sequence and subject digest. On conflict reload the run. A failed repair cannot replace the last verified record. Repairs cannot modify tests, add files or change dependencies. Run `python3 -B tools/trial_flow.py --case repair_budget --browser --faults` with the local prerequisites below.
 
+### Run a private trial interaction
+
+For local persistence only, add `"profile":"browser-records-v2"` to `plan_work` to include the related-record module. The runtime manifest pins both the original starter and the extended file inventory. Check it with `python3 -B tools/trial_flow.py --case record_rules --browser --faults`.
+
+Send `open_preview` with the verified `tree`, then `try_input` with the returned `tasks.preview.lease` as `lease` and a fictional `value`. The owner can submit up to eight inputs over 15 minutes. Each new action invalidates the old observation. To cancel, submit `close_preview` with the lease.
+
+Use `creation_verifier.preview_frame(tasks["preview"], tasks["versions"], sign)` on the offline evaluator. Submit its result unchanged as the payload of `apply_frame` with the current owner credentials. This integration requires a separate worker. It rebuilds the approved files and replays the inputs at two widths in fresh isolated browser contexts. The service accepts only a current signed text observation. Never forward console credentials to a worker or browser sandbox. The console refreshes from the saved run. For a disposable example run `python3 -B tools/trial_flow.py --case preview_identity --browser --faults`.
+
 ## Local checks
 
 After installing the console dependencies, run the following checks. The documentation and deployment checks require only Python's standard library. The console tests use Chrome.

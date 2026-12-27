@@ -80,6 +80,12 @@ The previous source remains in the encrypted history. A replacement must pass th
 
 A worker interruption allows one request to recheck the same files without changing code. A provider rejection stops that request. If a charge is uncertain, the maximum remains held. Do not resubmit the request. Have the operator reconcile the charge separately. This workflow cannot release a hold.
 
+#### Try a verified version
+
+**Agent handoffs** shows all 20 roles. Zoom or select a role with the keyboard to inspect recorded work. **Review activity** lists saved events and timing. If the history is incomplete, reload and ask the operator to check the audit trail before continuing. Simulated costs describe the offline exercise.
+
+After a pass, **Open private preview** lets you try fictional inputs. Each result comes from the rebuilt app running in an isolated browser. Only the resulting text appears here. A separate offline evaluator must be running to answer. Check the version and expiry above the input. **Close preview** discards the current session. Pausing, withdrawing or changing the reviewed version also ends access. Inputs remain in encrypted history until removal. A preview is private and has no deployment URL.
+
 ### Choose the first release
 
 After you confirm a supported browser brief, choose **Plan first release**. Compare an alternative, write a question to test the idea with a user, record a risk and describe the smallest useful feature. Include an example, a measurable result, how records are stored and deleted, and what can wait. The proposed profile is the first compatible local option in the [profile catalog](../config/product-profiles.json). Expand **Inspect profile and review reference** to see the choice and exact review identifier.

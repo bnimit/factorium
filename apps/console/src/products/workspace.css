@@ -570,3 +570,39 @@ main.engineering {
 .trial-lineage h4 {
   margin: 0 0 6px;
 }
+.trial-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+.trial-teams {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+  margin: 14px 0;
+  min-width: 100%;
+}
+.trial-teams strong {
+  display: block;
+  padding: 10px 0;
+}
+.trial-teams button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  font-size: inherit;
+  margin: 4px 0;
+  min-height: 5.5em;
+}
+.trial-teams button[aria-pressed="true"] {
+  background: #edf4ff;
+  outline: 2px solid #36425b;
+  outline-offset: -2px;
+}
+.trial-teams small {
+  display: block;
+  font-size: 0.8em;
+}
+.trial-chain {
+  color: #1844b3;
+  font-weight: 600;
+}

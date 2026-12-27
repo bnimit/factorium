@@ -261,3 +261,51 @@ def trial_report(target, versions, suite, sign):
     digest = sha(canonical(report))
     signatures = {k: sign(["source.verdict.v2", digest, k]) for k in checks}
     return dict(report=report, signatures=signatures)
+
+
+def preview_frame(target, versions, sign):
+    """Run a bounded fictional interaction in a fresh, offline browser."""
+    from time import time
+    import author_worker
+    import product_checks as qa
+
+    inv = versions[-1]["inventory"]
+    require(
+        target["schema"] == "trial.preview.v2"
+        and target["harness"] == trial_harness()
+        and target["pending"] is True
+        and time() < target["until"] <= time() + 900
+        and target["inventory"] == inv["digest"]
+        and target["tree"] == inv["tree"]
+    )
+    inputs = target["inputs"]
+    require(
+        len(inputs) == target["revision"] + 1
+        and 1 <= len(inputs) <= 8
+        and all(isinstance(s, str) and len(s.encode()) <= 256 for s in inputs)
+    )
+    dist, assets, _ = qa.build(author_worker.trial_source(versions))
+    require(dist == target["distribution"])
+    rows = qa.browser_script("trial-observer.mjs", dict(assets=assets, inputs=inputs))
+    require(
+        len(rows) == 2
+        and all(
+            row["local"]
+            and row["clean"]
+            and row["accessible"]
+            and row["fits"]
+            and len(row["values"]) == len(inputs)
+            and row["values"] == rows[0]["values"]
+            for row in rows
+        )
+    )
+    require(time() < target["until"])
+    report = dict(
+        target=target, checks=dict(frame="pass"), output=rows[0]["values"][-1]
+    )
+    return dict(
+        report=report,
+        signatures=dict(
+            frame=sign(["source.verdict.v2", sha(canonical(report)), "frame"])
+        ),
+    )

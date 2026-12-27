@@ -266,6 +266,8 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                               />
                               {d.design?.state === "reviewed" && (
                                 <TrialPlan
+                                  key={d.run}
+                                  sequence={d.seq}
                                   local={d.contract.data.storage === "local"}
                                   path={root + "/" + d.run}
                                   work={d.tasks}
