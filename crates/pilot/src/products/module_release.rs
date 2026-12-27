@@ -33,17 +33,23 @@ impl Gate {
         }
         self.keys
             .insert("owner".into(), DecodingKey::from_rsa_pem(&owner)?);
+        self.owner_pin = Some(hash(&owner));
+        self.enable_signer()
+    }
+
+    pub(super) fn enable_signer(&mut self) -> Result<()> {
         self.signer = Some(EncodingKey::from_rsa_pem(&private_file(
             self.root.join("gateway.pem"),
         )?)?);
         self.sign(json!(["check", self.pin]))?;
-        self.operator = true;
         Ok(())
     }
 
     // A preview, ordinary scope, or stored pilot credential confers no authority.
     pub(super) fn activation(&self, quote: &Value) -> Result<Value> {
-        ensure!(self.operator && self.reviewed);
+        ensure!(self.reviewed);
+        let owner = self.owner_pin.as_ref().context("missing owner")?;
+        ensure!(hash(fs::read(self.root.join("owner.pub"))?) == *owner);
         let (scope, pin) = readiness::current(self)?;
         let grant: Grant =
             serde_json::from_value(parse(&fs::read(self.root.join("activation.json"))?)?)?;
@@ -73,8 +79,10 @@ impl Gate {
         });
         self.check("owner", &grant.owner, &expected)?;
         self.check("custodian", &grant.custodian, &expected)?;
+        let mut authorization = expected;
+        authorization["owner_key"] = json!(owner);
         if quote["stage"] == 0 {
-            return Ok(expected);
+            return Ok(authorization);
         }
         // The original must have been independently reproduced before any
         // change can be reserved. Pin this observation through dispatch.
@@ -92,7 +100,6 @@ impl Gate {
                 "observation":observation,"passed":true
             }),
         )?;
-        let mut authorization = expected;
         authorization["replay"] = json!(digest(&replay.payload));
         Ok(authorization)
     }
@@ -143,7 +150,7 @@ impl Gate {
         &self,
         db: &mut PgConnection,
         quote: &Value,
-    ) -> Result<Provider> {
+    ) -> Result<(Provider, Value)> {
         let authorization = self.activation(quote)?;
         Self::check_reservation(db, &authorization).await?;
         // Database waits do not extend the signed window or freshness checks.
@@ -152,6 +159,23 @@ impl Gate {
         ensure!(hash(&*key) == authorization["key_sha256"]);
         let secret = std::str::from_utf8(&key)?;
         ensure!(secret.trim() == secret);
-        Provider::new(self.scope.tariff.clone(), secret)
+        Ok((
+            Provider::new(self.scope.tariff.clone(), secret)?,
+            authorization,
+        ))
+    }
+
+    // Recheck after request construction, immediately before transport. The
+    // activation may expire before the overlay does, or be removed mid-lease.
+    pub(super) fn before_send(&self, quote: &Value, reserved: &Value) -> Result<()> {
+        ensure!(self.activation(quote)? == *reserved);
+        let key = private_file(self.root.join("binding.key"))?;
+        ensure!(hash(&*key) == reserved["key_sha256"]);
+        self.active()?;
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis();
+        ensure!(at < u128::from(reserved["expires_ms"].as_u64().context("expiry")?));
+        Ok(())
     }
 }

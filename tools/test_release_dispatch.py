@@ -207,6 +207,8 @@ def check_release(binary, lost):
 
 def release_dispatch(args):
     binary = driver()
+    for case in ("owner", "expiry", "withdraw", "late"):
+        check_revocation(binary, case)
     for lost in [False, True]:
         check_release(binary, lost)
     print("PASS release gate, denial, competing dispatch and uncertain hold")
@@ -355,3 +357,61 @@ def release_pair(args):
     print(
         "PASS two simulated release turns, exact parent, replay, pinned credential and settlement"
     )
+
+
+def check_revocation(binary, case):
+    with fixture(remote=Destination) as f:
+        t = Release(f)
+        t.binary = binary
+        proposal = t.prepare()
+        until = int(time.time() * 1000) + 2500
+        t.authorize(**({"expires_ms": until} if case == "expiry" else {}))
+        lease = t.invoke(proposal)["lease"]
+        calls = t.root / "probe.calls"
+        if case == "owner":
+            t.owner = fresh_key(t.root, "owner")[0]
+            t.authorize()
+            t.dispatch(lease, True)
+            assert not calls.exists()
+        elif case == "expiry":
+            t.env["PROBE_DELAY_UNTIL"] = str(until)
+            # The hold has committed, but authority expires before transport.
+            t.invoke(
+                dict(action="dispatch", input=proposal["input"], lease=lease), None
+            )
+            assert not calls.exists()
+            assert sql(t.pg, "SELECT state FROM module_attempt") == "held"
+        else:
+            if case == "late":
+                t.invoke(
+                    dict(action="dispatch", input=proposal["input"], lease=lease),
+                    lost=True,
+                )
+            (t.root / "owner.pub").unlink()
+            (t.root / "activation.json").unlink()
+            t.secret.unlink()
+            if case == "withdraw":
+                (t.root / "gateway.pem").unlink()
+            decision = sign(t.keys["operator"][0], ["withdraw", t.pin])
+            t.invoke(dict(action="withdraw", decision=decision))
+            assert (t.root / "STOP").exists()
+            if case == "withdraw":
+                assert sql(t.pg, "SELECT state FROM module_attempt") == "cancelled"
+                assert not calls.exists()
+            else:
+                usage = dict(
+                    schema="module.usage.v1",
+                    scope=t.pin,
+                    lease=lease,
+                    request=t.last["quote"]["request"],
+                    message_id="fixture-late",
+                    input_tokens=25,
+                    output_tokens=5,
+                    micros=150,
+                )
+                assert t.settle(usage) == t.settle(usage)
+                assert (
+                    sql(t.pg, "SELECT count(*) FROM module_audit WHERE event='settled'")
+                    == "1"
+                )
+                assert len(calls.read_text().splitlines()) == 1

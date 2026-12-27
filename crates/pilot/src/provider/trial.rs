@@ -107,8 +107,10 @@ impl Provider {
         review: &ReviewedTurnV2,
         scope: &TrialScopeV2,
         body: &Value,
+        before_send: impl FnOnce() -> Result<()>,
     ) -> Result<Receipt> {
         self.exchange(review, scope, body, |client, request| async move {
+            before_send()?;
             Ok(client.execute(request).await?)
         })
         .await

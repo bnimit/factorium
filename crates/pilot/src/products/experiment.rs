@@ -155,7 +155,7 @@ struct Gate {
     keys: BTreeMap<String, DecodingKey>,
     signer: Option<EncodingKey>,
     reviewed: bool,
-    operator: bool,
+    owner_pin: Option<String>,
 }
 impl Gate {
     fn check(&self, role: &str, s: &Signed, expected: &Value) -> Result<()> {
@@ -282,7 +282,7 @@ impl Gate {
             keys,
             signer,
             reviewed: false,
-            operator: false,
+            owner_pin: None,
         };
         for role in ["custodian", "isolation"] {
             gate.check(role, &serde_json::from_value(grant[role].clone())?, value)?;
@@ -485,11 +485,15 @@ impl Gate {
         }
         // The release preview can verify both signed decisions but has no
         // activation grant. Do not create a reservation, lease or charge.
-        if !cfg!(debug_assertions) && !self.operator {
+        if !cfg!(debug_assertions) && self.owner_pin.is_none() {
             ensure!(self.reviewed);
             return Ok(json!({"verified":true,"subject":lease,"dispatch":false}));
         }
-        let activation = self.operator.then(|| self.activation(quote)).transpose()?;
+        let activation = self
+            .owner_pin
+            .is_some()
+            .then(|| self.activation(quote))
+            .transpose()?;
         let max = self.scope.tariff.maximum()?;
         let inserted = sqlx::query(
             "INSERT INTO module_attempt(stage,scope,lease,quote,reserved,state)
@@ -664,11 +668,11 @@ impl Gate {
             anyhow::bail!("dispatch")
         };
         ensure!(
-            (cfg!(debug_assertions) && self.scope.origin == "loopback") || self.operator,
+            (cfg!(debug_assertions) && self.scope.origin == "loopback") || self.owner_pin.is_some(),
             "live execution closed"
         );
         ensure!(claimed == &lease);
-        if self.operator {
+        if self.owner_pin.is_some() {
             // Fail before taking a hold if the key has already been revoked.
             self.approved_binding(&mut tx, &quote).await?;
         }
@@ -717,20 +721,25 @@ impl Gate {
         .await?;
         ensure!(outstanding);
         self.active()?;
-        let provider = if self.operator {
-            self.approved_binding(&mut tx, &quote).await?
+        let (provider, activation) = if self.owner_pin.is_some() {
+            let (provider, grant) = self.approved_binding(&mut tx, &quote).await?;
+            (provider, Some(grant))
         } else {
-            self.provider()?
+            (self.provider()?, None)
         };
         let mut turn = None;
         let response = if self.reviewed {
             let review: ReviewedTurnV2 = serde_json::from_value(quote["review"].clone())?;
             let (scope, pin) = readiness::current(self)?;
             ensure!(pin == review.scope);
+            let guard = || match &activation {
+                Some(grant) => self.before_send(&quote, grant),
+                None => Ok(()),
+            };
             #[cfg(not(test))]
-            let result = provider.trial_turn(&review, &scope, &body).await;
+            let result = provider.trial_turn(&review, &scope, &body, guard).await;
             #[cfg(test)]
-            let result = tests::in_memory(self, provider, &review, &scope, &body);
+            let result = tests::in_memory(self, provider, &review, &scope, &body, guard);
             let record = json!(TurnReceiptV2::new(&review, &lease, result.as_ref().ok()));
             let Ok(response) = result else {
                 let receipt = self.sign(record)?;
@@ -739,7 +748,7 @@ impl Gate {
                 return Ok(json!({"state":"held","held":max,"receipt":receipt}));
             };
             ensure!(readiness::current(self)?.1 == pin);
-            if self.operator {
+            if self.owner_pin.is_some() {
                 self.approved_binding(&mut tx, &quote).await?;
             }
             turn = Some(record);
@@ -866,7 +875,12 @@ async fn execute(
     let mut gate = Gate::open(root, true)?;
     gate.reviewed = reviewed || operator;
     if operator {
-        gate.enable_operator()?;
+        match &cmd {
+            Command::Withdraw { .. } => (),
+            Command::Settle { .. } => gate.enable_signer()?,
+            Command::Reserve { .. } | Command::Dispatch { .. } => gate.enable_operator()?,
+            Command::Preview { .. } => anyhow::bail!("preview only"),
+        }
     }
     let db = PgConnection::connect_with(
         &PgConnectOptions::new()
@@ -890,9 +904,18 @@ mod tests {
         review: &ReviewedTurnV2,
         scope: &factorium_domain::creation::TrialScopeV2,
         body: &Value,
+        guard: impl FnOnce() -> Result<()>,
     ) -> Result<factorium_pilot::provider::Receipt> {
         use std::io::Write;
         review.validate(scope, &g.scope.tariff, body, now() * 1000)?;
+        if let Ok(until) = env::var("PROBE_DELAY_UNTIL") {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis();
+            let delay = until.parse::<u128>()?.saturating_sub(at).min(5000);
+            std::thread::sleep(std::time::Duration::from_millis(delay as u64 + 1));
+        }
+        guard()?;
         let mut log = fs::OpenOptions::new()
             .create(true)
             .append(true)
