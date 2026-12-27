@@ -38,11 +38,6 @@ fn validate(value: &str) -> std::result::Result<Value, &'static str> {
 impl Attempt {
     pub fn finish(quote: Quote, mut reply: SandboxReply, ledger: &mut Ledger) -> (Self, Value) {
         let mut result = Value::Null;
-        if let Some(usage) = &reply.usage
-            && ledger.settle(usage.micros).is_err()
-        {
-            reply.problem = Some("ledger");
-        }
         if let Some(answer) = &reply.answer {
             match validate(answer) {
                 Ok(proposal) if reply.problem.is_none() => result = proposal,
@@ -54,10 +49,16 @@ impl Attempt {
                 _ => (),
             }
         }
+        // Persist the validation category and metering decision together.
+        // Every content outcome, including a parse failure, reaches this point.
+        if ledger.record_reply(&reply).is_err() {
+            reply.problem = Some("ledger");
+            result = Value::Null;
+        }
         let usage = reply.usage.as_ref();
         let meta = json!({
             "id":quote.id,"role":quote.role,"model":quote.body["model"],
-            "http":reply.http,"request_id":reply.request_id,"problem":reply.problem,
+            "http":reply.http,"stop":reply.stop,"request_id":reply.request_id,"problem":reply.problem,
             "inspectable":reply.answer.is_some(),
             "input":usage.map(|m|m.input),"output":usage.map(|m|m.output),
             "micros":usage.map(|m|m.micros)

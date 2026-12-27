@@ -1,6 +1,43 @@
-//! Per-checkout budget. Only amounts and a hold ID survive a restart.
+//! A single atomic checkout balance and bounded, content-free diagnostic history.
 use super::*;
 use std::{fs::File, os::unix::fs::OpenOptionsExt, path::Path};
+
+use factorium_pilot::provider::sandbox::SandboxReply;
+const KEEP: usize = 20;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    time: u64,
+    role: String,
+    model: String,
+    resolution: String,
+    micros: i64,
+    http: Option<u16>,
+    stop: Option<String>,
+    problem: Option<String>,
+    input: Option<u64>,
+    output: Option<u64>,
+}
+
+impl Entry {
+    fn pending(role: &str, model: &str, max: i64) -> Result<Self> {
+        Ok(Self {
+            time: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs(),
+            role: role.into(),
+            model: model.into(),
+            resolution: "held".into(),
+            micros: max,
+            http: None,
+            stop: None,
+            problem: Some("unconfirmed".into()),
+            input: None,
+            output: None,
+        })
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +50,8 @@ pub struct Balance {
     pub current_format: bool,
     #[serde(default)]
     pub reported: i64,
+    #[serde(default)]
+    history: Vec<Entry>,
 }
 
 pub struct Ledger {
@@ -32,7 +71,7 @@ impl Ledger {
             .open(dir.join("lock"))?;
         lock.try_lock()
             .context("Another sandbox is running in this checkout")?;
-        let data: Balance = match fs::read(dir.join("balance.json")) {
+        let mut data: Balance = match fs::read(dir.join("balance.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Balance {
                 limit: 1_000_000,
@@ -41,6 +80,7 @@ impl Ledger {
                 hold_id: String::new(),
                 current_format: true,
                 reported: 0,
+                history: vec![],
             },
             Err(e) => return Err(e.into()),
         };
@@ -51,6 +91,15 @@ impl Ledger {
                 && (0..=data.limit - data.spent).contains(&data.held)
                 && (data.held == 0) == data.hold_id.is_empty()
         );
+        ensure!(data.history.len() <= KEEP);
+        if data.held > 0 && data.history.is_empty() {
+            // A legacy balance has no timestamp, role or failure reason.
+            let mut entry = Entry::pending("legacy", "unknown", data.held)?;
+            entry.time = 0;
+            entry.problem = Some("legacy".into());
+            data.history.push(entry);
+        }
+        ensure!(data.history.last().is_some_and(|e| e.resolution == "held") == (data.held > 0));
         Ok(Self {
             dir: dir.to_owned(),
             _lock: lock,
@@ -80,9 +129,15 @@ impl Ledger {
             ..self.data.clone()
         })
     }
-    pub fn hold(&mut self, max: i64) -> Result<()> {
+    pub fn hold(&mut self, max: i64, role: &str, model: &str) -> Result<()> {
         ensure!(self.data.held == 0 && max > 0 && max <= self.data.limit - self.data.spent);
+        let mut history = self.data.history.clone();
+        if history.len() == KEEP {
+            history.remove(0);
+        }
+        history.push(Entry::pending(role, model, max)?);
         self.save(Balance {
+            history,
             current_format: true,
             held: max,
             hold_id: nonce(),
@@ -104,20 +159,49 @@ impl Ledger {
                 && self.data.held == rate.maximum()?
         );
         ensure!(input > 0 && output > 0);
-        self.finish(rate.charge(input, output)?, true)
+        let mut entry = self.pending()?;
+        entry.model = rate.model.clone();
+        entry.input = Some(input);
+        entry.output = Some(output);
+        self.finish(entry, rate.charge(input, output)?, "reported")
     }
-    pub fn settle(&mut self, amount: i64) -> Result<()> {
-        self.finish(amount, false)
+
+    fn pending(&self) -> Result<Entry> {
+        let e = self.data.history.last().context("missing reservation")?;
+        ensure!(self.data.held > 0 && e.resolution == "held");
+        Ok(e.clone())
     }
-    fn finish(&mut self, amount: i64, reported: bool) -> Result<()> {
+    pub fn record_reply(&mut self, reply: &SandboxReply) -> Result<()> {
+        let mut entry = self.pending()?;
+        entry.http = reply.http;
+        entry.stop = reply.stop.map(str::to_owned);
+        entry.problem = reply.problem.map(str::to_owned);
+        if let Some(meter) = &reply.usage {
+            entry.input = Some(meter.input);
+            entry.output = Some(meter.output);
+            self.finish(entry, meter.micros, "verified")
+        } else {
+            let mut next = self.data.clone();
+            *next.history.last_mut().context("reservation")? = entry;
+            self.save(next)
+        }
+    }
+    pub fn count_maximum(&mut self) -> Result<()> {
+        self.finish(self.pending()?, self.data.held, "maximum")
+    }
+    fn finish(&mut self, mut entry: Entry, amount: i64, method: &str) -> Result<()> {
         ensure!(self.data.held > 0 && (0..=self.data.held).contains(&amount));
-        self.save(Balance {
-            current_format: true,
-            reported: self.data.reported + if reported { amount } else { 0 },
-            spent: self.data.spent + amount,
-            held: 0,
-            hold_id: String::new(),
-            ..self.data.clone()
-        })
+        entry.micros = amount;
+        entry.resolution = method.into();
+        let mut next = self.data.clone();
+        *next.history.last_mut().context("reservation")? = entry;
+        next.current_format = true;
+        if method == "reported" {
+            next.reported += amount;
+        }
+        next.spent += amount;
+        next.held = 0;
+        next.hold_id.clear();
+        self.save(next)
     }
 }

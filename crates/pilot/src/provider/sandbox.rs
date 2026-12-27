@@ -32,6 +32,7 @@ pub struct Meter {
 #[derive(Default)]
 pub struct SandboxReply {
     pub http: Option<u16>,
+    pub stop: Option<&'static str>,
     pub request_id: Option<String>,
     pub usage: Option<Meter>,
     pub problem: Option<&'static str>,
@@ -112,6 +113,20 @@ impl Provider {
         {
             return Err("identity");
         }
+        // Persist only known categories, never arbitrary strings from a reply.
+        reply.stop = Some(
+            match v[if openai { "status" } else { "stop_reason" }].as_str() {
+                Some("completed") => "completed",
+                Some("incomplete") => "incomplete",
+                Some("end_turn") => "end_turn",
+                Some("max_tokens") => "max_tokens",
+                Some("model_context_window_exceeded") => "context_limit",
+                Some("refusal") => "refusal",
+                Some("stop_sequence") => "stop_sequence",
+                Some("tool_use") => "tool_use",
+                _ => "unknown",
+            },
+        );
         // A well-formed final meter survives an unusable proposal.
         let meter = measure(&self.tariff, &v);
         let answer = extract(&v, openai, reply);

@@ -45,6 +45,18 @@ export function update(s, action) {
       : Math.max(0, n + (action === "Add glass" ? 1 : -1))
   };
 }`;
+type HistoryItem = {
+  time: number;
+  role: string;
+  model: string;
+  resolution: "verified" | "held" | "maximum" | "reported";
+  micros: number;
+  http?: number;
+  stop?: string;
+  problem?: string;
+  input?: number;
+  output?: number;
+};
 type Status = {
   last?: Result;
   review_source?: string;
@@ -53,6 +65,7 @@ type Status = {
   legacy_tariff?: Quote["tariff"];
   balance: {
     reported?: number;
+    history: HistoryItem[];
     limit: number;
     spent: number;
     held: number;
@@ -101,6 +114,8 @@ async function api<T>(data: object): Promise<T> {
   return r.json();
 }
 const explanation: Record<string, string> = {
+  unconfirmed: "No final result was recorded. Delivery is uncertain.",
+  legacy: "Older reservation. No diagnostic details were saved.",
   request: "Could not prepare the approved request.",
   timeout: "The provider request timed out. Check the provider log.",
   connection: "Could not connect to the provider.",
@@ -255,6 +270,52 @@ function Reply({
   );
 }
 
+function RequestHistory({ entries }: { entries: HistoryItem[] }) {
+  if (!entries.length) return null;
+  const methods = {
+    verified: "Provider usage",
+    maximum: "Maximum counted",
+    reported: "Operator reported",
+    held: "Held",
+  };
+  return (
+    <details className="history">
+      <summary>Request history · {entries.length}</summary>
+      <p>Latest 20 attempts in this checkout. Reply text is excluded.</p>
+      {[...entries].reverse().map((entry, index) => (
+        <article key={entries.length - index}>
+          <strong>
+            {roles.find((r) => r[0] === entry.role)?.[2] || "Previous session"}{" "}
+            · {methods[entry.resolution]} {usd(entry.micros)}
+          </strong>
+          <p>
+            {entry.time > 0 &&
+              new Date(entry.time * 1000).toLocaleString() + " · "}
+            {entry.model !== "unknown" && entry.model}
+          </p>
+          <p>
+            {[
+              entry.http && "HTTP " + entry.http,
+              entry.stop,
+              entry.input && entry.input + " in / " + entry.output + " out",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <p>
+            {entry.problem ? (
+              <>
+                <code>{entry.problem}</code> · {explanation[entry.problem]}
+              </>
+            ) : (
+              "Valid reply"
+            )}
+          </p>
+        </article>
+      ))}
+    </details>
+  );
+}
 function ReportUsage({
   rate,
   locked,
@@ -882,6 +943,7 @@ function App() {
                   After approval, the reply and token costs will appear here.
                 </p>
               )}
+              <RequestHistory entries={balance?.history ?? []} />
             </section>
           </div>
         </div>

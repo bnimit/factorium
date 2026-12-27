@@ -500,6 +500,7 @@ form .row {
   margin-top: 14px;
 }
 
+.history summary,
 .report-usage summary {
   cursor: pointer;
   font-weight: 600;
@@ -510,4 +511,18 @@ form .row {
 }
 .budget {
   flex-wrap: wrap;
+}
+
+.history {
+  margin-top: 18px;
+}
+.history article {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.history p:empty {
+  display: none;
 }

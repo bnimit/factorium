@@ -10,17 +10,26 @@ fn interrupted_charge_survives_restart_and_cannot_overspend() {
     let mut ledger = Ledger::open(&dir).unwrap();
     assert!(Ledger::open(&dir).is_err());
     ledger.limit(10_000).unwrap();
-    assert!(ledger.hold(10_001).is_err());
-    ledger.hold(8_000).unwrap();
+    assert!(ledger.hold(10_001, "review", CLAUDE).is_err());
+    ledger.hold(8_000, "review", CLAUDE).unwrap();
     drop(ledger);
     let mut ledger = Ledger::open(&dir).unwrap();
     assert_eq!(ledger.data.held, 8000);
-    assert!(ledger.hold(10).is_err());
-    assert!(ledger.settle(9000).is_err());
-    ledger.settle(8000).unwrap();
-    assert!(ledger.hold(2001).is_err());
-    ledger.hold(2000).unwrap();
-    ledger.settle(1000).unwrap();
+    assert!(ledger.hold(10, "review", CLAUDE).is_err());
+    let mut reply = factorium_pilot::provider::sandbox::SandboxReply {
+        usage: Some(factorium_pilot::provider::sandbox::Meter {
+            input: 100,
+            output: 100,
+            micros: 9000,
+        }),
+        ..Default::default()
+    };
+    assert!(ledger.record_reply(&reply).is_err());
+    ledger.count_maximum().unwrap();
+    assert!(ledger.hold(2001, "review", CLAUDE).is_err());
+    ledger.hold(2000, "review", CLAUDE).unwrap();
+    reply.usage.as_mut().unwrap().micros = 1000;
+    ledger.record_reply(&reply).unwrap();
     assert_eq!(ledger.data.spent, 9000);
 }
 
@@ -105,6 +114,11 @@ async fn uncertain_reply_blocks_spend_until_matching_hold_is_counted() {
 
     let mut session = Session::new(Ledger::open(&dir).unwrap());
     assert_eq!(session.ledger.data.held, maximum);
+    let status = session.status();
+    let entry = &status["balance"]["history"][0];
+    assert_eq!(entry["problem"], "http");
+    assert_eq!(entry["http"], 502);
+    assert_eq!(entry["resolution"], "held");
     let hold_id = session.ledger.data.hold_id.clone();
     assert!(
         session
@@ -119,6 +133,9 @@ async fn uncertain_reply_blocks_spend_until_matching_hold_is_counted() {
         .await
         .unwrap();
     assert_eq!(session.ledger.data.spent, maximum);
+    let status = session.status();
+    assert_eq!(status["balance"]["history"][0]["problem"], "http");
+    assert_eq!(status["balance"]["history"][0]["resolution"], "maximum");
     assert!(
         session
             .act(Command::CountMaximum { hold_id })
@@ -283,6 +300,19 @@ async fn bad_json_still_charged_once_and_recoverable_offline() {
     assert_eq!(session.ledger.data.held, 0);
     assert_eq!(res["problem"], "invalid_json");
     assert_eq!(res["request_id"], "req_test");
+    let status = session.status();
+    let entry = &status["balance"]["history"][0];
+    assert_eq!(entry["problem"], "invalid_json");
+    assert_eq!(entry["model"], CLAUDE);
+    assert_eq!(entry["role"], "review");
+    assert_eq!(entry["stop"], "end_turn");
+    assert_eq!(entry["resolution"], "verified");
+    assert_eq!(entry["micros"], 4500);
+    assert_eq!(entry["input"], 500);
+    assert_eq!(entry["output"], 200);
+    for private in ["req_test", "broken", "Check replay", "export const n=1"] {
+        assert!(!status["balance"].to_string().contains(private));
+    }
     assert!(!session.status().to_string().contains("broken"));
     let local = |action: &str, answer: &str| {
         serde_json::from_value::<Command>(json!({"action":action,"id":res["id"],"answer":answer}))
@@ -361,7 +391,7 @@ async fn truncation_and_sensitive_replies_never_become_proposals() {
 async fn reported_usage_must_match_the_active_legacy_reservation() {
     let dir = folder();
     let mut ledger = Ledger::open(&dir).unwrap();
-    ledger.hold(60672).unwrap();
+    ledger.hold(60672, "review", CLAUDE).unwrap();
     ledger.data.current_format = false;
     let id = ledger.data.hold_id.clone();
     let mut session = Session::new(ledger);
@@ -493,4 +523,25 @@ async fn limits_report_the_specific_field_and_preserve_original() {
             answer.to_string()
         );
     }
+}
+
+#[test]
+fn history_rollover_does_not_reset_spend_or_lose_uncertainty() {
+    let dir = folder();
+    let mut ledger = Ledger::open(&dir).unwrap();
+    for _ in 0..21 {
+        ledger.hold(1000, "intake", CLAUDE).unwrap();
+        ledger.count_maximum().unwrap();
+    }
+    ledger.hold(2000, "review", CLAUDE).unwrap();
+    drop(ledger);
+    let session = Session::new(Ledger::open(&dir).unwrap());
+    let status = session.status();
+    let history = status["balance"]["history"].as_array().unwrap();
+    assert_eq!(history.len(), 20);
+    assert_eq!(history[19]["role"], "review");
+    assert_eq!(history[19]["problem"], "unconfirmed");
+    assert_eq!(history[19]["resolution"], "held");
+    assert_eq!(session.ledger.data.spent, 21000);
+    assert_eq!(session.ledger.data.held, 2000);
 }

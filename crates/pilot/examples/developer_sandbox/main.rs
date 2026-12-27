@@ -218,7 +218,11 @@ impl Session {
                     .is_some_and(|q| q.id == id && q.created.elapsed() < Duration::from_secs(300))
         );
         let quote = self.pending.take().context("missing request")?;
-        self.ledger.hold(quote.maximum)?;
+        self.ledger.hold(
+            quote.maximum,
+            &quote.role,
+            quote.body["model"].as_str().context("model")?,
+        )?;
         Ok(quote)
     }
     async fn act(&mut self, command: Command) -> Result<Value> {
@@ -286,7 +290,7 @@ impl Session {
             }
             Command::CountMaximum { hold_id } => {
                 ensure!(self.ledger.data.hold_id == hold_id);
-                self.ledger.settle(self.ledger.data.held)?;
+                self.ledger.count_maximum()?;
             }
             Command::Run { .. } => anyhow::bail!("worker only"),
         }

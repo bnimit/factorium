@@ -100,6 +100,10 @@ async function exercise(cloud, review = false) {
       await page
         .getByText("Includes $0.0045 reported", { exact: false })
         .waitFor();
+      await page
+        .getByText("Request history", { exact: false })
+        .click({ timeout: 2500 });
+      await page.getByText("Operator reported", { exact: false }).waitFor();
       assert.equal(await btn("Count maximum as spent").count(), 0);
       assert.deepEqual(external, []);
       assert.deepEqual(errors, []);
