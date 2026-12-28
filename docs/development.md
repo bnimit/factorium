@@ -177,6 +177,20 @@ Each manual sandbox request expects a single structured JSON response. Test each
 
 The sandbox example also tests typed role handoffs with local provider fixtures. Run `cargo test --locked -p factorium-pilot --example developer_sandbox workflow_` to exercise both provider envelopes. A valid meter settles independently of content validation. Role-specific replies belong to the run that requested them. The spending ledger contains no module or review findings. Keep the versioned templates in `config/sandbox-workflow.json` aligned with the role IDs in `config/agents.json`. Intake, Market, Research and Feasibility use bounded sandbox instructions. Frontend, QA and Review also use their catalog instructions. Both provider adapters use the same role schemas and host-generated validation guidance.
 
+### Sandbox billing reports
+
+A local exporter can supply an optional JSON array at `.factorium/developer-sandbox/billing-report.json`. Use one object per request and the exact provider request ID. Use Unix seconds in UTC for `time`, integers for token counts and optional integer microdollars for `micros`. This is a normalized input format. Convert provider-specific exports locally. Do not put API keys, headers or prompts in this file.
+
+```json
+[{"request_id":"req_fictional","time":1800000000,"model":"claude-sonnet-4-6","input":500,"output":200,"micros":4500}]
+```
+
+Restrict the file to the checkout owner and replace it atomically. Use a regular file of at most 256 KiB and 1,024 rows. Remove it when finished. The sandbox reads the file on startup, every five seconds while running and before paid dispatch. Invalid input shows a warning. An absent file leaves checks available for manual comparison. There is no outbound request or background retry of a generation.
+
+The matcher requires a unique request fingerprint, the same model, time within 120 seconds of local reservation, identical counts and, if supplied, identical cost. Unknown IDs are ignored. Repeated matching rows are idempotent. Conflicting observations pause further paid requests, including previously previewed actions. Review the source records before manually resolving a conflict. An already transmitted call can still settle.
+
+The authenticated sandbox `status` response includes `billing` counts and rows, plus `report_error`. To compare one row use `{"action":"reconcile","id":"<local row ID>","record":{...}}` with the object format above. Rows without a provider fingerprint require explicit selection. Keep pending charges, comparison results and uncertain holds separate. Test offline with `cargo test --locked -p factorium-pilot --example developer_sandbox billing_` and `npm --prefix apps/console run test:sandbox` after rebuilding the example and UI.
+
 ### Sandbox workflow history
 
 The console sends `discovery: true` on a workflow preview by default. An omitted or false flag keeps the four-role API path. The quote binds discovery, history days, templates and limits. The three additional role IDs are `market`, `research` and `feasibility`. Each returns its stage, finding, recommendation and decision. Only feasibility may return `blocked`. The frontend receives the accumulated findings with the frozen brief. Each paid attempt retains the same correction, timing and reserve checks.

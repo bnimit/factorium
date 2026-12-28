@@ -535,3 +535,52 @@ form .row {
 .history p:empty {
   display: none;
 }
+
+.billing {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.billing summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.billing summary span {
+  margin-left: 8px;
+  color: var(--quiet);
+  font-weight: 450;
+}
+.billing p {
+  line-height: 1.5;
+  color: var(--quiet);
+  margin: 10px 0;
+}
+.billing article {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding: 16px 0 4px;
+}
+.billing .inline {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.billing .matched {
+  color: #086745;
+}
+.billing .pending {
+  color: var(--blue);
+}
+.billing .conflict {
+  color: #ad3210;
+}
+.billing .bill-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 0 16px;
+  margin: 0 0 16px;
+}

@@ -361,7 +361,7 @@ fn quote(
         repairs,
         correct,
     } = limits;
-    ensure!(!s.workflow.busy() && s.ledger.data.held == 0);
+    ensure!(!s.workflow.busy() && !s.ledger.billing_blocked() && s.ledger.data.held == 0);
     ensure!((1..=1_000_000).contains(&limit) && repairs <= 3 && seconds <= 600);
     let scope = binding(s, worker, source_limit)?;
     let (_, rate) = s.connection.as_ref().context("connect first")?;
@@ -437,8 +437,9 @@ fn quote(
 }
 
 fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
+    s.sync_billing();
     s.workflow.expire();
-    ensure!(!s.workflow.busy() && s.ledger.data.held == 0);
+    ensure!(!s.workflow.busy() && !s.ledger.billing_blocked() && s.ledger.data.held == 0);
     ensure!(s.workflow.preview.as_ref().is_some_and(|q| q.id == id));
     ensure!(
         s.ledger.history.replay_lock.try_lock().is_ok(),
@@ -792,13 +793,16 @@ async fn send(app: &App, c: Claim) -> Result<()> {
         let current = active_binding(&s, &app.worker)
             .ok()
             .map(|b| hash(b.to_string()));
+        s.sync_billing();
+        let billing_blocked = s.ledger.billing_blocked();
         let permitted = s
             .workflow
             .active
             .as_mut()
             .filter(|r| matches_claim(r, &c))
             .is_some_and(|r| {
-                if r.state != "reserved"
+                if billing_blocked
+                    || r.state != "reserved"
                     || current.as_ref() != Some(&r.grant.binding)
                     || now + CALL + CLEANUP > r.deadline
                 {
@@ -863,7 +867,7 @@ pub(super) async fn control(
             repairs,
             correct,
         } => {
-            ensure!(!s.workflow.busy() && s.ledger.data.held == 0);
+            ensure!(!s.workflow.busy() && !s.ledger.billing_blocked() && s.ledger.data.held == 0);
             s.workflow.invalidate_preview();
             let q = quote(
                 &mut s,

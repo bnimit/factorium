@@ -62,6 +62,8 @@ type HistoryItem = {
   output?: number;
 };
 type Status = {
+  billing?: Billing;
+  report_error?: boolean;
   workflow?: Snapshot;
   last?: Result;
   review_source?: string;
@@ -329,6 +331,179 @@ function Reply({
   );
 }
 
+type UsageCheck = {
+  id: string;
+  state: "pending" | "matched" | "conflict";
+  identified: boolean;
+  role: string;
+  model: string;
+  time: number;
+  input: number;
+  output: number;
+  micros: number;
+};
+type Billing = {
+  rows: UsageCheck[];
+  pending: number;
+  matched: number;
+  conflicts: number;
+};
+
+function BillingPanel({
+  billing,
+  locked,
+  compare,
+}: {
+  billing: Billing;
+  locked: boolean;
+  compare: (id: string, record: object) => void;
+}) {
+  const [selected, setSelected] = useState("");
+  const [limit, setLimit] = useState(8);
+  const { pending, matched, conflicts, rows } = billing;
+  const order = { conflict: 0, pending: 1, matched: 2 };
+  const sorted = [...rows].sort((a, b) => order[a.state] - order[b.state]);
+  if (!rows.length) return null;
+  return (
+    <>
+      {conflicts > 0 && (
+        <div role="alert" className="message warn">
+          Billing conflict · Paid requests paused. Check the provider record,
+          correct any conflicting local report and compare again.
+        </div>
+      )}
+      <details className="billing">
+        <summary>
+          Billing checks{" "}
+          <span>
+            {pending} pending · {matched} matched · {conflicts} conflict
+            {conflicts === 1 ? "" : "s"}
+          </span>
+        </summary>
+        <p>
+          Pending usage is already included in spend. Keep working within the
+          remaining limit. Compare individual provider records here or supply a
+          local billing report. No requests are sent to the provider.
+        </p>
+        {sorted.slice(0, limit).map((row) => (
+          <article key={row.id}>
+            <div className="inline">
+              <strong>
+                {nameOf(row.role)} · {usd(row.micros)}
+              </strong>
+              <b className={row.state}>
+                {
+                  {
+                    pending: "Pending",
+                    matched: "Matched",
+                    conflict: "Conflict",
+                  }[row.state]
+                }
+              </b>
+            </div>
+            <p>
+              {new Date(row.time * 1000)
+                .toISOString()
+                .slice(0, 19)
+                .replace("T", " ")}{" "}
+              UTC · {row.model} · {row.input} in / {row.output} out
+            </p>
+            {row.state !== "matched" && (
+              <>
+                <button
+                  disabled={locked}
+                  aria-expanded={selected === row.id}
+                  onClick={() => setSelected(selected === row.id ? "" : row.id)}
+                >
+                  {selected === row.id ? "Close comparison" : "Compare usage"}
+                </button>
+                {selected === row.id && (
+                  <form
+                    autoComplete="off"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const data = new FormData(e.currentTarget);
+                      const time =
+                        Date.parse(String(data.get("time")) + "Z") / 1000;
+                      compare(row.id, {
+                        time,
+                        model: data.get("model"),
+                        request_id: String(data.get("request_id")).trim(),
+                        input: Number(data.get("input")),
+                        output: Number(data.get("output")),
+                        ...(data.get("micros")
+                          ? { micros: Number(data.get("micros")) }
+                          : {}),
+                      });
+                    }}
+                  >
+                    <p>
+                      {row.identified
+                        ? "The request ID must match the response fingerprint."
+                        : "This response has no saved ID. Only use a unique matching provider record."}{" "}
+                      Enter the provider values in UTC. A discrepancy pauses
+                      paid requests.
+                    </p>
+                    <div className="bill-fields">
+                      <label>
+                        Provider request ID
+                        <input
+                          name="request_id"
+                          required
+                          maxLength={128}
+                          pattern="[A-Za-z0-9_\-]+"
+                        />
+                      </label>
+                      <label>
+                        Provider time (UTC)
+                        <input
+                          type="datetime-local"
+                          name="time"
+                          step="1"
+                          required
+                        />
+                      </label>
+                      <label>
+                        Provider model
+                        <select name="model" defaultValue="" required>
+                          <option value="" disabled>
+                            Select model
+                          </option>
+                          {options.map(([id]) => (
+                            <option key={id}>{id}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Provider input tokens
+                        <input type="number" min="0" name="input" required />
+                      </label>
+                      <label>
+                        Provider output tokens
+                        <input type="number" min="0" name="output" required />
+                      </label>
+                      <label>
+                        Cost in microdollars (optional)
+                        <input name="micros" type="number" min="0" />
+                      </label>
+                    </div>
+                    <button className="primary" disabled={locked}>
+                      Check record
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+          </article>
+        ))}
+        {rows.length > limit && (
+          <button onClick={() => setLimit(limit + 8)}>Show more records</button>
+        )}
+      </details>
+    </>
+  );
+}
+
 function RequestHistory({ entries }: { entries: HistoryItem[] }) {
   if (!entries.length) return null;
   const methods = {
@@ -506,6 +681,7 @@ function App() {
   const dialog = useRef<HTMLDialogElement>(null);
   const remote = status?.worker.startsWith("ssh://");
   const balance = status?.balance;
+  const conflict = !!status?.billing?.conflicts;
   const role = roles[agent];
   const connected = !!status?.model;
   const [agents, setAgents] = useState(false);
@@ -705,6 +881,24 @@ function App() {
           <div role="alert" className="message warn">
             {error}
           </div>
+        )}
+        {status?.report_error && (
+          <div role="alert" className="message warn">
+            Could not process billing-report.json. Check its format and
+            permissions.
+          </div>
+        )}
+        {status?.billing && (
+          <BillingPanel
+            billing={status.billing}
+            locked={locked}
+            compare={(id, record) =>
+              void work("Comparing usage", async () => {
+                await api({ action: "reconcile", id, record });
+                await refresh();
+              })
+            }
+          />
         )}
         {status?.workflow && (
           <div className="actions wf-mode">
@@ -919,7 +1113,11 @@ function App() {
                     className="primary"
                     onClick={review}
                     disabled={
-                      locked || !connected || !note.trim() || !!balance?.held
+                      locked ||
+                      conflict ||
+                      !connected ||
+                      !note.trim() ||
+                      !!balance?.held
                     }
                   >
                     Review request
@@ -1136,7 +1334,7 @@ function App() {
             <Workflow
               api={api}
               s={status.workflow}
-              connected={connected}
+              connected={connected && !conflict}
               lost={lost}
               reload={() => refresh()}
               usd={usd}

@@ -115,6 +115,8 @@ Run `./tools/developer-sandbox` after [setting up the sandbox](docs/ai.md#develo
 
 Open [Run history](docs/ai.md#inspect-a-saved-workflow) to see why a workflow stopped, follow each repair, compare revisions or replay the checks offline. History is encrypted locally and kept for seven days by default. You can inspect it without a provider connection.
 
+[Billing checks](docs/ai.md#compare-delayed-usage) let you compare delayed provider activity while you continue working within the sandbox budget. Uncertain charges and conflicting records pause paid work.
+
 ### Explore without installing anything
 
 [Download the repository ZIP](https://github.com/bnimit/factorium/archive/refs/heads/main.zip), extract it and open `design/orchestration.html` in a browser. Select **Backend**, zoom in and advance to **Retest** to follow a simulated repair across the team. To enter your own idea, run the local workspace.

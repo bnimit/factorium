@@ -4,6 +4,9 @@ use std::{fs::File, os::unix::fs::OpenOptionsExt, path::Path};
 
 use factorium_domain::agent_workflow::OutputProblem;
 use factorium_pilot::provider::sandbox::SandboxReply;
+#[path = "billing.rs"]
+mod billing;
+pub(crate) use billing::Record;
 const KEEP: usize = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -59,6 +62,8 @@ pub struct Balance {
     pub reported: i64,
     #[serde(default)]
     history: Vec<Entry>,
+    #[serde(default)]
+    billing: Vec<billing::Check>,
 }
 
 pub struct Ledger {
@@ -99,6 +104,7 @@ impl Ledger {
                 current_format: true,
                 reported: 0,
                 history: vec![],
+                billing: vec![],
             },
             Err(e) => return Err(e.into()),
         };
@@ -118,12 +124,35 @@ impl Ledger {
             data.history.push(entry);
         }
         ensure!(data.history.last().is_some_and(|e| e.resolution == "held") == (data.held > 0));
-        Ok(Self {
+        // Carry forward only the last successful manual build. Never infer
+        // a new charge or a match from older diagnostic history.
+        let upgrade = data.billing.is_empty()
+            && data.history.last().is_some_and(|e| {
+                e.effect.is_none()
+                    && e.role == "frontend"
+                    && e.resolution == "verified"
+                    && e.problem.is_none()
+                    && e.http == Some(200)
+                    && e.time > 0
+                    && e.input.is_some()
+                    && e.output.is_some()
+            });
+        if upgrade {
+            data.billing.push(billing::Check::new(
+                data.history.last().context("entry")?,
+                None,
+            )?);
+        }
+        let mut ledger = Self {
             history: history::Store::open(dir, true)?,
             dir: dir.to_owned(),
             _lock: CheckoutLock(lock),
             data,
-        })
+        };
+        if upgrade {
+            ledger.save(ledger.data.clone())?;
+        }
+        Ok(ledger)
     }
     fn save(&mut self, next: Balance) -> Result<()> {
         let path = self.dir.join(format!(".{}.tmp", nonce()));
@@ -170,7 +199,12 @@ impl Ledger {
         Ok(self.data.hold_id.clone())
     }
     fn reserve(&mut self, max: i64, role: &str, model: &str, effect: Option<String>) -> Result<()> {
-        ensure!(self.data.held == 0 && max > 0 && max <= self.data.limit - self.data.spent);
+        ensure!(
+            !self.billing_blocked()
+                && self.data.held == 0
+                && max > 0
+                && max <= self.data.limit - self.data.spent
+        );
         let mut history = self.data.history.clone();
         if history.len() == KEEP {
             history.remove(0);
@@ -226,7 +260,7 @@ impl Ledger {
         if let Some(meter) = &reply.usage {
             entry.input = Some(meter.input);
             entry.output = Some(meter.output);
-            self.finish(entry, meter.micros, "verified")
+            self.settle(entry, meter.micros, "verified", reply.request_id.as_deref())
         } else {
             let mut next = self.data.clone();
             *next.history.last_mut().context("reservation")? = entry;
@@ -255,11 +289,23 @@ impl Ledger {
     pub fn count_maximum(&mut self) -> Result<()> {
         self.finish(self.pending()?, self.data.held, "maximum")
     }
-    fn finish(&mut self, mut entry: Entry, amount: i64, method: &str) -> Result<()> {
+    fn finish(&mut self, entry: Entry, amount: i64, method: &str) -> Result<()> {
+        self.settle(entry, amount, method, None)
+    }
+    fn settle(
+        &mut self,
+        mut entry: Entry,
+        amount: i64,
+        method: &str,
+        request_id: Option<&str>,
+    ) -> Result<()> {
         ensure!(self.data.held > 0 && (0..=self.data.held).contains(&amount));
         entry.micros = amount;
         entry.resolution = method.into();
         let mut next = self.data.clone();
+        if method == "verified" {
+            next.billing.push(billing::Check::new(&entry, request_id)?);
+        }
         *next.history.last_mut().context("reservation")? = entry;
         next.current_format = true;
         if method == "reported" {

@@ -289,10 +289,104 @@ export function update(s){return {n:(s.n||0)+1}}`,
       await once(proc, "exit");
   }
 }
+async function billingExercise() {
+  const sandbox = join(dir, ".factorium/developer-sandbox");
+  const record = {
+    time: 1800000000,
+    model: "claude-sonnet-4-6",
+    input: 500,
+    output: 200,
+    micros: 4500,
+  };
+  const log = { ...record, request_id: "req_demo" };
+  writeFileSync(
+    join(sandbox, "balance.json"),
+    JSON.stringify({
+      limit: 1000000,
+      spent: 4500,
+      held: 0,
+      hold_id: "",
+      current_format: true,
+      history: [
+        {
+          ...record,
+          role: "frontend",
+          http: 200,
+          stop: "end_turn",
+          resolution: "verified",
+        },
+      ],
+    }),
+  );
+  const proc = spawn(
+    resolve("../../target/debug/examples/developer_sandbox"),
+    [],
+    {
+      cwd: dir,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  const page = await browser.newPage({ viewport: { width: 375, height: 810 } });
+  const external = [];
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    const [line] = await once(createInterface({ input: proc.stdout }), "line", {
+      signal: AbortSignal.timeout(9000),
+    });
+    const url = line.split(" ").at(-1);
+    page.on("request", (r) => {
+      if (!r.url().startsWith(new URL(url).origin)) external.push(r.url());
+    });
+    page.setDefaultTimeout(9000);
+    await page.goto(url);
+    const btn = (name) => page.getByRole("button", { name, exact: true });
+    await page.getByText("1 pending · 0 matched · 0 conflicts").click();
+    await page
+      .getByLabel("API key", { exact: true })
+      .fill("sk-ant-fictional-browser");
+    await btn("Connect").click();
+    await page.getByLabel("Your request").fill("Change one button");
+    await btn("Review request").click();
+    await btn("Cancel").click();
+    await btn("Compare usage").click();
+    await page.getByLabel("Provider request ID").fill(log.request_id);
+    await page
+      .getByLabel("Provider time")
+      .fill(new Date(record.time * 1000).toISOString().slice(0, 19));
+    await page.getByLabel("Provider input tokens").fill("500");
+    await page.getByLabel("Provider output tokens").fill("200");
+    await page.getByLabel("Provider model").selectOption(record.model);
+    await btn("Check record").click();
+    await page.getByText("0 pending · 1 matched · 0 conflicts").waitFor();
+    writeFileSync(
+      join(sandbox, "billing-report.json"),
+      JSON.stringify([{ ...log, input: 501 }]),
+    );
+    await page.getByText("0 pending · 0 matched · 1 conflict").waitFor();
+    assert(await btn("Review request").isDisabled());
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await page.reload();
+    await page.getByText("0 pending · 0 matched · 1 conflict").waitFor();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+  } finally {
+    proc.kill("SIGTERM");
+    if (proc.exitCode === null && proc.signalCode === null)
+      await once(proc, "exit");
+    await page.close();
+  }
+}
 try {
   await exercise(false);
   await exercise(true);
   await exercise(false, true);
+  await billingExercise();
   console.log(
     "PASS sandbox launch, access, local module, cloud consent, quote and cancellation",
   );

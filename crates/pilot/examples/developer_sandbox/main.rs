@@ -97,6 +97,10 @@ enum Command {
     Discard {
         id: String,
     },
+    Reconcile {
+        id: String,
+        record: ledger::Record,
+    },
     RecordUsage {
         hold_id: String,
         model: String,
@@ -130,6 +134,7 @@ struct Session {
     pending: Option<Quote>,
     last: Option<Attempt>,
     review_source: Option<String>,
+    report_error: bool,
 }
 impl Session {
     fn new(ledger: Ledger) -> Self {
@@ -141,6 +146,14 @@ impl Session {
             pending: None,
             last: None,
             review_source: None,
+            report_error: false,
+        }
+    }
+    fn sync_billing(&mut self) {
+        self.report_error = self.ledger.poll_billing().is_err();
+        if self.ledger.billing_blocked() {
+            self.pending = None;
+            self.workflow.invalidate_preview();
         }
     }
     fn status(&self) -> Value {
@@ -153,9 +166,13 @@ impl Session {
         } else {
             None
         };
+        let mut public_balance = json!(balance);
+        public_balance.as_object_mut().unwrap().remove("billing");
         json!({
+            "billing":self.ledger.billing_view(),
+            "report_error":self.report_error,
             "model": self.connection.as_ref().map(|(_,t)|&t.model),
-            "balance": balance,
+            "balance": public_balance,
             "legacy_tariff":legacy,
             "last":self.last.as_ref().map(|a|&a.meta)
         })
@@ -209,7 +226,8 @@ impl Session {
         })?;
         let maximum = t.maximum()?;
         ensure!(
-            self.ledger.data.held == 0
+            !self.ledger.billing_blocked()
+                && self.ledger.data.held == 0
                 && maximum <= self.ledger.data.limit - self.ledger.data.spent
         );
         let id = nonce();
@@ -225,6 +243,7 @@ impl Session {
         Ok(preview)
     }
     fn claim(&mut self, id: &str) -> Result<Quote> {
+        self.sync_billing();
         ensure!(
             self.connection.is_some()
                 && self
@@ -299,6 +318,11 @@ impl Session {
             Command::Discard { id } => {
                 ensure!(self.last.as_ref().is_some_and(|a| a.current(&id)));
                 self.last = None;
+            }
+            Command::Reconcile { id, record } => {
+                self.ledger.reconcile(&id, record)?;
+                self.pending = None;
+                self.sync_billing();
             }
             Command::RecordUsage {
                 hold_id,
@@ -462,6 +486,9 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         Command::Inspect { .. } | Command::Recheck { .. } | Command::Discard { .. } => {
             "This reply is no longer available in this session."
         }
+        Command::Reconcile { .. } => {
+            "Check the selected request, provider ID and timestamp. A provider record can only be used once."
+        }
         Command::RecordUsage { .. } => "Check the original reservation, model and token counts.",
         _ => "Action unavailable. Refresh the page.",
     };
@@ -543,6 +570,14 @@ async fn main() -> Result<()> {
         worker,
         session: Mutex::new(session),
     });
+    app.session.lock().await.sync_billing();
+    let background = app.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            background.session.lock().await.sync_billing();
+        }
+    });
     let router = sandbox_router(app.clone(), host, js, css);
     println!("Open privately on this Mac · {}#{}", app.origin, app.token);
     axum::serve(listener, router)
@@ -584,3 +619,6 @@ fn sandbox_router(app: Arc<App>, host: String, js: String, css: String) -> Route
             },
         ))
 }
+
+#[cfg(test)]
+mod billing_tests;

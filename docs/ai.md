@@ -165,6 +165,23 @@ The sandbox records supported final token usage once, even if the answer is malf
 
 For an outstanding reservation from an older sandbox, **Use provider log counts** may be available. Confirm the matching model, request and standard pricing in the provider log. Enter its input and output token counts, verify the displayed amount and confirm only when no cache, tool or premium charges apply. The local total includes the amount you reported and shows it separately. This one-time adjustment cannot be undone in the console. It never changes the provider bill. If the match is uncertain, keep the hold or count the maximum.
 
+### Compare delayed usage
+
+Open **Billing checks** near the spending total. Factorium records supported token usage when the response arrives. The independent check can finish later, even after you disconnect or restart the sandbox.
+
+| Status | What to do |
+|---|---|
+| Pending | The response usage already counts toward spend. You can approve another request within the remaining budget. Never repeat a request to make it appear in the provider log. |
+| Matched | The supplied activity agrees with the recorded usage. This comparison leaves the balance unchanged. |
+| Conflict | Paid work pauses. Check the provider, model, time, token counts and price. Correct any local report first, then compare the individual record again. Create a fresh preview to resume. |
+| Held | Delivery or usage is uncertain. Follow [the hold instructions](#account-for-spending). Billing checks cannot release a hold. |
+
+When the provider activity appears, choose **Compare usage** on the corresponding row. Enter the provider request ID, UTC time, model, input and output counts from a single standard-rate request. Include the exact cost in integer microdollars if available. One dollar is 1,000,000 microdollars. Select **Check record**. Avoid daily aggregates and rounded costs. If you cannot identify the request or explain a discrepancy, leave it unresolved.
+
+The sandbox checks an optional [local billing report](development.md#sandbox-billing-reports) in the background. It does not sign in to your billing console or fetch provider logs. A match records agreement with the data you supply. It cannot certify the final invoice. If a request has no saved identifier, compare it manually only when the provider entry is unambiguous. On upgrade the sandbox can carry forward the latest request if it was a successful Manual Build.
+
+Billing checks persist with the checkout balance outside the rolling request history. They contain a local reference, usage metadata and a request ID fingerprint when available. No raw request ID, key, prompt, source or response text is added to the ledger. Protect the local directory and keep it out of Git.
+
 ### Use a cloud worker
 
 On a smaller computer, offload module execution to a dedicated Linux VM you control. You still build and run the console and Rust service locally. Install the Docker CLI and SSH client locally. The VM needs a running Docker Engine and a user authorized to run Docker. Verify the host identity and set up noninteractive [Docker access over SSH](https://docs.docker.com/engine/security/protect-access/) first. Use a trusted disposable VM without sensitive workloads or credentials. Docker access is privileged.
