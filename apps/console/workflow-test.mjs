@@ -23,6 +23,7 @@ export async function workflowBrowser(browser, url) {
     sequence: i + 1,
     revision: i === 0 ? 0 : i < 5 ? 1 : 2,
     elapsed_ms: i * 1000,
+    micros: stage === "frontend" ? 4500 : undefined,
   }));
   let starts = 0,
     count = 0,
@@ -62,6 +63,9 @@ export async function workflowBrowser(browser, url) {
           transitions,
           calls: count,
           call_limit: 13,
+          repair_limit: 3,
+          corrections: 0,
+          correction_limit: 4,
           maximum: 788736,
           run_spent: 31000,
           held: 0,
@@ -81,6 +85,7 @@ export async function workflowBrowser(browser, url) {
         id: "once",
         calls: 13,
         repairs: 3,
+        correction_limit: 4,
         maximum: 788736,
         seconds: 600,
         note: control.note,
@@ -138,17 +143,45 @@ export async function workflowBrowser(browser, url) {
     await page.goto(url);
     await btn("Run with agents").click();
     await page.getByLabel("Your idea", { exact: true }).fill("Count taps");
+    assert(await page.getByLabel(/Correct malformed/).isChecked());
     await btn("Review workflow").click();
     await page
       .getByRole("dialog")
       .getByText(/Closing.*tab/i)
       .waitFor();
+    await page
+      .getByRole("dialog")
+      .getByText(/4 response corrections/)
+      .waitFor();
     await btn("Approve and start").click();
     await btn("Stop run").waitFor();
     const graph = page.getByRole("region", { name: "Agent map" });
     assert.equal(await graph.locator("[data-agent]").count(), 20);
+    const tip = page.getByRole("tooltip");
+    const frontend = graph.locator('[data-agent="frontend"]');
+    await graph.scrollIntoViewIfNeeded();
+    await frontend.hover();
+    await tip
+      .getByText(/Revision 1/)
+      .first()
+      .waitFor();
+    assert.match(await tip.innerText(), /Frontend/);
+    assert.match(await tip.innerText(), /0\.0045 recorded/);
+    if (process.env.SANDBOX_SCREENSHOTS)
+      await page
+        .locator(".wf-scroll")
+        .screenshot({ path: join(process.env.SANDBOX_SCREENSHOTS, "map.png") });
+    await page.keyboard.press("Escape");
+    await tip.waitFor({ state: "hidden" });
+    await graph.locator('[data-agent="market"]').focus();
+    assert.match(await tip.innerText(), /Idle/);
+    assert.equal(await graph.locator("[data-checkpoint]").count(), 6);
+    assert.equal(await graph.locator("[data-handoff]").count(), 4);
     await graph.locator('[data-agent="review"]').focus();
+    assert.match(await tip.innerText(), /Usage pending/);
     await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(1, 1);
     await page
       .getByText("Increment once <b>only</b>", { exact: true })
       .waitFor();
@@ -219,6 +252,14 @@ export async function workflowBrowser(browser, url) {
         path: join(process.env.SANDBOX_SCREENSHOTS, "handoffs-phone.png"),
         fullPage: true,
       });
+    await graph.locator('[data-agent="review"]').click();
+    await graph.locator('[data-agent="automation"]').hover();
+    await page.keyboard.press("Escape");
+    assert.equal(
+      await graph.locator('[data-agent="review"]').getAttribute("aria-pressed"),
+      "true",
+    );
+    await btn("Follow run").click();
     await page.getByLabel("Select revision").selectOption("1");
     await btn("Use revision 1 as base").click();
     assert(

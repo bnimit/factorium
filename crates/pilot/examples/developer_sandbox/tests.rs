@@ -720,6 +720,21 @@ fn workflow_limits_and_prompt_versions() {
         if model == OPENAI {
             answer.stop = Some("completed");
         }
+        let turn = rate.workflow_body(&escaped, Role::Intake).unwrap();
+        let mut bad = workflow_answer(json!({"junk":"DO NOT FORWARD"}));
+        bad.usage.as_mut().unwrap().micros = rate.charge(100, 50).unwrap();
+        bad.stop = answer.stop;
+        let err = turn.capture(&mut escaped, &bad).unwrap_err();
+        let problem = err
+            .downcast_ref::<factorium_domain::agent_workflow::OutputProblem>()
+            .unwrap();
+        let corrected = rate
+            .workflow_attempt(&escaped, Role::Intake, Some(*problem))
+            .unwrap();
+        let request = corrected.body().to_string();
+        assert!(request.contains("workflow_shape"));
+        assert!(!request.contains("DO NOT FORWARD"));
+        assert!(escaped.receipts().is_empty());
         rate.workflow_body(&escaped, Role::Intake)
             .unwrap()
             .capture(&mut escaped, &answer)
@@ -749,6 +764,12 @@ async fn workflow_adapter_meter_and_content_are_independent() {
                     &body["output_config"]["format"]["schema"]
                 };
                 assert_eq!(schema["additionalProperties"], false);
+                let example = &schema["properties"]["examples"]["items"]["properties"];
+                assert_eq!(
+                    example["field"]["enum"],
+                    json!(["title", "body", "actions"])
+                );
+                assert_eq!(example["comparison"]["enum"], json!(["equals", "contains"]));
                 assert_eq!(
                     schema["properties"]["examples"]["items"]["additionalProperties"],
                     false
@@ -831,6 +852,7 @@ mod grants {
             limit: 1_000_000,
             seconds: 600,
             repairs: 3,
+            correct: false,
         }
     }
     async fn issue(app: &Arc<App>, cmd: Control) -> Result<Value> {

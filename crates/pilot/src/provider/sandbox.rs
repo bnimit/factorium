@@ -268,7 +268,7 @@ fn workflow_schema(role: Role) -> Value {
         Role::Intake => object(json!({
             "profile":{"type":"string","enum":["buttons","native","audio","network","other","unknown"]},"outcome":{"type":"string","enum":["ready","question","unsupported"]},
             "intent":s,"assumptions":list,"exclusions":list,
-            "examples":{"type":"array","items":object(json!({"actions":list,"field":s,"comparison":s,"expected":s}))}
+            "examples":{"type":"array","items":object(json!({"actions":list,"field":{"type":"string","enum":["title","body","actions"]},"comparison":{"type":"string","enum":["equals","contains"]},"expected":s}))}
         })),
         Role::Frontend => object(json!({"source":s,"addressed":list})),
         Role::Automation | Role::Review => object(json!({
@@ -280,6 +280,8 @@ fn workflow_schema(role: Role) -> Value {
         })),
     }
 }
+
+const CORRECT: &str = "Redo JSON. Fix: ";
 
 /// Pin all role templates at approval, including the shared module constraints.
 pub fn workflow_templates() -> Result<Value> {
@@ -307,7 +309,8 @@ pub fn workflow_templates() -> Result<Value> {
             directives[id].as_str().context("directive")?,
             extra
         );
-        templates[id] = json!({"system":system,"schema":workflow_schema(stage)});
+        templates[id] =
+            json!({"system":system,"schema":workflow_schema(stage),"correction":CORRECT});
     }
     Ok(templates)
 }
@@ -322,12 +325,25 @@ pub struct WorkflowTurn {
 
 impl Tariff {
     pub fn workflow_body(&self, run: &Artifacts, role: Role) -> Result<WorkflowTurn> {
+        self.workflow_attempt(run, role, None)
+    }
+
+    pub fn workflow_attempt(
+        &self,
+        run: &Artifacts,
+        role: Role,
+        problem: Option<factorium_domain::agent_workflow::OutputProblem>,
+    ) -> Result<WorkflowTurn> {
         self.maximum()?;
-        let template = &workflow_templates()?[role.id()];
+        let mut template = workflow_templates()?[role.id()].take();
+        if let Some(problem) = problem {
+            let system = template["system"].as_str().context("role template")?;
+            template["system"] = json!(format!("{system} {CORRECT}{}", problem.code()));
+        }
         let input = serde_json::to_string(&run.input(role)?)?;
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v2");
+            format["name"] = json!("workflow_v3");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":MAX_OUTPUT,
                 "instructions":template["system"],"input":input,"text":{"format":format}})
@@ -344,7 +360,7 @@ impl Tariff {
             rate: self.clone(),
             role,
             input_digest: run.input_digest(role)?,
-            prompt_digest: hash(serde_json::to_vec(template)?),
+            prompt_digest: hash(serde_json::to_vec(&template)?),
         })
     }
 }

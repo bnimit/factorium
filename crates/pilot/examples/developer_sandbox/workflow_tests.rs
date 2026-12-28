@@ -42,6 +42,7 @@ async fn budget_journey(
             note: "Count taps".into(),
             base: None,
             repairs,
+            correct: true,
             seconds: 600,
             limit,
         },
@@ -380,6 +381,7 @@ async fn workflow_journal_journey() -> Result<()> {
     let host = listener.local_addr()?.to_string();
     let (app, log, provider) = scripted(
         vec![
+            malformed_brief(),
             plan,
             candidate(&hidden, &[]),
             pass(&[]),
@@ -431,17 +433,19 @@ async fn workflow_journal_journey() -> Result<()> {
     );
     assert!(result);
     let turns = log.lock().await;
-    assert_eq!(turns.len(), 7);
+    assert_eq!(turns.len(), 8);
+    assert_eq!(turns[0], turns[1]);
     assert_eq!(turns[0].1["note"], note);
-    assert_eq!(turns[4].1["checks"]["failed"], json!(["replay"]));
-    assert_eq!(turns[4].1["source"], hidden);
-    assert_eq!(turns[5].1["checks"]["failed"], json!([]));
-    assert_eq!(turns[5].1, turns[6].1);
+    assert_eq!(turns[5].1["checks"]["failed"], json!(["replay"]));
+    assert_eq!(turns[5].1["source"], hidden);
+    assert_eq!(turns[6].1["checks"]["failed"], json!([]));
+    assert_eq!(turns[6].1, turns[7].1);
     assert_eq!(end["state"], "verified");
+    assert_eq!(end["corrections"], 1);
     assert_eq!(end["checks"], 2);
-    assert_eq!(end["spent"], 31500);
+    assert_eq!(end["spent"], 36000);
     assert_eq!(end["held"], 0);
-    assert_eq!(timings.len(), 9);
+    assert_eq!(timings.len(), 10);
     assert!(timings.iter().all(|(_, ms)| ms.is_u64()));
     Ok(())
 }
@@ -458,7 +462,8 @@ async fn workflow_review_only_repair_obeys_quoted_rounds() {
     let cost = tariff(CLAUDE).unwrap().maximum().unwrap();
     let (stop, turns) = budget_journey(script.clone(), 3, false, 7 * cost - 1).await;
     assert_eq!(stop["state"], "repair_limit");
-    assert_eq!(stop["call_limit"], 4);
+    assert_eq!(stop["call_limit"], 6);
+    assert_eq!(stop["repair_limit"], 0);
     assert_eq!(turns.len(), 4);
     assert_eq!(stop["held"], 0);
     assert_eq!(stop["spent"], 18000);
@@ -490,4 +495,101 @@ async fn workflow_review_only_repair_obeys_quoted_rounds() {
     assert_eq!(end["state"], "verified");
     assert_eq!(end["held"], 0);
     assert_eq!(end["spent"], 31500);
+}
+
+fn malformed_brief() -> Value {
+    let mut value = brief();
+    value["examples"][0]["comparison"] = json!("not-a-comparison");
+    value
+}
+
+#[tokio::test]
+async fn workflow_correction_per_role() {
+    let mut wrong = pass(&[]);
+    wrong["verdict"] = json!("revise");
+    let (end, turns) = journey(
+        vec![
+            malformed_brief(),
+            brief(),
+            candidate("", &[]),
+            candidate(GOOD, &[]),
+            wrong.clone(),
+            pass(&[]),
+            wrong,
+            pass(&[]),
+        ],
+        3,
+        false,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(turns.len(), 8);
+    for pair in turns.chunks_exact(2) {
+        assert_eq!(pair[0], pair[1]);
+    }
+    assert_eq!(end["checks"], 1);
+    assert_eq!(end["versions"], 1);
+    assert_eq!(end["corrections"], 4);
+    assert_eq!(end["spent"], 36000);
+    assert_eq!(end["held"], 0);
+    assert_eq!(end["transitions"][0]["problem"], "brief_comparison");
+    assert_eq!(end["transitions"][1]["correction"], true);
+    assert!(!end.to_string().contains("not-a-comparison"));
+}
+
+#[tokio::test]
+async fn workflow_correction_caps() {
+    let cost = tariff(CLAUDE).unwrap().maximum().unwrap();
+    for (budget, attempts) in [(4 * cost, 1), (5 * cost, 2)] {
+        let (end, turns) =
+            budget_journey(vec![malformed_brief(), malformed_brief()], 0, false, budget).await;
+        assert_eq!(end["state"], "correction_limit");
+        assert_eq!(turns.len(), attempts);
+        assert_eq!(end["spent"], attempts * 4500);
+        assert_eq!(end["held"], 0);
+    }
+    let (end, turns) = journey(
+        vec![
+            json!({}),
+            brief(),
+            json!({}),
+            candidate(BAD, &[]),
+            json!({}),
+            pass(&[]),
+            json!({}),
+            review("fix"),
+            json!({}),
+        ],
+        3,
+        false,
+    )
+    .await;
+    assert_eq!(turns.len(), 9);
+    assert_eq!(end["corrections"], 4);
+    assert_eq!(end["state"], "correction_limit");
+}
+
+#[tokio::test]
+async fn workflow_correction_during_repair() {
+    let (end, turns) = journey(
+        vec![
+            brief(),
+            candidate(BAD, &[]),
+            pass(&[]),
+            review("increment"),
+            json!({}),
+            candidate(GOOD, &["review-1"]),
+            pass(&[]),
+            pass(&["review-1"]),
+        ],
+        1,
+        false,
+    )
+    .await;
+    assert_eq!(turns.len(), 8);
+    assert_eq!(turns[4], turns[5]);
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["versions"], 2);
+    assert_eq!(end["corrections"], 1);
+    assert_eq!(end["repair_limit"], 1);
 }

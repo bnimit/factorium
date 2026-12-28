@@ -91,7 +91,7 @@
 }
 .wf-map {
   position: relative;
-  aspect-ratio: 1000/430;
+  aspect-ratio: 1000/624;
   container-type: inline-size;
 }
 .wf-tracks {
@@ -100,28 +100,99 @@
   width: 100%;
   height: 100%;
 }
-.wf-lane,
+.wf-gate,
 .wf-node {
   position: absolute;
-  width: 16%;
+  width: 16.64%;
+  height: 7.051%;
 }
-.wf-lane {
-  top: 3%;
-  padding-top: 6px;
-  border-top: 3px solid;
-  font-weight: 700;
-  font-size: clamp(12px, 1.35cqw, 18px);
+.wf-gate {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  font-size: clamp(10px, 1.21cqw, 16px);
+  font-weight: 600;
+  border-radius: 7px;
+  border: 1px dashed #9ba8bb;
+  background: #f6f8fb;
+  color: #475369;
+}
+.wf-gate small {
+  font-size: clamp(9px, 1.04cqw, 14px);
+  font-weight: 400;
+}
+.wf-teams,
+.wf-teams span {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.wf-teams span {
+  gap: 5px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.wf-teams i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+.wf-guide {
+  font-size: 13px;
+  color: var(--quiet);
+}
+.wf-tip {
+  position: fixed;
+  background: white;
+  z-index: 8;
+  box-shadow: 0 8px 30px #19283e24;
+  border: 1px solid var(--line);
+  border-top: 4px solid;
+  border-radius: 9px;
+  padding: 15px;
+  width: min(300px, calc(100vw - 20px));
+  pointer-events: none;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.wf-tip p {
+  margin: 7px 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wf-tip small {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.wf-node[data-stopped="true"] {
+  border-color: #bf1836;
+  background: #fff1f2;
+}
+.workflow .wf-correct {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 14px;
+}
+.wf-correct input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
 }
 .wf-node {
   display: flex;
   gap: 0.65cqw;
   align-items: center;
   text-align: left;
-  height: 11.63%;
+
   padding: 0 0.8cqw;
   font-size: clamp(11px, 1.28cqw, 18px);
   border-color: color-mix(in srgb, var(--team) 32%, white);
-  background: color-mix(in srgb, var(--team) 6%, white);
+  background: color-mix(in srgb, var(--team) 10%, white);
 }
 .wf-node svg {
   width: 2cqw;

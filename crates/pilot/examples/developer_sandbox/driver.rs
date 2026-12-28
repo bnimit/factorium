@@ -1,7 +1,7 @@
 //! Server-owned grants. A quote is volatile. A claim is durable before any network I/O.
 use super::*;
 use factorium_domain::{
-    agent_workflow::{Artifacts, Event, NextEffect, Role, advance},
+    agent_workflow::{Artifacts, Event, NextEffect, OutputProblem, Role, advance},
     catalog::hash,
 };
 use factorium_pilot::provider::sandbox::{SandboxReply, WorkflowTurn, workflow_templates};
@@ -20,6 +20,8 @@ pub(super) enum Control {
         limit: i64,
         seconds: u64,
         repairs: u8,
+        #[serde(default)]
+        correct: bool,
     },
     Start {
         id: String,
@@ -44,6 +46,9 @@ struct Grant {
     created: Instant,
     duration: Duration,
     calls: usize,
+    repairs: usize,
+    correction_limit: usize,
+    correct: bool,
     maximum: i64,
     first: String,
     artifacts: Artifacts,
@@ -58,19 +63,25 @@ struct Active {
     deadline: Instant,
     stopped: Option<Instant>,
     state: &'static str,
+    corrections: usize,
+    correcting: Option<OutputProblem>,
     effects: Vec<String>,
     spent: i64,
 }
 
 impl Active {
     fn apply(&mut self, now: Instant, (artifacts, next): (Artifacts, NextEffect)) {
+        self.correcting = None;
         self.grant.artifacts = artifacts;
         self.state = "ready";
         self.next = next;
         match &self.next {
             NextEffect::Stop(reason) => self.stop(now, reason),
             NextEffect::Verified(_) => self.stop(now, "verified"),
-            NextEffect::Send(_) if self.effects.len() >= self.grant.calls => {
+            NextEffect::Send(Role::Frontend)
+                if self.grant.artifacts.versions().count() > self.grant.repairs
+                    || self.effects.len() + 3 > self.grant.calls =>
+            {
                 self.stop(now, "repair_limit")
             }
             _ => {}
@@ -168,6 +179,9 @@ impl Driver {
             s["run"] = json!(r.grant.run);
             s["active"] = json!(r.stopped.is_none());
             s["call_limit"] = json!(r.grant.calls);
+            s["repair_limit"] = json!(r.grant.repairs);
+            s["correction_limit"] = json!(r.grant.correction_limit);
+            s["corrections"] = json!(r.corrections);
             s["versions"] = json!(r.grant.artifacts.versions().count());
             s["brief"] = json!(r.grant.artifacts.brief());
             s["note"] = json!(r.grant.artifacts.note());
@@ -239,15 +253,25 @@ fn binding(s: &Session, worker: &str) -> Result<Value> {
     )
 }
 
+struct Limits {
+    limit: i64,
+    seconds: u64,
+    repairs: u8,
+    correct: bool,
+}
 fn quote(
     s: &mut Session,
     worker: &str,
     note: String,
     base: Option<String>,
-    limit: i64,
-    seconds: u64,
-    repairs: u8,
+    limits: Limits,
 ) -> Result<Value> {
+    let Limits {
+        limit,
+        seconds,
+        repairs,
+        correct,
+    } = limits;
     ensure!(!s.workflow.busy() && s.ledger.data.held == 0);
     ensure!((1..=1_000_000).contains(&limit) && repairs <= 3 && seconds <= 600);
     let scope = binding(s, worker)?;
@@ -259,13 +283,26 @@ fn quote(
         .rev()
         .find(|n| (1 + 3 * (*n as i64)) * maximum <= budget && 72 + 132 * n <= seconds)
         .context("no complete round fits")?;
-    let calls = (1 + 3 * rounds) as usize;
+    let normal = (1 + 3 * rounds) as usize;
+    // Corrections may displace a future repair. Keep enough time for at
+    // least the first complete round and never grant more than 13 sends.
+    // Reserve 42s for local replays and another 42s for setup and cleanup.
+    let calls = if correct {
+        (normal + 4)
+            .min(13)
+            .min((budget / maximum) as usize)
+            .min(((seconds - 84) / CALL.as_secs()) as usize)
+    } else {
+        normal
+    };
+    let correction_limit = if correct { 4.min(calls - 4) } else { 0 };
     let total = maximum.checked_mul(calls as i64).context("maximum")?;
     let run = nonce();
     let artifacts = Artifacts::new(run.clone(), note.clone(), base.clone())?;
     let first = rate.workflow_body(&artifacts, Role::Intake)?;
     let preview = json!({"run":run,"note":note,"base":base,"scope":scope,"first":first.body(),
-        "maximum":total,"calls":calls,"repairs":rounds-1,"seconds":seconds,"expires_in":PREVIEW.as_secs(),
+        "maximum":total,"calls":calls,"repairs":rounds-1,
+        "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":usize::from(correction_limit>0),"seconds":seconds,"expires_in":PREVIEW.as_secs(),
         "inputs":["brief","source","check results","QA and review findings"],
         "automatic_local_execution":true,"retention_seconds":RETENTION.as_secs(),
         "stop":"Cancel prevents new work. Sent requests may still be billed."});
@@ -277,6 +314,9 @@ fn quote(
         created: s.workflow.now(),
         duration: Duration::from_secs(seconds),
         calls,
+        repairs: rounds as usize - 1,
+        correction_limit,
+        correct,
         maximum: total,
         first: hash(serde_json::to_vec(first.body())?),
         artifacts,
@@ -306,6 +346,8 @@ fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
         stopped: None,
         state: "ready",
         effects: vec![],
+        corrections: 0,
+        correcting: None,
         spent: 0,
     });
     Ok(run)
@@ -318,6 +360,17 @@ struct Claim {
     turn: WorkflowTurn,
     provider: Arc<Provider>,
 }
+/// Include the current call and reserve the other roles needed to
+/// complete verification of this revision.
+fn calls_to_finish(role: Role) -> usize {
+    match role {
+        Role::Intake => 4,
+        Role::Frontend => 3,
+        Role::Automation => 2,
+        Role::Review => 1,
+    }
+}
+
 fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> {
     s.workflow.expire();
     let bound = hash(serde_json::to_vec(&binding(s, worker)?)?);
@@ -325,16 +378,19 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
     let r = s.workflow.active.as_mut().context("missing run")?;
     ensure!(r.grant.run == run && r.state == "ready" && r.grant.binding == bound);
     let (provider, rate) = s.connection.as_ref().context("connection")?;
-    let next = r.effects.len();
+    // Invalid responses consume calls but never advance the logical turn.
+    let next = r.grant.artifacts.receipts().len();
     let expected = if next == 0 {
         Role::Intake
     } else {
         [Role::Frontend, Role::Automation, Role::Review][(next - 1) % 3]
     };
-    ensure!(expected == role && next < r.grant.calls && r.next == NextEffect::Send(role));
-    let turn = rate.workflow_body(&r.grant.artifacts, role)?;
+    ensure!(
+        expected == role && r.effects.len() < r.grant.calls && r.next == NextEffect::Send(role)
+    );
+    let turn = rate.workflow_attempt(&r.grant.artifacts, role, r.correcting)?;
     let body = hash(serde_json::to_vec(turn.body())?);
-    ensure!(next != 0 || body == r.grant.first);
+    ensure!(next != 0 || r.correcting.is_some() || body == r.grant.first);
     let round = next.div_ceil(3);
     let effect = hash(serde_json::to_vec(&(
         run,
@@ -345,20 +401,29 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
     ))?);
     ensure!(!r.effects.contains(&effect));
     let max = rate.maximum()?;
-    let (required, seconds) = match role {
-        Role::Intake => (4, 162),
-        Role::Frontend => (3, 132),
-        Role::Automation => (2, 60),
-        Role::Review => (1, 30),
-    };
+    let required = calls_to_finish(role);
+    let seconds = required as u64 * CALL.as_secs()
+        + if matches!(role, Role::Intake | Role::Frontend) {
+            42
+        } else {
+            0
+        };
+    ensure!(r.effects.len() + required <= r.grant.calls);
     let remaining = (r.grant.maximum - r.spent).min(s.ledger.data.limit - s.ledger.data.spent);
-    ensure!(max.checked_mul(required).is_some_and(|n| n <= remaining));
+    ensure!(
+        max.checked_mul(required as i64)
+            .is_some_and(|n| n <= remaining)
+    );
     ensure!(now + Duration::from_secs(seconds) + CLEANUP <= r.deadline);
     let hold = s
         .ledger
         .hold_workflow(max, role, &rate.model, effect.clone())?;
     r.effects.push(effect.clone());
     r.transition(role.id(), &effect);
+    if r.correcting.is_some() {
+        r.corrections += 1;
+        r.transitions.last_mut().expect("claimed transition")["correction"] = json!(true);
+    }
     r.state = "reserved";
     Ok(Claim {
         run: run.into(),
@@ -382,6 +447,7 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         .as_ref()
         .is_some_and(|r| matches_claim(r, &c) && r.state == "sending");
     let mut captured = None;
+    let mut invalid = None;
     if valid {
         let artifacts = s
             .workflow
@@ -391,10 +457,13 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
             .grant
             .artifacts
             .clone();
-        if let Ok(step) = c.turn.complete(artifacts, &reply) {
-            captured = Some(step);
-        } else if reply.problem.is_none() {
-            reply.problem = Some("workflow_output");
+        match c.turn.complete(artifacts, &reply) {
+            Ok(step) => captured = Some(step),
+            Err(err) if reply.problem.is_none() => {
+                invalid = err.downcast_ref::<OutputProblem>().copied();
+                reply.problem = Some(invalid.map_or("workflow_output", OutputProblem::code));
+            }
+            Err(_) => {}
         }
     }
     let settled = s.ledger.finish_workflow(&c.hold, Some(&reply));
@@ -416,9 +485,32 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
     if let Some(m) = reply.usage {
         r.spent += m.micros;
     }
+    if let Some(problem) = reply.problem
+        && let Some(event) = r.transitions.last_mut()
+    {
+        event["problem"] = json!(problem);
+    }
     if r.stopped.is_none() {
         if let Some(artifacts) = captured {
             r.apply(now, artifacts);
+        } else if let Some(problem) = invalid
+            && s.ledger.data.held == 0
+            && r.grant.correct
+        {
+            let NextEffect::Send(role) = r.next else {
+                r.stop(now, "invalid_reply");
+                return Ok(());
+            };
+            let remaining = calls_to_finish(role);
+            if r.correcting.is_some()
+                || r.corrections >= r.grant.correction_limit
+                || r.effects.len() + remaining > r.grant.calls
+            {
+                r.stop(now, "correction_limit");
+            } else {
+                r.correcting = Some(problem);
+                r.state = "ready";
+            }
         } else {
             r.stop(
                 now,
@@ -504,10 +596,22 @@ pub(super) async fn control(
             limit,
             seconds,
             repairs,
+            correct,
         } => {
             ensure!(!s.workflow.busy() && s.ledger.data.held == 0);
             s.workflow.invalidate_preview();
-            let q = quote(&mut s, &app.worker, note, base, limit, seconds, repairs)?;
+            let q = quote(
+                &mut s,
+                &app.worker,
+                note,
+                base,
+                Limits {
+                    limit,
+                    seconds,
+                    repairs,
+                    correct,
+                },
+            )?;
             sweep(&app, PREVIEW);
             // Probe the built-in starter only. Never reveal a grant if the worker
             // is unavailable or another tab changed the binding during the probe.
@@ -626,9 +730,12 @@ mod tests {
                 LOCAL,
                 "Count taps".into(),
                 None,
-                1_000_000,
-                seconds,
-                repairs,
+                Limits {
+                    limit: 1_000_000,
+                    seconds,
+                    repairs,
+                    correct: false,
+                },
             )
         };
         assert!(offer(&mut session, 203, 3).is_err());
@@ -659,6 +766,78 @@ mod tests {
         assert_eq!(s.ledger.data.spent, 0);
         assert_eq!(s.ledger.data.held, 0);
         assert_eq!(s.status()["balance"]["history"][0]["resolution"], "unsent");
+    }
+    #[tokio::test]
+    async fn workflow_correction_dispatch_fences() {
+        use factorium_pilot::provider::sandbox::Meter;
+        for condition in [
+            "disabled",
+            "unconfirmed",
+            "refusal",
+            "timeout",
+            "unsafe_text",
+            "truncated",
+            "cancel",
+            "expired",
+            "changed",
+        ] {
+            let rate = tariff(CLAUDE).unwrap();
+            let mut s = Session::new(Ledger::open(&env::temp_dir().join(nonce())).unwrap());
+            let provider = Provider::loopback(rate.clone(), 1).unwrap();
+            s.connection = Some((Arc::new(provider), rate.clone()));
+            let q = quote(
+                &mut s,
+                LOCAL,
+                "Count taps".into(),
+                None,
+                Limits {
+                    limit: 1_000_000,
+                    seconds: 600,
+                    repairs: 3,
+                    correct: condition != "disabled",
+                },
+            )
+            .unwrap();
+            let run = start(&mut s, LOCAL, q["id"].as_str().unwrap()).unwrap();
+            let c = claim(&mut s, LOCAL, &run, Role::Intake).unwrap();
+            s.workflow.active.as_mut().unwrap().state = "sending";
+            let reply = SandboxReply {
+                http: Some(200),
+                stop: Some("end_turn"),
+                usage: (condition != "unconfirmed").then(|| Meter {
+                    input: 100,
+                    output: 50,
+                    micros: 1050,
+                }),
+                answer: Some("BROKEN ORIGINAL".into()),
+                problem: match condition {
+                    "refusal" | "timeout" | "unsafe_text" | "truncated" => Some(condition),
+                    _ => None,
+                },
+                ..Default::default()
+            };
+            finish(&mut s, c, reply).unwrap();
+            let snapshot = s.workflow.snapshot(&s.ledger);
+            assert!(!s.status().to_string().contains("BROKEN ORIGINAL"));
+            match condition {
+                "cancel" | "expired" | "changed" => {
+                    assert_eq!(snapshot["state"], "ready");
+                    let at = s.workflow.now();
+                    match condition {
+                        "cancel" => s.workflow.active.as_mut().unwrap().stop(at, "cancelled"),
+                        "expired" => s.workflow.offset = Duration::from_secs(599),
+                        _ => s.generation = nonce(),
+                    }
+                    assert!(claim(&mut s, LOCAL, &run, Role::Intake).is_err());
+                }
+                "unconfirmed" => {
+                    assert_eq!(snapshot["state"], "unconfirmed");
+                    assert_eq!(snapshot["held"], rate.maximum().unwrap());
+                }
+                _ => assert_eq!(snapshot["state"], "invalid_reply"),
+            }
+            assert_eq!(s.workflow.snapshot(&s.ledger)["calls"], 1);
+        }
     }
 }
 

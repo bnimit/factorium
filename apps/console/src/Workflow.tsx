@@ -33,6 +33,7 @@ type Quote = {
   maximum: number;
   calls: number;
   repairs: number;
+  correction_limit: number;
   inputs: string[];
   scope: { endpoint: string; tariff: { model: string } };
 };
@@ -67,6 +68,8 @@ const outcomes: Record<string, string> = {
   unresolved: "An earlier blocker has no confirmed resolution.",
   blocked: "An assessor needs a decision. Review the findings.",
   insufficient_time: "Too little time remains for independent checks.",
+  correction_limit:
+    "No response correction remains within this approval. Inspect the rejected field and request history.",
   repair_limit: "Repair limit reached. Review the last revision.",
   expired: "Time expired. Review the last completed step.",
   cancelled: "Stopped. In-flight calls may still be billed.",
@@ -139,6 +142,7 @@ export function Workflow({
   onTry,
   usd,
 }: Props) {
+  const [correct, setCorrect] = useState(true);
   const [note, setNote] = useState("");
   const [limit, setLimit] = useState("1.00"),
     [repairs, setRepairs] = useState("3"),
@@ -278,6 +282,7 @@ export function Workflow({
                 setQuote(
                   await ask<Quote>({
                     kind: "preview",
+                    correct,
                     note,
                     base: base?.source ?? null,
                     limit: Math.round(Number(limit) * 1e6),
@@ -300,6 +305,15 @@ export function Workflow({
                 placeholder="Track my mood with Happy, Neutral and Sad buttons. Show totals and the last five entries."
                 onChange={(e) => setNote(e.target.value)}
               />
+            </label>
+            <label className="wf-correct">
+              <input
+                type="checkbox"
+                checked={correct}
+                disabled={pending}
+                onChange={(e) => setCorrect(e.target.checked)}
+              />
+              Correct malformed replies within the same limits
             </label>
             <div className="wf-options">
               <label>
@@ -381,6 +395,18 @@ export function Workflow({
             <p>
               {quote.calls} model calls at most · {quote.repairs} repairs ·{" "}
               {quote.seconds / 60} minutes · expires in five minutes
+            </p>
+            <p>
+              {quote.correction_limit ? (
+                <>
+                  Up to {quote.correction_limit} response corrections, one per
+                  agent turn. Each correction is a paid call using the same
+                  inputs with a format hint. Corrections share the call and
+                  spending limits and can reduce the number of code repairs.
+                </>
+              ) : (
+                "No automatic response corrections."
+              )}
             </p>
             <p>{quote.scope.endpoint}</p>
             <p className="answer">{quote.note}</p>
@@ -476,11 +502,14 @@ export function Workflow({
                   "Repairs",
                   Math.max(
                     0,
-                    events.filter((t) => t.stage === "frontend").length - 1,
+                    events.filter(
+                      (t) => t.stage === "frontend" && !t.correction,
+                    ).length - 1,
                   ) +
                     " / " +
-                    (s.call_limit - 4) / 3,
+                    s.repair_limit,
                 ],
+                ["Corrections", s.corrections + " / " + s.correction_limit],
                 ["Run spend", usd(s.run_spent)],
                 ["Held", usd(s.held)],
                 ["Available", usd(s.available)],
@@ -498,6 +527,31 @@ export function Workflow({
       <section className="wf-graph">
         <WorkflowCanvas
           events={events}
+          usd={usd}
+          stopped={!!s.run && !s.active && s.state !== "verified"}
+          describe={(id, rev) => {
+            const version = versions.find((v) => v.revision === rev);
+            const report =
+              id === "review" || id === "automation"
+                ? version?.[id]
+                : undefined;
+            if (report)
+              return (
+                "Verdict · " +
+                report.verdict +
+                " · " +
+                (report.findings[0]?.fix || "No findings")
+              );
+            if (id === "worker" && version?.checks)
+              return version.checks.failed.length
+                ? "Failed · " + version.checks.failed.join(", ")
+                : "All local checks passed.";
+            if (id === "intake" && s.brief) return s.brief.intent;
+            return (
+              tasks[id] ||
+              "Outside the current module workflow. No task or inputs assigned."
+            );
+          }}
           active={!!s.active}
           selected={role}
           select={(id) => {
@@ -523,11 +577,18 @@ export function Workflow({
               {tasks[role] ||
                 "Idle for this module. No input was sent to this agent."}
             </p>
+            {event?.problem && (
+              <p>
+                Last issue · <code>{event.problem}</code>
+              </p>
+            )}
             {event && (
               <p>
                 {history.length} {history.length === 1 ? "turn" : "turns"} ·{" "}
                 {next
-                  ? "Handed to " + nameOf(next.stage)
+                  ? next.correction
+                    ? "Response correction requested"
+                    : "Handed to " + nameOf(next.stage)
                   : active
                     ? "Current step"
                     : "Last step"}
@@ -584,8 +645,13 @@ export function Workflow({
                     }}
                   >
                     <span>
-                      {i ? nameOf(events[i - 1].stage) + " → " : ""}
+                      {e.correction
+                        ? "Correct reply · "
+                        : i
+                          ? nameOf(events[i - 1].stage) + " → "
+                          : ""}
                       {nameOf(e.stage)}
+                      {e.problem && <small> · {e.problem}</small>}
                     </span>
                     <small>
                       {e.revision ? "v" + e.revision : "Brief"} ·{" "}

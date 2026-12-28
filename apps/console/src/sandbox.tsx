@@ -118,6 +118,29 @@ async function api<T>(data: object, signal?: AbortSignal): Promise<T> {
   return r.json();
 }
 const explanation: Record<string, string> = {
+  workflow_json: "The reply could not be parsed as JSON.",
+  workflow_shape:
+    "The reply contained missing, extra or incorrectly typed fields.",
+  brief_text:
+    "Check the length and contents of intent, assumptions and exclusions.",
+  brief_profile: "Unsupported intake profile.",
+  brief_examples:
+    "A ready brief needs one to three examples. Questions and unsupported ideas need none.",
+  brief_actions: "Check the number and length of action labels.",
+  brief_expected: "Expected values must be nonempty and at most 256 bytes.",
+  brief_comparison: "Only equals and contains comparisons are allowed.",
+  brief_labels:
+    "Action checks need equals with a JSON list of distinct button names.",
+  brief_field: "Checks must target title, body or actions.",
+  candidate_source: "The module must be nonempty and fit 1,024 bytes.",
+  candidate_addressed:
+    "The repair did not identify the expected findings in order.",
+  assessment_findings: "At most three findings are supported.",
+  assessment_verdict: "Verdict and blocking findings disagree.",
+  assessment_criterion: "Unknown criterion or severity.",
+  assessment_location: "Location does not match the module.",
+  assessment_details: "Invalid finding description, action list or test.",
+  assessment_evidence: "The finding does not cite the required evidence.",
   workflow_output:
     "The agent response did not match the required workflow format.",
   unconfirmed: "No final result was recorded. Delivery is uncertain.",

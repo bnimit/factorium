@@ -153,24 +153,65 @@ fn conflicting(b: &BriefV1) -> bool {
     })
 }
 
+/// Only these errors can authorize correction. Never forward parser text.
+#[derive(Debug, Clone, Copy)]
+pub struct OutputProblem(&'static str);
+impl OutputProblem {
+    pub fn code(self) -> &'static str {
+        self.0
+    }
+}
+impl std::fmt::Display for OutputProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for OutputProblem {}
+
+fn parse_output<T: serde::de::DeserializeOwned>(bytes: &str) -> Result<T> {
+    serde_json::from_str(bytes).map_err(|err| {
+        OutputProblem(if err.is_data() {
+            "workflow_shape"
+        } else {
+            "workflow_json"
+        })
+        .into()
+    })
+}
+
 fn validate_brief(b: &BriefV1) -> Result<()> {
     ensure!(
-        text(&b.intent, 512) && bounded(&b.assumptions, 4, 160) && bounded(&b.exclusions, 4, 160)
+        text(&b.intent, 512) && bounded(&b.assumptions, 4, 160) && bounded(&b.exclusions, 4, 160),
+        OutputProblem("brief_text")
     );
-    ensure!(matches!(
-        b.profile.as_str(),
-        "buttons" | "native" | "audio" | "network" | "other" | "unknown"
-    ));
-    ensure!(match b.outcome.as_str() {
-        "ready" => (1..=3).contains(&b.examples.len()),
-        "question" | "unsupported" => b.examples.is_empty(),
-        _ => false,
-    });
+    ensure!(
+        matches!(
+            b.profile.as_str(),
+            "buttons" | "native" | "audio" | "network" | "other" | "unknown"
+        ),
+        OutputProblem("brief_profile")
+    );
+    ensure!(
+        match b.outcome.as_str() {
+            "ready" => (1..=3).contains(&b.examples.len()),
+            "question" | "unsupported" => b.examples.is_empty(),
+            _ => false,
+        },
+        OutputProblem("brief_examples")
+    );
     for case in &b.examples {
-        ensure!(bounded(&case.actions, 32, 64) && text(&case.expected, 256));
-        ensure!(matches!(case.comparison.as_str(), "equals" | "contains"));
+        ensure!(
+            bounded(&case.actions, 32, 64),
+            OutputProblem("brief_actions")
+        );
+        ensure!(text(&case.expected, 256), OutputProblem("brief_expected"));
+        ensure!(
+            matches!(case.comparison.as_str(), "equals" | "contains"),
+            OutputProblem("brief_comparison")
+        );
         if case.field == "actions" {
-            let labels: Vec<String> = serde_json::from_str(&case.expected)?;
+            let labels: Vec<String> =
+                serde_json::from_str(&case.expected).map_err(|_| OutputProblem("brief_labels"))?;
             ensure!(
                 case.comparison == "equals"
                     && !labels.is_empty()
@@ -179,10 +220,14 @@ fn validate_brief(b: &BriefV1) -> Result<()> {
                         .iter()
                         .collect::<std::collections::HashSet<_>>()
                         .len()
-                        == labels.len()
+                        == labels.len(),
+                OutputProblem("brief_labels")
             );
         } else {
-            ensure!(matches!(case.field.as_str(), "body" | "title"))
+            ensure!(
+                matches!(case.field.as_str(), "body" | "title"),
+                OutputProblem("brief_field")
+            )
         }
     }
     Ok(())
@@ -194,36 +239,46 @@ fn validate_assessment(
     checks: &Checks,
     source: &str,
 ) -> Result<()> {
-    ensure!(a.findings.len() <= 3);
+    ensure!(a.findings.len() <= 3, OutputProblem("assessment_findings"));
     let blocker = a.findings.iter().any(|f| f.severity == "blocker");
-    ensure!(match a.verdict.as_str() {
-        "pass" => !blocker,
-        "revise" => blocker,
-        "blocked" => !a.findings.is_empty(),
-        _ => false,
-    });
+    ensure!(
+        match a.verdict.as_str() {
+            "pass" => !blocker,
+            "revise" => blocker,
+            "blocked" => !a.findings.is_empty(),
+            _ => false,
+        },
+        OutputProblem("assessment_verdict")
+    );
     for f in &a.findings {
         ensure!(
             check_id(&f.criterion, count)
-                && matches!(f.severity.as_str(), "blocker" | "suggestion")
+                && matches!(f.severity.as_str(), "blocker" | "suggestion"),
+            OutputProblem("assessment_criterion")
         );
         ensure!(
             matches!(f.location.as_str(), "view" | "update")
                 || f.location
                     .strip_prefix("app.mjs:")
                     .and_then(|s| s.parse::<usize>().ok())
-                    .is_some_and(|n| (1..=source.lines().count()).contains(&n))
+                    .is_some_and(|n| (1..=source.lines().count()).contains(&n)),
+            OutputProblem("assessment_location")
         );
-        ensure!(text(&f.category, 48) && bounded(&f.actions, 32, 64));
+        ensure!(
+            text(&f.category, 48) && bounded(&f.actions, 32, 64),
+            OutputProblem("assessment_details")
+        );
         ensure!(
             [&f.expected, &f.observed, &f.fix, &f.test]
                 .iter()
-                .all(|s| text(s, 256))
+                .all(|s| text(s, 256)),
+            OutputProblem("assessment_details")
         );
         ensure!(
             f.evidence == "inferred"
                 || (f.evidence == f.criterion
-                    && (checks.failed.contains(&f.evidence) || criterion(&f.evidence, count)))
+                    && (checks.failed.contains(&f.evidence) || criterion(&f.evidence, count))),
+            OutputProblem("assessment_evidence")
         );
     }
     Ok(())
@@ -361,19 +416,28 @@ impl Artifacts {
         }
         match role {
             Role::Intake => {
-                let b = serde_json::from_str(bytes)?;
+                let b = parse_output(bytes)?;
                 validate_brief(&b)?;
                 self.brief = Some(b);
             }
             Role::Frontend => {
-                let candidate: CandidateV1 = serde_json::from_str(bytes)?;
-                ensure!(text(&candidate.source, 1024));
+                let candidate: CandidateV1 = parse_output(bytes)?;
+                ensure!(
+                    text(&candidate.source, 1024),
+                    OutputProblem("candidate_source")
+                );
                 let mut plan = self.brief.as_ref().context("brief")?.examples.clone();
                 if self.rounds.is_empty() {
-                    ensure!(candidate.addressed.is_empty());
+                    ensure!(
+                        candidate.addressed.is_empty(),
+                        OutputProblem("candidate_addressed")
+                    );
                 } else {
                     let packet = self.repair_input(&self.candidate_subject()?)?;
-                    ensure!(candidate.addressed == packet.finding_ids);
+                    ensure!(
+                        candidate.addressed == packet.finding_ids,
+                        OutputProblem("candidate_addressed")
+                    );
                     plan.extend(packet.regressions);
                 }
                 self.rounds.push(Round {
@@ -385,7 +449,7 @@ impl Artifacts {
                 });
             }
             Role::Review | Role::Automation => {
-                let a = serde_json::from_str(bytes)?;
+                let a = parse_output(bytes)?;
                 let current = self.rounds.last_mut().context("candidate")?;
                 validate_assessment(
                     &a,

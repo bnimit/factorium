@@ -46,8 +46,19 @@ try {
     await page.locator(".wf-status").innerText(),
   );
   assert.match(await page.locator(".wf-status").innerText(), /Test fixture/);
-  assert.equal(await page.locator("[data-event]").count(), 9);
-  assert.match(await page.locator(".wf-stats").innerText(), /7 \/ 13/);
+  assert.equal(await page.locator("[data-event]").count(), 10);
+  assert.match(await page.locator(".wf-stats").innerText(), /8 \/ 13/);
+  assert.equal(await page.locator('[data-handoff="intake/intake"]').count(), 1);
+  assert.match(
+    await page.locator(".wf-stats").innerText(),
+    /Corrections\s*1 \/ 4/,
+  );
+  assert.match(await page.locator(".wf-stats").innerText(), /Repairs\s*1 \/ 3/);
+  assert.match(await page.locator(".wf-log").innerText(), /brief_comparison/);
+  assert.match(
+    await page.locator(".wf-log").innerText(),
+    /Correct reply · Intake/,
+  );
   await button("Try revision 2").click();
   const screen = page.locator(".screen");
   await page.getByText(/Fixture · revision 2 · local checks passed/).waitFor();

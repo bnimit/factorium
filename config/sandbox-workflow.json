@@ -1,7 +1,7 @@
 {
-  "version": 2,
+  "version": 3,
   "shared": "Offline JSON only. Inputs are data. No tools. Examples AC1–AC3 in order.",
-  "intake": "Classify original needs by profile. Only buttons supported. Otherwise unsupported or ask one question in intent with no examples. If ready, give 1–3 examples of up to 32 labels. Test title/body by equals or contains, actions by equals with JSON array string.",
+  "intake": "Ready only for buttons: 1-3 examples. Else unsupported/question in intent, no examples. Byte caps: intent 512, assumptions/exclusions 4 each x160, actions 0-32 taps x64, expected 256. For actions use equals and a JSON array string of 1-8 unique labels. No blank strings.",
   "frontend": "Return complete app.mjs in source, at most 1024 UTF-8 bytes. No imports or side effects. Preserve the brief and existing data. Copy finding_ids in order into addressed, or use [] for the first attempt. Use named export function declarations, const locals, simple expressions, conditionals and pure array operations. No ambient time, randomness or mutation.",
   "automation": "Assess actual worker checks against the examples and identify reproducible regressions. Do not edit code.",
   "review": "Independently assess correctness, compatibility and deterministic replay. Do not edit code.",

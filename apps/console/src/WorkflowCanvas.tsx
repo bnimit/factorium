@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect, useId } from "react";
 import vivid from "../../../design/vivid.json";
-import { labels, ids, icon } from "./geometry";
+import { labels, ids, icon, geometry, gates } from "./geometry";
 
 export type Handoff = {
   sequence: number;
@@ -9,6 +9,8 @@ export type Handoff = {
   elapsed_ms: number;
   duration_ms?: number;
   micros?: number;
+  correction?: boolean;
+  problem?: string;
 };
 export type Snapshot = {
   cursor: number;
@@ -23,6 +25,9 @@ export type Snapshot = {
   model?: string;
   calls: number;
   call_limit: number;
+  repair_limit: number;
+  corrections: number;
+  correction_limit: number;
   checks: number;
   maximum: number;
   run_spent: number;
@@ -51,7 +56,9 @@ export function projection(
     const existing = events.get(e.sequence);
     if (
       existing &&
-      (existing.stage !== e.stage || existing.revision !== e.revision)
+      (existing.stage !== e.stage ||
+        existing.revision !== e.revision ||
+        !!existing.correction !== !!e.correction)
     )
       return;
     events.set(e.sequence, e);
@@ -66,71 +73,151 @@ export function projection(
     previous.transitions.some(
       (old, i) =>
         transitions[i]?.stage !== old.stage ||
-        transitions[i]?.revision !== old.revision,
+        transitions[i]?.revision !== old.revision ||
+        !!transitions[i]?.correction !== !!old.correction,
     )
   )
     return;
   return { ...raw, transitions };
 }
+// Share the replay geometry without importing simulated state or checkpoints as evidence.
+const layout = geometry(1000, -1, 0);
+const worker = { x: layout.pose(0).x, y: 332 };
 const paths: Record<string, string> = {
   "intake/frontend":
-    "M180 79 H194 Q202 79 202 87 V110 Q202 118 210 118 H492 Q500 118 500 126 V132",
+    "M99 105 V161 Q99 174 112 174 H185 Q198 174 198 187 V190 Q198 198 206 198 H215",
   "frontend/worker":
-    "M580 157 H582 Q590 157 590 165 V377 Q590 385 582 385 H580",
-  "worker/automation": "M580 393 H598 Q606 393 606 385 V87 Q606 79 614 79 H620",
-  "automation/review":
-    "M780 79 H792 Q800 79 800 87 V343 Q800 351 792 351 H538 Q530 351 530 343 V338",
+    "M216 206 H206 Q196 206 196 216 V276 Q196 287 185 287 H111 Q99 287 99 299 V309",
+  "worker/automation": "M182 332 H215",
+  "automation/review": "M300 354 V369",
   "review/frontend":
-    "M420 313 H408 Q400 313 400 305 V165 Q400 157 408 157 H420",
+    "M383 392 H393 Q405 392 405 380 V210 Q405 198 393 198 H384",
 };
+const position = (id: string) =>
+  id === "worker" ? worker : layout.pose(ids.indexOf(id));
+const palette = (id: string) => vivid.teams.find((t) => t.roles.includes(id));
+function route(a: string, b: string) {
+  if (a !== b) return paths[a + "/" + b];
+  const { x, y } = position(a);
+  if (a === "intake") return "M182 92 c26 6 26 -28 0 -19";
+  return "M" + (x - 83) + " " + (y + 9) + " c-32 6 -32 -28 0 -19";
+}
+
 export function WorkflowCanvas({
   events,
   active,
   selected,
   select,
+  describe,
+  usd,
+  stopped,
 }: {
   events: Handoff[];
   active: boolean;
   selected: string;
   select: (id: string) => void;
+  describe: (role: string, revision: number) => string;
+  usd: (n: number) => string;
+  stopped: boolean;
 }) {
   const [zoom, setZoom] = useState(100);
-  const current = active ? events.at(-1)?.stage : undefined;
-  const edges = new Map<string, number>();
-  events
-    .slice(1)
-    .forEach((e, i) => edges.set(events[i].stage + "/" + e.stage, e.sequence));
-  function node(id: string, x: number, y: number, color: string) {
-    const history = events.filter((e) => e.stage === id);
-    const last = history.at(-1);
+  const [tip, setTip] = useState<{ id: string; el: HTMLElement }>();
+  const tooltip = useId();
+  useEffect(() => {
+    if (!tip) return;
+    const close = () => setTip(undefined);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [tip]);
+  const last = events.at(-1);
+  const current = active ? last?.stage : undefined;
+  const edges = new Map<
+    string,
+    { path: string; sequence: number; correction: boolean }
+  >();
+  events.slice(1).forEach((e, i) => {
+    const a = events[i].stage,
+      b = e.stage;
+    edges.set(a + "/" + b, {
+      path: route(a, b),
+      sequence: e.sequence,
+      correction: a === b,
+    });
+  });
+  function info(id: string) {
+    const turns = events.filter((e) => e.stage === id);
+    const e = turns.at(-1);
     const state =
       id === current
-        ? "Working"
-        : last
-          ? last.revision
-            ? "Revision " + last.revision
-            : "Intake recorded"
-          : id === "worker"
-            ? "Local tool"
-            : "Idle";
+        ? e?.correction
+          ? "Correcting reply"
+          : "Working"
+        : e?.problem
+          ? "Reply issue"
+          : stopped && e === last && e
+            ? "Stopped"
+            : e?.revision
+              ? "Revision " + e.revision
+              : e
+                ? "Brief ready"
+                : id === "worker"
+                  ? "Local tool"
+                  : "Idle";
+    return { turns, e, state };
+  }
+  const item = tip && info(tip.id);
+  const box = tip?.el.getBoundingClientRect();
+  function node(id: string) {
+    const { x, y } = position(id);
+    const { state, e } = info(id);
+    const gate = ids.indexOf(id) - 20;
+    const style = {
+      left: (x - layout.w / 2) / 10 + "%",
+      top: ((y - 22) / 624) * 100 + "%",
+      "--team": palette(id)?.color || "#485776",
+    } as React.CSSProperties;
+    if (gate >= 0)
+      return (
+        <div key={id} className="wf-gate" style={style} data-checkpoint={id}>
+          {gates[gate][0]}
+          <small>Outside sandbox</small>
+        </div>
+      );
+    const show = (e: React.SyntheticEvent<HTMLButtonElement>) =>
+      setTip({ id, el: e.currentTarget });
+    const hide = () => setTip((t) => (t?.id === id ? undefined : t));
     return (
       <button
         type="button"
         key={id}
         className="wf-node"
+        style={style}
         data-agent={id === "worker" ? undefined : id}
         data-stage={id}
         data-current={id === current}
-        data-used={!!last}
+        data-used={!!e}
+        data-stopped={!!e && stopped && e === last}
         aria-pressed={selected === id}
-        onClick={() => select(id)}
-        style={
-          {
-            left: x / 10 + "%",
-            top: (y / 430) * 100 + "%",
-            "--team": color,
-          } as React.CSSProperties
-        }
+        aria-describedby={tip?.id === id ? tooltip : undefined}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "touch") show(event);
+        }}
+        onPointerLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+        onClick={() => {
+          select(id);
+          hide();
+        }}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
@@ -152,24 +239,26 @@ export function WorkflowCanvas({
     <>
       <div className="wf-mapbar">
         <h2>Agent map</h2>
+        <div className="wf-teams">
+          {vivid.teams.map((t) => (
+            <span key={t.key}>
+              <i style={{ background: t.color }} />
+              {t.label}
+            </span>
+          ))}
+        </div>
         <div className="actions">
           <button
-            type="button"
             aria-label="Zoom out"
             disabled={zoom <= 80}
             onClick={() => setZoom(zoom - 10)}
           >
             −
           </button>
-          <button
-            type="button"
-            aria-label="Reset zoom"
-            onClick={() => setZoom(100)}
-          >
+          <button aria-label="Reset zoom" onClick={() => setZoom(100)}>
             {zoom}%
           </button>
           <button
-            type="button"
             aria-label="Zoom in"
             disabled={zoom >= 150}
             onClick={() => setZoom(zoom + 10)}
@@ -178,6 +267,10 @@ export function WorkflowCanvas({
           </button>
         </div>
       </div>
+      <p className="wf-guide">
+        Hover or focus for details. Select a node to inspect it below. Dotted
+        paths show the reference workflow. Solid arrows show this run.
+      </p>
       <div
         className="wf-scroll"
         role="region"
@@ -186,41 +279,63 @@ export function WorkflowCanvas({
       >
         <div
           className="wf-map"
-          style={{ width: zoom + "%", minWidth: 9.4 * zoom }}
+          style={{ width: zoom + "%", minWidth: 9.6 * zoom }}
         >
-          <svg className="wf-tracks" viewBox="0 0 1000 430" aria-hidden="true">
+          <svg className="wf-tracks" viewBox="0 0 1000 624" aria-hidden="true">
             <defs>
-              {["#737f92", vivid.colors.handoff].map((color, i) => (
+              {["#46546b", vivid.colors.handoff, "#9aa8bc"].map((color, i) => (
                 <marker
                   key={color}
                   id={"wf-tip" + i}
                   viewBox="0 0 10 10"
                   refX="9"
                   refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
+                  markerWidth="5"
+                  markerHeight="5"
                   orient="auto"
                 >
                   <path d="M0 0L10 5L0 10Z" fill={color} />
                 </marker>
               ))}
             </defs>
-            {[...edges].map(([edge, sequence]) => {
+            {layout.lines.map(({ from, to, d }) => (
+              <path
+                key={from + to}
+                d={d}
+                stroke={
+                  tip && (tip.id === from || tip.id === to)
+                    ? "#64718a"
+                    : "#b6c0cf"
+                }
+                strokeWidth={1.45}
+                fill="none"
+                strokeDasharray="3 4"
+                markerEnd="url(#wf-tip2)"
+              />
+            ))}
+            {[...edges].map(([key, { path, sequence, correction }]) => {
               const recent = active && sequence === events.length;
               return (
-                paths[edge] && (
-                  <g key={sequence}>
+                path && (
+                  <g key={sequence} data-handoff={key}>
+                    <path d={path} fill="none" stroke="white" strokeWidth={7} />
                     <path
-                      d={paths[edge]}
+                      d={path}
                       fill="none"
-                      stroke={recent ? vivid.colors.handoff : "#737f92"}
-                      strokeWidth={recent ? 3 : 1.7}
+                      stroke={
+                        recent
+                          ? vivid.colors.handoff
+                          : correction
+                            ? "#b44f04"
+                            : "#46546b"
+                      }
+                      strokeWidth={recent ? 3 : 2.2}
                       markerEnd={"url(#wf-tip" + Number(recent) + ")"}
                     />
                     {recent && (
                       <path
                         className="wf-move"
-                        d={paths[edge]}
+                        d={path}
                         fill="none"
                         stroke="white"
                         strokeWidth="1.7"
@@ -232,22 +347,53 @@ export function WorkflowCanvas({
               );
             })}
           </svg>
-          {vivid.teams.map((team, col) => (
-            <div key={team.key}>
-              <div
-                className="wf-lane"
-                style={{ borderColor: team.color, left: 2 + 20 * col + "%" }}
-              >
-                {team.label}
-              </div>
-              {team.roles.map((id, i) =>
-                node(id, 20 + 200 * col, 54 + 78 * i, team.color),
-              )}
-            </div>
-          ))}
-          {node("worker", 420, 364, "#485776")}
+          {ids.map(node)}
+          {node("worker")}
         </div>
       </div>
+      {tip && box && item && (
+        <div
+          role="tooltip"
+          className="wf-tip"
+          id={tooltip}
+          style={{
+            left: Math.max(
+              10,
+              Math.min(window.innerWidth - 310, box.x + box.width / 2 - 150),
+            ),
+            ...(box.bottom + 210 < window.innerHeight
+              ? { top: box.bottom + 8 }
+              : { bottom: window.innerHeight - box.top + 8 }),
+            borderTopColor: palette(tip.id)?.color || "#485776",
+          }}
+        >
+          <strong>
+            {nameOf(tip.id)} · {item.state}
+          </strong>
+          <p>{describe(tip.id, item.e?.revision ?? 0)}</p>
+          {item.e && (
+            <small>
+              Step {item.e.sequence}
+              {item.e.revision ? " · Revision " + item.e.revision : ""} ·{" "}
+              {item.turns.length} {item.turns.length === 1 ? "turn" : "turns"}
+              {tip.id !== "worker" &&
+                item.turns.some((t) => t.micros != null) &&
+                " · " +
+                  usd(item.turns.reduce((n, t) => n + (t.micros ?? 0), 0)) +
+                  " recorded"}
+              {tip.id !== "worker" &&
+                item.e.micros == null &&
+                (current === tip.id
+                  ? " · Usage pending"
+                  : " · Usage unavailable")}
+              {item.e.duration_ms != null
+                ? " · " + (item.e.duration_ms / 1000).toFixed(2) + "s"
+                : ""}
+              {item.e.problem ? " · " + item.e.problem : ""}
+            </small>
+          )}
+        </div>
+      )}
     </>
   );
 }
