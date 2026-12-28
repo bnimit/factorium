@@ -33,6 +33,10 @@ try {
     .waitFor();
   assert.match(await page.getByRole("dialog").innerText(), /Seven agents/);
   assert.match(await page.getByRole("dialog").innerText(), /Encrypted history/);
+  assert.match(
+    await page.getByRole("dialog").innerText(),
+    /second correction/i,
+  );
   await button("Approve and start").click();
   await button("Stop run").waitFor();
   // Wait for server confirmation, not the optimistic start indicator.

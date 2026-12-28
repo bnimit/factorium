@@ -10,6 +10,10 @@ export type Handoff = {
   duration_ms?: number;
   micros?: number;
   correction?: boolean;
+  correction_attempt?: number;
+  normalized?: boolean;
+  unsent?: boolean;
+  category?: "format" | "contract" | "source_size" | "context" | "code";
   resize?: boolean;
   validation?: boolean;
   problem?: string;
@@ -180,6 +184,8 @@ export function WorkflowCanvas({
     const e = turns.at(-1);
     const previous = e?.correction || e?.resize ? turns.at(-2) : undefined;
     const guidance = e?.guidance ?? previous?.guidance;
+    if (e?.unsent)
+      return { turns, e, guidance, state: "Not sent", tone: "error" };
     if (e?.problem === "candidate_size")
       return { turns, e, guidance, state: "Source too large", tone: "error" };
     if (id === current && e?.resize && !e.problem)
@@ -206,7 +212,12 @@ export function WorkflowCanvas({
         turns,
         e,
         guidance,
-        state: e?.correction || e?.guidance ? "Correcting reply" : "Working",
+        state:
+          e?.correction_attempt === 2
+            ? "Final correction"
+            : e?.correction || e?.guidance
+              ? "Correcting reply"
+              : "Working",
         tone: e?.correction || e?.guidance ? "retry" : undefined,
       };
     if (e?.problem)

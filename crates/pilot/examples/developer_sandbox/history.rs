@@ -257,7 +257,7 @@ fn diagnose(v: &mut Value) {
     for e in events {
         if let Some(rule) = e["problem"].as_str() {
             let repeated = !seen.insert((e["stage"].clone().to_string(), rule));
-            issues.push(json!({"sequence":e["sequence"],"stage":e["stage"],"revision":e["revision"],"rule":rule,"guidance":e["guidance"],"repeated":repeated}));
+            issues.push(json!({"sequence":e["sequence"],"stage":e["stage"],"revision":e["revision"],"rule":rule,"category":e["category"],"guidance":e["guidance"],"repeated":repeated}));
         }
     }
     let mut repairs = vec![];
@@ -301,6 +301,15 @@ fn diagnose(v: &mut Value) {
         }
         "cancelled" | "cleared" | "disconnected" => {
             "Run stopped by the operator. Sent requests may still be billed."
+        }
+        "decision_changed" => {
+            "A correction changed a blocking decision. Review the handoffs before continuing."
+        }
+        "context_limit" => {
+            "The next request exceeded the context limit and was never sent. Reduce the starting module or brief."
+        }
+        "correction_limit" if last["category"] == "format" => {
+            "Formatting recovery stopped. Review the repeated rule and size guidance before a new approval."
         }
         "source_limit" => "Review the source byte limit before approving a new build.",
         _ if v["active"] == true => "Run in progress.",

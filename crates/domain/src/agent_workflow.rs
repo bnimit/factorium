@@ -184,6 +184,7 @@ pub struct Artifacts {
     brief: Option<BriefV1>,
     discovery: bool,
     insights: Vec<Insight>,
+    normalized: bool,
     rounds: Vec<Round>,
     receipts: Vec<Receipt>,
 }
@@ -275,8 +276,76 @@ pub fn workflow_schema(role: Role) -> Value {
 pub struct OutputProblem {
     code: &'static str,
     guidance: String,
+    final_attempt: bool,
+    decision: Option<(&'static str, &'static str)>,
 }
 impl OutputProblem {
+    /// Only allowlisted presentation failures qualify for a second correction.
+    pub fn category(&self) -> &'static str {
+        match self.code {
+            "workflow_json"
+            | "workflow_shape"
+            | "brief_intent"
+            | "brief_assumptions"
+            | "brief_exclusions"
+            | "discovery_finding"
+            | "discovery_recommendation"
+            | "assessment_category"
+            | "assessment_observed"
+            | "assessment_fix"
+            | "assessment_test" => "format",
+            "candidate_size" => "source_size",
+            _ => "contract",
+        }
+    }
+    // A prose correction cannot turn a refusal, blocker or request for
+    // clarification into permission to proceed. Retain only fixed vocabulary.
+    fn protect_decision(&mut self, role: Role, bytes: &str) {
+        if self.category() != "format" {
+            return;
+        }
+        let field = match role {
+            Role::Intake => "outcome",
+            Role::Feasibility => "decision",
+            Role::Review | Role::Automation => "verdict",
+            _ => return,
+        };
+        let Ok(v) = serde_json::from_str::<Value>(bytes) else {
+            return;
+        };
+        let value = match (field, v[field].as_str()) {
+            ("outcome", Some("unsupported")) => "unsupported",
+            ("outcome", Some("question")) => "question",
+            ("decision" | "verdict", Some("blocked")) => "blocked",
+            ("verdict", Some("revise")) => "revise",
+            _ => return,
+        };
+        self.decision = Some((field, value));
+        self.guidance
+            .push_str(&format!(" Keep {field} set to {value}."));
+    }
+    pub fn decision_changed(&self, bytes: &str) -> bool {
+        let Some((field, value)) = self.decision else {
+            return false;
+        };
+        serde_json::from_str::<Value>(bytes).is_ok_and(|v| v[field] != value)
+    }
+    pub fn final_attempt(&self) -> bool {
+        self.final_attempt
+    }
+    pub fn repeat_after(mut self, prior: &Self) -> Option<Self> {
+        if self.category() != "format" || self.code != prior.code || prior.final_attempt {
+            return None;
+        }
+        self.final_attempt = true;
+        let hint = if matches!(self.code, "workflow_shape" | "workflow_json") {
+            " Final correction. Verify each required field and type. Return only a single complete JSON object."
+        } else {
+            " Final correction. Use short phrases well below the limits. Preserve every requirement, decision and test."
+        };
+        self.guidance.push_str(hint);
+        Some(self)
+    }
     pub fn code(&self) -> &'static str {
         self.code
     }
@@ -288,6 +357,8 @@ fn issue(code: &'static str, guidance: impl Into<String>) -> OutputProblem {
     OutputProblem {
         code,
         guidance: guidance.into(),
+        final_attempt: false,
+        decision: None,
     }
 }
 impl std::fmt::Display for OutputProblem {
@@ -386,7 +457,11 @@ fn check_text(value: &str, max: usize, code: &'static str, field: &str) -> Resul
         value.len() <= max,
         issue(
             code,
-            format!("Shorten {field} to at most {max} UTF-8 bytes.")
+            format!(
+                "{field} is {} UTF-8 bytes. Limit {max}. Reduce by at least {} bytes.",
+                value.len(),
+                value.len() - max
+            )
         )
     );
     ensure!(
@@ -407,7 +482,14 @@ fn check_list(
 ) -> Result<()> {
     ensure!(
         list.len() <= count,
-        issue(code, format!("Use at most {count} entries in {field}."))
+        issue(
+            code,
+            format!(
+                "{field} has {} entries. Use at most {count}. Reduce by at least {} entries.",
+                list.len(),
+                list.len() - count
+            )
+        )
     );
     for (i, value) in list.iter().enumerate() {
         check_text(value, max, code, &format!("{field}[{i}]"))?;
@@ -444,10 +526,30 @@ fn check_buttons(buttons: &[String], path: &str, intake: bool) -> Result<()> {
     Ok(())
 }
 
+// Descriptive fields only. Whitespace inside a value can be meaningful.
+// Preserve the first occurrence and original order of distinct statements.
+fn trim_prose(value: &mut String) -> bool {
+    if value.trim().len() == value.len() {
+        return false;
+    }
+    *value = value.trim().to_owned();
+    true
+}
+fn normalize_list(entries: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    let mut seen = BTreeSet::new();
+    entries.retain_mut(|item| {
+        changed |= trim_prose(item);
+        let unique = seen.insert(item.clone());
+        changed |= !unique;
+        unique
+    });
+    changed
+}
 fn validate_brief(b: &mut BriefV1) -> Result<()> {
-    check_text(&b.intent, 512, "brief_intent", "intent")?;
-    check_list(&b.assumptions, 4, 160, "brief_assumptions", "assumptions")?;
-    check_list(&b.exclusions, 4, 160, "brief_exclusions", "exclusions")?;
+    check_text(&b.intent, 1024, "brief_intent", "intent")?;
+    check_list(&b.assumptions, 8, 320, "brief_assumptions", "assumptions")?;
+    check_list(&b.exclusions, 8, 320, "brief_exclusions", "exclusions")?;
     ensure!(
         matches!(
             b.profile.as_str(),
@@ -555,7 +657,14 @@ fn validate_assessment(
 ) -> Result<()> {
     ensure!(
         a.findings.len() <= 3,
-        issue("assessment_findings", "Use at most 3 findings.")
+        issue(
+            "assessment_findings",
+            format!(
+                "Received {} findings. Limit 3. Reduce by at least {}.",
+                a.findings.len(),
+                a.findings.len() - 3
+            )
+        )
     );
     let blocker = a.findings.iter().any(|f| f.severity == "blocker");
     ensure!(
@@ -613,10 +722,10 @@ fn validate_assessment(
             Expected::Buttons(labels) => check_buttons(labels, &path, false)?,
         }
         for (field, value, code, max) in [
-            ("category", &f.category, "assessment_category", 48),
-            ("observed", &f.observed, "assessment_observed", 256),
-            ("fix", &f.fix, "assessment_fix", 256),
-            ("test", &f.test, "assessment_test", 256),
+            ("category", &f.category, "assessment_category", 96),
+            ("observed", &f.observed, "assessment_observed", 512),
+            ("fix", &f.fix, "assessment_fix", 768),
+            ("test", &f.test, "assessment_test", 512),
         ] {
             check_text(value, max, code, &format!("findings[{i}].{field}"))?;
         }
@@ -662,6 +771,7 @@ impl Artifacts {
             brief: None,
             discovery: false,
             insights: vec![],
+            normalized: false,
             rounds: vec![],
             receipts: vec![],
         })
@@ -673,6 +783,9 @@ impl Artifacts {
     }
     pub fn discovery(&self) -> bool {
         self.discovery
+    }
+    pub fn normalized(&self) -> bool {
+        self.normalized
     }
     pub fn insights(&self) -> &[Insight] {
         &self.insights
@@ -846,14 +959,20 @@ impl Artifacts {
         if let Some(first) = self.receipts.first() {
             ensure!(first.model == receipt.model);
         }
+        let mut normalized = false;
         match role {
             Role::Intake => {
-                let mut b = parse_output(role, bytes)?;
+                let mut b: BriefV1 = parse_output(role, bytes)?;
+                normalized |= trim_prose(&mut b.intent);
+                normalized |= normalize_list(&mut b.assumptions);
+                normalized |= normalize_list(&mut b.exclusions);
                 validate_brief(&mut b)?;
                 self.brief = Some(b);
             }
             Role::Market | Role::Research | Role::Feasibility => {
-                let insight: Insight = parse_output(role, bytes)?;
+                let mut insight: Insight = parse_output(role, bytes)?;
+                normalized |= trim_prose(&mut insight.finding);
+                normalized |= trim_prose(&mut insight.recommendation);
                 ensure!(
                     insight.stage == role
                         && (insight.decision == "continue"
@@ -863,10 +982,10 @@ impl Artifacts {
                         "Use the assigned stage and a permitted decision."
                     )
                 );
-                check_text(&insight.finding, 320, "discovery_finding", "finding")?;
+                check_text(&insight.finding, 1024, "discovery_finding", "finding")?;
                 check_text(
                     &insight.recommendation,
-                    240,
+                    768,
                     "discovery_recommendation",
                     "recommendation",
                 )?;
@@ -913,7 +1032,12 @@ impl Artifacts {
                 });
             }
             Role::Review | Role::Automation => {
-                let a = parse_output(role, bytes)?;
+                let mut a: AssessmentV1 = parse_output(role, bytes)?;
+                for finding in &mut a.findings {
+                    normalized |= trim_prose(&mut finding.category);
+                    normalized |= trim_prose(&mut finding.fix);
+                    normalized |= trim_prose(&mut finding.test);
+                }
                 let current = self.rounds.last_mut().context("candidate")?;
                 validate_assessment(
                     &a,
@@ -928,6 +1052,7 @@ impl Artifacts {
                 }
             }
         }
+        self.normalized = normalized;
         self.receipts.push(receipt);
         Ok(())
     }
@@ -1139,7 +1264,12 @@ pub fn advance(mut state: Artifacts, event: Event<'_>) -> Result<(Artifacts, Nex
         }
         Event::Reply(receipt, bytes) => {
             let role = receipt.role;
-            state.validate_output(receipt, bytes)?;
+            if let Err(mut error) = state.validate_output(receipt, bytes) {
+                if let Some(issue) = error.downcast_mut::<OutputProblem>() {
+                    issue.protect_decision(role, bytes);
+                }
+                return Err(error);
+            }
             match role {
                 Role::Intake => {
                     let brief = state.brief().context("brief")?;

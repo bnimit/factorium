@@ -8,7 +8,8 @@ use factorium_domain::{
     catalog::hash,
 };
 use factorium_pilot::provider::sandbox::{
-    FRONTEND_OUTPUT, SandboxReply, WorkflowTurn, workflow_maximum, workflow_templates_for,
+    FRONTEND_OUTPUT, SandboxReply, WorkflowContextLimit, WorkflowTurn, workflow_maximum,
+    workflow_templates_for,
 };
 
 fn default_source_limit() -> usize {
@@ -410,7 +411,7 @@ fn quote(
     let first = rate.workflow_body(&artifacts, Role::Intake)?;
     let preview = json!({"history_days":s.ledger.history.days,"discovery":discovery,"run":run,"note":note,"base":base,"scope":scope,"first":first.body(),
         "source_limit":source_limit,"maximum":total,"calls":calls,"repairs":rounds-1,
-        "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":usize::from(correction_limit>0),"seconds":seconds,"expires_in":PREVIEW.as_secs(),
+        "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":correction_limit.min(2),"second_correction":"Only for a repeated eligible formatting rule. Uses the same run budget.","seconds":seconds,"expires_in":PREVIEW.as_secs(),
         "inputs":["brief","source","validation diagnostics","check results","QA and review findings"],
         "automatic_local_execution":true,"retention_seconds":RETENTION.as_secs(),
         "stop":"Cancel prevents new work. Sent requests may still be billed."});
@@ -573,6 +574,7 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
         } else {
             r.corrections += 1;
             transition["correction"] = json!(true);
+            transition["correction_attempt"] = json!(if problem.final_attempt() { 2 } else { 1 });
         }
     }
     r.state = "reserved";
@@ -644,14 +646,17 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         reply.problem = Some("unsafe_text");
     }
     if valid {
-        let artifacts = s
-            .workflow
-            .active
-            .as_ref()
-            .context("run")?
-            .grant
-            .artifacts
-            .clone();
+        let current = s.workflow.active.as_ref().context("run")?;
+        if reply.problem.is_none()
+            && let Some(prior) = &current.correcting
+            && reply
+                .answer
+                .as_deref()
+                .is_some_and(|answer| prior.decision_changed(answer))
+        {
+            reply.problem = Some("decision_changed");
+        }
+        let artifacts = current.grant.artifacts.clone();
         match c.turn.complete(artifacts, &reply) {
             Ok(step) => captured = Some(step),
             Err(err) if reply.problem.is_none() => {
@@ -701,7 +706,14 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         && let Some(event) = r.transitions.last_mut()
     {
         event["problem"] = json!(problem);
+        if problem == "decision_changed" {
+            event["category"] = json!("contract");
+            event["guidance"] = json!(
+                "A correction changed a blocking decision. Review the original issue before approving a new run."
+            );
+        }
         if let Some(issue) = &invalid {
+            event["category"] = json!(issue.category());
             event["guidance"] = json!(issue.guidance());
             if r.stopped.is_none()
                 && s.ledger.data.held == 0
@@ -714,7 +726,14 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         }
     }
     if r.stopped.is_none() {
-        if let Some(artifacts) = captured {
+        if reply.problem == Some("decision_changed") {
+            r.stop(now, "decision_changed");
+        } else if let Some(artifacts) = captured {
+            if artifacts.0.normalized()
+                && let Some(event) = r.transitions.last_mut()
+            {
+                event["normalized"] = json!(true);
+            }
             r.apply(now, artifacts);
         } else if let Some(problem) = invalid
             && s.ledger.data.held == 0
@@ -736,14 +755,21 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
                     r.correcting = Some(problem);
                     r.state = "ready";
                 }
-            } else if r.correcting.is_some()
-                || r.corrections >= r.grant.correction_limit
+            } else if r.corrections >= r.grant.correction_limit
                 || r.effects.len() + remaining > r.grant.calls
             {
                 r.stop(now, "correction_limit");
             } else {
-                r.correcting = Some(problem);
-                r.state = "ready";
+                let next = match &r.correcting {
+                    Some(prior) => problem.repeat_after(prior),
+                    None => Some(problem),
+                };
+                if let Some(next) = next {
+                    r.correcting = Some(next);
+                    r.state = "ready";
+                } else {
+                    r.stop(now, "correction_limit");
+                }
             }
         } else {
             r.stop(
@@ -1151,6 +1177,17 @@ async fn drive(app: &App, run: &str) -> Result<()> {
                     Ok(c) => c,
                     Err(e) => {
                         if let Some(r) = &mut s.workflow.active {
+                            if let Some(limit) = e.downcast_ref::<WorkflowContextLimit>() {
+                                r.transition(role.id(), "");
+                                if let Some(event) = r.transitions.last_mut() {
+                                    event["unsent"] = json!(true);
+                                    event["problem"] = json!("context_limit");
+                                    event["category"] = json!("context");
+                                    event["guidance"] = json!(limit.to_string());
+                                }
+                                r.stop(now, "context_limit");
+                                return Ok(());
+                            }
                             r.stop(now, "claim_failed");
                         }
                         return Err(e);
@@ -1228,6 +1265,7 @@ async fn drive(app: &App, run: &str) -> Result<()> {
                         transition["problem"] = json!(issue.rule);
                         transition["guidance"] = json!(issue.to_string());
                         transition["validation"] = json!(true);
+                        transition["category"] = json!("code");
                         Event::Rejected(subject, issue)
                     }
                 };

@@ -80,7 +80,7 @@ export async function workflowBrowser(browser, url) {
         const rejected = {
           ...events[0],
           problem: "brief_exclusions",
-          guidance: "exclusions must have at most 4 entries.",
+          guidance: "exclusions must have at most 8 entries.",
           inspectable: true,
         };
         transitions = [
@@ -124,6 +124,14 @@ export async function workflowBrowser(browser, url) {
             .slice(5, count + 2)
             .map((e, i) => ({ ...e, sequence: i + 4 })),
         ];
+      }
+      if (mode === "unsent") {
+        transitions[5] = {
+          ...events[5],
+          unsent: true,
+          problem: "context_limit",
+          guidance: "Request exceeds the limit.",
+        };
       }
       if (mode === "reverse") transitions.reverse();
       if (mode === "duplicate") transitions.splice(2, 0, events[1]);
@@ -174,6 +182,7 @@ export async function workflowBrowser(browser, url) {
         source_limit: control.source_limit,
         repairs: 3,
         correction_limit: control.correct ? 4 : 0,
+        corrections_per_turn: control.correct ? 2 : 0,
         maximum: 926976,
         seconds: 600,
         expires_in: 300,
@@ -599,6 +608,15 @@ export async function workflowBrowser(browser, url) {
     count = 7;
     state = "verified";
     await localChecks.getByText("Revalidated").waitFor();
+    mode = "unsent";
+    count = 6;
+    state = "context_limit";
+    await page.reload();
+    await frontend.getByText("Not sent").waitFor();
+    assert.match(
+      await page.locator(".wf-stats").innerText(),
+      /Repairs\s*0 \/ 3/,
+    );
     assert.deepEqual(errors, []);
   } finally {
     releaseStart();

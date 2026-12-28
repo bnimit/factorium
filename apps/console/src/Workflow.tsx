@@ -47,6 +47,7 @@ type Quote = {
   calls: number;
   repairs: number;
   correction_limit: number;
+  corrections_per_turn: number;
   inputs: string[];
   scope: { endpoint: string; tariff: { model: string } };
 };
@@ -90,6 +91,10 @@ const outcomes: Record<string, string> = {
   unresolved: "An earlier blocker has no confirmed resolution.",
   blocked: "An assessor needs a decision. Review the findings.",
   insufficient_time: "Too little time remains for independent checks.",
+  decision_changed:
+    "A correction changed a blocking decision. Review the handoffs before continuing.",
+  context_limit:
+    "Request too large. This step was stopped before sending or reserving funds.",
   correction_limit:
     "Correction limit reached for this turn or run. Check the rejected reply under Handoffs.",
   source_limit:
@@ -237,9 +242,13 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
           <li>
             {quote.correction_limit ? (
               <>
-                <strong>Each correction is a paid call.</strong> Each turn
-                allows one retry with the same inputs and a specific rule.
-                Retries use the same budget and can leave fewer calls for code
+                <strong>Each correction is a paid call.</strong> Factorium first
+                cleans up descriptive text locally for free. Each turn allows
+                one correction using the same task inputs.
+                {quote.corrections_per_turn === 2
+                  ? " A second correction is allowed only if the same eligible formatting rule fails again."
+                  : ""}{" "}
+                Corrections share the run limits and can leave fewer calls for
                 repairs.
               </>
             ) : (
@@ -707,11 +716,13 @@ export function Workflow({
                 <p>
                   <strong>
                     {nameOf(last.stage)} ·{" "}
-                    {last.problem === "candidate_size"
-                      ? "Source too large"
-                      : last.validation
-                        ? "Code rejected"
-                        : "Reply rejected"}
+                    {last.unsent
+                      ? "Not sent"
+                      : last.problem === "candidate_size"
+                        ? "Source too large"
+                        : last.validation
+                          ? "Code rejected"
+                          : "Reply rejected"}
                   </strong>{" "}
                   · {last.guidance}
                 </p>
@@ -770,7 +781,10 @@ export function Workflow({
                     0,
                     events.filter(
                       (t) =>
-                        t.stage === "frontend" && !t.correction && !t.resize,
+                        t.stage === "frontend" &&
+                        !t.unsent &&
+                        !t.correction &&
+                        !t.resize,
                     ).length - 1,
                   ) +
                     " / " +
@@ -907,11 +921,13 @@ export function Workflow({
               <p>
                 {history.length} {history.length === 1 ? "turn" : "turns"} ·{" "}
                 {next
-                  ? next.resize
-                    ? "Shorter source requested"
-                    : next.correction
-                      ? "Response correction requested"
-                      : "Handed to " + nameOf(next.stage)
+                  ? next.unsent
+                    ? "Request to " + nameOf(next.stage) + " was not sent"
+                    : next.resize
+                      ? "Shorter source requested"
+                      : next.correction
+                        ? "Response correction requested"
+                        : "Handed to " + nameOf(next.stage)
                   : active
                     ? "Current step"
                     : "Last step"}
@@ -1010,6 +1026,10 @@ export function Workflow({
                         stage,
                         revision,
                         correction,
+                        correction_attempt,
+                        normalized,
+                        category,
+                        unsent,
                         resize,
                         validation,
                         elapsed_ms,
@@ -1022,6 +1042,10 @@ export function Workflow({
                         stage,
                         revision,
                         correction,
+                        correction_attempt,
+                        normalized,
+                        category,
+                        unsent,
                         resize,
                         validation,
                         elapsed_ms,
@@ -1052,16 +1076,21 @@ export function Workflow({
                     }}
                   >
                     <span>
-                      {e.resize
-                        ? "Shorten code · "
-                        : e.correction
-                          ? "Correct reply · "
-                          : events[i - 1]?.validation
-                            ? "Repair code · "
-                            : i
-                              ? nameOf(events[i - 1].stage) + " → "
-                              : ""}
+                      {e.unsent
+                        ? "Not sent · "
+                        : e.correction_attempt === 2
+                          ? "Final correction · "
+                          : e.resize
+                            ? "Shorten code · "
+                            : e.correction
+                              ? "Correct reply · "
+                              : events[i - 1]?.validation
+                                ? "Repair code · "
+                                : i
+                                  ? nameOf(events[i - 1].stage) + " → "
+                                  : ""}
                       {nameOf(e.stage)}
+                      {e.normalized && <small> · Text cleaned locally</small>}
                       {e.problem && <small> · {e.problem}</small>}
                     </span>
                     <small>

@@ -11,6 +11,19 @@ use factorium_domain::{
 // requests retain their existing transport and metering limits.
 pub const FRONTEND_OUTPUT: u64 = 3072;
 const WORKFLOW_REQUEST: usize = 15 * 1024;
+#[derive(Debug)]
+pub struct WorkflowContextLimit(usize);
+impl std::fmt::Display for WorkflowContextLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Request is {} UTF-8 bytes. Limit {WORKFLOW_REQUEST}. Reduce by at least {} bytes. Simplify the brief or use a smaller module.",
+            self.0,
+            self.0 - WORKFLOW_REQUEST
+        )
+    }
+}
+impl std::error::Error for WorkflowContextLimit {}
 fn output_cap(role: Option<Role>) -> u64 {
     if role == Some(Role::Frontend) {
         FRONTEND_OUTPUT
@@ -402,7 +415,7 @@ impl Tariff {
         let output = output_cap(Some(role));
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v8");
+            format["name"] = json!("workflow_v9");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":output,
                 "instructions":template["system"],"input":input,"text":{"format":format}})
@@ -410,10 +423,8 @@ impl Tariff {
             json!({"model":self.model,"stream":false,"max_tokens":output,"system":template["system"],
                 "messages":[{"role":"user","content":input}],"output_config":{"format":format}})
         };
-        ensure!(
-            serde_json::to_vec(&body)?.len() <= WORKFLOW_REQUEST,
-            "workflow request exceeds bounded context"
-        );
+        let size = serde_json::to_vec(&body)?.len();
+        ensure!(size <= WORKFLOW_REQUEST, WorkflowContextLimit(size));
         Ok(WorkflowTurn {
             body,
             rate: self.clone(),

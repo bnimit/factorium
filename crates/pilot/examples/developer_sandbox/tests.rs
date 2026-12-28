@@ -1272,9 +1272,13 @@ fn workflow_feedback_correction_names_only_trusted_fields() {
         let mut run = Artifacts::new(nonce(), "Make a journal".into(), None).unwrap();
         let rate = tariff(model).unwrap();
         for (field, value, rule) in [
-            ("assumptions", json!(vec!["PRIVATE"; 5]), "at most 4"),
-            ("exclusions", json!(["PRIVATE", "é".repeat(81)]), "160"),
-            ("intent", json!("PRIVATE".repeat(74)), "512"),
+            (
+                "assumptions",
+                json!((0..9).map(|n| format!("PRIVATE {n}")).collect::<Vec<_>>()),
+                "at most 8",
+            ),
+            ("exclusions", json!(["PRIVATE", "é".repeat(161)]), "320"),
+            ("intent", json!("PRIVATE".repeat(147)), "1024"),
             ("intent", json!(" "), "blank"),
             (
                 "examples",

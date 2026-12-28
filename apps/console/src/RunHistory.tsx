@@ -199,13 +199,18 @@ export function RunHistory({
                   <li key={t.sequence}>
                     <strong>{nameOf(t.stage)}</strong>
                     {t.revision ? " · v" + t.revision : ""}
-                    {t.correction
-                      ? " · Response correction"
-                      : t.resize
-                        ? " · Size retry"
-                        : t.stage === "frontend" && t.revision > 1
-                          ? " · Repair"
-                          : ""}
+                    {t.unsent
+                      ? " · Not sent"
+                      : t.correction_attempt === 2
+                        ? " · Final correction"
+                        : t.correction
+                          ? " · Response correction"
+                          : t.resize
+                            ? " · Size retry"
+                            : t.stage === "frontend" && t.revision > 1
+                              ? " · Repair"
+                              : ""}
+                    {t.normalized ? " · Text cleaned locally" : ""}
                     {t.late ? " · Usage settled after stop" : ""}
                     {t.result ? " · " + t.result : ""}
                     {t.failed?.length ? " · " + t.failed.join(", ") : ""}

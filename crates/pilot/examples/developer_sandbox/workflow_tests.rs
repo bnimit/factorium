@@ -634,8 +634,12 @@ async fn workflow_feedback_inspection_is_explicit_and_run_bound() {
     qa["findings"][0]["observed"] = json!(" ");
     let mut rev = review(" ");
     rev["findings"][0]["test"] = json!("PRIVATE");
+    for item in [&mut qa, &mut rev] {
+        item["verdict"] = json!("pass");
+        item["findings"][0]["severity"] = json!("suggestion");
+    }
     let mut idea = brief();
-    idea["exclusions"] = json!(vec!["PRIVATE"; 5]);
+    idea["exclusions"] = json!((0..9).map(|i| format!("PRIVATE {i}")).collect::<Vec<_>>());
     let (app, _, server) = scripted(
         vec![
             idea,
@@ -1564,4 +1568,331 @@ async fn workflow_history_repeated_local_rule_and_restart() -> Result<()> {
     assert_eq!(log.lock().await.len(), 3);
     server.abort();
     Ok(())
+}
+
+async fn validation_run(
+    script: Vec<Value>,
+    limit: i64,
+    correct: bool,
+) -> Result<(Value, Value, Vec<(String, Value)>)> {
+    let (app, log, server) = scripted(script, false, String::new()).await;
+    let mut preview = discovery_preview(limit);
+    if let Control::Preview {
+        correct: enabled, ..
+    } = &mut preview
+    {
+        *enabled = correct;
+    }
+    let q = driver::control(app.clone(), preview, || Ok(None)).await?;
+    let end = driver::control(
+        app.clone(),
+        Control::Start {
+            id: q["id"].as_str().unwrap().into(),
+        },
+        || Ok(None),
+    )
+    .await?;
+    let saved = app
+        .session
+        .lock()
+        .await
+        .ledger
+        .history
+        .get(q["run"].as_str().unwrap())?;
+    server.abort();
+    let turns = log.lock().await.clone();
+    Ok((end, saved, turns))
+}
+
+#[tokio::test]
+async fn workflow_validation_preserves_descriptions_across_roles() -> Result<()> {
+    let mut plan = brief();
+    plan["intent"] = json!("i".repeat(620));
+    plan["assumptions"] = json!(["A", "B", " C ", "D", "E", "A"]);
+    plan["exclusions"] = json!(["É".repeat(150), "X", "X"]);
+    plan["examples"].as_array_mut().unwrap().push(
+        json!({"presses":["Add","Add"],"field":"body","comparison":"equals","expected":" 2 "}),
+    );
+    let mut script = vec![plan];
+    for stage in ["market", "research", "feasibility"] {
+        let mut advice = insight(stage);
+        advice["finding"] = json!(format!("{}Useful  detail  ", " ".repeat(1100)));
+        advice["recommendation"] = json!("ä".repeat(190));
+        script.push(advice);
+    }
+    let mut feedback = review(&"x".repeat(470));
+    feedback["findings"][0]["test"] = json!("y".repeat(430));
+    feedback["findings"][0]["observed"] = json!("z".repeat(400));
+    feedback["findings"][0]["category"] = json!("c".repeat(80));
+    script.extend([
+        candidate(BAD, &[]),
+        feedback.clone(),
+        feedback,
+        candidate(GOOD, &["qa-1", "review-1"]),
+        pass(&["qa-1"]),
+        pass(&["review-1"]),
+    ]);
+    let (end, saved, turns) = validation_run(script, 777958, false).await?;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(end["calls"], 10);
+    assert_eq!(
+        end["brief"]["assumptions"],
+        json!(["A", "B", "C", "D", "E"])
+    );
+    assert_eq!(end["brief"]["exclusions"], json!(["É".repeat(150), "X"]));
+    assert_eq!(
+        turns[4].1["brief"]["examples"][1]["presses"],
+        json!(["Add", "Add"])
+    );
+    assert_eq!(turns[4].1["brief"]["examples"][1]["expected"], " 2 ");
+    assert_eq!(turns[4].1["discovery"][2]["finding"], "Useful  detail");
+    assert_eq!(
+        turns[7].1["review"]["findings"][0]["observed"],
+        "z".repeat(400)
+    );
+    assert_eq!(saved["transitions"][0]["normalized"], true);
+    assert_eq!(saved["transitions"][1]["normalized"], true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_validation_repeat_recovers_and_keeps_reserves() -> Result<()> {
+    let mut long = insight("market");
+    long["finding"] = json!("é".repeat(530));
+    let mut blocked = insight("feasibility");
+    blocked["decision"] = json!("blocked");
+    let script = vec![
+        brief(),
+        long.clone(),
+        long.clone(),
+        insight("market"),
+        insight("research"),
+        blocked,
+    ];
+    let (end, saved, turns) = validation_run(script.clone(), 777958, true).await?;
+    assert_eq!(end["state"], "infeasible");
+    assert_eq!(turns.len(), 6);
+    assert_eq!(turns[1], turns[2]);
+    assert_eq!(turns[2], turns[3]);
+    assert_eq!(end["corrections"], 2);
+    assert_eq!(end["held"], 0);
+    assert_eq!(end["run_spent"], 27000);
+    assert_eq!(saved["transitions"][3]["correction_attempt"], 2);
+    assert_eq!(saved["transitions"][2]["category"], "format");
+    assert_eq!(saved["diagnosis"]["issues"][1]["repeated"], true);
+    let hint = saved["transitions"][1]["guidance"].as_str().unwrap();
+    for token in ["finding", "1060", "1024", "36"] {
+        assert!(hint.contains(token), "{hint}");
+    }
+    assert!(!saved.to_string().contains("éé"));
+    for (limit, correct, count) in [(459264, true, 2), (519936, true, 3), (777958, false, 2)] {
+        let (end, _, turns) = validation_run(script.clone(), limit, correct).await?;
+        assert_eq!(turns.len(), count);
+        assert_eq!(end["held"], 0);
+        assert_eq!(end["run_spent"], count * 4500);
+    }
+    let (end, _, turns) = validation_run(
+        vec![brief(), long.clone(), long.clone(), long],
+        777958,
+        true,
+    )
+    .await?;
+    assert_eq!(end["state"], "correction_limit");
+    assert_eq!(turns.len(), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_validation_second_correction_only_for_repeated_format() {
+    let mut too_many = brief();
+    too_many["assumptions"] = json!((0..11).map(|n| format!("Distinct {n}")).collect::<Vec<_>>());
+    let (end, turns) = journey(
+        vec![
+            too_many.clone(),
+            too_many,
+            brief(),
+            json!({}),
+            json!({}),
+            candidate(GOOD, &[]),
+            pass(&[]),
+            pass(&[]),
+        ],
+        1,
+        false,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["corrections"], 4);
+    assert_eq!(turns.len(), 8);
+    let hint = end["transitions"][0]["guidance"].as_str().unwrap();
+    for token in ["11", "8", "3"] {
+        assert!(hint.contains(token), "{hint}");
+    }
+    assert_eq!(end["transitions"][5]["correction_attempt"], 2);
+    let (end, turns) = journey(vec![malformed_brief(), malformed_brief()], 3, false).await;
+    assert_eq!(end["state"], "correction_limit");
+    assert_eq!(turns.len(), 2);
+    assert_eq!(end["transitions"][0]["category"], "contract");
+}
+
+#[tokio::test]
+async fn workflow_validation_context_guard_stops_before_charge() -> Result<()> {
+    let (app, log, server) = scripted(vec![brief()], false, String::new()).await;
+    let mut control = discovery_preview(777958);
+    if let Control::Preview {
+        base, discovery, ..
+    } = &mut control
+    {
+        *base = Some("\\".repeat(8192));
+        *discovery = false;
+    }
+    let q = driver::control(app.clone(), control, || Ok(None)).await?;
+    let _ = driver::control(
+        app.clone(),
+        Control::Start {
+            id: q["id"].as_str().unwrap().into(),
+        },
+        || Ok(None),
+    )
+    .await;
+    let v = app
+        .session
+        .lock()
+        .await
+        .ledger
+        .history
+        .get(q["run"].as_str().unwrap())?;
+    assert_eq!(v["state"], "context_limit");
+    assert_eq!(v["transitions"][1]["unsent"], true);
+    assert!(
+        v["transitions"][1]["guidance"]
+            .as_str()
+            .unwrap()
+            .contains("15360")
+    );
+    assert_eq!(log.lock().await.len(), 1);
+    assert_eq!(v["calls"], 1);
+    assert_eq!(app.session.lock().await.ledger.data.held, 0);
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_validation_tolerates_five_assumptions_and_long_market_finding() -> Result<()> {
+    let mut b = brief();
+    b["assumptions"] = json!(["A", "B", "C", "D", "E"]);
+    let mut m = insight("market");
+    m["finding"] = json!("é".repeat(260));
+    let (end, _, turns) = validation_run(
+        vec![
+            b,
+            m.clone(),
+            insight("research"),
+            insight("feasibility"),
+            candidate(GOOD, &[]),
+            pass(&[]),
+            pass(&[]),
+        ],
+        777958,
+        true,
+    )
+    .await?;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(turns[4].1["discovery"][0], m);
+    assert_eq!(turns.len(), 7);
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_validation_format_cannot_reverse_blocked_feasibility() -> Result<()> {
+    let mut blocked = insight("feasibility");
+    blocked["decision"] = json!("blocked");
+    let mut too_long = blocked.clone();
+    too_long["finding"] = json!("a".repeat(1025));
+    for (replacement, expected) in [
+        (blocked, "infeasible"),
+        (insight("feasibility"), "decision_changed"),
+    ] {
+        let (end, saved, turns) = validation_run(
+            vec![
+                brief(),
+                insight("market"),
+                insight("research"),
+                too_long.clone(),
+                replacement,
+                candidate(GOOD, &[]),
+                pass(&[]),
+                pass(&[]),
+            ],
+            777958,
+            true,
+        )
+        .await?;
+        assert_eq!(end["state"], expected);
+        assert_eq!(turns.len(), 5);
+        assert_eq!(saved["versions"], 0);
+        assert_eq!(end["held"], 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_validation_repeated_assessment_format_stays_with_the_same_reviewer() {
+    for stage in ["automation", "review"] {
+        let mut bad = review("Observe two taps");
+        bad["findings"][0]["test"] = json!("a".repeat(513));
+        let mut script = vec![brief(), candidate(BAD, &[])];
+        if stage == "review" {
+            script.push(pass(&[]));
+        }
+        let i = script.len();
+        script.extend([bad.clone(), bad, review("Update the total")]);
+        if stage == "automation" {
+            script.push(pass(&[]));
+        }
+        let (end, turns) = journey(script, 0, false).await;
+        assert_eq!(end["state"], "repair_limit");
+        assert_eq!(end["corrections"], 2);
+        assert_eq!(turns[i], turns[i + 1]);
+        assert_eq!(turns[i], turns[i + 2]);
+        assert_eq!(turns[i].0, stage);
+        assert!(
+            end["transitions"][i + 1]["guidance"]
+                .as_str()
+                .unwrap()
+                .contains("513 UTF-8 bytes")
+        );
+        assert_eq!(end["versions"], 1);
+    }
+}
+
+#[tokio::test]
+async fn workflow_validation_corrections_preserve_questions_and_review_blockers() {
+    let mut ask = brief();
+    ask["outcome"] = json!("question");
+    ask["examples"] = json!([]);
+    ask["intent"] = json!("x".repeat(1025));
+    let (end, turns) = journey(
+        vec![ask, brief(), candidate(GOOD, &[]), pass(&[]), pass(&[])],
+        1,
+        false,
+    )
+    .await;
+    assert_eq!(end["state"], "decision_changed");
+    assert_eq!(turns.len(), 2);
+    for stage in ["automation", "review"] {
+        let issue = review(&"x".repeat(769));
+        let mut script = vec![brief(), candidate(GOOD, &[])];
+        if stage == "review" {
+            script.push(pass(&[]));
+        }
+        script.extend([issue, pass(&[]), pass(&[])]);
+        let (end, turns) = journey(script, 1, false).await;
+        assert_eq!(end["state"], "decision_changed");
+        assert_eq!(turns.last().unwrap().0, stage);
+        assert_eq!(end["held"], 0);
+        assert!(end.get("verified").is_none());
+    }
 }

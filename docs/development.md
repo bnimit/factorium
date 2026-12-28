@@ -213,7 +213,23 @@ Run the Docker-enabled example tests with the `workflow_buttons` filter for inta
 
 Use zero to 32 presses and one to eight distinct visible buttons per button check. Each label can use up to 64 UTF-8 bytes. A text check targets `title` or `body` using `equals` or `contains` with up to 256 bytes of expected text. The input reader accepts the earlier `actions` sequence and exact string-encoded button list. It canonicalizes these before freezing the brief. Keep the module’s `view().actions` interface unchanged. A review finding uses `actions` for the press sequence and `expected` for the original ordered button array or text. Never reinterpret duplicate labels as repeated user presses.
 
-Use the `workflow_feedback` test filter to exercise field-specific corrections and run-scoped inspection. A workflow transition can include `problem`, `guidance` and `inspectable`. The authenticated workflow control `{"kind":"inspect_rejected","run":"<current run>","sequence":1}` returns only the screened answer for that turn. Keep rejected output out of ordinary snapshots, balance history, accepted artifacts and future requests. Persist only trusted diagnostic rules, schema field names and positions. Never include raw parser errors or model-supplied field names in a correction.
+Run `cargo test --locked -p factorium-pilot --example developer_sandbox workflow_validation` for normalization, discovery, repeated errors, decision changes and budget boundaries. [User-facing limits](ai.md#response-corrections-and-code-repairs) apply to all seven workflow roles. Preserve exact evidence, labels, actions and test values. Keep manual operations single-send.
+
+A preview reports `corrections_per_turn` (0, 1 or 2) and `correction_limit` for the run. Paid corrections reuse the same role and task input under the original grant. Only repeated eligible format codes allow the second attempt. Its stronger instruction changes the request digest while the input digest remains stable. Each send rechecks available funds, remaining calls, time, binding and downstream verification reserves.
+
+The live timeline and saved history expose these optional handoff fields.
+
+| Field | Meaning |
+|---|---|
+| `normalized` | Descriptive text was cleaned locally before acceptance. |
+| `category` | `format`, `contract`, `source_size`, `code` or `context`. Provider and infrastructure errors keep their existing problem codes. |
+| `correction_attempt` | Paid response correction 1 or 2 within the same turn. |
+| `unsent` | The assembled request failed the 15 KiB context check before a charge reservation. |
+| `guidance` | Trusted instruction, with measured size or count, maximum and required reduction for oversized fields. |
+
+A `decision_changed` stop rejects an attempted change to an explicit blocking decision during formatting recovery. No corrected artifact is admitted. Earlier history can omit these fields.
+
+Use the `workflow_feedback` test filter to exercise field-specific corrections and run-scoped inspection. A workflow transition can include `problem`, `guidance` and `inspectable`. The authenticated workflow control `{"kind":"inspect_rejected","run":"<current run>","sequence":1}` returns only the screened answer for that turn. Keep rejected output out of ordinary snapshots, balance history, accepted artifacts and future requests. In corrections use only trusted diagnostic rules, schema field names, positions, counts and recognized decision values. Never include raw parser errors or model-supplied field names in a correction.
 
 The same test filter covers single-use workflow approvals, local worker cancellation and late usage. The local sandbox accepts workflow commands through the authenticated session. SSH workers reject these commands. The tests inject loopback responses into the Rust driver and use temporary balances. For local worker tests, keep the managed worker’s input pipe open after its request line. Closing the pipe signals cancellation and container cleanup. Managed mode only accepts the local Docker socket.
 
