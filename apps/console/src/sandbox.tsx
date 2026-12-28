@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./sandbox.css";
+import { CopyOutput } from "./CopyOutput";
 import { Workflow } from "./Workflow";
 import { projection, type Snapshot } from "./WorkflowCanvas";
 
@@ -188,9 +189,29 @@ function Reply({
   >();
   return (
     <>
-      <h3>
-        {roles.find((r) => r[0] === last.role)?.[2]} · {last.model}
-      </h3>
+      <div className="output-heading">
+        <h3>
+          {roles.find((r) => r[0] === last.role)?.[2]} · {last.model}
+        </h3>
+        {last.result && (
+          <CopyOutput
+            label="agent response"
+            text={
+              last.role === "frontend"
+                ? last.result.summary
+                : [last.result.summary, last.result.next].join("\n\n")
+            }
+          />
+        )}
+        {last.problem && (
+          <CopyOutput
+            label="reply issue"
+            text={[last.problem, explanation[last.problem]]
+              .filter(Boolean)
+              .join(" · ")}
+          />
+        )}
+      </div>
       {last.problem && (
         <div className="message warn" role="alert">
           {explanation[last.problem] || "Reply unavailable."}{" "}
@@ -263,19 +284,21 @@ function Reply({
             Check the JSON here. Changes stay local and never replace the
             original, run code or change spending.
           </p>
-          <button
-            className="reply-actions"
-            disabled={locked}
-            onClick={() =>
-              work("Checking local copy", async () =>
-                setCheck(
-                  await api({ action: "recheck", id: last.id, answer: copy }),
-                ),
-              )
-            }
-          >
-            Recheck locally
-          </button>
+          <div className="actions reply-actions">
+            <button
+              disabled={locked}
+              onClick={() =>
+                work("Checking local copy", async () =>
+                  setCheck(
+                    await api({ action: "recheck", id: last.id, answer: copy }),
+                  ),
+                )
+              }
+            >
+              Recheck locally
+            </button>
+            <CopyOutput label="reply text" text={copy} />
+          </div>
           {check && (
             <div role="status">
               {check.problem ? (
@@ -315,13 +338,35 @@ function RequestHistory({ entries }: { entries: HistoryItem[] }) {
       <p>Latest 20 attempts in this checkout. Reply text is excluded.</p>
       {[...entries].reverse().map((entry, index) => (
         <article key={entries.length - index}>
-          <strong>
-            {roles.find((r) => r[0] === entry.role)?.[2] ||
-              (entry.role === "automation"
-                ? "QA tests"
-                : "Previous session")}{" "}
-            · {methods[entry.resolution]} {usd(entry.micros)}
-          </strong>
+          <div className="output-heading">
+            <strong>
+              {roles.find((r) => r[0] === entry.role)?.[2] ||
+                (entry.role === "automation"
+                  ? "QA tests"
+                  : "Previous session")}{" "}
+              · {methods[entry.resolution]} {usd(entry.micros)}
+            </strong>
+            <CopyOutput
+              label={"request diagnostic " + (entries.length - index)}
+              text={JSON.stringify(
+                {
+                  time: entry.time,
+                  role: entry.role,
+                  model: entry.model,
+                  resolution: entry.resolution,
+                  micros: entry.micros,
+                  http: entry.http,
+                  stop: entry.stop,
+                  problem: entry.problem,
+                  guidance: entry.guidance,
+                  input: entry.input,
+                  output: entry.output,
+                },
+                null,
+                2,
+              )}
+            />
+          </div>
           <p>
             {entry.time > 0 &&
               new Date(entry.time * 1000).toLocaleString() + " · "}
@@ -946,7 +991,10 @@ function App() {
                   <>
                     <div className="inline mini">
                       <span>{sourceLabel} · app.mjs</span>
-                      <button onClick={download}>Download source</button>
+                      <div className="actions">
+                        <button onClick={download}>Download source</button>
+                        <CopyOutput label="workspace source" text={code} />
+                      </div>
                     </div>
                     {source ? (
                       <pre>{code}</pre>
@@ -974,6 +1022,18 @@ function App() {
                             <p>
                               {steps.length} / 32 steps · Run again to reset.
                             </p>
+                            <CopyOutput
+                              label="preview result"
+                              text={JSON.stringify(
+                                {
+                                  title: frame.title,
+                                  body: frame.body,
+                                  actions: frame.actions,
+                                },
+                                null,
+                                2,
+                              )}
+                            />
                           </>
                         ) : (
                           <>

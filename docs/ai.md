@@ -52,6 +52,16 @@ Use a local Docker worker and connect one direct Anthropic or OpenAI model. Choo
 
 The server keeps one workflow in memory for up to 15 minutes after it ends. **Clear run**, replacement, disconnect or shutdown remove that run sooner. **Download revision** saves the selected source explicitly. Downloads and copies opened in Manual are separate from the workflow. The local balance and diagnostic history persist without the source or findings.
 
+### Copy sandbox outputs
+
+Use the two-sheet icon beside an output to copy just that item as plain text. Hover for its name or focus it and press Enter or Space. A check mark confirms success. If the browser blocks access, use your device’s Copy command in the **Copy manually** dialog.
+
+- **Revision** shows a formatted preview when available. **Show original** reveals the generated file. Copy and download always use the original source. In **Compare revisions** each side has its own copy button.
+- **Run with agents** lets you copy the intake brief, handoffs, check results, QA and code reviews as JSON. Validation messages and the outcome copy as text. Open **Inspect rejected reply** first to copy that reply.
+- **Manual** lets you copy the agent’s visible response, workspace source, preview result, inspected text including local edits, and individual request diagnostics. The preview icon copies the current screen. The icon by **Download source** copies the code.
+
+Copying requires no model call. A clipboard copy can survive clearing the run and may sync to other devices. Check the contents before pasting into a shared tool.
+
 ### Response corrections and code repairs
 
 A **response correction** asks the same agent to return valid JSON for the same task. It uses the approved inputs and a field or format instruction. For example, if the first assumption is too long, the instruction names `assumptions[0]` and its 160-byte limit. Factorium never sends the rejected response back to the model. This can happen during intake, generation, QA or review, including during a repair. A correction consumes a paid call and time. It never creates a new revision by itself.

@@ -1,0 +1,49 @@
+.output-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.output-heading > :first-child {
+  min-width: 0;
+}
+button.copy-output {
+  display: inline-grid;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: white;
+  color: var(--blue);
+}
+button.copy-output[data-copied="true"] {
+  background: #eafff4;
+  color: #006640;
+  border-color: #72c5a1;
+}
+.copy-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.manual-copy textarea {
+  display: block;
+  margin: 16px 0;
+  width: 100%;
+  font:
+    13px/1.55 ui-monospace,
+    monospace;
+}
+@media (pointer: coarse) {
+  button.copy-output {
+    width: 44px;
+    height: 44px;
+  }
+}

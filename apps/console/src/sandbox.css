@@ -346,7 +346,16 @@ textarea {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.screen button:first-child {
+.screen {
+  position: relative;
+  padding-top: 44px;
+}
+.screen > .copy-output {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.screen .actions button:first-child {
   background: #2458e5;
   color: white;
 }

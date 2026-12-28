@@ -1,12 +1,40 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
+// Exercise clipboard calls without replacing the developer's clipboard.
+export async function isolateClipboard(page) {
+  await page.addInitScript(() => {
+    window.writes = [];
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          if (window.blockCopy) throw new Error("blocked");
+          window.writes.push(text);
+        },
+      },
+    });
+  });
+  return async (name) => {
+    const before = await page.evaluate(() => window.writes.length);
+    const button = page.getByRole("button", {
+      name: "Copy " + name,
+      exact: true,
+    });
+    await button.click();
+    await page.waitForFunction((n) => window.writes.length === n + 1, before);
+    return page.evaluate(() => window.writes.at(-1));
+  };
+}
+
 export async function workflowBrowser(browser, url) {
   const context = await browser.newContext({
     viewport: { width: 1320, height: 950 },
   });
   const page = await context.newPage();
   page.setDefaultTimeout(4200);
+  const copied = await isolateClipboard(page);
+  const moduleText =
+    'export function view(s){return {title:"Counter",body:String(s.n||0),actions:["Add"]}}export function update(s,a){return {n:(s.n||0)+1}}';
   const stages = [
     "intake",
     "frontend",
@@ -20,6 +48,7 @@ export async function workflowBrowser(browser, url) {
   ];
   const events = stages.map((stage, i) => ({
     stage,
+    effect: "PRIVATE_FIXTURE_ID",
     sequence: i + 1,
     revision: i === 0 ? 0 : i < 5 ? 1 : 2,
     elapsed_ms: i * 1000,
@@ -142,7 +171,7 @@ export async function workflowBrowser(browser, url) {
       return send({
         revision: rev,
         digest: "source-" + rev,
-        source: rev === 1 ? "return 2" : "return 1",
+        source: rev === 1 ? "return 2" : moduleText,
         addressed: rev === 1 ? [] : ["review-1"],
         checks: {
           failed: rev === 1 ? ["AC1"] : [],
@@ -289,6 +318,17 @@ export async function workflowBrowser(browser, url) {
         path: join(process.env.SANDBOX_SCREENSHOTS, "handoffs.png"),
         fullPage: true,
       });
+    const log = await copied("handoff history");
+    assert.equal(JSON.parse(log).length, 5);
+    assert.doesNotMatch(log, /PRIVATE_FIXTURE_ID|local-1|127\.0\.0\.1/);
+    assert.equal(await copied("revision 1 source"), "return 2");
+    assert.match(await copied("code review"), /Increment once <b>only<\/b>/);
+    assert.deepEqual(JSON.parse(await copied("check results")), {
+      failed: ["AC1"],
+      observations: ["2"],
+    });
+    await page.getByText("Idea and acceptance examples").click();
+    assert.equal(JSON.parse(await copied("intake brief")).intent, "Count taps");
     await page.emulateMedia({ reducedMotion: "reduce" });
     assert.equal(
       await graph
@@ -331,7 +371,29 @@ export async function workflowBrowser(browser, url) {
     state = "verified";
     await btn("Try revision 2").waitFor();
     assert.equal(await history.count(), 9);
+    await btn("Show original").waitFor();
+    assert.match(
+      await page.locator(".wf-source pre").innerText(),
+      /\n  return/,
+    );
+    if (process.env.SANDBOX_SCREENSHOTS)
+      await page.locator(".wf-source").screenshot({
+        path: join(process.env.SANDBOX_SCREENSHOTS, "revision-copy.png"),
+      });
+    assert.equal(await copied("revision 2 source"), moduleText);
+    await page
+      .getByRole("status")
+      .filter({ hasText: "Copied revision 2 source" })
+      .waitFor({ state: "attached" });
+    await btn("Show original").click();
+    assert.equal(
+      await page.locator(".wf-source pre").textContent(),
+      moduleText,
+    );
+    await btn("Show formatted").click();
     await btn("Compare revisions").click();
+    assert.equal(await copied("revision 1 source"), "return 2");
+    assert.equal(await copied("revision 2 source"), moduleText);
     await page.getByText("return 2", { exact: true }).first().waitFor();
     await btn("Zoom in").click();
     await btn("Zoom out").click();
@@ -395,6 +457,7 @@ export async function workflowBrowser(browser, url) {
       0,
     );
     await page.setViewportSize({ width: 1320, height: 950 });
+    assert.match(await copied("workflow outcome"), /correction_limit/);
     await intake.focus();
     await tip.getByText(/exclusions must have/).waitFor();
     await intake.click();
@@ -410,7 +473,10 @@ export async function workflowBrowser(browser, url) {
       .first()
       .waitFor();
     assert.equal(await page.getByText(/Private fixture/).count(), 0);
+    assert.equal(await btn("Copy rejected reply 2").count(), 0);
+    assert.match(await copied("validation issue 2"), /exclusions must have/);
     await btn("Inspect rejected reply 2").click();
+    assert.equal(await copied("rejected reply 2"), "<b>Private fixture</b>");
     await page.getByText("<b>Private fixture</b>", { exact: true }).waitFor();
     assert.equal(
       await page.locator("b").getByText("Private fixture").count(),

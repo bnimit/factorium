@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { WorkflowCanvas, nameOf, type Snapshot } from "./WorkflowCanvas";
 import "./workflow.css";
+import { CopyOutput } from "./CopyOutput";
+import { RevisionSource } from "./RevisionSource";
 
 type Finding = {
   criterion: string;
@@ -89,11 +91,14 @@ const outcomes: Record<string, string> = {
   stale_checks: "Checks expired or no longer match this revision.",
 };
 
-function Findings({ report }: { report?: Assessment }) {
+function Findings({ report, label }: { report?: Assessment; label: string }) {
   if (!report) return <p>No assessment for this revision yet.</p>;
   return (
     <>
-      <h3>Verdict · {report.verdict}</h3>
+      <div className="output-heading">
+        <h3>Verdict · {report.verdict}</h3>
+        <CopyOutput label={label} text={JSON.stringify(report, null, 2)} />
+      </div>
       {report.resolved.length > 0 && (
         <p>Resolved · {report.resolved.join(", ")}</p>
       )}
@@ -114,7 +119,7 @@ function Findings({ report }: { report?: Assessment }) {
     </>
   );
 }
-function Diff({ a, b }: { a: string; b: string }) {
+function Diff({ a, b, revision }: { a: string; b: string; revision: number }) {
   let start = 0,
     end = 0;
   const max = Math.min(a.length, b.length);
@@ -130,8 +135,23 @@ function Diff({ a, b }: { a: string; b: string }) {
   );
   return (
     <div className="wf-diff">
-      <div>Previous{render(a, "del")}</div>
-      <div>Selected{render(b, "ins")}</div>
+      <div>
+        <div className="output-heading">
+          Previous
+          <CopyOutput
+            label={"revision " + (revision - 1) + " source"}
+            text={a}
+          />
+        </div>
+        {render(a, "del")}
+      </div>
+      <div>
+        <div className="output-heading">
+          Selected
+          <CopyOutput label={"revision " + revision + " source"} text={b} />
+        </div>
+        {render(b, "ins")}
+      </div>
     </div>
   );
 }
@@ -270,7 +290,10 @@ function RejectedReply({
       )}
       {answer !== undefined && (
         <>
-          <strong>Rejected output · For inspection only</strong>
+          <div className="output-heading">
+            <strong>Rejected output · For inspection only</strong>
+            <CopyOutput label={"rejected reply " + sequence} text={answer} />
+          </div>
           <pre tabIndex={0}>{answer}</pre>
         </>
       )}
@@ -596,6 +619,12 @@ export function Workflow({
               </button>
             ) : (
               <div className="actions">
+                <CopyOutput
+                  label="workflow outcome"
+                  text={[s.state, outcomes[s.state], last?.guidance]
+                    .filter(Boolean)
+                    .join(" · ")}
+                />
                 <button disabled={pending} onClick={() => choose()}>
                   New idea
                 </button>
@@ -724,12 +753,21 @@ export function Workflow({
             {s.brief && tasks[role] && (
               <details>
                 <summary>Idea and acceptance examples</summary>
-                <p>{s.note}</p>
+                <div className="output-heading">
+                  <p>{s.note}</p>
+                  <CopyOutput
+                    label="intake brief"
+                    text={JSON.stringify(s.brief, null, 2)}
+                  />
+                </div>
                 <pre>{JSON.stringify(s.brief, null, 2)}</pre>
               </details>
             )}
             {chosen && (role === "automation" || role === "review") && (
-              <Findings report={chosen[role]} />
+              <Findings
+                report={chosen[role]}
+                label={role === "automation" ? "QA findings" : "code review"}
+              />
             )}
             {chosen && role === "frontend" && (
               <>
@@ -739,24 +777,79 @@ export function Workflow({
                 {prev && (
                   <details>
                     <summary>Repair input</summary>
-                    <Findings report={prev.automation} />
-                    <Findings report={prev.review} />
+                    <Findings
+                      report={prev.automation}
+                      label="previous QA findings"
+                    />
+                    <Findings
+                      report={prev.review}
+                      label="previous code review"
+                    />
                   </details>
                 )}
               </>
             )}
             {chosen && tasks[role] && role !== "intake" && (
-              <p>
-                Checks ·{" "}
-                {chosen.checks
-                  ? chosen.checks.failed.join(", ") || "Passed"
-                  : "Pending"}{" "}
-                {chosen.checks?.observations.join(" · ")}
-              </p>
+              <div className="output-heading">
+                <p>
+                  Checks ·{" "}
+                  {chosen.checks
+                    ? chosen.checks.failed.join(", ") || "Passed"
+                    : "Pending"}{" "}
+                  {chosen.checks?.observations.join(" · ")}
+                </p>
+                {chosen.checks && (
+                  <CopyOutput
+                    label="check results"
+                    text={JSON.stringify(
+                      {
+                        failed: chosen.checks.failed,
+                        observations: chosen.checks.observations,
+                      },
+                      null,
+                      2,
+                    )}
+                  />
+                )}
+              </div>
             )}
           </div>
           <div>
-            <h2>Handoffs</h2>
+            <div className="output-heading">
+              <h2>Handoffs</h2>
+              {!!events.length && (
+                <CopyOutput
+                  label="handoff history"
+                  text={JSON.stringify(
+                    events.map(
+                      ({
+                        sequence,
+                        stage,
+                        revision,
+                        correction,
+                        elapsed_ms,
+                        duration_ms,
+                        micros,
+                        problem,
+                        guidance,
+                      }) => ({
+                        sequence,
+                        stage,
+                        revision,
+                        correction,
+                        elapsed_ms,
+                        duration_ms,
+                        micros,
+                        problem,
+                        guidance,
+                      }),
+                    ),
+                    null,
+                    2,
+                  )}
+                />
+              )}
+            </div>
             {!events.length && (
               <p>
                 Transfers appear here when work starts. Unused agents stay idle.
@@ -789,7 +882,15 @@ export function Workflow({
                   </button>
                   {e.guidance && (
                     <div className="wf-rejection">
-                      {e.guidance}
+                      <div className="output-heading">
+                        <span>{e.guidance}</span>
+                        <CopyOutput
+                          label={"validation issue " + e.sequence}
+                          text={[nameOf(e.stage), e.problem, e.guidance]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        />
+                      </div>
                       {e.inspectable && s.run && !lost && !starting && (
                         <RejectedReply
                           key={s.run + "-" + e.sequence}
@@ -830,9 +931,17 @@ export function Workflow({
             </div>
           </div>
           {compare && prev ? (
-            <Diff a={prev.source} b={chosen.source} />
+            <Diff
+              a={prev.source}
+              b={chosen.source}
+              revision={chosen.revision}
+            />
           ) : (
-            <pre>{chosen.source}</pre>
+            <RevisionSource
+              key={chosen.digest}
+              revision={chosen.revision}
+              source={chosen.source}
+            />
           )}
           <div className="actions">
             {s.verified?.revision === chosen.revision && (

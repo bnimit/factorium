@@ -1,4 +1,4 @@
-import { workflowBrowser } from "./workflow-test.mjs";
+import { isolateClipboard, workflowBrowser } from "./workflow-test.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
@@ -48,6 +48,7 @@ async function exercise(cloud, review = false) {
       viewport: { width: 1320, height: 920 },
     });
     page.setDefaultTimeout(15000);
+    const copied = await isolateClipboard(page);
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     const external = [];
@@ -223,6 +224,17 @@ export function update(s){return {n:(s.n||0)+1}}`,
     await btn("Review request").click();
     await btn("Approve & send").click();
     await page.getByText("Added a counter", { exact: true }).waitFor();
+    assert.equal(await copied("agent response"), "Added a counter");
+    const sourceText = await copied("workspace source");
+    assert.match(sourceText, /export function update/);
+    assert.doesNotMatch(sourceText, /sk-ant-|127\.0\.0\.1/);
+    await page.evaluate(() => (window.blockCopy = true));
+    await btn("Copy workspace source").press("Enter");
+    const manual = page.getByRole("dialog", { name: "Copy manually" });
+    await manual.waitFor();
+    assert.equal(await manual.locator("textarea").inputValue(), sourceText);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => (window.blockCopy = false));
     assert.equal(replies, 1);
     if (cloud) {
       assert(!(await page.getByRole("checkbox").isChecked()));
@@ -231,6 +243,7 @@ export function update(s){return {n:(s.n||0)+1}}`,
       await btn("Run locally").click();
       await btn("Add cup").click();
       await page.getByText("1", { exact: true }).waitFor();
+      assert.equal(JSON.parse(await copied("preview result")).body, "1");
       const download = page.waitForEvent("download");
       await btn("Download source").click();
       assert.equal((await download).suggestedFilename(), "app.mjs");
@@ -246,6 +259,10 @@ export function update(s){return {n:(s.n||0)+1}}`,
     await btn("Inspect reply").click();
     const copy = page.getByLabel("Reply copy");
     await copy.fill('{"summary":"local","next":"check totals"}');
+    assert.equal(
+      await copied("reply text"),
+      '{"summary":"local","next":"check totals"}',
+    );
     await btn("Recheck locally").click();
     await page.getByText("Edited copy passed", { exact: false }).waitFor();
     await btn("Discard reply").click();
