@@ -37,6 +37,7 @@ try {
     await page.getByRole("dialog").innerText(),
     /second correction/i,
   );
+  assert.match(await page.getByRole("dialog").innerText(), /saved calls/i);
   await button("Approve and start").click();
   await button("Stop run").waitFor();
   // Wait for server confirmation, not the optimistic start indicator.
@@ -63,7 +64,7 @@ try {
     await page.locator(".wf-stats").innerText(),
     /Corrections\s*1 \/ 4/,
   );
-  assert.match(await page.locator(".wf-stats").innerText(), /Repairs\s*2 \/ 2/);
+  assert.match(await page.locator(".wf-stats").innerText(), /Repairs\s*2 \/ 3/);
   assert.match(
     await page.locator(".wf-log").innerText(),
     /brief_buttons_empty/,

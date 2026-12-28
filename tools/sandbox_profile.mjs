@@ -154,8 +154,44 @@ function inspect(n, scope) {
     visit(child);
   });
 }
-if (file.parseDiagnostics.length)
-  requireProfile(false, "syntax", file.parseDiagnostics[0].start ?? 0);
+// Keep parser messages (which can include generated text) out of the wire
+// protocol. Unknown diagnostics still reject the source.
+function syntaxRule({ code, start, messageText }) {
+  const token = source[start];
+  switch (code) {
+    case 1002:
+      return token === "\n" || token === "\r"
+        ? "string_line_break"
+        : "unterminated_string";
+    case 1160:
+      return "unterminated_template";
+    case 1125:
+    case 1487:
+    case 1488:
+    case 1198:
+      return "invalid_escape";
+    case 1109:
+      return "missing_expression";
+    case 1005:
+      switch (messageText) {
+        case "',' expected.":
+          return token === ";" ? "unexpected_semicolon" : "missing_comma";
+        case "'}' expected.":
+          return "missing_brace";
+        case "')' expected.":
+          return "missing_parenthesis";
+        case "']' expected.":
+          return "missing_bracket";
+        case "':' expected.":
+          return "missing_colon";
+      }
+  }
+  return "syntax";
+}
+if (file.parseDiagnostics.length) {
+  const first = file.parseDiagnostics[0];
+  requireProfile(false, syntaxRule(first), first.start ?? 0);
+}
 const missing = new Set(["view", "update"]);
 for (const fn of file.statements) {
   if (ts.isEmptyStatement(fn)) continue;

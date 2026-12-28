@@ -221,6 +221,7 @@ The live timeline and saved history expose these optional handoff fields.
 
 | Field | Meaning |
 |---|---|
+| `repair_strategy` | Host guidance sent with a frontend repair after a static rejection. |
 | `normalized` | Descriptive text was cleaned locally before acceptance. |
 | `category` | `format`, `contract`, `source_size`, `code` or `context`. Provider and infrastructure errors keep their existing problem codes. |
 | `correction_attempt` | Paid response correction 1 or 2 within the same turn. |
@@ -238,6 +239,10 @@ Use the `workflow_size` filter for UTF-8 limits, request sizing, compaction and 
 Typed workflow requests have a 15 KiB serialized limit. The frontend reply envelope inside the provider response allows 24 KiB for escaped source and metadata. Other role replies allow 8 KiB. The transport response stays capped at 64 KiB. The local worker accepts 32 KiB input frames and enforces the 8 KiB source cap separately. Keep the smaller Manual proposal and streaming pilot limits separate. Reserve for the current role and all remaining calls needed to verify the revision before each dispatch.
 
 Use the `workflow_static` test filter for source rejection and revalidation. The frontend prompt and TypeScript parser share the JavaScript lists in `config/sandbox-workflow.json`. Rebuild the sandbox when changing them. Before the first replay, worker exit 2 can carry a recognized rule and a one-based line and UTF-16 column in the original source. The host validates the location and supplies the guidance. The worker transition includes `validation: true`. Frontend receives the parent source, diagnostic and `finding_ids` including `validation`. Preserve the frozen examples, regression cases and unresolved review obligations. A malformed diagnostic, worker failure or interruption must stop the run without ordering a repair.
+
+A code repair after a static rejection adds `validation.excerpt`, `validation.occurrence` and `validation.strategy` to the rule, position and guidance. The excerpt contains up to 48 Unicode characters on either side of the parser position in the screened parent. Treat it as untrusted source data. It stays out of the ledger, timeline and diagnostic report. The worker sends only a fixed rule and coordinates. The host maps codes such as `string_line_break`, `invalid_escape`, `unexpected_semicolon` and `missing_brace` to instructions. Unknown syntax diagnostics use the generic `syntax` rule. A repeated rule on a changed revision selects a simpler implementation strategy.
+
+The approval preview binds `full_repairs` (the number of complete rounds after the initial build at maximum cost before corrections) and `repairs` (the conditional ceiling). Each failed static check saves two assessment calls. Recheck actual usage against both the grant and checkout balance before dispatch. Retain enough time and calls for verification. A stop with `insufficient_budget` or `insufficient_time` occurs before the next reservation. Run the Docker-enabled example suite with the `workflow_targeted_repair` filter for conditional capacity, UTF-16 positions, repeated failures, cost and time reserves, revalidation and assessor handoffs.
 
 The browser suite also projects a synthetic repair on the 20-role map using the shared replay geometry. Hover and keyboard focus preview details. The reference layout contributes no execution evidence. It checks two tabs, missing and stale events, reconnect, restart, revision comparison, keyboard selection, reduced motion and phone layout. Set `SANDBOX_SCREENSHOTS` to a temporary directory to capture the fixture. The fixture intercepts requests in the test browser only.
 

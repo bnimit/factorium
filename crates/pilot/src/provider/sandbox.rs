@@ -415,7 +415,7 @@ impl Tariff {
         let output = output_cap(Some(role));
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v9");
+            format["name"] = json!("workflow_v10");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":output,
                 "instructions":template["system"],"input":input,"text":{"format":format}})

@@ -302,6 +302,12 @@ fn diagnose(v: &mut Value) {
         "cancelled" | "cleared" | "disconnected" => {
             "Run stopped by the operator. Sent requests may still be billed."
         }
+        "insufficient_budget" => {
+            "Too little budget remained for the next step and both reviews. No further request was sent."
+        }
+        "insufficient_time" => {
+            "Too little time remained to finish verification. No further request was sent."
+        }
         "decision_changed" => {
             "A correction changed a blocking decision. Review the handoffs before continuing."
         }

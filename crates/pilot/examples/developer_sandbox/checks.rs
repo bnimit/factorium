@@ -293,6 +293,8 @@ mod tests {
             json!({"rule":"syntax","line":3,"column":1}),
             json!({"rule":"syntax","line":2,"column":0}),
             json!({"rule":"syntax","line":1,"column":4}),
+            json!({"rule":"string_line_break","line":1,"column":2}),
+            json!({"rule":"syntax","line":2,"column":1,"excerpt":"untrusted"}),
         ] {
             assert!(rejection(&serde_json::to_vec(&invalid).unwrap(), source).is_err());
         }

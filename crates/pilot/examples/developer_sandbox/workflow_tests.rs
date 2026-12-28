@@ -493,12 +493,12 @@ async fn workflow_review_only_repair_obeys_quoted_rounds() {
     finding["findings"][0]["observed"] = json!("Two Adds leave the count at one");
     let stuck = GOOD.replace("(s.n||0)+1", "1");
     let mut script = vec![brief(), candidate(&stuck, &[]), pass(&[]), finding];
-    // One microdollar short of admitting a repair. Cheaper actual
-    // completions never expand the number of approved calls.
-    let (stop, turns) = budget_journey(script.clone(), 3, false, 493_824 - 1).await;
+    // Six calls cannot fund both assessors a second time, even when
+    // cheaper completions leave enough money for another revision.
+    let (stop, turns) = budget_journey(script.clone(), 3, false, 459_264 - 1).await;
     assert_eq!(stop["state"], "repair_limit");
-    assert_eq!(stop["call_limit"], 7);
-    assert_eq!(stop["repair_limit"], 0);
+    assert_eq!(stop["call_limit"], 6);
+    assert_eq!(stop["repair_limit"], 2);
     assert_eq!(turns.len(), 4);
     assert_eq!(stop["held"], 0);
     assert_eq!(stop["spent"], 18000);
@@ -511,7 +511,7 @@ async fn workflow_review_only_repair_obeys_quoted_rounds() {
         script,
         3,
         env::var_os("SANDBOX_DOCKER_TEST").is_some(),
-        493_824,
+        459_264,
     )
     .await;
     assert_eq!(turns.len(), 7);
@@ -716,7 +716,7 @@ async fn workflow_static_repair_uses_one_grant() {
         return;
     }
     let invalid = GOOD.replace("String(s.n||0)", "JSON.stringify(s)");
-    for (budget, repairs) in [(493_823, 3), (926_976, 0)] {
+    for (budget, repairs) in [(337_919, 3), (926_976, 0)] {
         let (end, turns) = budget_journey(
             vec![brief(), candidate(&invalid, &[])],
             repairs,
@@ -1299,7 +1299,8 @@ async fn workflow_size_compaction_preserves_literals_and_identity() {
         factorium_domain::catalog::hash(accepted)
     );
     assert_eq!(v["quote"]["source_limit"], 1024);
-    assert_eq!(v["quote"]["repairs"], 2);
+    assert_eq!(v["quote"]["full_repairs"], 2);
+    assert_eq!(v["quote"]["repairs"], 3);
     assert_eq!(v["quote"]["maximum"], 838432);
     assert_eq!(v["quote"]["calls"], 12);
     assert_eq!(v["quote"]["scope"]["frontend_output_tokens"], 3072);
@@ -1451,7 +1452,8 @@ async fn workflow_discovery_budget_block_and_history() -> Result<()> {
     let quote = call(discovery_preview(802_102)).await?;
     assert_eq!(quote["calls"], 12);
     assert_eq!(quote["maximum"], 802_102);
-    assert_eq!(quote["repairs"], 1);
+    assert_eq!(quote["full_repairs"], 1);
+    assert_eq!(quote["repairs"], 3);
     assert!(
         call(Control::Start {
             id: minimum["id"].as_str().unwrap().into()
@@ -1895,4 +1897,117 @@ async fn workflow_validation_corrections_preserve_questions_and_review_blockers(
         assert_eq!(end["held"], 0);
         assert!(end.get("verified").is_none());
     }
+}
+
+#[tokio::test]
+async fn workflow_targeted_repair_after_repeated_string_error() -> Result<()> {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return Ok(());
+    }
+    let invalid = GOOD.replace("String(s.n||0)", "['🎈','x'].join(\"\n\")");
+    let again = invalid.replace("🎈", "🍎");
+    let (app, log, server) = scripted(
+        vec![
+            brief(),
+            insight("market"),
+            insight("research"),
+            insight("feasibility"),
+            candidate(GOOD, &["unexpected"]),
+            candidate(&invalid, &[]),
+            candidate(&again, &["validation"]),
+            candidate(GOOD, &["validation"]),
+            pass(&[]),
+            pass(&[]),
+        ],
+        true,
+        String::new(),
+    )
+    .await;
+    let q = driver::control(app.clone(), discovery_preview(725_000), || Ok(None)).await?;
+    let end = driver::control(
+        app.clone(),
+        Control::Start {
+            id: q["id"].as_str().unwrap().into(),
+        },
+        driver::preflight,
+    )
+    .await?;
+    server.abort();
+    let turns = log.lock().await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(q["full_repairs"], 1);
+    assert_eq!(q["repairs"], 3);
+    assert_eq!(end["calls"], 10);
+    assert_eq!(end["held"], 0);
+    assert_eq!(end["spent"], 45000);
+    assert_eq!(end["checks"], 1);
+    assert_eq!(end["corrections"], 1);
+    assert_eq!(end["verified"]["revision"], 3);
+    for (index, source) in [(6, invalid), (7, again)] {
+        let payload = &turns[index].1;
+        let detail = &payload["validation"];
+        assert_eq!(payload["source"], source);
+        assert_eq!(payload["finding_ids"], json!(["validation"]));
+        assert_eq!(detail["rule"], "string_line_break");
+        assert_eq!(
+            detail["column"],
+            source.split('\n').next().unwrap().encode_utf16().count() + 1
+        );
+        let excerpt = detail["excerpt"].as_str().unwrap();
+        assert!(excerpt.contains(".join(\"\n\")") && excerpt.chars().count() <= 96);
+        assert!(source.contains(excerpt));
+        assert_eq!(detail["occurrence"], index - 5);
+    }
+    assert_ne!(
+        turns[6].1["validation"]["strategy"],
+        turns[7].1["validation"]["strategy"]
+    );
+    assert!(
+        turns[7].1["validation"]["strategy"]
+            .as_str()
+            .unwrap()
+            .contains("separator")
+    );
+    assert_eq!(turns[8].1, turns[9].1);
+    assert_eq!(turns[8].1["candidate"], GOOD);
+    let session = app.session.lock().await;
+    let saved = session.ledger.history.get(q["run"].as_str().unwrap())?;
+    assert_eq!(saved["diagnosis"]["issues"][2]["repeated"], true);
+    assert_eq!(
+        saved["transitions"][9]["repair_strategy"],
+        turns[7].1["validation"]["strategy"]
+    );
+    assert!(!saved["transitions"].to_string().contains("🍎"));
+    assert!(!serde_json::to_string(&session.ledger.data)?.contains("🍎"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_targeted_repair_capacity_requires_spare_calls() -> Result<()> {
+    let (app, _, server) = scripted(vec![], false, String::new()).await;
+    for correct in [true, false] {
+        for (limit, expected) in [
+            (459_264, 0),
+            (519_935, 0),
+            (519_936, 1),
+            (580_608, 2),
+            (641_280, 3),
+        ] {
+            let mut control = discovery_preview(limit);
+            if let Control::Preview { correct: c, .. } = &mut control {
+                *c = correct;
+            }
+            let q = driver::control(app.clone(), control, || Ok(None)).await?;
+            assert_eq!(q["repairs"], expected);
+            assert_eq!(q["full_repairs"], 0);
+            assert_eq!(q["calls"], 7 + expected);
+            assert!(q["maximum"].as_i64().unwrap() <= limit);
+            if !correct {
+                assert_eq!(q["correction_limit"], 0);
+            }
+        }
+    }
+    assert_eq!(app.session.lock().await.ledger.data.held, 0);
+    server.abort();
+    Ok(())
 }

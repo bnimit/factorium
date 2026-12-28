@@ -381,17 +381,17 @@ fn quote(
         .context("no complete round fits")?;
     let normal = planning + 3 * rounds as usize;
     let normal_cost = planning_cost + rounds as i64 * round_cost;
-    // Corrections may displace a future repair. Keep enough time for at
-    // least the first complete round and never grant more than 13 sends.
-    // Reserve 42s for local replays and another 42s for setup and cleanup.
-    let calls = if correct {
-        (normal + 4)
-            .min(13)
-            .min(normal + ((budget - normal_cost) / maximum) as usize)
-            .min(((seconds - 84) / CALL.as_secs()) as usize)
-    } else {
-        normal
-    };
+    // A static rejection skips both assessors. A new attempt can then
+    // fit even when a second fully reviewed round would not. Advertise
+    // that ceiling before approval and keep the same hard grant on every send.
+    let full_repairs = rounds as usize - 1;
+    let requested = usize::from(repairs);
+    let calls = (normal + if correct { 4 } else { 0 })
+        .max(planning + 3 + requested)
+        .min(13)
+        .min(normal + ((budget - normal_cost) / maximum) as usize)
+        .min(((seconds - 84) / CALL.as_secs()) as usize);
+    let repair_limit = requested.min(calls - planning - 3);
     let correction_limit = if correct {
         4.min(calls - planning - 3)
     } else {
@@ -410,7 +410,7 @@ fn quote(
     };
     let first = rate.workflow_body(&artifacts, Role::Intake)?;
     let preview = json!({"history_days":s.ledger.history.days,"discovery":discovery,"run":run,"note":note,"base":base,"scope":scope,"first":first.body(),
-        "source_limit":source_limit,"maximum":total,"calls":calls,"repairs":rounds-1,
+        "source_limit":source_limit,"maximum":total,"calls":calls,"repairs":repair_limit,"full_repairs":full_repairs,
         "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":correction_limit.min(2),"second_correction":"Only for a repeated eligible formatting rule. Uses the same run budget.","seconds":seconds,"expires_in":PREVIEW.as_secs(),
         "inputs":["brief","source","validation diagnostics","check results","QA and review findings"],
         "automatic_local_execution":true,"retention_seconds":RETENTION.as_secs(),
@@ -423,7 +423,7 @@ fn quote(
         created: s.workflow.now(),
         duration: Duration::from_secs(seconds),
         calls,
-        repairs: rounds as usize - 1,
+        repairs: repair_limit,
         correction_limit,
         correct,
         maximum: total,
@@ -559,13 +559,25 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
         } else {
             0
         };
-    ensure!(reserve <= remaining);
-    ensure!(now + Duration::from_secs(seconds) + CLEANUP <= r.deadline);
+    if reserve > remaining {
+        r.stop(now, "insufficient_budget");
+        anyhow::bail!("insufficient budget for verification");
+    }
+    if now + Duration::from_secs(seconds) + CLEANUP > r.deadline {
+        r.stop(now, "insufficient_time");
+        anyhow::bail!("insufficient time for verification");
+    }
     let hold = s
         .ledger
         .hold_workflow(max, role, &rate.model, effect.clone())?;
     r.effects.push(effect.clone());
     r.transition(role.id(), &effect);
+    if role == Role::Frontend
+        && let Some(strategy) = r.grant.artifacts.repair_strategy()
+        && let Some(event) = r.transitions.last_mut()
+    {
+        event["repair_strategy"] = json!(strategy);
+    }
     if let Some(problem) = &r.correcting {
         let transition = r.transitions.last_mut().context("claimed transition")?;
         if problem.code() == "candidate_size" {
@@ -1050,6 +1062,92 @@ mod tests {
         assert_eq!(s.status()["balance"]["history"][0]["resolution"], "unsent");
     }
     #[tokio::test]
+    async fn workflow_targeted_repair_reserves_reviews_before_dispatch() -> Result<()> {
+        use factorium_pilot::provider::sandbox::Meter;
+        for (limit, expected) in [
+            (337_920, "insufficient_budget"),
+            (500_000, "insufficient_time"),
+        ] {
+            let rate = tariff(CLAUDE)?;
+            let mut s = Session::new(Ledger::open(&env::temp_dir().join(nonce()))?);
+            s.connection = Some((Arc::new(Provider::loopback(rate.clone(), 1)?), rate));
+            let q = quote(
+                &mut s,
+                LOCAL,
+                "Count taps".into(),
+                None,
+                Limits {
+                    discovery: false,
+                    source_limit: MAX_SOURCE,
+                    limit,
+                    seconds: 600,
+                    repairs: 1,
+                    correct: false,
+                },
+            )?;
+            assert_eq!(q["repairs"], 1);
+            let run = start(&mut s, LOCAL, q["id"].as_str().unwrap())?;
+            for (role, output, micros, body) in [
+                (
+                    Role::Intake,
+                    768,
+                    60_672,
+                    json!({"profile":"buttons","outcome":"ready","intent":"Count","assumptions":[],"exclusions":[],"examples":[{"presses":[],"buttons":["Add"]}]}),
+                ),
+                (
+                    Role::Frontend,
+                    3072,
+                    95_232,
+                    json!({"source":"const x=;","addressed":[]}),
+                ),
+            ] {
+                let c = claim(&mut s, LOCAL, &run, role)?;
+                s.workflow.active.as_mut().unwrap().state = "sending";
+                finish(
+                    &mut s,
+                    c,
+                    SandboxReply {
+                        http: Some(200),
+                        stop: Some("end_turn"),
+                        usage: Some(Meter {
+                            input: 16384,
+                            output,
+                            micros,
+                        }),
+                        answer: Some(body.to_string()),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            let r = s.workflow.active.as_mut().unwrap();
+            let subject = r.grant.artifacts.candidate_subject()?;
+            let issue =
+                serde_json::from_value(json!({"rule":"missing_expression","line":1,"column":9}))?;
+            let step = advance(r.grant.artifacts.clone(), Event::Rejected(subject, issue))?;
+            r.apply(Instant::now(), step);
+            assert_eq!(r.state, "ready");
+            if expected == "insufficient_time" {
+                s.workflow.offset = Duration::from_secs(470);
+            }
+            let app = Arc::new(App {
+                origin: String::new(),
+                token: nonce(),
+                worker: LOCAL.into(),
+                session: Mutex::new(s),
+            });
+            let result = drive(&app, &run).await;
+            let s = app.session.lock().await;
+            let saved = s.ledger.history.get(&run)?;
+            assert_eq!(saved["state"], expected);
+            result?;
+            assert_eq!(saved["calls"], 2);
+            assert_eq!(s.ledger.data.held, 0);
+            assert_eq!(s.ledger.data.spent, 155_904);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn workflow_correction_dispatch_fences() {
         use factorium_pilot::provider::sandbox::Meter;
         for condition in [
@@ -1177,6 +1275,10 @@ async fn drive(app: &App, run: &str) -> Result<()> {
                     Ok(c) => c,
                     Err(e) => {
                         if let Some(r) = &mut s.workflow.active {
+                            // A reserve check may have already saved a normal stop.
+                            if r.stopped.is_some() {
+                                return Ok(());
+                            }
                             if let Some(limit) = e.downcast_ref::<WorkflowContextLimit>() {
                                 r.transition(role.id(), "");
                                 if let Some(event) = r.transitions.last_mut() {

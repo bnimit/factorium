@@ -23,6 +23,50 @@ class WorkerTests(unittest.TestCase):
                 worker.trace(too_large, [], 0)
             execute.assert_not_called()
 
+    def test_syntax_diagnostics_are_specific_and_bounded(self):
+        profile = Path(worker.__file__).with_name("sandbox_profile.mjs")
+        for src, rule in [
+            ('items.join("\n")', "string_line_break"),
+            ("items.join('\r\n')", "string_line_break"),
+            ("const x='unfinished", "unterminated_string"),
+            (r"const x='\xZ0'", "invalid_escape"),
+            (r"const x='\8'", "invalid_escape"),
+            ("const x={items:[];}", "unexpected_semicolon"),
+            ("const x={a:1 b:2}", "missing_comma"),
+            ("const x=[1", "missing_bracket"),
+            ("const x=(1", "missing_parenthesis"),
+            ("function x(){", "missing_brace"),
+            ("const x=;", "missing_expression"),
+            ("const x=" + "`unfinished", "unterminated_template"),
+            ("const x=a?1", "missing_colon"),
+            ("const = 1", "syntax"),
+        ]:
+            with self.subTest(rule=rule):
+                result = subprocess.run(
+                    ["node", str(profile)],
+                    input=src.encode(),
+                    capture_output=True,
+                    timeout=4,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertLessEqual(len(result.stdout), 128)
+                diagnostic = json.loads(result.stdout)
+                self.assertEqual(set(diagnostic), {"rule", "line", "column"})
+                self.assertEqual(diagnostic["rule"], rule)
+                if rule == "string_line_break":
+                    self.assertEqual(diagnostic["column"], 13)
+        for separator in [r'"\n"', "' | '", "`a\nb`"]:
+            src = SAMPLE.replace("String(s.n||0)", "['a','b'].join(" + separator + ")")
+            self.assertEqual(
+                subprocess.run(
+                    ["node", str(profile)],
+                    input=src.encode(),
+                    capture_output=True,
+                    timeout=4,
+                ).returncode,
+                0,
+            )
+
     def test_code_rejection_is_distinct_from_worker_failure(self):
         def run(source):
             return subprocess.run(
@@ -43,7 +87,7 @@ class WorkerTests(unittest.TestCase):
 
         for source, rule in [
             (SAMPLE.replace("String(s.n||0)", "JSON.stringify(s)"), "json_stringify"),
-            (SAMPLE[:-1], "syntax"),
+            (SAMPLE[:-1], "missing_brace"),
             (SAMPLE.replace("String(s.n||0)", "s.privateExample()"), "call"),
             (SAMPLE.replace("s.n||0", "s[variable]"), "index"),
             (SAMPLE.replace("return {n:", "let k=1;return {n:"), "locals"),

@@ -16,6 +16,7 @@ export type Handoff = {
   category?: "format" | "contract" | "source_size" | "context" | "code";
   resize?: boolean;
   validation?: boolean;
+  repair_strategy?: string;
   problem?: string;
   guidance?: string;
   inspectable?: boolean;

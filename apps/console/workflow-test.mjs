@@ -181,6 +181,7 @@ export async function workflowBrowser(browser, url) {
         calls: 13,
         source_limit: control.source_limit,
         repairs: 3,
+        full_repairs: 2,
         correction_limit: control.correct ? 4 : 0,
         corrections_per_turn: control.correct ? 2 : 0,
         maximum: 926976,

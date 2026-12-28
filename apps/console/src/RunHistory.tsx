@@ -221,13 +221,15 @@ export function RunHistory({
                         : ""}{" "}
                       {t.micros != null ? " · " + usd(t.micros) : ""}
                     </small>
+                    {t.repair_strategy && <p>{t.repair_strategy}</p>}
                     {t.problem && (
                       <p>
                         {t.problem} · {t.guidance}
                       </p>
                     )}
                     {t.validation &&
-                      selected.transitions[i + 1]?.stage === "frontend" && (
+                      selected.transitions[i + 1]?.stage === "frontend" &&
+                      !selected.transitions[i + 1]?.unsent && (
                         <p>Sent to Frontend for repair.</p>
                       )}
                   </li>

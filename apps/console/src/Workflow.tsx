@@ -46,6 +46,7 @@ type Quote = {
   maximum: number;
   calls: number;
   repairs: number;
+  full_repairs: number;
   correction_limit: number;
   corrections_per_turn: number;
   inputs: string[];
@@ -90,6 +91,8 @@ const outcomes: Record<string, string> = {
     "The same failures remain. Review the findings or narrow the scope.",
   unresolved: "An earlier blocker has no confirmed resolution.",
   blocked: "An assessor needs a decision. Review the findings.",
+  insufficient_budget:
+    "Too little budget remains to finish verification. No further request was sent.",
   insufficient_time: "Too little time remains for independent checks.",
   decision_changed:
     "A correction changed a blocking decision. Review the handoffs before continuing.",
@@ -266,10 +269,23 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
               : " Oversized source stops the workflow."}
           </li>
           <li>
-            <strong>Code is checked before Docker.</strong> Invalid source goes
-            back to frontend for a paid repair if limits allow. QA and review
-            wait for the replacement to pass validation.
+            <strong>Code is checked before Docker.</strong>{" "}
+            {quote.repairs
+              ? "Frontend can receive the failing excerpt and a repair strategy. Each new revision is a paid call. Invalid code skips QA and review."
+              : "Code repairs are off. Invalid code stops the run."}
           </li>
+          {quote.full_repairs < quote.repairs && (
+            <li>
+              <strong>
+                Up to {quote.repairs}{" "}
+                {quote.repairs === 1 ? "repair" : "repairs"} with saved calls.
+              </strong>{" "}
+              At maximum cost, {quote.full_repairs} complete repair
+              {quote.full_repairs === 1 ? " round fits" : " rounds fit"} before
+              corrections. Extra attempts require enough calls, time and money
+              for both reviews within this approval.
+            </li>
+          )}
           <li>
             <strong>Generated code runs automatically.</strong> Tests run on
             this computer in temporary Docker containers with networking
@@ -1032,6 +1048,7 @@ export function Workflow({
                         unsent,
                         resize,
                         validation,
+                        repair_strategy,
                         elapsed_ms,
                         duration_ms,
                         micros,
@@ -1048,6 +1065,7 @@ export function Workflow({
                         unsent,
                         resize,
                         validation,
+                        repair_strategy,
                         elapsed_ms,
                         duration_ms,
                         micros,
@@ -1090,6 +1108,9 @@ export function Workflow({
                                   ? nameOf(events[i - 1].stage) + " → "
                                   : ""}
                       {nameOf(e.stage)}
+                      {e.repair_strategy && (
+                        <small> · {e.repair_strategy}</small>
+                      )}
                       {e.normalized && <small> · Text cleaned locally</small>}
                       {e.problem && <small> · {e.problem}</small>}
                     </span>

@@ -872,6 +872,17 @@ impl Artifacts {
         }
         ids
     }
+    fn occurrences(&self, issue: CodeRejection) -> usize {
+        self.rounds
+            .iter()
+            .filter_map(|r| r.rejection)
+            .filter(|earlier| earlier.rule == issue.rule)
+            .count()
+    }
+    pub fn repair_strategy(&self) -> Option<&'static str> {
+        let issue = self.rounds.last()?.rejection?;
+        Some(issue.strategy(self.occurrences(issue)))
+    }
     fn previous_assessment(&self) -> Option<&Round> {
         self.rounds
             .iter()
@@ -910,7 +921,7 @@ impl Artifacts {
                     let base = self.brief.as_ref().context("brief")?.examples.len();
                     json!({"parent":self.candidate_subject()?,"source":r.candidate.source,
                         "note":self.note,"brief":self.brief,
-                        "validation":r.rejection.map(CodeRejection::detail),
+                        "validation":r.rejection.map(|issue| issue.repair(&r.candidate.source, self.occurrences(issue))),
                         "finding_ids":Self::validation_ids(r),"regressions":&r.plan[base..]})
                 } else {
                     serde_json::to_value(self.repair_input(&self.candidate_subject()?)?)?
