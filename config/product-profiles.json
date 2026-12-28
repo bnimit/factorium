@@ -180,5 +180,15 @@
       "workspace"
     ],
     "network": "none"
+  },
+  "rehearsal": {
+    "id": "local-web-v1",
+    "scope": "offline-demo",
+    "lease_seconds": 900,
+    "toolchain": [
+      "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400",
+      "rust@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08",
+      "postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
+    ]
   }
 }

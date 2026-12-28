@@ -99,6 +99,30 @@ pub fn fit(def: &Value) -> Value {
     }
     json!({"state":if eligible.is_empty(){"unavailable"}else{"available"},"catalog":hash(CATALOG),"eligible":eligible,"rejected":rejected,"next_owner":"creator"})
 }
+/// This profile never participates in discovery, admission or live trials.
+pub const LOCAL_WEB: &str = "local-web-v1";
+
+pub fn local_contract(c: &Value) -> bool {
+    let catalog: Value = serde_json::from_str(CATALOG).expect("profile catalog");
+    c["scope"] == "offline-demo"
+        && c["project"] == "journal"
+        && c["profile"] == LOCAL_WEB
+        && c["runtime"] == catalog["rehearsal"]
+        && c["runtime"]["id"] == LOCAL_WEB
+        && c["runtime"]["lease_seconds"] == 900
+        && c["files"].as_object().is_some_and(|files| {
+            let expected = [
+                "src/main.tsx",
+                "src/style.css",
+                "src/domain.mjs",
+                "src/domain.test.mjs",
+                "server/src/app.rs",
+                "server/migrations/001.sql",
+            ];
+            files.len() == expected.len() && expected.iter().all(|path| files.contains_key(*path))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,282 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #fffdf6;
+  color: #232b27;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+#app {
+  max-width: 1170px;
+  margin: auto;
+  padding: 0 5vw;
+}
+header,
+header strong,
+.date,
+label,
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+header {
+  border-bottom: 1px solid #cdd1c8;
+  padding: 24px 0;
+  color: #174d42;
+}
+header span,
+small {
+  font-size: 0.83rem;
+  color: #4c5c51;
+}
+header strong {
+  font: bold 1.65rem Georgia;
+  letter-spacing: -1px;
+}
+header svg,
+.row svg {
+  width: 41px;
+  flex: none;
+}
+.spread {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  gap: 7%;
+  margin: 6vh 0;
+}
+.date {
+  font-weight: 600;
+  color: #174d42;
+}
+.date button {
+  text-decoration: underline;
+}
+h1,
+h2 {
+  font:
+    normal clamp(2.4rem, 5.2vw, 4.6rem)/1.03 Georgia,
+    serif;
+  letter-spacing: -0.045em;
+  margin: 22px 0 32px;
+  text-wrap: balance;
+}
+h2 {
+  font-size: 1.85rem;
+  margin: 0 0 6px;
+}
+p {
+  margin: 0.55rem 0;
+  color: #42574d;
+}
+fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+legend {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 12px;
+  padding: 0;
+  cursor: pointer;
+}
+button:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #1553ac;
+  outline-offset: 2px;
+}
+button:disabled {
+  cursor: default;
+}
+.faces,
+.week {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+.faces button,
+.week button {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  font-size: 0.87rem;
+  font-weight: 550;
+  padding: 10px 0;
+  border: 2px solid transparent;
+  min-width: 0;
+}
+.faces svg {
+  width: 84%;
+  max-width: 68px;
+}
+button:hover:enabled {
+  background: #f1efe3;
+}
+button[aria-pressed="true"] {
+  border-color: #174d42;
+  background: #fff;
+}
+label {
+  margin: 32px 0 10px;
+  font-weight: 600;
+}
+textarea {
+  display: block;
+  width: 100%;
+  background: white;
+  border: 1px solid #77897c;
+  resize: vertical;
+  padding: 14px;
+  cursor: text;
+}
+textarea::placeholder {
+  color: #606b62;
+}
+.save {
+  background: #174d42;
+  color: white;
+  font-weight: 600;
+  margin-top: 20px;
+  padding: 15px;
+  width: 100%;
+}
+.save:disabled {
+  background: #52665d;
+}
+.save:hover:enabled {
+  background: #10352d;
+}
+aside {
+  background: #f2f2e7;
+  border-radius: 26px;
+  padding: clamp(18px, 3vw, 42px);
+  align-self: start;
+  min-width: 0;
+}
+.week {
+  grid-template-columns: repeat(7, 1fr);
+  gap: 1px;
+  margin: 22px 0 34px;
+}
+.week button {
+  font-size: 0.76rem;
+  gap: 7px;
+}
+.week svg,
+.week span {
+  width: 100%;
+  height: 34px;
+}
+.week span {
+  font-size: 1.3rem;
+}
+.row {
+  width: 100%;
+  text-align: left;
+  border-top: 1px solid #cdd1c8;
+  border-radius: 0;
+  padding: 16px 0;
+  align-items: flex-start;
+}
+.row > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.row span span {
+  display: block;
+  white-space: pre-wrap;
+  font-size: 0.92rem;
+}
+time {
+  font-size: 0.86rem;
+  color: #48524b;
+}
+@media (max-width: 900px) {
+  .spread {
+    grid-template-columns: 1fr;
+    margin: 30px auto;
+    gap: 20px;
+    max-width: 535px;
+  }
+  header span {
+    text-align: right;
+    max-width: 145px;
+  }
+  header {
+    padding: 16px 0;
+  }
+}
+@media (max-width: 460px) {
+  .faces button {
+    font-size: 0.75rem;
+  }
+  .faces {
+    gap: 0;
+  }
+  header strong {
+    font-size: 1.4rem;
+  }
+  header span {
+    font-size: 0.75rem;
+    max-width: 115px;
+  }
+  aside {
+    padding: 16px;
+  }
+  .week button {
+    font-size: 0.7rem;
+  }
+  h1 {
+    margin: 16px 0;
+  }
+  .row svg {
+    width: 34px;
+  }
+}
+@media (max-width: 360px) {
+  .faces button {
+    font-size: 0.69rem;
+  }
+  .week button {
+    font-size: 0.65rem;
+  }
+}
+
+header,
+.date,
+label {
+  flex-wrap: wrap;
+}
+.faces {
+  grid-template-columns: repeat(auto-fit, minmax(min(3.2rem, 100%), 1fr));
+}
+.week {
+  grid-template-columns: repeat(auto-fit, minmax(min(1.85rem, 100%), 1fr));
+}
+button,
+header,
+h1,
+h2,
+legend,
+label {
+  overflow-wrap: anywhere;
+}
+.week svg {
+  max-width: 38px;
+}

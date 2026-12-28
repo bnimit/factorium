@@ -1,0 +1,35 @@
+{
+  "profile": "local-web-v1",
+  "project": "journal",
+  "scope": "offline-demo",
+  "files": {
+    "server/migrations/001.sql": "e93bf855bc05c07d1983339e025cc1a117d3e69b4455fcbb139b90b2ce7d18d0",
+    "server/src/app.rs": "1110fd249035049d60ae4c3f19bb03fd95fb16e759474f7e45dcbfde611a100a",
+    "src/domain.mjs": "0de4df45e444847ad79bb440f63d7be67cd5ac0e975a4468545bde1d74a81791",
+    "src/domain.test.mjs": "cb024e8e81fe5876c03d43a71c73823f5c9c6bf4f6cc322071f5376b752f7533",
+    "src/main.tsx": "88492be9a51c1fbfa2e5d3f3e6674357851135cab4a8ccd7f595fe6fcb185ed0",
+    "src/style.css": "82006368c5825552b5117610af80a4dc01661739906b33f20f7c147c0d1c28b4"
+  },
+  "starter": {
+    "ci.sh": "cd179b1546ebe96b25d00cd7efed5ce5f11390c98c8f69270b26f92bfed91f73",
+    "server/Cargo.lock": "fc2e888ce3c907cb3d4e09bbdcab1ff6cd81a76cbe4ba59297c7e6f0dbc40db0",
+    "server/Cargo.toml": "688753bbfa9dcadbceaaed5f73d2b56597eab7f72da35614959cbfd681193066",
+    "server/src/main.rs": "cfdb9f2807e7b0bd33072a5a6916f001ae9c9945e48f618f94415614dd370e5a"
+  },
+  "web": {
+    "package.json": "ed54b09dd23c8f4bf553cfd7509838b6271a5707467a2f70f12c5b02b3a7c5a4",
+    "package-lock.json": "1bb4bad829a954b8d19928f15541ff7295feb865de664c8dadd82b6762a99033",
+    "tsconfig.json": "fd2a934f83ccc08f3b03c127a34c16e5b56187e7dbf82256e6c03eda08acf34d",
+    "index.html": "227d24b173759d7cc14969c69ad6387ea4be47199c9c1e1f7299ac54b0e79ff0"
+  },
+  "runtime": {
+    "id": "local-web-v1",
+    "scope": "offline-demo",
+    "lease_seconds": 900,
+    "toolchain": [
+      "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400",
+      "rust@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08",
+      "postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
+    ]
+  }
+}

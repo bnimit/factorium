@@ -578,7 +578,10 @@ def main():
     from test_release_dispatch import release_dispatch, release_pair
 
     parser = argparse.ArgumentParser()
+    from test_local_app import local_slice
+
     cases = {
+        "local_slice": local_slice,
         "readiness": readiness,
         "exact_request": exact_request,
         "release_dispatch": release_dispatch,

@@ -163,6 +163,14 @@ npm --prefix apps/console run build
 npm --prefix apps/console test
 ```
 
+For the [local journal](products.md#run-the-local-journal), prepare dependencies once with `./tools/local-app prepare`. After the console build, run the following offline checks with Docker and Chrome available. The end-to-end test creates a temporary store and writes fictional browser captures under `.factorium/local-checks`.
+
+```sh
+cargo build --locked --offline -p factorium-pilot --example local_web
+cargo test --locked --offline -p factorium-pilot --example local_web
+python3 -B tools/trial_flow.py --case local_slice --browser --faults
+```
+
 For the [Developer Sandbox](ai.md#developer-sandbox), use the same target directory, Chrome, Python 3.10+ and the pinned [Node worker image](#worker-images) on local Docker. These checks use loopback provider fixtures and exercise the Docker CLI's SSH transport with a local stand-in for SSH. They need no provider key or VM.
 
 ```sh

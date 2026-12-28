@@ -606,3 +606,56 @@ main.engineering {
   color: #1844b3;
   font-weight: 600;
 }
+
+.local-demo {
+  display: block;
+  max-width: 730px;
+  margin: 8vh auto;
+  padding: 24px;
+  color: #162545;
+  line-height: 1.55;
+  font:
+    1rem/1.55 system-ui,
+    sans-serif;
+}
+.local-demo h1 {
+  font-size: clamp(2rem, 6vw, 3.6rem);
+  letter-spacing: -0.04em;
+  margin: 25px 0 0;
+}
+.local-demo section {
+  margin-top: 28px;
+  padding: clamp(18px, 4vw, 38px);
+  background: white;
+  border: 1px solid #ccd4e2;
+  border-top: 6px solid #4b43d7;
+}
+.local-demo h2 {
+  font-size: 1.65rem;
+  margin: 0;
+}
+.demo-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+.demo-actions :is(button, a) {
+  padding: 12px 16px;
+  color: #162545;
+  border: 1px solid #96a5c0;
+  font: inherit;
+  cursor: pointer;
+  background: white;
+  text-decoration: none;
+  border-radius: 8px;
+}
+.demo-actions :first-child {
+  color: white;
+  background: #443acc;
+  border-color: #443acc;
+}
+.demo-actions :focus-visible {
+  outline: 3px solid #1253b7;
+  outline-offset: 3px;
+}

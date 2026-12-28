@@ -9,6 +9,11 @@ static CATALOG: LazyLock<Value> =
 
 pub(super) fn pin(app: &App, d: &Value) -> Value {
     let profile = &d["architecture"]["profile"];
+    // Keep rehearsal inputs out of the ordinary build broker.
+    if profile["id"] == factorium_domain::profiles::LOCAL_WEB || profile["scope"] == "offline-demo"
+    {
+        return Value::Null;
+    }
     if app.policy.products.as_ref().is_some_and(|p| p.generation)
         && profile["planning_only"].is_null()
         && matches!(profile["id"].as_str(), Some("compact" | "workspace"))

@@ -2,6 +2,27 @@
 
 Open **Product workspace** on the pilot home page as the operator. Start with a single note in **Idea**. Wait for **Saved** before leaving. You can also enter a goal and exclusions directly and select **Confirm goal**. Manual planning needs no model key or repository.
 
+## Run the local journal
+
+Try **Daylight** on a single-user development machine. The dedicated creator workspace builds a signed example using the offline builder. The screens, code and behavior come from the example files. This run does not generate a new application from a note, access a provider or publish anything.
+
+Use a non-root account on macOS or Linux. Install Rust 1.94, Node.js 22, npm, Python 3.10+, Git with SHA-256 repository support and Docker with Linux containers. On Mac, start Docker Desktop and enable its default socket at `/var/run/docker.sock`. Use a trusted local checkout and fictional entries. Run these commands from the project root.
+
+```sh
+./tools/local-app prepare
+./tools/local-app
+```
+
+Preparation downloads pinned images, Rust crates and JavaScript dependencies. Run it again after a dependency update or cache removal. Normal startup compiles the local tools and console and builds the example offline. Leave the terminal open. The app and workspace use different loopback ports. The links grant access to anyone who has them on your machine. Keep them private.
+
+1. Open the private creator link in your terminal. Select **Start offline demo**, then **Open app**.
+2. Pick a mood and add an optional fictional note. Select **Save check-in**. Choose another day in the seven-day strip to backfill a check-in. Select an entry to correct it. Each date holds one entry.
+3. If a save is unconfirmed, keep the tab open and try the same save again. Changes in another tab can cause a conflict. Copy any unsaved text before reloading.
+4. Return to the creator workspace and select **Stop and save**. Select **Reopen demo** and **Open app** to check the history in a fresh runtime. Closing a browser tab alone leaves the preview running. Its lease lasts up to 15 minutes. Use Ctrl+C in the terminal to stop the workspace. Run `./tools/local-app` again to reopen it.
+5. To erase the example, stop it and confirm **Delete local data**. Checkpoints and the local key are stored under `.factorium/local-app` in the same account. The encrypted snapshot expires seven days after the first opening. Cleanup runs while the launcher is active or when it next starts. Delete the data before leaving a shared computer.
+
+If setup fails, check Docker Desktop, available memory, the default socket and dependency preparation. A failed restore or unconfirmed cleanup pauses the demo. Preserve the local folder if you need to investigate. Check Docker for leftover `factorium-local-` containers and their private network. Verify the exact worker name in `.factorium/local-app/unconfirmed` before removing any leftover resources. Only delete local data if you are ready to lose the journal. Expired links require a new preview.
+
 ## Create a product from a note
 
 In the [local product demo](../README.md#quick-start), choose **Create a product** in the factory or Product workspace. Describe one fictional idea. **Save my idea** starts a private draft without calling a model or creating a build. For an existing workspace idea, choose **Review this note for a new product**, check the exact text and permit the copy. Only the note is copied. Legacy Ideas and the orchestration replay stay separate.

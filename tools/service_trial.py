@@ -452,3 +452,46 @@ def verify(faults):
 
 if __name__ == "__main__":
     verify(True)
+
+
+def local_binary(source):
+    """Compile and test the sealed Rust service without mounts or network."""
+    vendor = Path(".factorium/local-vendor")
+    require(vendor.is_dir() and not vendor.is_symlink())
+    entries = {
+        "vendor/" + f.relative_to(vendor).as_posix(): f.read_bytes()
+        for f in vendor.rglob("*")
+        if f.is_file() and not f.is_symlink()
+    }
+    entries.update({"app/" + k: v for k, v in source.items()})
+    limits = runner.sandbox_limits()
+    limits[-1] = "/tmp:rw,exec,nosuid,nodev,size=1024m"
+    limits = [s.replace("768m", "1536m") for s in limits]
+    result = docker(
+        "run",
+        "--rm",
+        "-i",
+        "--pull=never",
+        *limits,
+        "--entrypoint=/usr/bin/timeout",
+        RUST,
+        "-k",
+        "1",
+        "115",
+        "sh",
+        "-ec",
+        checks.SHELL
+        + """
+cd app
+export CARGO_HOME=/tmp/cargo CARGO_BUILD_JOBS=2
+mkdir .cargo
+printf '%s\\n' '[source.crates-io]' 'replace-with="vendor"' '[source.vendor]' 'directory="/tmp/vendor"' > .cargo/config.toml
+cargo test --offline --locked >&2
+cargo build --offline --locked >&2
+cat target/debug/local-web
+""",
+        data=runner.archive(entries),
+        timeout=120,
+    )
+    require(result.startswith(b"\x7fELF") and len(result) < 32000000)
+    return result

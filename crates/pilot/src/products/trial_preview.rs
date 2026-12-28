@@ -12,7 +12,9 @@ fn sample(r: &Value, key: &str, s: &str) -> bool {
 fn eligible(r: &Value) -> bool {
     let w = &r["tasks"];
     let v = &w["last_verified"];
-    w["state"] == "blocked"
+    // Offline app leases have no product trial identity or evaluator.
+    w["preview"]["profile"] != factorium_domain::profiles::LOCAL_WEB
+        && w["state"] == "blocked"
         && w["recovery"]["state"] == "verified"
         && r["paused"] == false
         && r["incident"].is_null()

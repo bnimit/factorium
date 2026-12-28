@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="$PWD/target"
+if [ "${1:-}" = prepare ]; then
+    docker pull node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+    docker pull rust@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08
+    docker pull postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    cargo vendor --locked --versioned-dirs --manifest-path fixtures/product-starters/local-web-v1/server/Cargo.toml .factorium/local-vendor >/dev/null
+    python3 -B tools/product_runner.py prepare
+    npm --prefix apps/console ci
+    cargo build --locked -p factorium-pilot --example local_web
+    exit
+fi
+if [ "$#" -ne 0 ]; then
+    echo "Usage: tools/local-app [prepare]" >&2
+    exit 2
+fi
+if ! docker --host unix:///var/run/docker.sock info >/dev/null 2>&1; then
+    echo "Start Docker Desktop and enable the default Docker socket at /var/run/docker.sock, then retry." >&2
+    exit 1
+fi
+if [ ! -d .factorium/local-vendor ] || [ ! -d apps/console/node_modules ]; then
+    echo "First run ./tools/local-app prepare to download the pinned dependencies." >&2
+    exit 1
+fi
+cargo build --offline --locked -p factorium-pilot --example local_web
+npm --offline --prefix apps/console run build
+exec python3 -B tools/local_app.py

@@ -748,3 +748,150 @@ export function CreatorPreview({
     </>
   );
 }
+
+type LocalStatus = {
+  deadline: number;
+  url: string | null;
+  remaining: number;
+  saved: boolean;
+  blocked: boolean;
+};
+export function LocalPreview() {
+  const [state, show] = useState<LocalStatus>();
+  const [busy, setBusy] = useState("");
+  const [error, fail] = useState("");
+  const [token] = useState(() => {
+    const value =
+      location.hash.slice(1) || sessionStorage.getItem("local-workspace") || "";
+    history.replaceState(null, "", "/");
+    sessionStorage.setItem("local-workspace", value);
+    return value;
+  });
+  async function request(action: string) {
+    setBusy(action);
+    fail("");
+    try {
+      const r = await fetch("/" + action, {
+        method: action === "status" ? "GET" : "POST",
+        headers: { Authorization: "Bearer " + token },
+      });
+      if (!r.ok) throw new Error(String(r.status));
+      const data = await r.json();
+      show({ ...data, deadline: Date.now() + 1000 * data.remaining });
+    } catch (e) {
+      show(undefined);
+      fail(
+        e instanceof Error && e.message === "403"
+          ? "Open the private creator link from your terminal."
+          : "Couldn’t confirm the preview state. Check Docker Desktop and the running launcher, then refresh.",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+  useEffect(() => {
+    void request("status");
+  }, []);
+  useEffect(() => {
+    if (!state || busy) return;
+    const update = () => {
+      if (!document.hidden) void request("status");
+    };
+    const refresh = setInterval(update, 15000);
+    document.addEventListener("visibilitychange", update);
+    const timer = state.url
+      ? setInterval(() => {
+          const remaining = Math.max(
+            0,
+            Math.ceil((state.deadline - Date.now()) / 1000),
+          );
+          if (!remaining) void request("status");
+          else show((prev) => (prev ? { ...prev, remaining } : prev));
+        }, 1000)
+      : undefined;
+    return () => {
+      clearInterval(timer);
+      clearInterval(refresh);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [state?.deadline, busy]);
+  return (
+    <main className="local-demo">
+      <div>Factorium / Creator workspace</div>
+      <h1>Try a local app</h1>
+      <p>Offline rehearsal · $0 · No AI requests</p>
+      <section>
+        <h2>Daylight</h2>
+        <p>
+          Record a mood, add a short note and revisit the last seven days. This
+          example uses a working API and a private PostgreSQL database. Use
+          fictional entries only.
+        </p>
+        <p>
+          Stop saves an encrypted local snapshot for up to seven days. Closing
+          the tab leaves the preview running until its 15-minute lease ends.
+        </p>
+        <div aria-live="polite">
+          {busy && (
+            <p>
+              {busy === "open"
+                ? "Starting app and database…"
+                : "Checking workspace…"}
+            </p>
+          )}
+          {error && <p role="alert">{error}</p>}
+          {state?.blocked && (
+            <p>
+              Recovery paused. Snapshot or worker cleanup could not be
+              confirmed. See the local app recovery guide before deleting data.
+            </p>
+          )}
+          {state?.url && (
+            <p>
+              Preview ends in {Math.floor(state.remaining / 60)}m{" "}
+              {state.remaining % 60}s
+            </p>
+          )}
+        </div>
+        <div className="demo-actions">
+          {state?.url ? (
+            <>
+              <a href={state.url} target="_blank" rel="noopener noreferrer">
+                Open app
+              </a>
+              <button disabled={!!busy} onClick={() => void request("close")}>
+                Stop and save
+              </button>
+            </>
+          ) : (
+            <>
+              {state && !state.blocked && (
+                <button disabled={!!busy} onClick={() => void request("open")}>
+                  {state.saved ? "Reopen demo" : "Start offline demo"}
+                </button>
+              )}
+              {(state?.saved || state?.blocked) && (
+                <button
+                  disabled={!!busy}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "Permanently delete this local journal and its snapshot?",
+                      )
+                    )
+                      void request("delete");
+                  }}
+                >
+                  Delete local data
+                </button>
+              )}
+            </>
+          )}
+          <button disabled={!!busy} onClick={() => void request("status")}>
+            Refresh
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
