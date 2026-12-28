@@ -30,6 +30,8 @@ type Quote = {
   note: string;
   base?: string;
   seconds: number;
+  expires_in: number;
+  retention_seconds: number;
   maximum: number;
   calls: number;
   repairs: number;
@@ -131,6 +133,93 @@ function Diff({ a, b }: { a: string; b: string }) {
       <div>Previous{render(a, "del")}</div>
       <div>Selected{render(b, "ins")}</div>
     </div>
+  );
+}
+function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
+  const limits: [number, string][] = [
+    [quote.calls, "model call"],
+    [quote.repairs, "code repair"],
+    [quote.correction_limit, "response correction"],
+    [quote.seconds / 60, "minute"],
+  ];
+  return (
+    <>
+      <div className="wf-approval-heading">
+        <div>
+          <h2 id="approval-title">Approve one workflow</h2>
+          <div className="wf-model">{quote.scope.tariff.model}</div>
+          <div className="wf-endpoint">{quote.scope.endpoint}</div>
+        </div>
+        <div className="wf-price">
+          Maximum cost<strong>{usd(quote.maximum)}</strong>
+        </div>
+      </div>
+      <div
+        className="wf-approval-body"
+        role="region"
+        aria-label="Workflow details"
+        tabIndex={0}
+      >
+        <div className="wf-request">
+          <h3>Your idea</h3>
+          <p dir="auto">{quote.note}</p>
+          {quote.base && (
+            <strong>
+              The selected revision will be sent as the starting source.
+            </strong>
+          )}
+        </div>
+        <h3>Run limits</h3>
+        <ul className="wf-limits" aria-label="Run limits">
+          {limits.map(([n, label]) => (
+            <li key={label}>
+              <strong>{n}</strong> {label}
+              {n === 1 ? "" : "s"}
+            </li>
+          ))}
+        </ul>
+        <h3>What happens when you approve</h3>
+        <ul className="wf-terms">
+          <li>
+            <strong>Four agents share this model.</strong> Intake, frontend, QA
+            and code review can send the {quote.inputs.join(", ")}. Later
+            requests depend on earlier replies.
+          </li>
+          <li>
+            {quote.correction_limit ? (
+              <>
+                <strong>Each correction is a paid call.</strong> Each turn
+                allows one retry with the same inputs and a format hint. Retries
+                use the same budget and can leave fewer calls for code repairs.
+              </>
+            ) : (
+              <>
+                <strong>Automatic corrections are off.</strong> A malformed
+                reply stops the run.
+              </>
+            )}
+          </li>
+          <li>
+            <strong>Generated code runs automatically.</strong> Tests run on
+            this computer in temporary Docker containers with networking
+            disabled.
+          </li>
+          <li>
+            <strong>Closing this tab leaves the workflow running.</strong> Stop
+            prevents new work. Requests already sent may still be billed.
+          </li>
+          <li>
+            <strong>Starting replaces your previous run.</strong> This run
+            clears {quote.retention_seconds / 60} minutes after completion, or
+            sooner if you clear it, replace it, disconnect or shut down.
+          </li>
+        </ul>
+        <details>
+          <summary>First request, templates and data scope</summary>
+          <pre tabIndex={0}>{JSON.stringify(quote, null, 2)}</pre>
+        </details>
+      </div>
+    </>
   );
 }
 export function Workflow({
@@ -384,49 +473,14 @@ export function Workflow({
           e.preventDefault();
           decide(false);
         }}
-        aria-label="Review workflow"
+        className="wf-approval"
+        aria-labelledby="approval-title"
       >
         {quote && (
           <>
-            <h2>Approve one workflow</h2>
-            <h3>
-              {quote.scope.tariff.model} · {usd(quote.maximum)} maximum
-            </h3>
-            <p>
-              {quote.calls} model calls at most · {quote.repairs} repairs ·{" "}
-              {quote.seconds / 60} minutes · expires in five minutes
-            </p>
-            <p>
-              {quote.correction_limit ? (
-                <>
-                  Up to {quote.correction_limit} response corrections, one per
-                  agent turn. Each correction is a paid call using the same
-                  inputs with a format hint. Corrections share the call and
-                  spending limits and can reduce the number of code repairs.
-                </>
-              ) : (
-                "No automatic response corrections."
-              )}
-            </p>
-            <p>{quote.scope.endpoint}</p>
-            <p className="answer">{quote.note}</p>
-            <p>
-              Intake, frontend, QA and review share this model. Later requests
-              include {quote.inputs.join(", ")}. The exact text depends on
-              earlier replies. Generated modules will run automatically in
-              disposable offline Docker containers on this computer.
-            </p>
-            <p>
-              Closing this tab leaves the run active. Stop prevents new work.
-              Sent calls may still be billed. Run content clears 15 minutes
-              after completion or sooner on replacement, disconnect or shutdown.
-              Starting replaces the previous run.
-            </p>
-            <details>
-              <summary>First request, templates and data scope</summary>
-              <pre>{JSON.stringify(quote, null, 2)}</pre>
-            </details>
-            <div className="actions">
+            <ApprovalSummary quote={quote} usd={usd} />
+            <div className="wf-approval-actions">
+              <span>Preview valid for {quote.expires_in / 60} minutes</span>
               <button onClick={() => decide(false)}>Cancel</button>
               <button
                 className="primary"

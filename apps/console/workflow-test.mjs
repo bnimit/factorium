@@ -26,6 +26,7 @@ export async function workflowBrowser(browser, url) {
     micros: stage === "frontend" ? 4500 : undefined,
   }));
   let starts = 0,
+    dismissals = 0,
     count = 0,
     disconnect = false,
     state = "idle",
@@ -85,12 +86,18 @@ export async function workflowBrowser(browser, url) {
         id: "once",
         calls: 13,
         repairs: 3,
-        correction_limit: 4,
+        correction_limit: control.correct ? 4 : 0,
         maximum: 788736,
         seconds: 600,
+        expires_in: 300,
+        retention_seconds: 900,
+        base: control.base,
         note: control.note,
-        scope: { tariff: { model: "claude-sonnet-4-6" }, endpoint: "fixture" },
-        inputs: ["source", "findings"],
+        scope: {
+          tariff: { model: "claude-sonnet-4-6" },
+          endpoint: "https://api.anthropic.com/v1/messages",
+        },
+        inputs: ["brief", "source", "check results", "QA and review findings"],
       });
     if (control.kind === "start") {
       starts++;
@@ -100,6 +107,11 @@ export async function workflowBrowser(browser, url) {
       return send({});
     }
     if (control.kind === "cancel") {
+      if (starts === 0) {
+        assert.equal(control.run, "local-1");
+        dismissals++;
+        return send({});
+      }
       assert.equal(control.run, "local-2");
       state = "cancelled";
       return send({});
@@ -142,7 +154,9 @@ export async function workflowBrowser(browser, url) {
   try {
     await page.goto(url);
     await btn("Run with agents").click();
-    await page.getByLabel("Your idea", { exact: true }).fill("Count taps");
+    const idea =
+      "Build a mood journal with Happy, Neutral and Sad buttons. Show individual totals and the last five moods, newest first. Start with zero entries and keep state in memory.";
+    await page.getByLabel("Your idea", { exact: true }).fill(idea);
     assert(await page.getByLabel(/Correct malformed/).isChecked());
     await btn("Review workflow").click();
     await page
@@ -153,6 +167,66 @@ export async function workflowBrowser(browser, url) {
       .getByRole("dialog")
       .getByText(/4 response corrections/)
       .waitFor();
+    const approval = page.getByRole("dialog");
+    await approval
+      .getByRole("heading", { name: "What happens when you approve" })
+      .waitFor();
+    assert.equal(
+      await approval
+        .getByRole("list", { name: "Run limits" })
+        .getByRole("listitem")
+        .count(),
+      4,
+    );
+    assert.equal(await approval.getByText(idea, { exact: true }).count(), 1);
+    assert.match(await approval.innerText(), /\$0\.788736/);
+    for (const [width, height] of [
+      [1320, 950],
+      [375, 740],
+    ]) {
+      await page.setViewportSize({ width, height });
+      assert(await approval.evaluate((d) => d.scrollWidth <= d.clientWidth));
+      if (process.env.SANDBOX_SCREENSHOTS)
+        await approval.screenshot({
+          path: join(
+            process.env.SANDBOX_SCREENSHOTS,
+            "approval-" + width + ".png",
+          ),
+        });
+    }
+    await approval.locator("summary").click();
+    await approval.locator("pre").waitFor();
+    assert(
+      await approval
+        .locator("pre")
+        .evaluate((e) => e.scrollWidth <= e.clientWidth),
+    );
+    for (const name of ["Cancel", "Approve and start"]) {
+      const bounds = await btn(name).boundingBox();
+      assert(
+        bounds.y >= 0 &&
+          bounds.y + bounds.height <= 740 &&
+          bounds.x >= 0 &&
+          bounds.x + bounds.width <= 375,
+      );
+    }
+    assert.equal(starts, 0);
+    await approval.locator("summary").click();
+    await page.setViewportSize({ width: 1320, height: 950 });
+    await page.keyboard.press("Escape");
+    await approval.waitFor({ state: "hidden" });
+    const corrections = page.getByLabel(/Correct malformed/);
+    await corrections.uncheck();
+    await btn("Review workflow").click();
+    await approval.getByText("Automatic corrections are off.").waitFor();
+    await approval.getByText(/0 response corrections/).waitFor();
+    await btn("Cancel").click();
+    await approval.waitFor({ state: "hidden" });
+    await corrections.check();
+    await btn("Review workflow").click();
+    await approval.getByText("Each correction is a paid call.").waitFor();
+    assert.equal(dismissals, 2);
+    assert.equal(starts, 0);
     await btn("Approve and start").click();
     await btn("Stop run").waitFor();
     const graph = page.getByRole("region", { name: "Agent map" });
