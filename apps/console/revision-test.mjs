@@ -108,7 +108,12 @@ export async function revisionBrowser(browser) {
         const btn = (name) => page.getByRole("button", { name, exact: true });
         const source = page.locator(".stage pre");
         const expectSource = async (text) => {
-          await source.waitFor();
+          const toggle = page
+            .locator(".stage")
+            .getByRole("button", { name: "Show original" });
+          await toggle.waitFor({ timeout: 4000 });
+          assert.match(await source.textContent(), /\n  return/);
+          await toggle.press("Enter");
           assert.equal(await source.textContent(), text);
           const download = page.waitForEvent("download");
           await btn("Download source").click();

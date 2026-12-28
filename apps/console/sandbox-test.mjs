@@ -242,12 +242,31 @@ async function exercise(cloud, review = false, paused = false) {
       }
       if (request.action === "discard") return route.fulfill({ json: {} });
       if (request.action !== "approve") return route.continue();
+      if (replies === 2) {
+        replies++;
+        return route.fulfill({
+          json: {
+            id: "reviewed",
+            role: "review",
+            model: "claude-sonnet-4-6",
+            result: {
+              summary: "The counter starts at zero.",
+              next: "Press Add twice.\nCheck for <2>.",
+            },
+            http: 200,
+            input: 400,
+            output: 50,
+            micros: 1950,
+          },
+        });
+      }
       if (replies === 1) {
         replies++;
         return route.fulfill({
           json: {
             role: "review",
             id: "bad",
+            model: "claude-sonnet-4-6",
             problem: "invalid_json",
             inspectable: true,
             input: 500,
@@ -262,6 +281,11 @@ async function exercise(cloud, review = false, paused = false) {
       return route.fulfill({
         json: {
           role: "frontend",
+          id: "built",
+          model: "claude-sonnet-4-6",
+          http: 200,
+          request_id: "req_build_fixture",
+          inspectable: true,
           result: {
             summary: "Added a counter",
             next: `export function view(s){return {title:"Cups",body:String(s.n||0),actions:["Add cup"]}}
@@ -276,9 +300,34 @@ export function update(s){return {n:(s.n||0)+1}}`,
     await btn("Review request").click();
     await btn("Approve & send").click();
     await page.getByText("Added a counter", { exact: true }).waitFor();
-    assert.equal(await copied("agent response"), "Added a counter");
+    assert.equal(await copied("build summary"), "Added a counter");
     const sourceText = await copied("workspace source");
     assert.match(sourceText, /export function update/);
+    const response = page.locator(".agent-reply");
+    await response.getByText("Generated source", { exact: true }).click();
+    await response.getByText(/Formatted preview/).waitFor();
+    assert.equal(await copied("generated source"), sourceText);
+    assert.match(await response.locator("pre").innerText(), /\n  return/);
+    await response.getByText("Generated source", { exact: true }).click();
+    assert.match(await response.innerText(), /100 input/);
+    assert.match(await response.innerText(), /50 output/);
+    if (process.env.SANDBOX_SCREENSHOTS && !cloud) {
+      for (const width of [1320, 375]) {
+        await page.setViewportSize({ width, height: 920 });
+        await response.screenshot({
+          path: join(
+            process.env.SANDBOX_SCREENSHOTS,
+            "agent-" + width + ".png",
+          ),
+        });
+        assert(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+      }
+      await page.setViewportSize({ width: 1320, height: 920 });
+    }
     assert.doesNotMatch(sourceText, /sk-ant-|127\.0\.0\.1/);
     await page.evaluate(() => (window.blockCopy = true));
     await btn("Copy workspace source").press("Enter");
@@ -320,6 +369,14 @@ export function update(s){return {n:(s.n||0)+1}}`,
     await btn("Discard reply").click();
     await btn("Inspect reply").waitFor({ state: "detached" });
     assert.equal(replies, 2);
+    await btn("Review request").click();
+    await btn("Approve & send").click();
+    await response.getByText("Suggested next step").waitFor();
+    assert.equal(
+      await copied("agent response"),
+      "The counter starts at zero.\n\nPress Add twice.\nCheck for <2>.",
+    );
+    assert.equal(replies, 3);
     await btn("Disconnect").click();
     await page.setViewportSize({ width: 375, height: 810 });
     assert(

@@ -12,6 +12,7 @@ import {
   type Case,
   type Operation,
 } from "./ManualRevisions";
+import { RevisionSource } from "./RevisionSource";
 import { Workflow } from "./Workflow";
 import { nameOf, projection, type Snapshot } from "./WorkflowCanvas";
 
@@ -213,13 +214,17 @@ function Reply({
   >();
   return (
     <>
-      <div className="output-heading">
-        <h3>
-          {roles.find((r) => r[0] === last.role)?.[2]} · {last.model}
-        </h3>
+      <div className="output-heading reply-byline">
+        <div>
+          <h3>{roles.find((r) => r[0] === last.role)?.[2] ?? last.role}</h3>
+          {last.model && <span>{last.model}</span>}
+        </div>
+        {last.micros != null && <strong>{usd(last.micros)}</strong>}
         {last.result && (
           <CopyOutput
-            label="agent response"
+            label={
+              last.role === "frontend" ? "build summary" : "agent response"
+            }
             text={
               last.role === "frontend"
                 ? last.result.summary
@@ -244,21 +249,44 @@ function Reply({
       )}
       {last.result && (
         <>
-          <p className="answer">{last.result.summary}</p>
-          {last.role !== "frontend" && (
-            <p className="answer">{last.result.next}</p>
+          <div className="reply-summary">
+            <p className="answer">{last.result.summary}</p>
+          </div>
+          {last.role === "frontend" ? (
+            <details className="reply-source">
+              <summary>Generated source</summary>
+              <RevisionSource
+                source={last.result.next}
+                copyLabel="generated source"
+              />
+            </details>
+          ) : (
+            <div className="reply-next">
+              <h4>
+                {last.role === "intake"
+                  ? "Question for you"
+                  : "Suggested next step"}
+              </h4>
+              <p className="answer">{last.result.next}</p>
+            </div>
           )}
         </>
       )}
-      {last.micros != null && (
-        <p>
-          {last.input} input · {last.output} output tokens · {usd(last.micros)}
-        </p>
+      <div className="reply-usage">
+        {last.input != null && (
+          <span>{last.input.toLocaleString("en-US")} input tokens</span>
+        )}
+        {last.output != null && (
+          <span>{last.output.toLocaleString("en-US")} output tokens</span>
+        )}
+        {last.http != null && <span>HTTP {last.http}</span>}
+      </div>
+      {last.request_id && (
+        <div className="output-heading reply-reference">
+          <code>{last.request_id}</code>
+          <CopyOutput label="provider request ID" text={last.request_id} />
+        </div>
       )}
-      <p>
-        {last.http && "HTTP " + last.http}
-        {last.request_id && " · " + last.request_id}
-      </p>
       <div className="actions reply-actions">
         {last.inspectable && (
           <button
@@ -336,7 +364,14 @@ function Reply({
                     · format only
                   </h3>
                   <p className="answer">{check.result?.summary}</p>
-                  <pre>{check.result?.next}</pre>
+                  {check.result && last.role === "frontend" ? (
+                    <RevisionSource
+                      source={check.result.next}
+                      copyLabel="rechecked source"
+                    />
+                  ) : (
+                    <p className="answer">{check.result?.next}</p>
+                  )}
                 </>
               )}
             </div>
@@ -1360,7 +1395,7 @@ function App() {
                       </div>
                     </div>
                     {source ? (
-                      <pre>{code}</pre>
+                      <RevisionSource source={code} />
                     ) : (
                       <div className="screen">
                         {frame ? (
@@ -1465,18 +1500,7 @@ function App() {
                   Network off inside container
                 </p>
               </section>
-              {book && (
-                <ManualRevisions
-                  key={current ?? "unsaved"}
-                  book={book}
-                  current={current}
-                  locked={locked}
-                  remote={!!remote}
-                  act={revisionAction}
-                  usd={usd}
-                />
-              )}
-              <section>
+              <section className="agent-reply">
                 <h2>
                   <small>04</small>Agent response
                 </h2>
@@ -1495,6 +1519,17 @@ function App() {
                 )}
                 <RequestHistory entries={balance?.history ?? []} />
               </section>
+              {book && (
+                <ManualRevisions
+                  key={current ?? "unsaved"}
+                  book={book}
+                  current={current}
+                  locked={locked}
+                  remote={!!remote}
+                  act={revisionAction}
+                  usd={usd}
+                />
+              )}
             </div>
           )}
         </div>

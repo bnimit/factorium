@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { RevisionSource } from "./RevisionSource";
 import { Diff } from "./Workflow";
 import { CopyOutput } from "./CopyOutput";
 
@@ -384,8 +385,7 @@ export function ManualRevisions({
             {row.parent_digest === row.digest ? " · Identical bytes" : ""}
           </p>
         )}
-        <pre>{row.source}</pre>
-        <CopyOutput label="saved source" text={row.source} />
+        <RevisionSource source={row.source} copyLabel="saved source" />
       </details>
       {before && (
         <details>

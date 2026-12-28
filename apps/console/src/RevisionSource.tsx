@@ -8,9 +8,33 @@ import { CopyOutput } from "./CopyOutput";
 export function RevisionSource({
   revision,
   source,
+  copyLabel,
 }: {
-  revision: number;
+  revision?: number;
   source: string;
+  copyLabel?: string;
+}) {
+  // Remount on a swap so a previous preview never appears beside new bytes.
+  return (
+    <SourceView
+      key={source}
+      source={source}
+      copyLabel={
+        copyLabel ??
+        (revision === undefined
+          ? undefined
+          : "revision " + revision + " source")
+      }
+    />
+  );
+}
+
+function SourceView({
+  source,
+  copyLabel,
+}: {
+  source: string;
+  copyLabel?: string;
 }) {
   const [formatted, setFormatted] = useState<string>();
   const [original, setOriginal] = useState(false);
@@ -47,10 +71,7 @@ export function RevisionSource({
               {original ? "Show formatted" : "Show original"}
             </button>
           )}
-          <CopyOutput
-            label={"revision " + revision + " source"}
-            text={source}
-          />
+          {copyLabel && <CopyOutput label={copyLabel} text={source} />}
         </div>
       </div>
       <pre tabIndex={0}>{(!original && formatted) || source}</pre>

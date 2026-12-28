@@ -628,3 +628,76 @@ dialog ol {
 .manual-history .wf-diff {
   grid-template-columns: minmax(0, 1fr);
 }
+
+/* Keep the answer readable independently of the technical receipt. */
+.agent-reply .reply-byline {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+}
+.reply-byline h3 {
+  margin: 0 0 4px;
+  color: #141821;
+  font-size: 17px;
+}
+.reply-byline strong {
+  margin-left: auto;
+  color: #141821;
+  font-size: 15px;
+}
+.agent-reply .answer {
+  max-width: 68ch;
+  font-size: 16px;
+  line-height: 1.6;
+}
+.reply-summary {
+  margin: 18px 0;
+}
+.reply-next {
+  padding: 14px 18px;
+  border-left: 3px solid #2458e5;
+  background: #f6f8fc;
+}
+.reply-next h4 {
+  margin: 0;
+  color: var(--blue);
+  font-size: 14px;
+}
+.reply-source summary {
+  color: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 8px 0;
+}
+.reply-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.reply-usage,
+.reply-reference {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--quiet);
+}
+.reply-usage:empty {
+  display: none;
+}
+.reply-reference {
+  margin-top: 5px;
+}
+.agent-reply textarea {
+  min-height: 13em;
+  font:
+    14px/1.6 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
