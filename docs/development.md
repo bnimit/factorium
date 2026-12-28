@@ -210,6 +210,27 @@ Manual revisions use a separate, atomically replaced encrypted file under `.fact
 
 The same-origin sandbox API requires the current private session token. Use `{"action":"revisions","query":{"op":"list"}}` to read the collection. Mutations use the returned collection `version` and revision `id` with `restore`, `delete` or `test`. The latter appends the supplied `cases` array and replays all checks locally. Use an empty array for a repeat. A stale version requires a fresh read. For a new Manual Build, `preview_build` takes `note`, `source` and `options` with version, parent ID or null, an automatic flag and additional cases. The approval binds the exact source and local expectations separately from the model request. See [Manual Build](ai.md#recover-and-test-a-manual-build).
 
+For an optional body label, add a Manual case such as `{"presses":["Add"],"expected":"1","label":"Total"}`. Omit `field` and `comparison` for this shape. Existing exact, substring and ordered-button cases retain their original meanings. The saved outcome includes one-based case numbers in `failed` and `presentation`. Accepted differences stay visible in `observations`. Older outcomes may omit `presentation`.
+
+#### Compare two recorded screens offline
+
+Freeze the expected frame and any optional label before collecting observations. Supply two independent results for the same action sequence on standard input, up to 32 KiB. Use one comparison per sequence. Omit `label` for strict equality.
+
+```sh
+./tools/developer-sandbox --compare-frames <<'JSON'
+{
+  "expected": {"title":"Counter","body":"2","actions":["Add","Reset"]},
+  "label": "Total",
+  "observed": [
+    {"title":"Counter","body":"Total: 2","actions":["Add","Reset"]},
+    {"title":"Counter","body":"Total: 2","actions":["Add","Reset"]}
+  ]
+}
+JSON
+```
+
+The command prints `exact` or `presentation` on success. Different observations produce `replay`. Other mismatches produce `functional`. Both failures and invalid inputs exit nonzero. Title and ordered actions always match literally. The command compares supplied data only. It cannot verify provenance, execution or hidden state. It never executes code, saves a pass, opens the ledger or calls a model.
+
 ### Sandbox workflow history
 
 The console sends `discovery: true` on a workflow preview by default. An omitted or false flag keeps the four-role API path. The quote binds discovery, history days, templates and limits. The three additional role IDs are `market`, `research` and `feasibility`. Each returns its stage, finding, recommendation and decision. Only feasibility may return `blocked`. The frontend receives the accumulated findings with the frozen brief. Each paid attempt retains the same correction, timing and reserve checks.

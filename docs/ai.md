@@ -57,6 +57,18 @@ A successful Build saves its exact source before optional checks start. Reopen t
 3. Select **Run local checks after this Build** before **Review request**. Read the local test list alongside the paid request. Only the provider request body leaves the sandbox. The checkbox resets when you load another version. Without automatic execution the new revision keeps its cases for **Retest locally**.
 4. Check the outcome under **Revision history**. Each case starts empty and runs twice with different clocks. The worker validates the module, checks deterministic replay and compares the final screen against the expected text or exact button list. With no expectations, an **Interface only** result cannot establish behavior. Failed, rejected, interrupted and inconclusive runs do not qualify as a pass. Retest after resolving a Docker problem or changing the worker.
 
+**Body equals** is the default. Use it for exact wording, including required punctuation or spacing. When a label is optional, choose **Body value with optional label** before generating the revision. Enter a neutral label such as `Total` and an expected value such as `2`. Do not type the colon in the label.
+
+| Observed body | Result with this rule |
+|---|---|
+| `2` | Exact match |
+| `Total: 2` or `Total:2` | Pass, marked **Presentation difference** |
+| `12`, `Total: 02`, `Remaining: 2` or `Total: 2 remaining` | Failed |
+
+Only ordinary spaces at the edges and around the colon can vary. Case and internal characters must match. The label allows letters, numbers and spaces up to 48 UTF-8 bytes. Use a single-line value up to 256 bytes. **Body contains** checks a substring and can match a different number. Use whole values for counts and states.
+
+Add separate **Title equals** and **Buttons in exact order** checks when those matter. Both runs must produce identical raw results, even if each display would pass separately. The revision retains its original observations and rule. Adding a more permissive check cannot cancel a failing exact check. These options apply to Manual checks only.
+
 Local checks make no model calls or automatic repairs. Use up to 12 cases per revision with at most 32 presses each and 8 KiB total in the saved test list. The local suite has a 60-second deadline. Automated checks use the same restricted JavaScript profile as the agent workflow and require local Docker. Cloud runs remain manual.
 
 The checkout keeps up to 12 encrypted Manual revisions for seven days by default. At capacity the newest behavior pass is retained when possible. Expiry still applies. Use `FACTORIUM_HISTORY_DAYS` as described under [saved workflows](#inspect-a-saved-workflow). Zero disables new recordings and automatic checks. Saved tests, observations and generated code may contain details from your idea. Use fictional data and protect the local archive and its key. If saving fails, download the displayed source before reloading. Check permissions and disk space before another request. [Local diagnostics](development.md#manual-revision-diagnostics) can read an exact revision without the browser.

@@ -4,6 +4,7 @@ import { CopyOutput } from "./CopyOutput";
 
 export type Case = { presses: string[] } & (
   | { buttons: string[] }
+  | { label: string; expected: string }
   | {
       field: "body" | "title";
       comparison: "equals" | "contains";
@@ -27,6 +28,7 @@ type Row = {
     state: string;
     runner?: string;
     failed?: number[];
+    presentation?: number[];
     observations?: string[];
     validation?: unknown;
   };
@@ -46,7 +48,9 @@ function description(c: Case) {
   const goal =
     "buttons" in c
       ? "buttons " + c.buttons.join(" · ")
-      : c.field + " " + c.comparison + " “" + c.expected + "”";
+      : "label" in c
+        ? "body “" + c.expected + "” or “" + c.label + ": " + c.expected + "”"
+        : c.field + " " + c.comparison + " “" + c.expected + "”";
   return (c.presses.join(" → ") || "Start") + " · " + goal;
 }
 
@@ -86,17 +90,29 @@ export function Checks({
   const [presses, setPresses] = useState("");
   const [expected, setExpected] = useState("");
   const [kind, setKind] = useState("body");
+  const [label, setLabel] = useState("");
+  const bytes = (s: string) => new TextEncoder().encode(s).length;
+  const invalidLabel =
+    kind === "labeled" &&
+    (!/^[\p{L}\p{N} ]+$/u.test(label) ||
+      label !== label.trim() ||
+      bytes(label) > 48 ||
+      expected !== expected.trim() ||
+      /[\t\r\n\u2028\u2029]/.test(expected) ||
+      bytes(expected) > 256);
   const actions = split(presses);
   const count = saved.length + draft.length;
   const expectedCase: Case =
     kind === "buttons"
       ? { presses: actions, buttons: split(expected) }
-      : {
-          presses: actions,
-          field: kind === "title" ? "title" : "body",
-          comparison: kind === "contains" ? "contains" : "equals",
-          expected,
-        };
+      : kind === "labeled"
+        ? { presses: actions, label, expected }
+        : {
+            presses: actions,
+            field: kind === "title" ? "title" : "body",
+            comparison: kind === "contains" ? "contains" : "equals",
+            expected,
+          };
   return (
     <div className="manual-checks">
       <label className="check">
@@ -152,11 +168,31 @@ export function Checks({
             onChange={(e) => setKind(e.target.value)}
           >
             <option value="body">Body equals</option>
+            <option value="labeled">Body value with optional label</option>
             <option value="contains">Body contains</option>
             <option value="title">Title equals</option>
             <option value="buttons">Buttons in exact order</option>
           </select>
         </label>
+        {kind === "labeled" && (
+          <>
+            <label>
+              Allowed label
+              <input
+                disabled={disabled}
+                value={label}
+                placeholder="Total"
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </label>
+            <p>
+              Allow the whole value alone or after this label and a colon. Only
+              spacing around the colon and outer spaces may vary. Use letters,
+              numbers and spaces for the label (48 bytes maximum) and a
+              single-line value (256 bytes maximum).
+            </p>
+          </>
+        )}
         <label>
           Expected result
           <input
@@ -171,6 +207,7 @@ export function Checks({
             disabled={
               disabled ||
               !expected.trim() ||
+              invalidLabel ||
               count >= 12 ||
               actions.length > 32 ||
               actions.includes("")
@@ -321,8 +358,12 @@ export function ManualRevisions({
         <CaseList cases={row.cases} />
         {result.observations?.map((v, i) => (
           <p key={i}>
-            {result.failed?.includes(i + 1) ? "Failed" : "Observed"} {i + 1} ·{" "}
-            {v}
+            {result.failed?.includes(i + 1)
+              ? "Failed"
+              : result.presentation?.includes(i + 1)
+                ? "Presentation difference"
+                : "Observed"}{" "}
+            {i + 1} · {v}
           </p>
         ))}
         {result.validation != null && (

@@ -1,5 +1,6 @@
 //! Standalone localhost developer console. No pilot, session or release grants.
 pub mod checks;
+mod display;
 mod driver;
 mod history;
 mod ledger;
@@ -581,6 +582,9 @@ const HEADERS: [(&str, &str); 4] = [
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if env::args().skip(1).eq(["--compare-frames"]) {
+        return display::cli();
+    }
     let base = PathBuf::from(".factorium/developer-sandbox");
     if let [flag, args @ ..] = env::args().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--history"

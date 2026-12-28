@@ -10,6 +10,40 @@ use history::{Store, now};
 const KEEP: usize = 12;
 const MAX_CASES: usize = 12;
 
+// Keep the optional label outside the model's workflow schema. Existing
+// archived examples retain their exact on-disk representation.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Case {
+    Standard(Example),
+    Labeled {
+        presses: Vec<String>,
+        label: String,
+        expected: String,
+    },
+}
+
+impl Case {
+    fn plan(&self) -> (Example, Option<&str>) {
+        match self {
+            Self::Standard(example) => (example.clone(), None),
+            Self::Labeled {
+                presses,
+                label,
+                expected,
+            } => (
+                Example::Text {
+                    presses: presses.clone(),
+                    field: "body".into(),
+                    comparison: "equals".into(),
+                    expected: expected.clone(),
+                },
+                Some(label),
+            ),
+        }
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Book {
@@ -33,7 +67,7 @@ struct Row {
     parent: Option<String>,
     parent_digest: Option<String>,
     root: Option<String>,
-    cases: Vec<Example>,
+    cases: Vec<Case>,
     outcome: Value,
 }
 
@@ -52,7 +86,7 @@ pub(super) enum Action {
     Test {
         version: String,
         id: String,
-        cases: Vec<Example>,
+        cases: Vec<Case>,
     },
 }
 #[derive(Deserialize)]
@@ -61,7 +95,7 @@ pub(super) struct Options {
     version: String,
     parent: Option<String>,
     automatic: bool,
-    cases: Vec<Example>,
+    cases: Vec<Case>,
 }
 impl Options {
     pub(super) fn automatic(&self) -> bool {
@@ -74,11 +108,13 @@ pub(super) struct Plan {
     parent_digest: Option<String>,
     root: Option<String>,
     automatic: bool,
-    cases: Vec<Example>,
+    cases: Vec<Case>,
 }
-fn validate(cases: &[Example]) -> Result<()> {
+fn validate(cases: &[Case]) -> Result<()> {
     ensure!(cases.len() <= MAX_CASES && serde_json::to_vec(cases)?.len() <= 8192);
     for case in cases {
+        let (example, label) = case.plan();
+        let case = &example;
         ensure!(case.presses().len() <= 32 && case.presses().iter().all(|x| text(x, 64)));
         match case {
             Example::Buttons { buttons, .. } => ensure!(
@@ -97,6 +133,7 @@ fn validate(cases: &[Example]) -> Result<()> {
                 matches!(field.as_str(), "title" | "body")
                     && matches!(comparison.as_str(), "equals" | "contains")
                     && text(expected, if field == "title" { 96 } else { 512 })
+                    && label.is_none_or(|name| display::valid(name, expected))
             ),
         }
     }
@@ -249,7 +286,7 @@ impl Book {
         }
         Ok(book.view(store, None))
     }
-    async fn test(&mut self, store: &Store, id: &str, extra: Vec<Example>) -> Result<()> {
+    async fn test(&mut self, store: &Store, id: &str, extra: Vec<Case>) -> Result<()> {
         let _lock = store.replay_lock.try_lock()?;
         let row = self
             .rows
@@ -271,28 +308,42 @@ impl Book {
     }
 }
 
-async fn evaluate(source: &str, cases: &[Example]) -> Value {
-    let smoke = [Example::Text {
+async fn evaluate(source: &str, cases: &[Case]) -> Value {
+    let smoke = [Case::Standard(Example::Text {
         presses: vec![],
         field: "invariant".into(),
         comparison: String::new(),
         expected: String::new(),
-    }];
+    })];
     let mut result = json!({"runner":checks::runner_digest(),"time":now(),"digest":hash(source),"state":"inconclusive"});
     let mut observed = vec![];
     let mut failures = vec![];
+    let mut presentation = vec![];
     let deadline = Instant::now() + Duration::from_secs(60);
     for (i, case) in (if cases.is_empty() { &smoke[..] } else { cases })
         .iter()
         .enumerate()
     {
         let (_tx, rx) = tokio::sync::oneshot::channel();
-        match checks::evaluate(source, std::slice::from_ref(case), deadline, rx).await {
+        let (example, label) = case.plan();
+        match checks::evaluate_with_label(
+            source,
+            std::slice::from_ref(&example),
+            label,
+            deadline,
+            rx,
+        )
+        .await
+        {
             Ok((observations, failed, _)) => {
-                observed.extend(observations);
                 if !failed.is_empty() {
                     failures.push(i + 1);
+                } else if let Case::Labeled { expected, .. } = case
+                    && observations.first() != Some(expected)
+                {
+                    presentation.push(i + 1);
                 }
+                observed.extend(observations);
             }
             Err(e) => {
                 if let Some(issue) = e.downcast_ref::<CodeRejection>() {
@@ -305,6 +356,7 @@ async fn evaluate(source: &str, cases: &[Example]) -> Value {
     }
     result["observations"] = json!(observed);
     result["failed"] = json!(failures);
+    result["presentation"] = json!(presentation);
     result["state"] = json!(if !failures.is_empty() {
         "failed"
     } else if cases.is_empty() {
@@ -413,13 +465,13 @@ mod tests {
     use super::*;
     const BASE: &str = "export function view(s){return {title:'Taps',body:String(s.n||0),actions:['Add']}} export function update(s){return {n:(s.n||0)+1}}";
     const CHANGE: &str = "export function view(s){return {title:'Taps',body:String(s.n||0),actions:['Add','Clear']}} export function update(s,a){return {n:a==='Clear'?0:(s.n||0)+1}}";
-    fn example(labels: &[&str], expected: &str) -> Example {
-        Example::Text {
+    fn example(labels: &[&str], expected: &str) -> Case {
+        Case::Standard(Example::Text {
             presses: labels.iter().map(|s| s.to_string()).collect(),
             field: "body".into(),
             comparison: "equals".into(),
             expected: expected.into(),
-        }
+        })
     }
     fn reply(source: &str) -> Value {
         json!({"result":{"next":source,"summary":"private summary"},"model":CLAUDE,"micros":123,"request_id":"private identifier"})
@@ -427,7 +479,7 @@ mod tests {
     async fn build(
         store: &Store,
         source: &str,
-        cases: Vec<Example>,
+        cases: Vec<Case>,
         automatic: bool,
     ) -> Result<Value> {
         let book = Book::read(store)?;
@@ -526,6 +578,11 @@ mod tests {
         let mut ledger = Ledger::open(&path)?;
         let store = &mut ledger.history;
         assert!(validate(&[example(&["sk-secret"], "1")]).is_err());
+        for label in ["", "All:", "A\tB", "sk-secret"] {
+            let case = serde_json::from_value(json!({"presses":[],"expected":"1","label":label}))?;
+            assert!(validate(&[case]).is_err());
+        }
+        assert!(serde_json::from_value::<Case>(json!({"presses":[],"field":"body","comparison":"contains","expected":"1","label":"Total"})).is_err());
         assert!(validate(&vec![example(&[], "1"); MAX_CASES + 1]).is_err());
         assert!(validate(&[example(&["x"; 33], "1")]).is_err());
         for _ in 0..=KEEP {
@@ -557,6 +614,34 @@ mod tests {
         fs::remove_dir_all(path)?;
         Ok(())
     }
+    #[tokio::test]
+    async fn optional_body_label_is_local_inherited_and_never_relaxes_exact_checks() -> Result<()> {
+        let labeled =
+            serde_json::from_value(json!({"presses":["Add"],"label":"Total","expected":"1"}))?;
+        validate(std::slice::from_ref(&labeled))?;
+        if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+            return Ok(());
+        }
+        let path = env::temp_dir().join(nonce());
+        let ledger = Ledger::open(&path)?;
+        let store = &ledger.history;
+        let source = BASE.replace("body:String", "body:'Total: '+String");
+        let a = build(store, &source, vec![labeled], true).await?;
+        let result = &a["rows"][0]["outcome"];
+        assert_eq!(result["state"], "passed");
+        assert_eq!(result["presentation"], json!([1]));
+        assert_eq!(result["observations"], json!(["Total: 1"]));
+        let b = build(store, &source, vec![example(&["Add"], "1")], true).await?;
+        assert_eq!(b["rows"][1]["cases"][0]["label"], "Total");
+        assert_eq!(b["rows"][1]["outcome"]["failed"], json!([2]));
+        assert_eq!(b["verified"], a["selected"]);
+        let c = build(store, &source.replace("+1", "+10"), vec![], true).await?;
+        assert_eq!(c["rows"][2]["outcome"]["failed"], json!([1, 2]));
+        assert_eq!(ledger.data.spent, 0);
+        fs::remove_dir_all(path)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn automatic_checks_preserve_working_revision() -> Result<()> {
         if env::var_os("SANDBOX_DOCKER_TEST").is_none() {

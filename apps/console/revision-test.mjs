@@ -20,7 +20,7 @@ const digest = (s) => createHash("sha256").update(s).digest("hex");
 const original =
   "export function view(s){return {title:'Total',body:String(s.n||0),actions:['Add']}} export function update(s){return {n:(s.n||0)+1}}";
 const changed =
-  "export function view(s){return {title:'Total',body:String(s.n||0),actions:['Add','Clear']}} export function update(s,a){return {n:a==='Clear'?0:(s.n||0)+1}}";
+  "export function view(s){return {title:'Total',body:s.n===0?'Total: 0':String(s.n||0),actions:['Add','Clear']}} export function update(s,a){return {n:a==='Clear'?0:(s.n||0)+1}}";
 function seed(dir) {
   const history = join(dir, ".factorium/developer-sandbox/history");
   mkdirSync(history, { mode: 0o700, recursive: true });
@@ -133,10 +133,21 @@ export async function revisionBrowser(browser) {
           await page.getByText(/Last behavior pass V2/).waitFor();
           await page.getByText(/Regression checks/).click();
           await page.getByLabel("Button presses in order").fill("Add, Clear");
+          const mode = page.locator(".manual-checks select");
+          assert.equal(await mode.inputValue(), "body");
+          await mode.selectOption("labeled");
           await page.getByLabel("Expected result").fill("0");
+          assert(await btn("Add check").isDisabled());
+          await page.getByLabel("Allowed label").fill("Total");
           await btn("Add check").click();
           await btn("Save & test current revision").click();
-          await page.getByText(/Behavior passed · 2 behavior checks/).waitFor();
+          await page.getByText(/Behavior passed · 2 behavior checks/).click();
+          await page
+            .getByText(/Presentation difference 2 · Total: 0/)
+            .waitFor();
+          const saved = JSON.parse(cli("revision", listed.selected));
+          assert.equal(saved.cases[1].label, "Total");
+          assert.deepEqual(saved.outcome.presentation, [2]);
           await page.getByLabel("Inspect revision").selectOption(digest("0"));
           await btn("Restore V1").click();
           await page.getByText(/V1 · Untested · app.mjs/).waitFor();

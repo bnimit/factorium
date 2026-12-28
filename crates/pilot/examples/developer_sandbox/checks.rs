@@ -41,10 +41,24 @@ pub(super) fn verify_runner() -> Result<()> {
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Frame {
-    title: String,
-    body: String,
-    actions: Vec<String>,
+pub(super) struct Frame {
+    pub(super) title: String,
+    pub(super) body: String,
+    pub(super) actions: Vec<String>,
+}
+impl Frame {
+    pub(super) fn valid(&self) -> bool {
+        text(&self.title, 96)
+            && text(&self.body, 512)
+            && (1..=8).contains(&self.actions.len())
+            && self.actions.iter().all(|s| text(s, 64))
+            && self
+                .actions
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == self.actions.len()
+    }
 }
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -66,15 +80,7 @@ fn parse(bytes: &[u8], count: usize) -> Result<Trace> {
     );
     match (&t.frame, t.error.as_deref()) {
         (Some(f), None) => {
-            ensure!(t.steps.len() == count + 1 && text(&f.title, 96) && text(&f.body, 512));
-            ensure!((1..=8).contains(&f.actions.len()) && f.actions.iter().all(|s| text(s, 64)));
-            ensure!(
-                f.actions
-                    .iter()
-                    .collect::<std::collections::HashSet<_>>()
-                    .len()
-                    == f.actions.len()
-            );
+            ensure!(t.steps.len() == count + 1 && f.valid());
         }
         (None, Some("action" | "state" | "view")) => {
             ensure!(
@@ -164,6 +170,7 @@ async fn replay(
 
 fn compare(
     case: &Example,
+    label: Option<&str>,
     id: &str,
     a: &Trace,
     b: &Trace,
@@ -212,7 +219,7 @@ fn compare(
                 if comparison == "contains" {
                     actual.contains(expected)
                 } else {
-                    actual == expected
+                    display::matches(actual, expected, label)
                 },
             )
         }
@@ -245,16 +252,39 @@ pub(super) async fn evaluate(
     source: &str,
     plan: &[Example],
     deadline: Instant,
+    cancel: oneshot::Receiver<()>,
+) -> Result<(Vec<String>, Vec<String>, Vec<(Trace, Trace)>)> {
+    evaluate_with_label(source, plan, None, deadline, cancel).await
+}
+
+pub(super) async fn evaluate_with_label(
+    source: &str,
+    plan: &[Example],
+    label: Option<&str>,
+    deadline: Instant,
     mut cancel: oneshot::Receiver<()>,
 ) -> Result<(Vec<String>, Vec<String>, Vec<(Trace, Trace)>)> {
     ensure!((1..=3).contains(&plan.len()));
+    if let Some(name) = label {
+        ensure!(
+            matches!(plan, [Example::Text { field, comparison, expected, .. }]
+            if field == "body" && comparison == "equals" && display::valid(name, expected))
+        );
+    }
     let mut evidence = vec![];
     let mut failed = vec![];
     let mut observations = vec![];
     for (i, case) in plan.iter().enumerate() {
         let a = replay(source, case, i == 0, 0, deadline, &mut cancel).await?;
         let b = replay(source, case, i == 0, 1, deadline, &mut cancel).await?;
-        observations.push(compare(case, &format!("AC{}", i + 1), &a, &b, &mut failed)?);
+        observations.push(compare(
+            case,
+            label,
+            &format!("AC{}", i + 1),
+            &a,
+            &b,
+            &mut failed,
+        )?);
         evidence.push((a, b));
     }
     ensure!(

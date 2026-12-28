@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/target"
-if [ "${1:-}" = "--history" ]; then
+if [ "${1:-}" = "--history" ] || [ "${1:-}" = "--compare-frames" ]; then
     cargo build --offline --locked -p factorium-pilot --example developer_sandbox
     exec "$CARGO_TARGET_DIR/debug/examples/developer_sandbox" "$@"
 fi
