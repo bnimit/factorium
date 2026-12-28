@@ -584,3 +584,47 @@ form .row {
   gap: 0 16px;
   margin: 0 0 16px;
 }
+
+.manual-checks,
+.manual-history {
+  overflow-wrap: anywhere;
+}
+.manual-checks .check {
+  color: var(--blue);
+}
+.manual-checks details,
+.manual-history details {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.manual-checks summary,
+.manual-history summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
+}
+.manual-checks h3,
+.manual-history .actions,
+.manual-checks .actions {
+  margin-top: 14px;
+}
+.manual-checks ol,
+.manual-history ol,
+dialog ol {
+  font-size: 14px;
+  padding-left: 22px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.manual-checks li button {
+  padding: 4px 8px;
+}
+.manual-history select,
+.manual-checks select {
+  width: 100%;
+}
+.manual-history .wf-diff {
+  grid-template-columns: minmax(0, 1fr);
+}

@@ -71,6 +71,10 @@ export async function workflowBrowser(browser, url) {
     const data = route.request().postDataJSON();
     const control = data.control;
     const send = (json) => route.fulfill({ json });
+    if (data.action === "revisions") {
+      assert.equal(data.query.op, "list");
+      return send({ version: "", days: 7, rows: [] });
+    }
     if (data.action === "status") {
       if (disconnect) return route.abort();
       if (mode === "restart")

@@ -201,6 +201,15 @@ async fn approved_request_reaches_each_local_adapter_once_and_settles() {
             .await
             .unwrap();
         assert_eq!(result["result"]["next"], "export const n=1;");
+        let saved = &result["revisions"]["rows"][0];
+        assert_eq!(saved["source"], result["result"]["next"]);
+        assert_eq!(saved["model"], model);
+        assert_eq!(saved["micros"], rate.charge(50, 20).unwrap());
+        assert_eq!(saved["outcome"]["state"], "untested");
+        assert_eq!(
+            session.revisions(revisions::Action::List).await.unwrap(),
+            result["revisions"]
+        );
         assert_eq!(session.ledger.data.spent, rate.charge(50, 20).unwrap());
         assert_eq!(session.ledger.data.held, 0);
         assert!(session.act(Command::Approve { id }).await.is_err());
@@ -1320,4 +1329,61 @@ fn workflow_feedback_correction_names_only_trusted_fields() {
             assert!(run.receipts().is_empty());
         }
     }
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn manual_checks_bound_to_one_approval_and_local_worker() -> Result<()> {
+    let dir = folder();
+    let mut session = Session::new(Ledger::open(&dir)?);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let rate = tariff(CLAUDE)?;
+    let provider = Provider::loopback(rate.clone(), listener.local_addr()?.port())?;
+    session.connection = Some((Arc::new(provider), rate));
+    let preview = |version: &str| -> Result<Command> {
+        Ok(serde_json::from_value(json!({
+            "action":"preview_build","note":"Make a counter","source":"",
+            "options":{"version":version,"automatic":true,"parent":null,"cases":[
+            {"presses":[],"field":"body","comparison":"equals","expected":"private check"}]}
+        }))?)
+    };
+    let quote = session.act(preview("")?).await?;
+    assert_eq!(quote["local"]["automatic"], true);
+    assert!(!quote["body"].to_string().contains("private check"));
+    let server = Router::new().fallback(|| async {
+        Json(message(
+            r#"{"summary":"incomplete","next":"export function view("}"#,
+        ))
+    });
+    let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let id = quote["id"].as_str().unwrap().to_owned();
+    let result = session.act(Command::Approve { id: id.clone() }).await?;
+    task.abort();
+    assert!(session.act(Command::Approve { id }).await.is_err());
+    let book = &result["revisions"];
+    assert_eq!(book["rows"][0]["outcome"]["state"], "rejected");
+    assert_eq!(book["rows"][0]["cases"], quote["local"]["cases"]);
+    let version = book["version"].as_str().unwrap();
+    let quote = session.act(preview(version)?).await?;
+    session
+        .revisions(revisions::Action::Restore {
+            version: version.into(),
+            id: book["selected"].as_str().unwrap().into(),
+        })
+        .await?;
+    assert!(session.claim(quote["id"].as_str().unwrap()).is_err());
+    assert_eq!(session.ledger.data.spent, 4500);
+    assert_eq!(session.ledger.data.held, 0);
+    let cloud = Arc::new(App {
+        worker: "ssh://builder@cloud.example".into(),
+        session: Mutex::new(session),
+        origin: String::new(),
+        token: nonce(),
+    });
+    assert_eq!(
+        dispatch(cloud, preview(version)?).await.unwrap_err().0,
+        StatusCode::FORBIDDEN
+    );
+    fs::remove_dir_all(dir)?;
+    Ok(())
 }

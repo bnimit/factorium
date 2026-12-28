@@ -1,6 +1,7 @@
 import { isolateClipboard, workflowBrowser } from "./workflow-test.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { revisionBrowser } from "./revision-test.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, symlinkSync, rmSync, writeFileSync } from "node:fs";
@@ -387,6 +388,7 @@ try {
   await exercise(true);
   await exercise(false, true);
   await billingExercise();
+  await revisionBrowser(browser);
   console.log(
     "PASS sandbox launch, access, local module, cloud consent, quote and cancellation",
   );

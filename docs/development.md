@@ -191,6 +191,22 @@ The matcher requires a unique request fingerprint, the same model, time within 1
 
 The authenticated sandbox `status` response includes `billing` counts and rows, plus `report_error`. To compare one row use `{"action":"reconcile","id":"<local row ID>","record":{...}}` with the object format above. Rows without a provider fingerprint require explicit selection. Keep pending charges, comparison results and uncertain holds separate. Test offline with `cargo test --locked -p factorium-pilot --example developer_sandbox billing_` and `npm --prefix apps/console run test:sandbox` after rebuilding the example and UI.
 
+### Manual revision diagnostics
+
+Run these in the checkout that owns the sandbox. Use the full immutable revision ID from the first command in place of `ID`. These read-only commands work while the server runs or after it exits. They require cached build dependencies and local account access to the history directory.
+
+```sh
+./tools/developer-sandbox --history revisions
+./tools/developer-sandbox --history revision ID
+./tools/developer-sandbox --history source ID
+```
+
+The list shows metadata, digests, parent identity, result state, selection and last passing version. The second command includes source, saved expectations and observations as JSON. The third writes only the original UTF-8 bytes to standard output with no added newline. Compare the SHA-256 digest before using a separate local harness. Keep the output private and run generated JavaScript only through the isolated worker. Missing, expired or unreadable revisions fail without supplying replacement bytes.
+
+Manual revisions use a separate, atomically replaced encrypted file under `.factorium/developer-sandbox/history/`. It shares the owner-only key and expiry setting with workflow history. The server prunes expired content at startup and periodically. The access check also filters expired revisions on every read. No launch link, approval, provider credentials or raw reply is saved there.
+
+The same-origin sandbox API requires the current private session token. Use `{"action":"revisions","query":{"op":"list"}}` to read the collection. Mutations use the returned collection `version` and revision `id` with `restore`, `delete` or `test`. The latter appends the supplied `cases` array and replays all checks locally. Use an empty array for a repeat. A stale version requires a fresh read. For a new Manual Build, `preview_build` takes `note`, `source` and `options` with version, parent ID or null, an automatic flag and additional cases. The approval binds the exact source and local expectations separately from the model request. See [Manual Build](ai.md#recover-and-test-a-manual-build).
+
 ### Sandbox workflow history
 
 The console sends `discovery: true` on a workflow preview by default. An omitted or false flag keeps the four-role API path. The quote binds discovery, history days, templates and limits. The three additional role IDs are `market`, `research` and `feasibility`. Each returns its stage, finding, recommendation and decision. Only feasibility may return `blocked`. The frontend receives the accumulated findings with the frozen brief. Each paid attempt retains the same correction, timing and reserve checks.

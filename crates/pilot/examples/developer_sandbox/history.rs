@@ -11,7 +11,7 @@ use std::{
 
 const KEEP: usize = 30;
 const MAX: u64 = 512 * 1024;
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -105,6 +105,9 @@ impl Store {
     pub fn save(&self, v: &Value) -> Result<()> {
         let id = v["run"].as_str().context("run")?;
         let path = self.path(id)?;
+        self.seal(&path, id, v)
+    }
+    fn seal(&self, path: &Path, id: &str, v: &Value) -> Result<()> {
         let iv = random::<12>();
         let mut data = Zeroizing::new(serde_json::to_vec(v)?);
         ensure!(data.len() + 28 <= MAX as usize);
@@ -117,11 +120,16 @@ impl Store {
             .map_err(|_| anyhow::anyhow!("Cannot seal history"))?;
         let mut sealed = iv.to_vec();
         sealed.extend_from_slice(&data);
-        atomic(&self.dir, &path, &sealed)
+        atomic(&self.dir, path, &sealed)
     }
     fn read(&self, id: &str) -> Result<Value> {
         let path = self.path(id)?;
-        protected(&path, false)?;
+        let v = self.unseal(&path, id)?;
+        ensure!(v["run"] == id && v["schema"] == 1);
+        Ok(v)
+    }
+    fn unseal(&self, path: &Path, id: &str) -> Result<Value> {
+        protected(path, false)?;
         let mut data = Zeroizing::new(fs::read(path)?);
         ensure!(data.len() >= 28);
         let (iv, cipher) = data.split_at_mut(12);
@@ -133,9 +141,23 @@ impl Store {
                 cipher,
             )
             .map_err(|_| anyhow::anyhow!("Cannot authenticate history"))?;
-        let v: Value = serde_json::from_slice(bytes)?;
-        ensure!(v["run"] == id && v["schema"] == 1);
-        Ok(v)
+        Ok(serde_json::from_slice(bytes)?)
+    }
+    // A separate file and associated data keep Manual source out of run lists and exports.
+    pub(super) fn manual(&self) -> Result<Option<Value>> {
+        protected(&self.dir, true)?;
+        let path = self.dir.join("manual.v1");
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            other => {
+                other?;
+                self.unseal(&path, "manual.v1").map(Some)
+            }
+        }
+    }
+    pub(super) fn save_manual(&self, v: &Value) -> Result<()> {
+        protected(&self.dir, true)?;
+        self.seal(&self.dir.join("manual.v1"), "manual.v1", v)
     }
     pub fn get(&self, id: &str) -> Result<Value> {
         let v = self.read(id)?;
@@ -333,7 +355,7 @@ fn diagnose(v: &mut Value) {
 }
 
 // Observed display text can be assembled at runtime, even from screened inputs.
-fn redact(v: &mut Value) {
+pub(super) fn redact(v: &mut Value) {
     match v {
         Value::Object(map) => map.values_mut().for_each(redact),
         Value::Array(items) => items.iter_mut().for_each(redact),
@@ -447,6 +469,12 @@ pub async fn api(app: &App, action: Action) -> Result<Value> {
 
 pub async fn cli(base: &Path, args: &[String]) -> Result<()> {
     let store = Store::open(base, false)?;
+    if matches!(
+        args.first().map(String::as_str),
+        Some("revisions" | "revision" | "source")
+    ) {
+        return revisions::cli(&store, args);
+    }
     let out = match args {
         [op] if op == "list" => store.list()?,
         [op, id] if op == "show" => store.get(id)?,

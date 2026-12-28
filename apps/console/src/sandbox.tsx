@@ -2,6 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./sandbox.css";
 import { CopyOutput } from "./CopyOutput";
+import {
+  CaseList,
+  Checks,
+  ManualRevisions,
+  stateLabel,
+  type Book,
+  type Case,
+  type Operation,
+} from "./ManualRevisions";
 import { Workflow } from "./Workflow";
 import { nameOf, projection, type Snapshot } from "./WorkflowCanvas";
 
@@ -80,6 +89,12 @@ type Status = {
   };
 };
 type Quote = {
+  local?: {
+    automatic: boolean;
+    days: number;
+    cases: Case[];
+    parent_digest?: string;
+  };
   role: string;
   id: string;
   maximum: number;
@@ -92,6 +107,8 @@ type Quote = {
   };
 };
 type Result = {
+  revisions?: Book;
+  persistence?: "disabled" | "error";
   id: string;
   model: string;
   role: string;
@@ -670,7 +687,16 @@ function App() {
   const [agent, setAgent] = useState(1);
   const [note, setNote] = useState("");
   const [code, setCode] = useState("");
-  const [previous, setPrevious] = useState<{ source: string; label: string }>();
+  const [previous, setPrevious] = useState<{
+    source: string;
+    label: string;
+    id?: string;
+  }>();
+  const [book, setBook] = useState<Book>();
+  const [current, setCurrent] = useState<string>();
+  const [draft, setDraft] = useState<Case[]>([]);
+  const [automatic, setAutomatic] = useState(false);
+  const active = book?.rows.find((r) => r.id === current);
   const [source, setSource] = useState(false);
   const [quote, setQuote] = useState<Quote>();
   const [last, setLast] = useState<Result>();
@@ -691,7 +717,7 @@ function App() {
   async function refresh(initial = false, poll = false) {
     const value = await api<Status>(
       { action: "status" },
-      AbortSignal.timeout(5000),
+      AbortSignal.timeout(initial ? 120000 : 5000),
     );
     if (value.workflow) {
       const current = projection(value.workflow, snapshot.current);
@@ -707,7 +733,14 @@ function App() {
     }
     setStatus(value);
     if (initial) {
-      if (value.review_source) {
+      const history = await api<Book>({
+        action: "revisions",
+        query: { op: "list" },
+      });
+      setBook(history);
+      const saved = history.rows.find((r) => r.id === history.restore);
+      if (saved) load(saved.source, "V" + saved.number, true, saved.id);
+      else if (value.review_source) {
         load(value.review_source);
         setAgent(2);
         setNote(
@@ -765,8 +798,18 @@ function App() {
     );
     return () => clearInterval(interval);
   }, [observing, agents]);
-  function load(value: string, label = "Unverified source", showSource = true) {
-    setPrevious(code ? { source: code, label: sourceLabel } : undefined);
+  function load(
+    value: string,
+    label = "Unverified source",
+    showSource = true,
+    id?: string,
+  ) {
+    setPrevious(
+      code ? { source: code, label: sourceLabel, id: current } : undefined,
+    );
+    setCurrent(id);
+    setDraft([]);
+    setAutomatic(false);
     setCode(value);
     setFrame(undefined);
     setSource(showSource);
@@ -775,33 +818,97 @@ function App() {
     setSourceLabel(label);
     setError("");
   }
+  function revisionAction(op: Operation, id: string, cases: Case[] = []) {
+    void work(
+      op === "test"
+        ? "Running local Docker checks"
+        : "Updating revision history",
+      async () => {
+        const result = await api<Book>({
+          action: "revisions",
+          query: {
+            op,
+            id,
+            version: book?.version,
+            ...(op === "test" ? { cases } : {}),
+          },
+        });
+        setBook(result);
+        if (op === "restore") {
+          const saved = result.rows.find((r) => r.id === id);
+          if (saved) {
+            load(saved.source, "V" + saved.number, true, id);
+            setNote("");
+            setAgent(1);
+          }
+        } else if (op === "delete") {
+          setLast(undefined);
+          if (current === id) load("");
+          setPrevious(undefined);
+        } else if (cases.length) setDraft([]);
+      },
+    );
+  }
   function review() {
     void work("Preparing request", async () => {
       setQuote(
-        await api<Quote>({
-          action: "preview",
-          role: role[0],
-          source: agent === 0 ? "" : code,
-          note,
-        }),
+        await api<Quote>(
+          agent === 1
+            ? {
+                action: "preview_build",
+                note,
+                source: code,
+                options: {
+                  version: book?.version,
+                  parent: current ?? null,
+                  automatic,
+                  cases: draft,
+                },
+              }
+            : {
+                action: "preview",
+                role: role[0],
+                source: agent === 0 ? "" : code,
+                note,
+              },
+        ),
       );
     });
   }
   function decide(approve: boolean) {
     const id = quote?.id;
     setQuote(undefined);
-    void work(approve ? "Waiting for " + role[2] : "Cancelling", async () => {
-      if (!approve) {
-        await api({ action: "cancel", id });
-        return;
-      }
-      setLast(undefined);
-      const response = await api<Result>({ action: "approve", id });
-      setLast(response);
-      if (response.result && response.role === "frontend")
-        load(response.result.next);
-      await refresh();
-    });
+    void work(
+      approve
+        ? quote?.local?.automatic
+          ? "Waiting for the build and local Docker checks"
+          : "Waiting for " + role[2]
+        : "Cancelling",
+      async () => {
+        if (!approve) {
+          await api({ action: "cancel", id });
+          return;
+        }
+        setLast(undefined);
+        const response = await api<Result>({ action: "approve", id });
+        setLast({ ...response, revisions: undefined });
+        if (response.result && response.role === "frontend") {
+          const saved = response.revisions?.rows.at(-1);
+          if (response.revisions) setBook(response.revisions);
+          load(
+            response.result.next,
+            saved ? "V" + saved.number : "Unverified source",
+            true,
+            saved?.id,
+          );
+          if (response.persistence === "error")
+            setError(
+              "Could not confirm that source and checks were saved. Download this source before reloading. Check local storage and history before sending another request.",
+            );
+        }
+        await refresh();
+      },
+    );
   }
   function run(next: number[], sourceCode = code) {
     if (remote && !consent) return;
@@ -822,7 +929,9 @@ function App() {
     const url = URL.createObjectURL(new Blob([code], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = "app.mjs";
+    a.download = active
+      ? "app-v" + active.number + "-" + active.digest.slice(0, 10) + ".mjs"
+      : "app.mjs";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -1103,6 +1212,33 @@ function App() {
                     }
                   />
                 </label>
+                {agent === 1 && book && (
+                  <>
+                    <p>
+                      {book.days
+                        ? "Build source and checks are saved locally for up to " +
+                          book.days +
+                          " days."
+                        : "Revision recording is off. Download before reloading."}
+                    </p>
+                    {!remote && book.days > 0 && (
+                      <Checks
+                        key={current ?? code}
+                        saved={active?.cases ?? []}
+                        draft={draft}
+                        setDraft={setDraft}
+                        automatic={automatic}
+                        setAutomatic={setAutomatic}
+                        disabled={locked}
+                        test={
+                          current
+                            ? () => revisionAction("test", current, draft)
+                            : undefined
+                        }
+                      />
+                    )}
+                  </>
+                )}
                 <div className="inline">
                   <p>
                     {balance?.held
@@ -1117,6 +1253,7 @@ function App() {
                       conflict ||
                       !connected ||
                       !note.trim() ||
+                      (agent === 1 && !book) ||
                       !!balance?.held
                     }
                   >
@@ -1195,7 +1332,11 @@ function App() {
                   <>
                     <div className="inline mini">
                       <span>
-                        {sourceLabel} · app.mjs ·{" "}
+                        {sourceLabel}
+                        {active && book
+                          ? " · " + stateLabel(book, active)
+                          : ""}{" "}
+                        · app.mjs ·{" "}
                         {new TextEncoder()
                           .encode(code)
                           .length.toLocaleString("en-US")}{" "}
@@ -1275,7 +1416,12 @@ function App() {
                           <button
                             disabled={locked}
                             onClick={() =>
-                              load(previous.source, previous.label)
+                              load(
+                                previous.source,
+                                previous.label,
+                                true,
+                                previous.id,
+                              )
                             }
                           >
                             Swap version
@@ -1307,6 +1453,17 @@ function App() {
                   Network off inside container
                 </p>
               </section>
+              {book && (
+                <ManualRevisions
+                  key={current ?? "unsaved"}
+                  book={book}
+                  current={current}
+                  locked={locked}
+                  remote={!!remote}
+                  act={revisionAction}
+                  usd={usd}
+                />
+              )}
               <section>
                 <h2>
                   <small>04</small>Agent response
@@ -1379,6 +1536,27 @@ function App() {
               {usd(quote.tariff.output_micros_per_million)} output. Verify your
               provider pricing.
             </p>
+            {quote.local && (
+              <>
+                <h3>
+                  {quote.local.automatic
+                    ? "Run automatically in offline Docker"
+                    : "No automatic execution"}
+                </h3>
+                <p>
+                  {quote.local.days
+                    ? "Save locally for up to " + quote.local.days + " days."
+                    : "Recording is disabled."}{" "}
+                  Checks stay local.
+                </p>
+                {quote.local.parent_digest && (
+                  <p>Parent SHA-256 · {quote.local.parent_digest}</p>
+                )}
+                {(quote.local.automatic || quote.local.cases.length > 0) && (
+                  <CaseList cases={quote.local.cases} />
+                )}
+              </>
+            )}
             <pre>{JSON.stringify(quote.body, null, 2)}</pre>
             <p>
               Approval sends this body once. Expires in five minutes. No

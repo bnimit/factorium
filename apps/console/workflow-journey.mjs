@@ -18,7 +18,10 @@ try {
     }
     if (req.method() === "POST") {
       const data = req.postDataJSON();
-      actions.push(data.control?.kind ?? data.action);
+      if (data.action === "revisions") {
+        assert.deepEqual(data.query, { op: "list" });
+        actions.push("list revisions");
+      } else actions.push(data.control?.kind ?? data.action);
     }
     return route.continue();
   });
@@ -147,7 +150,7 @@ try {
     .waitFor();
   assert.deepEqual(
     actions.filter((a) => !["status", "inspect", "run", "history"].includes(a)),
-    ["preview", "start"],
+    ["list revisions", "preview", "start", "list revisions"],
   );
   assert.deepEqual(errors, []);
 } finally {

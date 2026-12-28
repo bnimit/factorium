@@ -4,6 +4,7 @@ mod driver;
 mod history;
 mod ledger;
 mod recovery;
+mod revisions;
 use recovery::Attempt;
 #[cfg(test)]
 mod tests;
@@ -63,6 +64,14 @@ fn tariff(model: &str) -> Result<Tariff> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    PreviewBuild {
+        note: String,
+        source: String,
+        options: revisions::Options,
+    },
+    Revisions {
+        query: revisions::Action,
+    },
     History {
         query: history::Action,
     },
@@ -120,6 +129,7 @@ enum Command {
 }
 
 struct Quote {
+    plan: Option<revisions::Plan>,
     id: String,
     body: Value,
     created: Instant,
@@ -234,6 +244,7 @@ impl Session {
         let preview = json!({"id":id,"role":agent,"body":body,"maximum":maximum,
             "endpoint":Adapter::direct(&t.provider)?.direct_endpoint(),"tariff":t});
         self.pending = Some(Quote {
+            plan: None,
             id,
             body,
             maximum,
@@ -252,6 +263,9 @@ impl Session {
                     .is_some_and(|q| q.id == id && q.created.elapsed() < Duration::from_secs(300))
         );
         let quote = self.pending.take().context("missing request")?;
+        if let Some(plan) = &quote.plan {
+            plan.current(&self.ledger.history)?;
+        }
         self.ledger.hold(
             quote.maximum,
             &quote.role,
@@ -293,6 +307,15 @@ impl Session {
                 self.last = None;
                 self.connection = None;
             }
+            Command::Revisions { query } => return self.revisions(query).await,
+            Command::PreviewBuild {
+                note,
+                source,
+                options,
+            } => return self.build_quote(note, source, Some(options)),
+            Command::Preview { role, note, source } if role == "frontend" => {
+                return self.build_quote(note, source, None);
+            }
             Command::Preview { role, note, source } => return self.quote(role, note, source),
             Command::Cancel { id } => {
                 if self.pending.as_ref().is_some_and(|q| q.id == id) {
@@ -300,12 +323,19 @@ impl Session {
                 }
             }
             Command::Approve { id } => {
-                let quote = self.claim(&id)?;
+                let mut quote = self.claim(&id)?;
+                let plan = quote.plan.take();
                 self.last = None;
                 let (provider, _) = self.connection.as_ref().context("missing provider")?;
                 let reply = provider.sandbox_turn(quote.body.clone()).await;
-                let (attempt, payload) = Attempt::finish(quote, reply, &mut self.ledger);
+                let (attempt, mut payload) = Attempt::finish(quote, reply, &mut self.ledger);
                 self.last = Some(attempt);
+                if let Some(plan) = plan
+                    && payload["result"]["next"].is_string()
+                {
+                    self.review_source = None;
+                    plan.record(&self.ledger.history, &mut payload).await;
+                }
                 return Ok(payload);
             }
             Command::Inspect { id } => {
@@ -437,14 +467,42 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
             .map(Json)
             .map_err(|_| (StatusCode::BAD_REQUEST, problem));
     }
-    let mut session = app.session.try_lock().map_err(|_| {
-        (
-            StatusCode::CONFLICT,
-            "Another action is running. Wait and try again.",
-        )
-    })?;
+    // A reloading tab must wait for a paid response and its archive write.
+    let mut session = if matches!(
+        &command,
+        Command::Status
+            | Command::Revisions {
+                query: revisions::Action::List
+            }
+    ) {
+        app.session.lock().await
+    } else {
+        app.session.try_lock().map_err(|_| {
+            (
+                StatusCode::CONFLICT,
+                "Another action is running. Wait and try again.",
+            )
+        })?
+    };
+    if app.worker != LOCAL
+        && (matches!(
+            &command,
+            Command::Revisions {
+                query: revisions::Action::Test { .. }
+            }
+        ) || matches!(&command,Command::PreviewBuild{options,..} if options.automatic()))
+    {
+        return Err((StatusCode::FORBIDDEN, "Checks require local Docker."));
+    }
     session.workflow.expire();
-    if !matches!(&command, Command::Status | Command::Disconnect) {
+    if !matches!(
+        &command,
+        Command::Status
+            | Command::Disconnect
+            | Command::Revisions {
+                query: revisions::Action::List
+            }
+    ) {
         if session.workflow.busy() {
             return Err((StatusCode::CONFLICT, "Stop the workflow first."));
         }
@@ -479,6 +537,9 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         }
         Command::Approve { .. } => {
             "This approval could not be claimed. Check the balance and create a fresh preview."
+        }
+        Command::PreviewBuild { .. } | Command::Revisions { .. } => {
+            "Check revision history, local permissions and test inputs. Reload if another tab changed the selection."
         }
         Command::Preview { .. } => {
             "Check the note, source, available balance and connection. Remove secrets and shorten the request."
@@ -527,6 +588,9 @@ async fn main() -> Result<()> {
         return history::cli(&base, args).await;
     }
     let mut session = Session::new(Ledger::open(&base)?);
+    if revisions::Book::prune(&session.ledger.history).is_err() {
+        eprintln!("Manual history unavailable. Check storage and permissions.");
+    }
     let archive = session.ledger.history.clone();
     tokio::spawn(async move {
         loop {
@@ -573,9 +637,17 @@ async fn main() -> Result<()> {
     app.session.lock().await.sync_billing();
     let background = app.clone();
     tokio::spawn(async move {
+        let mut pruned = Instant::now();
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            background.session.lock().await.sync_billing();
+            let mut session = background.session.lock().await;
+            session.sync_billing();
+            if pruned.elapsed() >= Duration::from_secs(300) {
+                if revisions::Book::prune(&session.ledger.history).is_err() {
+                    eprintln!("Could not expire manual history.");
+                }
+                pruned = Instant::now();
+            }
         }
     });
     let router = sandbox_router(app.clone(), host, js, css);

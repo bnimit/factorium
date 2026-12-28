@@ -152,7 +152,17 @@ function Findings({ report, label }: { report?: Assessment; label: string }) {
     </>
   );
 }
-function Diff({ a, b, revision }: { a: string; b: string; revision: number }) {
+export function Diff({
+  a,
+  b,
+  revision,
+  before = revision - 1,
+}: {
+  a: string;
+  b: string;
+  revision: number;
+  before?: number;
+}) {
   let start = 0,
     end = 0;
   const max = Math.min(a.length, b.length);
@@ -170,11 +180,8 @@ function Diff({ a, b, revision }: { a: string; b: string; revision: number }) {
     <div className="wf-diff">
       <div>
         <div className="output-heading">
-          Previous
-          <CopyOutput
-            label={"revision " + (revision - 1) + " source"}
-            text={a}
-          />
+          {before === revision - 1 ? "Previous" : "Compared"}
+          <CopyOutput label={"revision " + before + " source"} text={a} />
         </div>
         {render(a, "del")}
       </div>
