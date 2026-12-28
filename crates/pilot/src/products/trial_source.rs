@@ -210,6 +210,37 @@ pub(in crate::pilot::products) fn action(
     Ok(())
 }
 
+pub(in crate::pilot::products) fn local_job(c: &Value, seq: i64, execution: &Value) -> Api<Value> {
+    let mut contract = c.clone();
+    let digest = contract
+        .as_object_mut()
+        .ok_or(BAD)?
+        .remove("digest")
+        .ok_or(BAD)?;
+    check(
+        digest == hash(contract.to_string())
+            && c["profile"] == factorium_domain::profiles::LOCAL_WEB
+            && c["schema"] == "LocalProductV1"
+            && c["owners"] == factorium_domain::task_graph::local_owners(),
+    )?;
+    let recipe = &c["recipe"];
+    let bundle = factorium_pilot::provider::local_source::render(recipe).map_err(|_| BAD)?;
+    check(c["catalog"] == bundle["catalog"] && c["starter"] == bundle["starter"])?;
+    let mut files = json!({});
+    for (owner, paths) in c["owners"].as_object().ok_or(BAD)? {
+        for item in paths.as_array().ok_or(BAD)? {
+            let file = item.as_str().ok_or(BAD)?;
+            files[owner][file] = json!(hash(field(&bundle["files"], file)?));
+        }
+    }
+    let mut job = json!({"schema":"local.build.v1","contract":digest,"product":c["project"],"run":c["run"],
+ "revision":c["revision"],"seq":seq,"execution":hash(execution.to_string()),"design":c["design"],
+ "starter":c["starter"],"catalog":c["catalog"],"recipe":recipe,"files":files,
+ "path":c["api"]["path"],"interface":hash(json!([c["api"],c["storage"]]).to_string())});
+    job["id"] = json!(hash(job.to_string()));
+    Ok(job)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

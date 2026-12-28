@@ -1,0 +1,155 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: #14213d;
+  background: white;
+  font: 16px/1.5 system-ui;
+}
+main {
+  margin: auto;
+  max-width: 970px;
+  padding: clamp(16px, 4vw, 40px);
+}
+header {
+  padding: 24px 0;
+  margin-bottom: 24px;
+  border-bottom: 2px solid;
+}
+h1,
+h2,
+p {
+  margin: 0 0 16px;
+}
+h1 {
+  font-size: clamp(32px, 6vw, 64px);
+  letter-spacing: -0.05em;
+  line-height: 1.1;
+}
+h2 {
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.spread {
+  display: grid;
+  gap: 24px;
+  align-items: start;
+}
+section {
+  padding: 24px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+label {
+  display: block;
+  margin-bottom: 16px;
+  font-weight: 600;
+}
+input,
+textarea,
+button {
+  font: inherit;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  border: 1px solid #73798a;
+  background: white;
+  color: inherit;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+input,
+textarea {
+  margin-top: 8px;
+}
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+.primary {
+  background: #4338ca;
+  color: white;
+  border: 0;
+}
+:focus-visible {
+  outline: 3px solid #14213d;
+  outline-offset: 3px;
+}
+[role="alert"] {
+  color: #9c1c36;
+  margin-top: 16px;
+}
+[role="status"] {
+  margin-top: 8px;
+}
+small {
+  display: block;
+  margin-top: 16px;
+  font-size: 14px;
+}
+@media (min-width: 600px) {
+  .spread {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+h1 {
+  font-family: Georgia, serif;
+  font-weight: 500;
+}
+header {
+  background: radial-gradient(
+    circle at 90% 100%,
+    #ffd662 0 10%,
+    transparent 10.3%
+  );
+}
+section:has(fieldset) {
+  background: #f1f0ff;
+  border-radius: 24px;
+}
+[role="group"] {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+[aria-pressed] {
+  padding: 8px 0;
+}
+[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px #4338ca;
+  border-color: #4338ca;
+}
+svg {
+  display: block;
+  margin: 0 auto 8px;
+}
+.day {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  text-align: left;
+  gap: 8px;
+  border: 0;
+  border-top: 1px solid #ccd1de;
+  border-radius: 0;
+  padding: 16px 0;
+}
+.day span {
+  grid-column: 1/-1;
+  font-weight: 400;
+}
+.trend {
+  border-left: 4px solid #4338ca;
+  padding-left: 16px;
+}

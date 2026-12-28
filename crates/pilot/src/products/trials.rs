@@ -1,4 +1,6 @@
-//! Owner-only discovery. A trial never issues a build grant or a provider request.
+//! Owner-only discovery. Offline previews do not issue production grants or provider requests.
+#[path = "local_build.rs"]
+mod local_build;
 #[path = "local_plan.rs"]
 mod local_plan;
 use super::tasks::{iteration::repair, trial_plan};
@@ -8,6 +10,7 @@ use factorium_domain::creation::IntentV1;
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/v1/products/local-builder", post(local_build::worker))
         .route("/v1/products/trial-worker", post(preflight))
         .route(
             "/v1/products/trial-review",
@@ -364,6 +367,7 @@ async fn append(
         "repair_work",
         "can_sketch",
         "has_reviewer",
+        "can_build_local",
     ] {
         r.as_object_mut().ok_or(BAD)?.remove(key);
     }
@@ -416,6 +420,11 @@ async fn append(
             .and_then(|p| p.agents.as_ref())
             .ok_or(BAD)?
             .worker
+    } else if action == "local_worker" {
+        p.products
+            .as_ref()
+            .and_then(|v| v.build_broker.as_deref())
+            .ok_or(BAD)?
     } else if action == "engineering_review" {
         field(&r["design"]["engineering"], "actor")?
     } else {
@@ -478,6 +487,10 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
     }
     if r["local"].is_object() {
         local_plan::refresh(s, &mut r).await?;
+        r["can_build_local"] = json!(local_build::enabled(s.app));
+        if r["local"]["build"].is_object() {
+            local_build::expire(&mut r["local"]["build"])?;
+        }
         r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
         return Ok(r);
     }
@@ -644,7 +657,8 @@ async fn events(
     check(i64::from(after) <= r["seq"].as_i64().ok_or(BAD)?)?;
     let items: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('seq',seq,'action',action,'origin',origin,'at',saved,
-        'role',CASE action WHEN 'engineering_review' THEN 'lead' WHEN 'preflight' THEN 'worker' ELSE 'creator' END,
+        'role',CASE action WHEN 'engineering_review' THEN 'lead' WHEN 'preflight' THEN 'worker'
+        WHEN 'local_worker' THEN 'builder' ELSE 'creator' END,
         'decision',fingerprint,'effect',effect)
         FROM trial_revisions WHERE product=$1 AND run=$2::uuid AND seq>$3 ORDER BY seq",
     )

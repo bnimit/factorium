@@ -580,9 +580,11 @@ def main():
     parser = argparse.ArgumentParser()
     from test_local_app import local_slice
     import test_local_plan
+    import test_local_join
 
     cases = {
         "local_slice": local_slice,
+        "local_join": test_local_join.local_join,
         "product_turns": test_local_plan.product_turns,
         "design_intent": test_local_plan.design_intent,
         "design_decision": test_local_plan.design_decision,

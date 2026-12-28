@@ -606,3 +606,9 @@ fn journey_budget() {
     b.settled += 9;
     assert_eq!(b.quote().unwrap()["maximum"], 203);
 }
+
+pub fn local_owners() -> Value {
+    json!({"frontend":["src/View.tsx","src/style.css","src/api.ts","src/view.test.tsx"],
+        "backend":["server/src/app.rs","server/migrations/001.sql","server/tests/api.rs"],
+        "integration":["src/main.tsx"]})
+}

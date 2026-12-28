@@ -12,8 +12,15 @@ if [ "${1:-}" = prepare ]; then
     cargo build --locked -p factorium-pilot --example local_web
     exit
 fi
+studio=0
+if [ "${1:-}" = studio ] && [ "$#" -eq 1 ]; then
+    shift
+    export FACTORIUM_GENERATION=visualizer-import-pilot
+    export FACTORIUM_PRODUCTS=visualizer-import-pilot
+    studio=1
+fi
 if [ "$#" -ne 0 ]; then
-    echo "Usage: tools/local-app [prepare]" >&2
+    echo "Usage: tools/local-app [prepare|studio]" >&2
     exit 2
 fi
 if ! docker --host unix:///var/run/docker.sock info >/dev/null 2>&1; then
@@ -26,4 +33,16 @@ if [ ! -d .factorium/local-vendor ] || [ ! -d apps/console/node_modules ]; then
 fi
 cargo build --offline --locked -p factorium-pilot --example local_web
 npm --offline --prefix apps/console run build
+if [ "$studio" = 1 ]; then
+    if ! command -v initdb >/dev/null && command -v pg_config >/dev/null; then
+        PATH="$(pg_config --bindir):$PATH"
+        export PATH
+    fi
+    temporal=temporal
+    if ! command -v temporal >/dev/null && [ -x .factorium/bin/temporal ]; then
+        temporal="$PWD/.factorium/bin/temporal"
+    fi
+    cargo build --offline --locked --workspace
+    exec python3 -B tools/phase2.py --demo --factory --temporal "$temporal"
+fi
 exec python3 -B tools/local_app.py

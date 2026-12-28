@@ -63,7 +63,15 @@ For `local.phase` use the same versioned command envelope and these payloads. De
 | `architecture` | `confirm_plan` | `local.contract.digest` as `digest` |
 | `approved` | `authorize_handoff` | Same contract `digest` |
 
-At `ready`, inspect `local.inputs` for ownership and dependencies. These simulated inputs cannot authorize a build. Run `python3 -B tools/trial_flow.py --case design_intent --browser --faults` with the [local prerequisites](#local-checks). Use `product_turns`, `design_decision`, `journey_budget` and `trial_boundary` for receipt, decision, capacity and release checks.
+At `ready`, inspect `local.inputs` for ownership and dependencies. A separate build command is required to run these inputs in the [local studio](products.md#build-and-open-a-local-app). Run `python3 -B tools/trial_flow.py --case design_intent --browser --faults` with the [local prerequisites](#local-checks). Use `product_turns`, `design_decision`, `journey_budget` and `trial_boundary` for receipt, decision, capacity and release checks.
+
+### Build a local rehearsal
+
+The debug pilot requires the creator, trials and generation options, a separate builder and engineering lead, live agents disabled and a zero trial build cap. The [local studio](products.md#build-and-open-a-local-app) starts the worker. At `ready`, the creator can send `build_local` with the current contract `digest`. Inspect `local.build` for the job, stages, lane receipts, history, assembly digest, expiry and private preview link. Send `stop_local` with the current job `id` as `digest` to revoke the lease. Never log preview links.
+
+Only the configured builder can POST to `/v1/products/local-builder`. A claim returns one immutable recipe, ownership lists and pinned digests. Each lane reports its job, interface, complete file hashes and test result. Publication to the local owner requires matching receipts from both lanes, the integration files, asset and binary digests and an unexpired loopback preview. The worker checks the current lease for every API operation. A lost claim expires without automatic reassignment.
+
+After preparing dependencies and building the console, debug pilot and `local_web` helper, run `python3 -B tools/trial_flow.py --case local_join --browser --faults`. The test uses Docker, Chrome and temporary databases. It exercises both note paths and writes fictional browser screenshots under `.factorium/local-checks`.
 
 Confirmed manual discovery plans accept the following commands. Read the current `research` and `assessment` before each edit. An expiry can change `subject_digest` without advancing the sequence.
 

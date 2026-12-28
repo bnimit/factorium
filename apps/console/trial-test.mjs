@@ -9,22 +9,36 @@ const browser = await chromium.launch({ channel: "chrome" });
 try {
   const context = await browser.newContext({
     viewport: { width: 375, height: 820 },
-    extraHTTPHeaders: { authorization: "Bearer " + token },
   });
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).origin === origin
-      ? route.continue()
-      : route.abort(),
-  );
+  let previewOrigin;
+  await context.route("**/*", (route) => {
+    const target = new URL(route.request().url()).origin;
+    if (target === origin)
+      return route.continue({
+        headers: {
+          ...route.request().headers(),
+          authorization: "Bearer " + token,
+        },
+      });
+    return target === previewOrigin ? route.continue() : route.abort();
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(7500);
   const url = origin + "/products?product=" + path.split("/").pop();
-  await page.goto(url);
+  const build = stage.startsWith("build-");
+  if (build) {
+    await page.goto(origin + "/products?create");
+    await page
+      .getByLabel("Your idea")
+      .fill(stage === "build-timeline" ? "Mood journal" : "Split a bill");
+    await page.getByRole("button", { name: "Save my idea" }).click();
+    await page.waitForURL(/product=/);
+  } else await page.goto(url);
   const area = page.getByRole("region", { name: "Guided discovery" });
   const click = (name) =>
     area.getByRole("button", { name, exact: true }).click();
   const see = (text) => area.getByText(text, { exact: true }).first().waitFor();
-  if (stage === "local-timeline" || stage === "local-receipt") {
+  if (build || stage === "local-timeline" || stage === "local-receipt") {
     await area.getByLabel("Planning mode").selectOption("local_web");
     await click("Confirm note and start");
     await click("Review scope");
@@ -35,7 +49,7 @@ try {
       .check();
     await click("Approve scope");
     await click("Allow offline design · $0");
-    const journal = stage === "local-timeline";
+    const journal = stage.endsWith("-timeline");
     const task = journal ? "Save mood" : "Add item";
     const approve = area.getByRole("button", {
       name: "Approve and share design",
@@ -97,7 +111,7 @@ try {
     );
     await page.setViewportSize({ width: 1200, height: 900 });
     await click("Desktop");
-    if (journal) {
+    if (journal || build) {
       await approve.click();
       await area
         .getByText(/Waiting for a separate engineering reviewer/)
@@ -112,9 +126,7 @@ try {
       const reviewer = await lead.newPage();
       reviewer.setDefaultTimeout(7500);
       await reviewer.goto(origin + "/products?engineering-review");
-      await reviewer
-        .getByRole("button", { name: "Save mood", exact: true })
-        .waitFor();
+      await reviewer.getByRole("button", { name: task, exact: true }).waitFor();
       await reviewer
         .getByLabel("Feasibility reason")
         .fill("The storage and examples fit");
@@ -127,6 +139,107 @@ try {
       await click("Approve engineering plan");
       await click("Authorize offline handoff · $0");
       await area.getByText(/Handoff ready/).waitFor();
+      if (build) {
+        await click("Build local app · $0");
+        const zone = area.getByRole("region", { name: "Local app build" });
+        await zone.getByText("Frontend", { exact: true }).waitFor();
+        await page.reload();
+        const link = zone.getByRole("link", { name: /Open app/ });
+        await link.or(zone.getByRole("alert")).waitFor({ timeout: 280000 });
+        if (!(await link.isVisible())) throw Error(await zone.innerText());
+        const href = await link.getAttribute("href");
+        previewOrigin = new URL(href).origin;
+        assert.match(previewOrigin, /^http:\/\/127\.0\.0\.1:\d+$/);
+        assert.notEqual(previewOrigin, origin);
+        const popup = context.waitForEvent("page");
+        await link.click();
+        const app = await popup;
+        app.setDefaultTimeout(15000);
+        await app.setViewportSize({ width: 375, height: 820 });
+        const press = (name) =>
+          app.getByRole("button", { name, exact: true }).click();
+        await app
+          .getByRole("heading", {
+            name: journal ? "Daily reflections" : "Split the bill",
+          })
+          .waitFor();
+        if (journal) {
+          const previous = new Date(Date.now() - 86400000);
+          const yesterday = new Date(
+            +previous - previous.getTimezoneOffset() * 60000,
+          )
+            .toISOString()
+            .slice(0, 10);
+          const field = app.getByLabel("Day", { exact: true });
+          await field.waitFor();
+          await app.getByRole("button", { name: "Okay" }).click();
+          const today = await field.inputValue();
+          await field.fill(yesterday);
+          await press("Save mood");
+          await app.getByText("Saved on this device.").waitFor();
+          await field.fill(today);
+          await press("Good");
+          await press("Save mood");
+          await app.getByText("Latest change · Okay → Good").waitFor();
+          await press("Low");
+          await app.getByLabel("Note (optional)").fill("Rainy morning");
+          await press("Save correction");
+          await app.getByText("Latest change · Okay → Low").waitFor();
+        } else {
+          for (const [label, amount] of [
+            ["Lunch", "10.00"],
+            ["Tea", "2.01"],
+          ]) {
+            await app.getByLabel("Item name").fill(label);
+            await app.getByLabel("Price").fill(amount);
+            await press("Add item");
+            await app.getByText(label, { exact: true }).waitFor();
+          }
+          await app.getByText("12.01", { exact: true }).waitFor();
+          await app.getByText("4.01", { exact: true }).waitFor();
+          assert.equal(await app.getByText("4.00", { exact: true }).count(), 2);
+        }
+        await app.reload();
+        if (journal)
+          await app
+            .getByRole("button", { name: /Low Rainy morning/ })
+            .waitFor();
+        else await app.getByText("12.01", { exact: true }).waitFor();
+        assert.equal(new URL(app.url()).hash, "");
+        const api = journal ? "/entries" : "/items";
+        assert.equal(
+          await app.evaluate(async (path) => (await fetch(path)).status, api),
+          403,
+        );
+        for (const width of [375, 1280]) {
+          await app.setViewportSize({ width, height: 840 });
+          assert(
+            await app.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          );
+          await app.screenshot({
+            path: ".factorium/local-checks/" + stage + "-" + width + ".png",
+            fullPage: true,
+          });
+        }
+        await click("Close preview");
+        await see("Build local app · $0");
+        const canRead = await app.evaluate(async (path) => {
+          try {
+            const res = await fetch(path, {
+              headers: {
+                Authorization: "Bearer " + sessionStorage.getItem("preview"),
+              },
+            });
+            return res.ok;
+          } catch {
+            return false;
+          }
+        }, api);
+        assert.equal(canRead, false);
+        await app.close();
+      }
     } else {
       await click("Reset sketch");
       assert(await approve.isDisabled());

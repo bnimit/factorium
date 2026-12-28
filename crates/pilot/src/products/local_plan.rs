@@ -136,6 +136,9 @@ pub(super) fn action(app: &App, r: &mut Value, name: &str, p: Value) -> Api<()> 
     check(r["local"]["stale"] != true && admission::rehearsal(app))?;
     if matches!(name, "pause" | "resume") {
         check(p == json!({}) && r["paused"] == (name == "resume"))?;
+        if name == "pause" && r["local"]["build"].is_object() {
+            local_build::stop(&mut r["local"]["build"], "stopped")?;
+        }
         r["paused"] = json!(name == "pause");
         return Ok(());
     }
@@ -143,6 +146,11 @@ pub(super) fn action(app: &App, r: &mut Value, name: &str, p: Value) -> Api<()> 
     let l = &r["local"];
     let phase = field(l, "phase")?.to_owned();
     match (phase.as_str(), name) {
+        ("ready", "build_local") => local_build::queue(app, r, &p)?,
+        ("ready", "stop_local") => {
+            require_digest(&p, &l["build"]["job"]["id"])?;
+            local_build::stop(&mut r["local"]["build"], "stopped")?;
+        }
         ("clarify", "answer") => {
             let skip = p == json!({"skip":true});
             let amount = if skip {

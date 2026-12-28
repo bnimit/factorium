@@ -35,7 +35,7 @@ The standard demo uses manual entry. Debug workspaces with both the creator and 
 
 ### Rehearse a product handoff
 
-Use the [local product demo](../README.md#quick-start) with a fictional idea. This exercise uses signed example replies, a built-in design guide and simulated saving. It costs $0. It ends with a reviewed engineering plan and file assignments. For a running app with real storage, try [Daylight](#run-the-local-journal).
+Use the [local product demo](../README.md#quick-start) with a fictional idea. This exercise uses signed example replies, a built-in design guide and simulated saving. It costs $0. The standard demo ends with reviewed file assignments. To open a working app afterward, start [the local studio](#build-and-open-a-local-app) before saving the note. [Daylight](#run-the-local-journal) is a separate journal with durable checkpoints.
 
 1. Choose **Start with an idea** in the factory. Enter **Mood journal** or **Split a bill** and select **Save my idea**. Open the saved idea to resume it later. Use a new note without an edited brief. Extra requirements, unsupported wording or a request for Android voice recording can stop the exercise at feasibility. Keep the note and use manual discovery in that case.
 2. In **Guided discovery**, set **Planning mode** to **Offline product rehearsal**. Read the disclosure and select **Confirm note and start**. Choose the number of recent days or people. **Skip for now** keeps the proposed number visible as an assumption.
@@ -45,6 +45,26 @@ Use the [local product demo](../README.md#quick-start) with a fictional idea. Th
 6. After engineering accepts, inspect **API, storage and file ownership**. Approving the plan and authorizing the offline handoff are separate choices. The handoff records parallel frontend and backend inputs followed by integration. It creates no application files and sends no model requests.
 
 The simulated budget reserves 23 turns. Repeating discovery after changing an answer counts earlier turns too. If the total exceeds 24, the revised scope remains available for inspection only. Changing an answer clears earlier approvals. A change to the source, prompt or policy can invalidate the review. A rehearsal expires after 24 hours. **Withdraw rehearsal** removes its versions and keeps the original idea. Demo data disappears when the demo services are removed.
+
+### Build and open a local app
+
+Use fictional data on a single-user development machine. Install the [quick start prerequisites](../README.md#quick-start), Docker with the default socket and Chrome. From the checkout root run the following commands. Preparation downloads pinned dependencies. Repeat it after changing the starter or clearing caches.
+
+```sh
+./tools/local-app prepare
+./tools/local-app studio
+```
+
+Open the printed **Factory** URL, start a local session and [rehearse a product handoff](#rehearse-a-product-handoff) with **Mood journal** or **Split a bill**. The demo prints a separate engineer URL for feasibility review. The demo identities are for practice. Keep all links private and on this computer.
+
+After authorizing the offline handoff, choose **Build local app · $0**. This extra decision starts the build. Watch the frontend and backend checks run together. Integration waits for both, builds the combined project, starts a temporary database and tests invalid entries, repeated requests and concurrent changes. **Open app** appears only after those checks pass. It opens a private local address in another tab.
+
+- **Daily reflections** saves one mood and an optional short note per day. Pick another date to add history. Select a recent day to correct it. Reload the app tab to confirm your entries.
+- **Split the bill** records up to 50 items for the approved group. The server divides whole cents and assigns any remainder in order. Reload to see the saved items and shares.
+
+The worker serves one preview at a time. Close an earlier preview before starting another. A build request expires after five minutes. A running preview lasts up to 15 minutes. **Stop build**, **Close preview**, pause, withdrawal, expiry or shutdown invalidates access. Preview records are temporary and a new build starts empty. Closing the app tab alone leaves the preview running. Press Ctrl+C in the studio terminal to end the demo.
+
+If a build fails, inspect **Build history** for the affected team. Check Docker and the prepared dependencies, then authorize a fresh build. Rebuilding reruns both teams’ tests. These offline examples use reviewed source templates. The studio does not generate arbitrary projects from free text, publish code or use an API key.
 
 ### Guided discovery
 

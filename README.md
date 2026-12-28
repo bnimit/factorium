@@ -2,7 +2,7 @@
 
 [![Factorium build](https://github.com/bnimit/factorium/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/bnimit/factorium/actions/workflows/build.yml)
 
-Start with a rough idea, choose a first set of features and review a release plan. Try a working local preview for lending, booking or task tracking. The visual workflow shows 20 roles, their handoffs and the decisions waiting for you.
+Start with a rough idea, choose a first set of features and review a release plan. Try a local preview for lending, booking or task tracking. In the [local studio](docs/products.md#build-and-open-a-local-app), build a working mood journal or bill splitter from signed examples. The visual workflow shows 20 roles, their handoffs and the decisions waiting for you.
 
 **v0.1 · Local preview** · [Try the demo](#quick-start) · [Developer Sandbox](docs/ai.md#developer-sandbox) · [How it works](#operating-model) · [Explore the engineering pilot](docs/engineering.md)
 
@@ -19,6 +19,12 @@ flowchart TD
     A[Save an idea locally] --> P[Optional private feature list]
     TR[Confirm a note in Guided discovery] --> TS[Review scope, examples and sketch]
     TS --> TW[Inspect roles and approve local checks]
+    TW -->|Local studio| LS[Approve the engineering plan and local build]
+    LS --> LC[Check the React client]
+    LS --> LA[Check the Rust service and migration]
+    LC --> LI[Integrate and test against PostgreSQL]
+    LA --> LI
+    LI -->|Pass| LP[Open the private app in a new tab]
     TW -->|Signed offline exercise| TV[Verify generated browser source]
     TV -->|Defect| TF[Review a bounded repair]
     TF --> TV
@@ -143,7 +149,7 @@ python3 -B tools/phase2.py --demo --factory --temporal temporal
 
 Open the printed **Factory** URL and select **Start local session**. Use fictional data only. Anyone with access to the demo can switch roles. Keep it on localhost and download your results before stopping it with Ctrl+C.
 
-To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Select [Start with an idea](docs/products.md#create-a-product-from-a-note) in the factory to save a private brief. Try the [offline product rehearsal](docs/products.md#rehearse-a-product-handoff) with “Mood journal” or “Split a bill” to test a sketch and review the proposed API, storage and handoff. It uses signed fictional examples and ends before code generation.
+To try the [product workspace](docs/products.md), prefix the demo command with `FACTORIUM_PRODUCTS=visualizer-import-pilot`. Select [Start with an idea](docs/products.md#create-a-product-from-a-note) in the factory to save a private brief. Try the [offline product rehearsal](docs/products.md#rehearse-a-product-handoff) with “Mood journal” or “Split a bill” to test a sketch and review the proposed API, storage and handoff. It uses signed fictional examples. Run [the local studio](docs/products.md#build-and-open-a-local-app) to build and open either example with a React frontend, Rust API and PostgreSQL database.
 
 For a single text value or count, approve the scope and [try a local design walkthrough](docs/products.md#review-a-local-record-design). The $0 review ends at a design decision. With simulated agents and a local builder, you can separately [review work and build source](docs/products.md#review-engineering-work) from a blank starter. Follow the team through [independent checks and repair](docs/products.md#verify-a-local-build). With the preview worker enabled, [try a verified app and test a count change on a copy](docs/products.md#try-a-creator-app). With signing configured, [take the accepted counter offline](docs/products.md#download-an-accepted-counter). Open **Product workspace** from there to save an idea, compare evidence, [draft a release plan](docs/products.md#define-a-product) and [try different layouts](docs/products.md#try-the-design). Inspect the proposed checks before requesting an independent $0 engineering review. Microphone capture and shared services are planning only. With [local project creation](docs/products.md#create-a-local-project) enabled, you can then create a private React starter and inspect its build manifest. The starter contains your approved screen labels and requirements. The [offline source trial](docs/products.md#offline-source-trial) lets you inspect simulated engineering changes and rebuild an unverified browser candidate. For one private record task you can [review generated changes](docs/products.md#review-record-changes) and build a separate candidate. An optional [local evaluator](docs/products.md#independent-record-checks) rebuilds that candidate, runs Chromium offline and reports the results. [Private previews](docs/products.md#try-a-verified-version) let you try the app with fictional data, back up entries and request a change. Accept a verified version to [download the source, tests and operating guide](docs/products.md#export-a-verified-product). Demo data disappears when the local services stop.
 

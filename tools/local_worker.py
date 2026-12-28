@@ -65,6 +65,8 @@ def build():
 class Worker:
     def __init__(self, package):
         self.package = package
+        self.table = package.get("table", "entries")
+        require(self.table in ("entries", "check_ins", "line_items"))
         self.prefix = "factorium-local-" + uuid4().hex
         self.db = self.prefix + "-db"
         self.api = self.prefix + "-api"
@@ -120,11 +122,16 @@ createdb -h /tmp demo""",
         password = secrets.token_hex(32)
         self.sql(
             f"CREATE ROLE journal LOGIN PASSWORD '{password}';"
+            + "CREATE ROLE schema_owner NOLOGIN; REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT CREATE ON SCHEMA public TO schema_owner;"
+            + "BEGIN; SET LOCAL ROLE schema_owner;"
             + self.package["migration"].decode()
+            + "\nCOMMIT;"
         )
         encoded = runner.canonical(rows).hex()
+        cols = "(id,label,amount_cents,people)" if self.table == "line_items" else ""
+        selection = "id,label,amount_cents,people" if cols else "*"
         self.sql(
-            "INSERT INTO entries SELECT * FROM json_populate_recordset(NULL::entries,"
+            f"INSERT INTO {self.table}{cols} SELECT {selection} FROM json_populate_recordset(NULL::{self.table},"
             f"convert_from(decode('{encoded}','hex'),'UTF8')::json)"
         )
         require(self.rows() == rows)
@@ -144,7 +151,11 @@ createdb -h /tmp demo""",
         for _ in range(20):
             try:
                 status, body = self.request(None)
-                if status == 200 and json.loads(body) == rows:
+                if status == 200 and (
+                    json.loads(body)["items"] == rows[::-1]
+                    if self.table == "line_items"
+                    else json.loads(body) == rows[: self.package.get("limit", 366)]
+                ):
                     return
             except (ValueError, RuntimeError):
                 pass
@@ -155,7 +166,7 @@ createdb -h /tmp demo""",
         method = "POST" if body is not None else "GET"
         body = body or b""
         request = (
-            f"{method} /entries HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+            f"{method} {self.package.get('path','/entries')} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
             f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
         )
         reply = self.run(self.api, "./api relay", request.encode() + body)
@@ -167,12 +178,18 @@ createdb -h /tmp demo""",
         return status, body
 
     def count(self):
-        return int(self.sql("SELECT count(*) FROM entries"))
+        return int(self.sql(f"SELECT count(*) FROM {self.table}"))
 
     def rows(self):
+        if self.table == "line_items":
+            return json.loads(
+                self.sql(
+                    "SELECT coalesce(json_agg(to_jsonb(e)-'added' ORDER BY added),'[]') FROM line_items e"
+                )
+            )
         return json.loads(
             self.sql(
-                "SELECT coalesce(json_agg(e ORDER BY day DESC),'[]') FROM entries e"
+                f"SELECT coalesce(json_agg(e ORDER BY day DESC),'[]') FROM {self.table} e"
             )
         )
 

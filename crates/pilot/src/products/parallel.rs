@@ -587,3 +587,25 @@ pub(in crate::pilot::products) fn trial_merge(
     }
     Ok(files)
 }
+
+pub(in crate::pilot::products) fn local_receipt(job: &Value, role: &str) -> Value {
+    json!({
+        "parent": job["id"], "interface": job["interface"],
+        "files": job["files"][role], "passed": true
+    })
+}
+
+pub(in crate::pilot::products) fn local_lane(
+    b: &mut Value,
+    role: &str,
+    evidence: &Value,
+) -> Api<()> {
+    check(
+        b["state"] == "parallel"
+            && matches!(role, "frontend" | "backend")
+            && b["lanes"][role].is_null()
+            && evidence == &local_receipt(&b["job"], role),
+    )?;
+    b["lanes"][role] = evidence.clone();
+    Ok(())
+}

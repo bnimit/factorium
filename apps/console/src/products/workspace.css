@@ -694,3 +694,54 @@ main.engineering {
   height: 1.1rem;
   min-height: 0;
 }
+
+.local-build {
+  border-top: 2px solid #14213d;
+  margin-block: 1.5rem;
+  padding-block: 1rem;
+}
+.local-build small {
+  display: block;
+  margin: 1rem 0;
+}
+.build-fork {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.build-fork div {
+  background: #f1f0ff;
+  border-top: 4px solid #4338ca;
+  padding: 12px;
+}
+.build-fork div + div {
+  background: #fff4cb;
+  border-color: #ec9700;
+}
+.build-fork span {
+  display: block;
+}
+.build-join {
+  margin: 1rem 0;
+  text-align: center;
+  padding: 12px;
+  background: #f2f5f9;
+  position: relative;
+}
+.build-join:before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 23%;
+  width: 54%;
+  height: 1rem;
+  border-inline: 2px solid #14213d;
+}
+.open-local {
+  display: inline-block;
+  padding: 12px 20px;
+  background: #4338ca;
+  color: #fff !important;
+  text-decoration: none;
+  font-weight: 600;
+}

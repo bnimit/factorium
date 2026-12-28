@@ -74,6 +74,7 @@ jobs:
               python3 -B tools/trial_flow.py --case product_turns --browser --faults
               python3 -B tools/trial_flow.py --case design_intent --browser --faults
               python3 -B tools/trial_flow.py --case design_decision --browser --faults
+              python3 -B tools/trial_flow.py --case local_join --browser --faults
               python3 -B tools/trial_flow.py --case trial_boundary --browser --faults
               python3 -B tools/trial_flow.py --case journey_budget --browser --faults
               python3 -B tools/trial_flow.py --case readiness --browser --faults

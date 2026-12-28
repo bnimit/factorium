@@ -17,6 +17,7 @@ import { TrialFeasibility, type Assessment } from "./Architecture";
 
 type Draft = {
   local?: LocalPlan;
+  can_build_local?: boolean;
   handoff?: TrialPackage;
   design?: TrialDesign;
   tasks?: TrialWork & {
@@ -89,23 +90,29 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
   useEffect(() => {
     if (!draft || busy) return;
     let closed = false;
-    const timer = setInterval(async () => {
-      try {
-        const { current } = await request<{ current: Draft | null }>(root);
-        if (closed || current?.subject_digest === draft.subject_digest) return;
-        if (!current || current.run !== draft.run) {
-          set(current);
-          mode("");
-          write("");
-          fail("The previous plan was withdrawn or replaced.");
-        } else if (value || edit)
-          fail("The saved plan changed. Compare before retrying.");
-        else set(current);
-      } catch {
-        if (!closed)
-          fail("Cannot refresh this plan. Check the connection before saving.");
-      }
-    }, 12000);
+    const timer = setInterval(
+      async () => {
+        try {
+          const { current } = await request<{ current: Draft | null }>(root);
+          if (closed || current?.subject_digest === draft.subject_digest)
+            return;
+          if (!current || current.run !== draft.run) {
+            set(current);
+            mode("");
+            write("");
+            fail("The previous plan was withdrawn or replaced.");
+          } else if (value || edit)
+            fail("The saved plan changed. Compare before retrying.");
+          else set(current);
+        } catch {
+          if (!closed)
+            fail(
+              "Cannot refresh this plan. Check the connection before saving.",
+            );
+        }
+      },
+      draft.local?.build ? 1500 : 12000,
+    );
     return () => {
       closed = true;
       clearInterval(timer);
@@ -197,10 +204,11 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
               <p>
                 Use this saved note for a fictional mood journal or shared
                 expense exercise. Only the built-in Factorium design rubric and
-                signed examples are used. No model calls or file generation. You
-                decide whether to share a sketch later. Start with “Mood
-                journal” or “Split a bill” as your note. Additional requirements
-                need manual discovery.
+                signed examples are used. No model calls. Generating files
+                requires a separate local build decision. You decide whether to
+                share a sketch later. Start with “Mood journal” or “Split a
+                bill” as your note. Additional requirements need manual
+                discovery.
               </p>
             )}
             <button className="primary" onClick={() => act("start")}>
@@ -211,6 +219,7 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
           <LocalJourney
             key={d.run + d.seq}
             local={d.local}
+            builder={!!d.can_build_local}
             reviewer={!!d.has_reviewer}
             design={d.design}
             act={act}

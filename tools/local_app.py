@@ -198,7 +198,9 @@ class Workspace:
                             self.headers.get("Authorization", ""), "Bearer " + token
                         ):
                             return self.reply(403)
-                        if preview and path == "/entries":
+                        if preview and path == workspace.package.get(
+                            "path", "/entries"
+                        ):
                             return self.reply(*workspace.forward(body))
                         if not preview:
                             if post and path == "/open" and not workspace.worker:
@@ -266,6 +268,10 @@ class Workspace:
 
     def forward(self, body):
         worker = self.worker
+        guard = self.package.get("guard")
+        if guard and not guard():
+            self.close()
+            return 403, b""
         status, data = worker.request(body)
         if body is not None and status == 200:
             try:

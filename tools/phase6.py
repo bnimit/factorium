@@ -662,6 +662,10 @@ def preview(engineering=False, temporal_port=None):
             import design_evaluator
 
             design_evaluator.start(stack, port_number, lambda: token(folder, "case-worker"))
+            if os.environ.get("FACTORIUM_GENERATION") == PROJECT:
+                import local_join
+
+                local_join.start(stack, port_number, lambda: token(folder, "builder"))
 
         class Gateway(BaseHTTPRequestHandler):
             def log_message(self, *args):

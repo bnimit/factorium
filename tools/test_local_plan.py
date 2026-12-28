@@ -83,7 +83,7 @@ def design_intent(args):
     print("PASS two distinct interactive designs")
 
 
-def approved(t, note):
+def approved(t, note, keep=False):
     d = sketch(t, scope(t, note))
     old = d["design"]["digest"]
     paused = send(t, d, "pause")
@@ -148,6 +148,8 @@ def approved(t, note):
     inputs = d["local"]["inputs"]
     assert inputs["integration"]["after"] == ["backend", "frontend"]
     assert all(i["contract"] == contract["digest"] for i in inputs.values())
+    if keep:
+        return d
     changed = send(t, d, "revise")
     assert not changed.get("design") and not changed["local"].get("inputs")
     send(t, changed, "authorize_handoff", 409, digest=contract["digest"])

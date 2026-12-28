@@ -52,6 +52,13 @@ fn main() -> Result<()> {
     std::io::stdin().take(2_000_001).read_to_end(&mut data)?;
     ensure!(data.len() <= 2_000_000);
     match std::env::args().nth(1).as_deref() {
+        Some("render") => {
+            let input = serde_json::from_slice(&data)?;
+            serde_json::to_writer(
+                std::io::stdout(),
+                &factorium_pilot::provider::local_source::render(&input)?,
+            )?;
+        }
         Some("verify") => verify(&data)?,
         Some(mode @ ("seal" | "restore")) => {
             std::io::stdout().write_all(&crypt(&data, mode == "seal")?)?

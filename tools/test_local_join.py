@@ -1,0 +1,134 @@
+"""Exercise the authenticated two-lane offline build."""
+from trial_checks import workspace, send, uid
+from test_local_plan import JOURNAL, approved, setup_review
+from product_runner import canonical, sha
+
+ROOT = "/v1/products/local-builder"
+
+
+def local_join(args):
+    with workspace() as t:
+        t.policy["products"].update(generation=True, build_broker="builder")
+        setup_review(t)
+        d = approved(t, JOURNAL, keep=True)
+        digest = d["local"]["contract"]["digest"]
+        send(t, d, "build_local", 409, digest="0" * 64)
+        d = send(t, d, "build_local", digest=digest)
+        request = dict(action="claim", command=uid())
+        t.api(ROOT, request, status=403)
+        job = t.api(ROOT, request, "builder")
+        assert job["contract"] == digest
+
+        def report(action, role="", status=409, **fields):
+            return t.api(
+                ROOT,
+                dict(
+                    action=action,
+                    role=role,
+                    id=job["id"],
+                    product=d["product"],
+                    run=d["run"],
+                    command=uid(),
+                    evidence=fields,
+                ),
+                "builder",
+                status,
+            )
+
+        common = dict(parent=job["id"], interface=job["interface"], passed=True)
+        client = common | dict(files=job["files"]["frontend"])
+        report("lane", "frontend", **(client | dict(interface="0" * 64)))
+        report("lane", "frontend", **(client | dict(parent="0" * 64)))
+        report("lane", "frontend", **(client | dict(passed=False)))
+        report("lane", "frontend", **(client | dict(files=job["files"]["backend"])))
+        report(
+            "lane",
+            "frontend",
+            **(client | dict(files=client["files"] | {"src/rogue.ts": "0" * 64})),
+        )
+        report("lane", "frontend", 200, **client)
+        report("lane", "frontend", **client)
+        service = common | dict(files=job["files"]["backend"])
+        assembly = common | dict(
+            files=job["files"]["integration"],
+            assets="a" * 64,
+            binary="b" * 64,
+            lanes=sha(canonical(dict(frontend=client))),
+            remaining=60,
+            url="http://127.0.0.1:43001/#" + "f" * 64,
+        )
+        report("publish", **assembly)
+        d = t.api(t.run)
+        assert d["local"]["build"]["state"] == "parallel" and not d["local"][
+            "build"
+        ].get("url")
+        report("lane", "backend", 200, **service)
+        report("publish", **assembly)
+        assembly["lanes"] = sha(canonical(dict(frontend=client, backend=service)))
+        for change in (
+            dict(files=client["files"]),
+            dict(parent="0" * 64),
+            dict(interface="0" * 64),
+            dict(passed=False),
+            dict(remaining=0),
+        ):
+            report("publish", **(assembly | change))
+        report(
+            "publish", status=422, **(assembly | dict(url="https://example.invalid/"))
+        )
+        d = t.api(t.run)
+        assert d["local"]["build"]["state"] == "joining"
+        assert not d["local"]["build"].get("seal")
+        d = send(t, d, "stop_local", digest=job["id"])
+        report("publish", **assembly)
+        d = send(t, d, "build_local", digest=digest)
+        new = t.api(ROOT, dict(action="claim", command=uid()), "builder")
+        assert new["id"] != job["id"]
+        report("lane", "frontend", **client)
+        report("publish", **assembly)
+        d = t.api(t.run)
+        assert [v["stage"] for v in d["local"]["build"]["history"]] == [
+            "queued",
+            "parallel",
+            "frontend",
+            "backend",
+            "joining",
+            "stopped",
+            "queued",
+            "parallel",
+        ]
+        d = send(t, d, "pause")
+        assert d["local"]["build"]["state"] == "stopped"
+        job = new
+        report("check")
+        send(t, d, "withdraw")
+    print(
+        "PASS local join rejects stale, mismatched, missing, duplicate and unauthorized lanes"
+    )
+
+    if args.browser:
+        import subprocess
+        import json
+        from contextlib import ExitStack
+        import local_join
+        from phase6 import token
+
+        with workspace() as t, ExitStack() as stack:
+            t.policy["products"].update(generation=True, build_broker="builder")
+            setup_review(t)
+            local_join.start(stack, t.port, lambda: token(t.tmp, "builder"))
+            for stage in ("build-timeline", "build-receipt"):
+                subprocess.run(
+                    ["node", "apps/console/trial-test.mjs"],
+                    input=json.dumps(
+                        dict(
+                            origin=f"http://127.0.0.1:{t.port}",
+                            path=t.root if hasattr(t, "root") else "/",
+                            stage=stage,
+                            token=token(t.tmp, "operator"),
+                            engineer=token(t.tmp, "engineer"),
+                        )
+                    ).encode(),
+                    check=True,
+                    timeout=370,
+                )

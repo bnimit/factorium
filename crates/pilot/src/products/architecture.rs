@@ -378,13 +378,14 @@ pub(super) fn local_contract(r: &Value, lead: &Value) -> Api<Value> {
             && design["subject"]["brief"] == scope["digest"]
             && design["digest"] == hash(design["subject"].to_string()),
     )?;
-    let paths = json!({"frontend":["src/View.tsx","src/style.css","src/api.ts","src/view.test.tsx"],
-        "backend":["server/src/app.rs","server/migrations/001.sql","server/tests/api.rs"],
-        "integration":["src/main.tsx"]});
+    let paths = factorium_domain::task_graph::local_owners();
+    let recipe =
+        json!({"kind":l["kind"],"amount":l["amount"],"layout":design["subject"]["spec"]["layout"]});
+    let bundle = factorium_pilot::provider::local_source::render(&recipe).map_err(|_| BAD)?;
     let mut contract = json!({"schema":"LocalProductV1","profile":factorium_domain::profiles::LOCAL_WEB,
         "project":r["product"],"run":r["run"],"revision":r["revision"],"parent":l["head"],
         "scope":scope,"scope_approval":l["g1"],"admission":l["admission"],"design":design["digest"],"approval":design["creator"],"engineering":design["engineering"],
-        "routes":l["routes"],"until":l["until"],"quote":l["quote"],"owners":paths,
+        "routes":l["routes"],"until":l["until"],"quote":l["quote"],"owners":paths,"recipe":recipe,"starter":bundle["starter"],"catalog":bundle["catalog"],
         "api":{"operations":["GET","POST"],"path":lead["path"],"request":lead["request"],"response":lead["response"],
         "rule":lead["rule"],"error":lead["error"]},
         "storage":{"engine":"PostgreSQL 17","table":lead["entity"],"columns":lead["columns"],"constraint":lead["constraint"],

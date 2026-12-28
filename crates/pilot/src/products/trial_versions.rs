@@ -108,3 +108,41 @@ pub(super) fn action(r: &mut Value, name: &str, payload: Value) -> Api<()> {
     }
     Ok(())
 }
+
+pub(super) fn local_publish(b: &mut Value, e: &Value, deadline: u64) -> Api<()> {
+    let job = &b["job"];
+    check(b["state"] == "joining")?;
+    for role in ["frontend", "backend"] {
+        check(b["lanes"][role] == tasks::parallel::local_receipt(job, role))?;
+    }
+    let url = field(e, "url")?;
+    let (port, ticket) = url
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|v| v.split_once("/#"))
+        .ok_or(BAD)?;
+    let remaining = e["remaining"].as_u64().ok_or(BAD)?;
+    check(
+        port.parse::<u16>()
+            .is_ok_and(|p| p > 1023 && port == p.to_string())
+            && candidate::digest(ticket)
+            && (1..=900).contains(&remaining)
+            && candidate::digest(field(e, "binary")?)
+            && candidate::digest(field(e, "assets")?)
+            && e == &json!({
+                "parent": job["id"], "interface": job["interface"],
+                "files": job["files"]["integration"], "lanes": hash(b["lanes"].to_string()),
+                "passed": true, "binary": e["binary"], "assets": e["assets"],
+                "url": url, "remaining": remaining
+            }),
+    )?;
+    let manifest = json!({
+        "schema": "local.assembly.v1", "job": job, "lanes": b["lanes"],
+        "integrated": e["files"], "binary": e["binary"], "assets": e["assets"], "passed": true
+    });
+    b["seal"] = json!(hash(manifest.to_string()));
+    b["manifest"] = manifest;
+    b["until"] = json!(deadline.min(now() + remaining));
+    b["url"] = json!(url);
+    b["state"] = json!("preview");
+    Ok(())
+}

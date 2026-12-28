@@ -2,6 +2,7 @@
 pub mod accounting;
 pub mod catalog;
 mod gateway;
+pub mod local_source;
 pub mod product_turn;
 pub mod sandbox;
 pub mod trial;

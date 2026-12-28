@@ -1,3 +1,4 @@
+import { LocalBuild, type BuildRecord } from "./LocalBuild";
 import { useState } from "react";
 import { LocalSketch, type LocalSubject } from "./LocalSketch";
 import { ContractReview, type LocalContract } from "./Architecture";
@@ -34,9 +35,11 @@ export type LocalPlan = {
   previous?: LocalSubject;
   feedback?: string;
   contract?: LocalContract;
+  build?: BuildRecord;
 };
 export function LocalJourney({
   local: l,
+  builder,
   reviewer,
   design,
   act,
@@ -46,6 +49,7 @@ export function LocalJourney({
   expired,
 }: {
   local: LocalPlan;
+  builder: boolean;
   reviewer: boolean;
   design?: TrialDesign;
   act: (name: string, payload?: object) => void;
@@ -74,8 +78,8 @@ export function LocalJourney({
       ) : (
         <>
           <p>
-            $0 · Signed examples only. No AI requests, external research or
-            files. {l.guidance?.pack.source} · {l.guidance?.pack.id} ·{" "}
+            $0 · Signed examples only. No AI requests or external research.{" "}
+            {l.guidance?.pack.source} · {l.guidance?.pack.id} ·{" "}
             {l.guidance?.pack.license}
           </p>
           {!reviewer && !l.reason && (
@@ -202,7 +206,7 @@ export function LocalJourney({
                     )}
                   </>
                 )}
-                {design && (
+                {design && phase !== "ready" && (
                   <>
                     {l.previous && (
                       <details>
@@ -314,10 +318,12 @@ export function LocalJourney({
                       </button>
                     )}
                     {phase === "ready" && (
-                      <p role="status">
-                        Handoff ready. Frontend and backend can start together.
-                        Integration follows both. No app has been generated.
-                      </p>
+                      <LocalBuild
+                        build={l.build}
+                        available={builder}
+                        digest={c.digest}
+                        act={act}
+                      />
                     )}
                   </>
                 )}
