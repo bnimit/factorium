@@ -10,6 +10,7 @@ export type Handoff = {
   duration_ms?: number;
   micros?: number;
   correction?: boolean;
+  validation?: boolean;
   problem?: string;
   guidance?: string;
   inspectable?: boolean;
@@ -40,7 +41,7 @@ export type Snapshot = {
   verified?: { revision: number };
 };
 export const nameOf = (id: string) =>
-  id === "worker" ? "Docker checks" : labels[ids.indexOf(id)] || id;
+  id === "worker" ? "Local checks" : labels[ids.indexOf(id)] || id;
 
 export function projection(
   raw: Snapshot,
@@ -90,6 +91,8 @@ const paths: Record<string, string> = {
     "M99 105 V161 Q99 174 112 174 H185 Q198 174 198 187 V190 Q198 198 206 198 H215",
   "frontend/worker":
     "M216 206 H206 Q196 206 196 216 V276 Q196 287 185 287 H111 Q99 287 99 299 V309",
+  "worker/frontend":
+    "M130 309 V305 Q130 298 137 298 H197 Q206 298 206 289 V222 Q206 215 214 215 H215",
   "worker/automation": "M182 332 H215",
   "automation/review": "M300 354 V369",
   "review/frontend":
@@ -160,6 +163,23 @@ export function WorkflowCanvas({
     const e = turns.at(-1);
     const previous = e?.correction ? turns.at(-2) : undefined;
     const guidance = e?.guidance ?? previous?.guidance;
+    if (e?.validation)
+      return { turns, e, guidance, state: "Code rejected", tone: "error" };
+    const prior = e && events[e.sequence - 2];
+    if (id === current && id === "frontend" && prior?.validation && !e?.problem)
+      return {
+        turns,
+        e,
+        guidance: prior.guidance,
+        state: "Repairing code",
+        tone: "retry",
+      };
+    if (id === "worker" && turns.some((t) => t.validation)) {
+      if (id === current)
+        return { turns, e, guidance, state: "Rechecking", tone: "retry" };
+      if (e && events[e.sequence]?.stage === "automation")
+        return { turns, e, guidance, state: "Revalidated", tone: "recovered" };
+    }
     if (id === current)
       return {
         turns,

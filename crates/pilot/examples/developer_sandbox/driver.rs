@@ -1,7 +1,7 @@
 //! Server-owned grants. A quote is volatile. A claim is durable before any network I/O.
 use super::*;
 use factorium_domain::{
-    agent_workflow::{Artifacts, Event, NextEffect, OutputProblem, Role, advance},
+    agent_workflow::{Artifacts, CodeRejection, Event, NextEffect, OutputProblem, Role, advance},
     catalog::hash,
 };
 use factorium_pilot::provider::sandbox::{SandboxReply, WorkflowTurn, workflow_templates};
@@ -309,7 +309,7 @@ fn quote(
     let preview = json!({"run":run,"note":note,"base":base,"scope":scope,"first":first.body(),
         "maximum":total,"calls":calls,"repairs":rounds-1,
         "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":usize::from(correction_limit>0),"seconds":seconds,"expires_in":PREVIEW.as_secs(),
-        "inputs":["brief","source","check results","QA and review findings"],
+        "inputs":["brief","source","validation diagnostics","check results","QA and review findings"],
         "automatic_local_execution":true,"retention_seconds":RETENTION.as_secs(),
         "stop":"Cancel prevents new work. Sent requests may still be billed."});
     let id = hash(serde_json::to_vec(&preview)?);
@@ -385,20 +385,14 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
     let r = s.workflow.active.as_mut().context("missing run")?;
     ensure!(r.grant.run == run && r.state == "ready" && r.grant.binding == bound);
     let (provider, rate) = s.connection.as_ref().context("connection")?;
-    // Invalid responses consume calls but never advance the logical turn.
-    let next = r.grant.artifacts.receipts().len();
-    let expected = if next == 0 {
-        Role::Intake
-    } else {
-        [Role::Frontend, Role::Automation, Role::Review][(next - 1) % 3]
-    };
-    ensure!(
-        expected == role && r.effects.len() < r.grant.calls && r.next == NextEffect::Send(role)
-    );
+    // Static rejections return to frontend without QA or review. The domain
+    // transition selects the next role and input() validates its prerequisites.
+    let first = r.grant.artifacts.receipts().is_empty();
+    ensure!(r.effects.len() < r.grant.calls && r.next == NextEffect::Send(role));
     let turn = rate.workflow_attempt(&r.grant.artifacts, role, r.correcting.clone())?;
     let body = hash(serde_json::to_vec(turn.body())?);
-    ensure!(next != 0 || r.correcting.is_some() || body == r.grant.first);
-    let round = next.div_ceil(3);
+    ensure!(!first || r.correcting.is_some() || body == r.grant.first);
+    let round = r.grant.artifacts.versions().count() + usize::from(role == Role::Frontend);
     let effect = hash(serde_json::to_vec(&(
         run,
         round,
@@ -1014,8 +1008,22 @@ async fn drive(app: &App, run: &str) -> Result<()> {
                     r.stop(now, "stale_checks");
                     return Ok(());
                 }
-                let step = evidence
-                    .and_then(|report| advance(r.grant.artifacts.clone(), Event::Checked(report)));
+                let event = match evidence {
+                    Ok(report) => Event::Checked(report),
+                    Err(err) => {
+                        let Some(issue) = err.downcast_ref::<CodeRejection>().copied() else {
+                            r.stop(now, "inconclusive_checks");
+                            return Ok(());
+                        };
+                        let transition =
+                            r.transitions.last_mut().context("validation transition")?;
+                        transition["problem"] = json!(issue.rule);
+                        transition["guidance"] = json!(issue.to_string());
+                        transition["validation"] = json!(true);
+                        Event::Rejected(subject, issue)
+                    }
+                };
+                let step = advance(r.grant.artifacts.clone(), event);
                 match step {
                     Ok(step) => r.apply(now, step),
                     Err(_) => r.stop(now, "inconclusive_checks"),

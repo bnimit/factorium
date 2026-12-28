@@ -1,8 +1,10 @@
 //! Volatile, version-bound handoffs for one local module. Only the host sets provenance.
+mod validation;
 use crate::{catalog::hash, discovery::text};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use validation::CodeRejection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -109,6 +111,7 @@ pub struct Receipt {
 struct Round {
     plan: Vec<Example>,
     candidate: CandidateV1,
+    rejection: Option<CodeRejection>,
     checks: Option<Checks>,
     automation: Option<AssessmentV1>,
     review: Option<AssessmentV1>,
@@ -492,7 +495,7 @@ impl Artifacts {
     }
     pub fn check_plan(&self) -> Result<(&str, &[Example])> {
         let round = self.rounds.last().context("missing candidate")?;
-        ensure!(round.checks.is_none());
+        ensure!(round.checks.is_none() && round.rejection.is_none());
         Ok((&round.candidate.source, &round.plan))
     }
     pub fn candidate_subject(&self) -> Result<Subject> {
@@ -551,6 +554,22 @@ impl Artifacts {
         })
     }
 
+    // A static rejection has no replay or assessment. Preserve the exact test plan
+    // and any earlier findings the rejected revision was already meant to address.
+    fn validation_ids(round: &Round) -> Vec<String> {
+        let mut ids = round.candidate.addressed.clone();
+        if !ids.iter().any(|id| id == "validation") {
+            ids.push("validation".into());
+        }
+        ids
+    }
+    fn previous_assessment(&self) -> Option<&Round> {
+        self.rounds
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|r| r.rejection.is_none())
+    }
     /// Independent assessors only receive the sealed candidate and common evidence.
     pub fn input(&self, role: Role) -> Result<Value> {
         let payload = match role {
@@ -564,6 +583,13 @@ impl Artifacts {
                     && !conflicting(b)));
                 if self.rounds.is_empty() {
                     json!({"note":self.note,"brief":self.brief,"base":self.base})
+                } else if let Some(r) = self.rounds.last().filter(|r| r.rejection.is_some()) {
+                    ensure!(self.rounds.len() < 4);
+                    let base = self.brief.as_ref().context("brief")?.examples.len();
+                    json!({"parent":self.candidate_subject()?,"source":r.candidate.source,
+                        "note":self.note,"brief":self.brief,
+                        "validation":r.rejection.map(CodeRejection::detail),
+                        "finding_ids":Self::validation_ids(r),"regressions":&r.plan[base..]})
                 } else {
                     serde_json::to_value(self.repair_input(&self.candidate_subject()?)?)?
                 }
@@ -580,7 +606,7 @@ impl Artifacts {
                 if r.plan.len() > base {
                     input["regressions"] = json!(&r.plan[base..]);
                 }
-                if let Some(parent) = self.rounds.iter().rev().nth(1) {
+                if let Some(parent) = self.previous_assessment() {
                     input["prior_blockers"] = json!(parent.blockers(role)?);
                 }
                 input
@@ -613,28 +639,29 @@ impl Artifacts {
                 let candidate: CandidateV1 = parse_output(role, bytes)?;
                 check_text(&candidate.source, 1024, "candidate_source", "source")?;
                 let mut plan = self.brief.as_ref().context("brief")?.examples.clone();
-                if self.rounds.is_empty() {
-                    ensure!(
-                        candidate.addressed.is_empty(),
-                        issue(
-                            "candidate_addressed",
-                            "Set addressed to [] on first build or copy finding_ids in order for repair."
-                        )
-                    );
+                let expected = if let Some(previous) = self.rounds.last() {
+                    if previous.rejection.is_some() {
+                        plan = previous.plan.clone();
+                        Self::validation_ids(previous)
+                    } else {
+                        let packet = self.repair_input(&self.candidate_subject()?)?;
+                        plan.extend(packet.regressions);
+                        packet.finding_ids
+                    }
                 } else {
-                    let packet = self.repair_input(&self.candidate_subject()?)?;
-                    ensure!(
-                        candidate.addressed == packet.finding_ids,
-                        issue(
-                            "candidate_addressed",
-                            "Set addressed to [] on first build or copy finding_ids in order for repair."
-                        )
-                    );
-                    plan.extend(packet.regressions);
-                }
+                    vec![]
+                };
+                ensure!(
+                    candidate.addressed == expected,
+                    issue(
+                        "candidate_addressed",
+                        "Set addressed to [] on first build or copy finding_ids in order for repair."
+                    )
+                );
                 self.rounds.push(Round {
                     plan,
                     candidate,
+                    rejection: None,
                     checks: None,
                     automation: None,
                     review: None,
@@ -666,6 +693,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Event<'a> {
     Reply(Receipt, &'a str),
     Checked(Checks),
+    Rejected(Subject, CodeRejection),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NextEffect {
@@ -723,6 +751,7 @@ impl Artifacts {
         Ok(json!({"revision":revision,"source":round.candidate.source,
             "digest":hash(&round.candidate.source),"parent":parent.map(hash),
             "addressed":round.candidate.addressed,"checks":round.checks,
+            "validation":round.rejection.map(CodeRejection::detail),
             "automation":round.automation,"review":round.review}))
     }
     pub fn versions(&self) -> impl Iterator<Item = &str> {
@@ -786,7 +815,7 @@ impl Artifacts {
         }
         .as_ref()
         .context("assessment")?;
-        let Some(parent) = self.rounds.iter().rev().nth(1) else {
+        let Some(parent) = self.previous_assessment() else {
             return Ok(a.resolved.is_empty());
         };
         let prior = parent.blockers(role)?;
@@ -835,7 +864,13 @@ impl Artifacts {
         if self.regressions().is_err() {
             return Ok(Stop("needs_decision"));
         }
-        for earlier in self.rounds.iter().rev().skip(1) {
+        for earlier in self
+            .rounds
+            .iter()
+            .rev()
+            .skip(1)
+            .filter(|r| r.rejection.is_none())
+        {
             if earlier.failures()?.is_subset(&failures) {
                 return Ok(Stop("no_progress"));
             }
@@ -849,6 +884,16 @@ impl Artifacts {
 pub fn advance(mut state: Artifacts, event: Event<'_>) -> Result<(Artifacts, NextEffect)> {
     use NextEffect::*;
     let next = match event {
+        Event::Rejected(subject, issue) => {
+            ensure!(subject == state.candidate_subject()?);
+            ensure!(issue.fits(state.check_plan()?.0));
+            state.rounds.last_mut().context("candidate")?.rejection = Some(issue);
+            if state.rounds.len() >= 4 {
+                Stop("repair_limit")
+            } else {
+                Send(Role::Frontend)
+            }
+        }
         Event::Checked(report) => {
             state.record_checks(report)?;
             Send(Role::Automation)

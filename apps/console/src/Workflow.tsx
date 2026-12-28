@@ -22,6 +22,7 @@ type Version = {
   digest: string;
   parent?: string;
   addressed: string[];
+  validation?: { rule: string; line: number; column: number; guidance: string };
   checks?: { failed: string[]; observations: string[] };
   automation?: Assessment;
   review?: Assessment;
@@ -53,7 +54,8 @@ type Props = {
 const tasks: Record<string, string> = {
   intake: "Turn the idea into testable examples and flag unsupported requests.",
   frontend: "Write the module or revise its exact parent using the findings.",
-  worker: "Replay each example twice and compare every state and screen.",
+  worker:
+    "Validate the source, then replay each example twice and compare every state and screen.",
   automation: "Check observed behavior against the agreed examples.",
   review: "Review correctness and replay independently of QA.",
 };
@@ -82,7 +84,7 @@ const outcomes: Record<string, string> = {
   accounting: "Check the checkout balance before continuing.",
   invalid_reply: "A reply failed validation. Review the request history.",
   inconclusive_checks:
-    "Could not verify this module. Check the module format and local Docker.",
+    "Local checks could not finish. Check the worker and Docker before retrying.",
   worker_unavailable:
     "Check local Docker, the pinned image and console dependencies.",
   claim_failed:
@@ -219,6 +221,11 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
                 reply stops the run.
               </>
             )}
+          </li>
+          <li>
+            <strong>Code is checked before Docker.</strong> Invalid source goes
+            back to frontend for a paid repair if limits allow. QA and review
+            wait for the replacement to pass validation.
           </li>
           <li>
             <strong>Generated code runs automatically.</strong> Tests run on
@@ -424,11 +431,14 @@ export function Workflow({
   }
   const available = connected && !s.held && !lost && !pending && !active;
   const hasRun = !!s.run;
-  const phase = checking
-    ? "Checking local Docker"
-    : last
-      ? nameOf(last.stage)
-      : "Preparing";
+  const repairing = last?.stage === "frontend" && events.at(-2)?.validation;
+  const phase = repairing
+    ? "Frontend · Repairing code"
+    : checking
+      ? "Checking local Docker"
+      : last
+        ? nameOf(last.stage)
+        : "Preparing";
   return (
     <div className="workflow">
       {error && (
@@ -595,8 +605,11 @@ export function Workflow({
               </p>
               {!active && last?.guidance && (
                 <p>
-                  <strong>{nameOf(last.stage)} · Reply rejected</strong> ·{" "}
-                  {last.guidance}
+                  <strong>
+                    {nameOf(last.stage)} ·{" "}
+                    {last.validation ? "Code rejected" : "Reply rejected"}
+                  </strong>{" "}
+                  · {last.guidance}
                 </p>
               )}
               {s.note && <p>{s.note}</p>}
@@ -691,6 +704,8 @@ export function Workflow({
                 " · " +
                 (report.findings[0]?.fix || "No findings")
               );
+            if (id === "worker" && s.state === "inconclusive_checks")
+              return outcomes.inconclusive_checks;
             if (id === "worker" && version?.checks)
               return version.checks.failed.length
                 ? "Failed · " + version.checks.failed.join(", ")
@@ -763,11 +778,17 @@ export function Workflow({
                 <pre>{JSON.stringify(s.brief, null, 2)}</pre>
               </details>
             )}
-            {chosen && (role === "automation" || role === "review") && (
-              <Findings
-                report={chosen[role]}
-                label={role === "automation" ? "QA findings" : "code review"}
-              />
+            {chosen?.validation &&
+            (role === "automation" || role === "review") ? (
+              <p>Skipped because the source failed validation.</p>
+            ) : (
+              chosen &&
+              (role === "automation" || role === "review") && (
+                <Findings
+                  report={chosen[role]}
+                  label={role === "automation" ? "QA findings" : "code review"}
+                />
+              )
             )}
             {chosen && role === "frontend" && (
               <>
@@ -777,14 +798,20 @@ export function Workflow({
                 {prev && (
                   <details>
                     <summary>Repair input</summary>
-                    <Findings
-                      report={prev.automation}
-                      label="previous QA findings"
-                    />
-                    <Findings
-                      report={prev.review}
-                      label="previous code review"
-                    />
+                    {prev.validation ? (
+                      <p>{prev.validation.guidance}</p>
+                    ) : (
+                      <>
+                        <Findings
+                          report={prev.automation}
+                          label="previous QA findings"
+                        />
+                        <Findings
+                          report={prev.review}
+                          label="previous code review"
+                        />
+                      </>
+                    )}
                   </details>
                 )}
               </>
@@ -793,9 +820,13 @@ export function Workflow({
               <div className="output-heading">
                 <p>
                   Checks ·{" "}
-                  {chosen.checks
-                    ? chosen.checks.failed.join(", ") || "Passed"
-                    : "Pending"}{" "}
+                  {chosen.validation
+                    ? "Code rejected before Docker"
+                    : chosen.checks
+                      ? chosen.checks.failed.join(", ") || "Passed"
+                      : !active
+                        ? "Incomplete"
+                        : "Pending"}{" "}
                   {chosen.checks?.observations.join(" · ")}
                 </p>
                 {chosen.checks && (
@@ -827,6 +858,7 @@ export function Workflow({
                         stage,
                         revision,
                         correction,
+                        validation,
                         elapsed_ms,
                         duration_ms,
                         micros,
@@ -837,6 +869,7 @@ export function Workflow({
                         stage,
                         revision,
                         correction,
+                        validation,
                         elapsed_ms,
                         duration_ms,
                         micros,
@@ -867,9 +900,11 @@ export function Workflow({
                     <span>
                       {e.correction
                         ? "Correct reply · "
-                        : i
-                          ? nameOf(events[i - 1].stage) + " → "
-                          : ""}
+                        : events[i - 1]?.validation
+                          ? "Repair code · "
+                          : i
+                            ? nameOf(events[i - 1].stage) + " → "
+                            : ""}
                       {nameOf(e.stage)}
                       {e.problem && <small> · {e.problem}</small>}
                     </span>
@@ -930,6 +965,12 @@ export function Workflow({
               )}
             </div>
           </div>
+          {chosen.validation && (
+            <div className="wf-rejection">
+              <strong>Code rejected before Docker · Original source</strong>
+              <p>{chosen.validation.guidance}</p>
+            </div>
+          )}
           {compare && prev ? (
             <Diff
               a={prev.source}

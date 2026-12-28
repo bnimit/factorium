@@ -92,6 +92,22 @@ export async function workflowBrowser(browser, url) {
           },
         ];
       }
+      if (mode === "validation") {
+        transitions = [
+          events[0],
+          events[1],
+          {
+            ...events[2],
+            validation: true,
+            problem: "json_stringify",
+            guidance:
+              "app.mjs line 1, column 44. JSON.stringify is unsupported.",
+          },
+          ...events
+            .slice(5, count + 2)
+            .map((e, i) => ({ ...e, sequence: i + 4 })),
+        ];
+      }
       if (mode === "reverse") transitions.reverse();
       if (mode === "duplicate") transitions.splice(2, 0, events[1]);
       if (mode === "gap") transitions.splice(1, 1);
@@ -485,6 +501,29 @@ export async function workflowBrowser(browser, url) {
     await btn("Hide reply 2").click();
     assert.equal(await page.getByText(/Private fixture/).count(), 0);
     assert.equal(starts, 2);
+    mode = "validation";
+    count = 4;
+    state = "sending";
+    await page.reload();
+    const localChecks = graph.locator('[data-stage="worker"]');
+    await localChecks.getByText("Code rejected").waitFor();
+    await graph
+      .locator('[data-agent="frontend"]')
+      .getByText("Repairing code")
+      .waitFor();
+    await localChecks.focus();
+    await tip.getByText(/JSON.stringify is unsupported/).waitFor();
+    await page.keyboard.press("Escape");
+    if (process.env.SANDBOX_SCREENSHOTS) {
+      await page
+        .locator(".wf-map")
+        .screenshot({
+          path: join(process.env.SANDBOX_SCREENSHOTS, "repair.png"),
+        });
+    }
+    count = 7;
+    state = "verified";
+    await localChecks.getByText("Revalidated").waitFor();
     assert.deepEqual(errors, []);
   } finally {
     releaseStart();

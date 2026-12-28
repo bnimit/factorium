@@ -14,6 +14,48 @@ export function update(s,a){return {n:(s.n||0)+2}}"""
 
 
 class WorkerTests(unittest.TestCase):
+    def test_code_rejection_is_distinct_from_worker_failure(self):
+        def run(source):
+            return subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    str(Path(worker.__file__)),
+                    worker.LOCAL,
+                    "--trace",
+                ],
+                input=json.dumps({"source": source, "labels": [], "clock": 0}),
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=5,
+            )
+
+        for source, rule in [
+            (SAMPLE.replace("String(s.n||0)", "JSON.stringify(s)"), "json_stringify"),
+            (SAMPLE[:-1], "syntax"),
+            (SAMPLE.replace("String(s.n||0)", "s.privateExample()"), "call"),
+            (SAMPLE.replace("s.n||0", "s[variable]"), "index"),
+            (SAMPLE.replace("return {n:", "let k=1;return {n:"), "locals"),
+        ]:
+            with self.subTest(rule=rule):
+                result = run(source)
+                self.assertEqual(result.returncode, 2)
+                issue = json.loads(result.stdout)
+                self.assertEqual(set(issue), {"rule", "line", "column"})
+                self.assertEqual(issue["rule"], rule)
+                self.assertGreaterEqual(issue["line"], 1)
+                self.assertGreaterEqual(issue["column"], 1)
+                if rule == "json_stringify":
+                    self.assertEqual(
+                        issue["column"], source.index("JSON.stringify") + 1
+                    )
+                self.assertNotIn("privateExample", result.stdout)
+        error = run("")
+        self.assertEqual(error.returncode, 1)
+        self.assertFalse(error.stdout)
+
     @unittest.skipUnless(os.getenv("SANDBOX_DOCKER_TEST"), "requires local Docker")
     def test_workflow_hidden_clock(self):
         hidden = SAMPLE.replace("n:(s.n", "stamp:Date.now(),n:(s.n")

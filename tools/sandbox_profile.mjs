@@ -1,6 +1,6 @@
 // Parse only. Generated source runs exclusively in the offline container.
 import ts from "../apps/console/node_modules/typescript/lib/typescript.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const source = readFileSync(0, "utf8");
 const file = ts.createSourceFile(
@@ -11,92 +11,65 @@ const file = ts.createSourceFile(
   ts.ScriptKind.JS,
 );
 const K = ts.SyntaxKind;
-function requireProfile(ok) {
-  if (!ok) process.exit(2);
+const profile = JSON.parse(
+  readFileSync(
+    new URL("../config/sandbox-workflow.json", import.meta.url),
+    "utf8",
+  ),
+).javascript;
+const methods = new Set(profile.methods);
+const operators = new Set(profile.operators);
+const builtins = new Set(profile.builtins);
+// Admit the clock probe solely to let the two-clock replay expose nondeterminism.
+// Never include the probe in generation instructions.
+builtins.add("Date.now");
+
+function requireProfile(ok, rule, node) {
+  if (ok) return;
+  const offset = typeof node === "number" ? node : node.getStart(file);
+  const pos = file.getLineAndCharacterOfPosition(offset);
+  writeFileSync(
+    1,
+    JSON.stringify({ rule, line: pos.line + 1, column: pos.character + 1 }),
+  );
+  process.exit(2);
 }
-const methods = new Set([
-  "slice",
-  "reverse",
-  "map",
-  "filter",
-  "join",
-  "concat",
-  "includes",
-  "indexOf",
-  "toLowerCase",
-  "toUpperCase",
-  "trim",
-  "reduce",
-  "at",
-  "startsWith",
-  "endsWith",
-  "split",
-  "replace",
-  "toString",
-  "toFixed",
-]);
-const operators = new Set([
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "**",
-  "===",
-  "!==",
-  "==",
-  "!=",
-  "<",
-  "<=",
-  ">",
-  ">=",
-  "||",
-  "&&",
-  "??",
-]);
 function name(n) {
   requireProfile(
     ts.isIdentifier(n) &&
       !["constructor", "__proto__", "prototype"].includes(n.text),
+    "identifier",
+    n,
   );
   return n.text;
 }
 function parameters(fn, scope) {
   const local = new Set(scope);
   for (const p of fn.parameters) {
-    requireProfile(!p.initializer && !p.dotDotDotToken);
+    requireProfile(!p.initializer && !p.dotDotDotToken, "parameters", p);
     local.add(name(p.name));
   }
   return local;
 }
 function inspect(n, scope) {
   const visit = (x) => inspect(x, scope);
-  if (ts.isIdentifier(n)) return requireProfile(scope.has(name(n)));
+  if (ts.isIdentifier(n)) return requireProfile(scope.has(name(n)), "scope", n);
   if (ts.isPropertyAccessExpression(n)) {
     name(n.name);
     return visit(n.expression);
   }
   if (ts.isElementAccessExpression(n)) {
-    requireProfile(ts.isNumericLiteral(n.argumentExpression));
+    requireProfile(ts.isNumericLiteral(n.argumentExpression), "index", n);
     return visit(n.expression);
   }
   if (ts.isCallExpression(n)) {
     const callee = n.expression;
-    const builtin = [
-      "String",
-      "Number",
-      "Boolean",
-      "Date.now",
-      "Math.min",
-      "Math.max",
-      "Math.floor",
-      "Math.ceil",
-      "Math.round",
-      "Math.abs",
-    ].includes(callee.getText(file));
+    const builtin = builtins.has(callee.getText(file));
     if (!builtin) {
       requireProfile(
         ts.isPropertyAccessExpression(callee) && methods.has(name(callee.name)),
+        callee.getText(file) === "JSON.stringify" ? "json_stringify" : "call",
+        callee,
       );
       visit(callee.expression);
     }
@@ -104,11 +77,11 @@ function inspect(n, scope) {
   }
   if (ts.isPropertyAssignment(n)) {
     if (!ts.isStringLiteral(n.name)) name(n.name);
-    requireProfile(n.name.text !== "__proto__");
+    requireProfile(n.name.text !== "__proto__", "identifier", n.name);
     return visit(n.initializer);
   }
   if (ts.isArrowFunction(n)) {
-    requireProfile(!n.modifiers);
+    requireProfile(!n.modifiers, "parameters", n);
     return inspect(n.body, parameters(n, scope));
   }
   if (ts.isBlock(n)) {
@@ -118,9 +91,13 @@ function inspect(n, scope) {
         inspect(stmt, local);
         continue;
       }
-      requireProfile(stmt.declarationList.flags & ts.NodeFlags.Const);
+      requireProfile(
+        stmt.declarationList.flags & ts.NodeFlags.Const,
+        "locals",
+        stmt,
+      );
       for (const d of stmt.declarationList.declarations) {
-        requireProfile(d.initializer);
+        requireProfile(d.initializer, "locals", d);
         inspect(d.initializer, local);
         local.add(name(d.name));
       }
@@ -128,13 +105,19 @@ function inspect(n, scope) {
     return;
   }
   if (ts.isBinaryExpression(n)) {
-    requireProfile(operators.has(n.operatorToken.getText(file)));
+    requireProfile(
+      operators.has(n.operatorToken.getText(file)),
+      "operator",
+      n.operatorToken,
+    );
     visit(n.left);
     return visit(n.right);
   }
   if (ts.isPrefixUnaryExpression(n)) {
     requireProfile(
       [K.PlusToken, K.MinusToken, K.ExclamationToken].includes(n.operator),
+      "operator",
+      n,
     );
     return visit(n.operand);
   }
@@ -164,12 +147,15 @@ function inspect(n, scope) {
       K.TemplateSpan,
       K.NoSubstitutionTemplateLiteral,
     ].includes(n.kind),
+    "construct",
+    n,
   );
   ts.forEachChild(n, (child) => {
     visit(child);
   });
 }
-requireProfile(!file.parseDiagnostics.length);
+if (file.parseDiagnostics.length)
+  requireProfile(false, "syntax", file.parseDiagnostics[0].start ?? 0);
 const missing = new Set(["view", "update"]);
 for (const fn of file.statements) {
   if (ts.isEmptyStatement(fn)) continue;
@@ -182,7 +168,9 @@ for (const fn of file.statements) {
       !fn.asteriskToken &&
       fn.body &&
       fn.parameters.length <= 2,
+    "exports",
+    fn,
   );
   inspect(fn.body, parameters(fn, []));
 }
-requireProfile(!missing.size);
+requireProfile(!missing.size, "exports", 0);

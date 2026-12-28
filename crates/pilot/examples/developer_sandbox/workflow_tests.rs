@@ -156,11 +156,12 @@ async fn workflow_rechecks_real_clock_failure_even_after_two_passes() {
     assert_eq!(end["transitions"].as_array().unwrap().len(), 9);
     let (end, turns) = journey(
         vec![brief(), candidate("import './other.mjs'", &[])],
-        1,
+        0,
         true,
     )
     .await;
-    assert_eq!(end["state"], "inconclusive_checks");
+    assert_eq!(end["state"], "repair_limit");
+    assert_eq!(end["transitions"][2]["problem"], "exports");
     assert_eq!(turns.len(), 2);
 }
 
@@ -376,6 +377,7 @@ async fn workflow_journal_journey() -> Result<()> {
         {"actions":vec!["Happy";32],"field":"body","comparison":"equals","expected":"Happy 32, Neutral 0, Sad 0. Recent Happy, Happy, Happy, Happy, Happy"}
     ]);
     let source = "export function view(s){const e=s.list||[];const labels=['Happy','Neutral','Sad'];return {title:'Journal',body:labels.map(m=>m+' '+e.filter(x=>x===m).length).join(', ')+(e.length?'. Recent '+e.slice(-5).reverse().join(', '):''),actions:labels}} export function update(s,a){return {list:[...(s.list||[]),a]}}";
+    let invalid = source.replace("title:'Journal'", "title:JSON.stringify(s)");
     let hidden = source.replace("{list:", "{stamp:Date.now(),list:");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let host = listener.local_addr()?.to_string();
@@ -383,7 +385,8 @@ async fn workflow_journal_journey() -> Result<()> {
         vec![
             malformed_brief(),
             plan,
-            candidate(&hidden, &[]),
+            candidate(&invalid, &[]),
+            candidate(&hidden, &["validation"]),
             pass(&[]),
             pass(&[]),
             candidate(source, &[]),
@@ -433,19 +436,22 @@ async fn workflow_journal_journey() -> Result<()> {
     );
     assert!(result);
     let turns = log.lock().await;
-    assert_eq!(turns.len(), 8);
+    assert_eq!(turns.len(), 9);
     assert_eq!(turns[0], turns[1]);
     assert_eq!(turns[0].1["note"], note);
-    assert_eq!(turns[5].1["checks"]["failed"], json!(["replay"]));
-    assert_eq!(turns[5].1["source"], hidden);
-    assert_eq!(turns[6].1["checks"]["failed"], json!([]));
-    assert_eq!(turns[6].1, turns[7].1);
+    assert_eq!(turns[6].1["checks"]["failed"], json!(["replay"]));
+    assert_eq!(turns[3].1["source"], invalid);
+    assert_eq!(turns[3].1["validation"]["rule"], "json_stringify");
+    assert_eq!(turns[6].1["source"], hidden);
+    assert_eq!(turns[7].1["checks"]["failed"], json!([]));
+    assert_eq!(turns[7].1, turns[8].1);
     assert_eq!(end["state"], "verified");
     assert_eq!(end["corrections"], 1);
     assert_eq!(end["checks"], 2);
-    assert_eq!(end["spent"], 36000);
+    assert_eq!(end["versions"], 3);
+    assert_eq!(end["spent"], 40500);
     assert_eq!(end["held"], 0);
-    assert_eq!(timings.len(), 10);
+    assert_eq!(timings.len(), 12);
     assert!(timings.iter().all(|(_, ms)| ms.is_u64()));
     Ok(())
 }
@@ -668,4 +674,248 @@ async fn workflow_feedback_inspection_is_explicit_and_run_bound() {
     control(Control::Clear { run: run.into() }).await.unwrap();
     assert!(inspect(run, 1).await.is_err());
     server.abort();
+}
+
+#[tokio::test]
+async fn workflow_static_repair_uses_one_grant() {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return;
+    }
+    let invalid = GOOD.replace("String(s.n||0)", "JSON.stringify(s)");
+    let cost = tariff(CLAUDE).unwrap().maximum().unwrap();
+    for (budget, repairs) in [(cost * 7 - 1, 3), (cost * 13, 0)] {
+        let (end, turns) = budget_journey(
+            vec![brief(), candidate(&invalid, &[])],
+            repairs,
+            true,
+            budget,
+        )
+        .await;
+        assert_eq!(end["state"], "repair_limit");
+        assert_eq!(turns.len(), 2);
+        assert_eq!(end["held"], 0);
+        assert_eq!(end["checks"], 0);
+        assert_eq!(end["transitions"][2]["problem"], "json_stringify");
+    }
+    let (end, turns) = journey(
+        vec![
+            brief(),
+            candidate(&invalid, &[]),
+            candidate(GOOD, &["validation"]),
+            pass(&[]),
+            pass(&[]),
+        ],
+        1,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["verified"]["revision"], 2);
+    assert_eq!(end["checks"], 1);
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(end["spent"], 5 * 4500);
+    assert_eq!(end["held"], 0);
+    assert_eq!(
+        turns.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+        ["intake", "frontend", "frontend", "automation", "review"]
+    );
+    let input = &turns[2].1;
+    assert_eq!(input["source"], invalid);
+    assert_eq!(
+        input["parent"]["source_digest"],
+        factorium_domain::catalog::hash(&invalid)
+    );
+    assert_eq!(input["brief"], brief());
+    assert!(
+        input["validation"]["guidance"]
+            .as_str()
+            .unwrap()
+            .contains("JSON.stringify")
+    );
+    assert_eq!(input["finding_ids"], json!(["validation"]));
+    assert!(input.get("checks").is_none());
+    assert_eq!(turns[3].1, turns[4].1);
+    assert_eq!(turns[3].1["candidate"], GOOD);
+}
+
+#[tokio::test]
+async fn workflow_static_repair_preserves_prior_review() {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return;
+    }
+    let bad = GOOD.replace("String(s.n||0)", "JSON.stringify(s)");
+    let (end, turns) = journey(
+        vec![
+            brief(),
+            candidate(BAD, &[]),
+            pass(&[]),
+            regression(2),
+            candidate(&bad, &["review-1"]),
+            candidate(GOOD, &["review-1", "validation"]),
+            pass(&[]),
+            pass(&["review-1"]),
+        ],
+        2,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(turns[5].1["finding_ids"], json!(["review-1", "validation"]));
+    assert_eq!(turns[5].1["regressions"], turns[4].1["regressions"]);
+    assert_eq!(
+        turns[7].1["regressions"][0]["actions"],
+        json!(["Add", "Add"])
+    );
+    assert_eq!(
+        turns[7].1["prior_blockers"]["review-1"]["criterion"],
+        "replay"
+    );
+    assert_eq!(end["checks"], 2);
+    assert_eq!(end["versions"], 3);
+}
+
+#[test]
+fn workflow_static_contract_for_both_providers() {
+    for model in [OPENAI, CLAUDE] {
+        let rate = tariff(model).unwrap();
+        let mut run = Artifacts::new(nonce(), "Count taps".into(), None).unwrap();
+        let mut reply = workflow_answer(brief());
+        reply.usage.as_mut().unwrap().micros = rate.charge(100, 50).unwrap();
+        if model == OPENAI {
+            reply.stop = Some("completed");
+        }
+        rate.workflow_body(&run, Role::Intake)
+            .unwrap()
+            .capture(&mut run, &reply)
+            .unwrap();
+        let turn = rate.workflow_body(&run, Role::Frontend).unwrap();
+        let system = turn.body()[if model == OPENAI {
+            "instructions"
+        } else {
+            "system"
+        }]
+        .as_str()
+        .unwrap();
+        for required in [
+            "JSON.stringify",
+            "join",
+            "Math.floor",
+            "numeric",
+            "1024",
+            "startsWith",
+        ] {
+            assert!(system.contains(required), "{required}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn workflow_static_repeated_invalid_code_stops() {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return;
+    }
+    let invalid = GOOD.replace("String(s.n||0)", "JSON.stringify(s)");
+    let (end, turns) = journey(
+        vec![
+            brief(),
+            candidate(&invalid, &[]),
+            candidate(&invalid, &["validation"]),
+        ],
+        3,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "repeated_source");
+    assert_eq!(end["checks"], 0);
+    assert_eq!(end["held"], 0);
+    assert_eq!(turns.len(), 3);
+}
+
+#[tokio::test]
+async fn workflow_static_worker_failure_never_orders_repair() {
+    let (app, log, server) =
+        scripted(vec![brief(), candidate(GOOD, &[])], false, String::new()).await;
+    app.session.lock().await.workflow.test_check = Some(|_| anyhow::bail!("worker unavailable"));
+    let control = |cmd| driver::control(app.clone(), cmd, || Ok(None));
+    let q = control(Control::Preview {
+        note: "Count taps".into(),
+        base: None,
+        repairs: 3,
+        correct: true,
+        seconds: 600,
+        limit: 1_000_000,
+    })
+    .await
+    .unwrap();
+    let end = control(Control::Start {
+        id: q["id"].as_str().unwrap().into(),
+    })
+    .await
+    .unwrap();
+    server.abort();
+    assert_eq!(end["state"], "inconclusive_checks");
+    assert_eq!(end["held"], 0);
+    assert_eq!(end["versions"], 1);
+    assert!(end["transitions"][2].get("validation").is_none());
+    assert_eq!(log.lock().await.len(), 2);
+}
+
+#[test]
+fn workflow_static_rejection_is_bound_to_pending_check() -> Result<()> {
+    use factorium_domain::agent_workflow::{Artifacts, Event, NextEffect, Receipt, Role, advance};
+    let mut run = Artifacts::new("run".into(), "Count taps".into(), None)?;
+    for (role, reply) in [
+        (Role::Intake, brief()),
+        (Role::Frontend, candidate(GOOD, &[])),
+    ] {
+        let receipt = Receipt {
+            role,
+            input_digest: run.input_digest(role)?,
+            prompt_digest: "prompt".into(),
+            model: CLAUDE.into(),
+            request_digest: "request".into(),
+            micros: 4500,
+        };
+        run.validate_output(receipt, &reply.to_string())?;
+    }
+    let issue = serde_json::from_value(json!({"rule":"syntax","line":1,"column":3}))?;
+    let subject = run.candidate_subject()?;
+    let mut stale = subject.clone();
+    stale.revision += 1;
+    assert!(advance(run.clone(), Event::Rejected(stale, issue)).is_err());
+    let (run, next) = advance(run, Event::Rejected(subject.clone(), issue))?;
+    assert_eq!(next, NextEffect::Send(Role::Frontend));
+    assert!(run.input(Role::Automation).is_err());
+    assert!(advance(run, Event::Rejected(subject, issue)).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_static_rejections_exhaust_repairs_even_with_unused_calls() {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return;
+    }
+    let (end, turns) = journey(
+        vec![
+            brief(),
+            candidate("invalid1", &[]),
+            candidate("missing addressed", &[]),
+            candidate("invalid2", &["validation"]),
+            candidate("invalid3", &["validation"]),
+            candidate("invalid4", &["validation"]),
+        ],
+        3,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "repair_limit");
+    assert_eq!(end["versions"], 4);
+    assert_eq!(end["corrections"], 1);
+    assert_eq!(end["checks"], 0);
+    assert_eq!(turns.len(), 6);
+    assert_eq!(turns[2], turns[3]);
+    assert_eq!(turns[5].1["source"], "invalid3");
+    assert_eq!(turns[5].1["finding_ids"], json!(["validation"]));
+    assert_eq!(end["spent"], 6 * 4500);
+    assert_eq!(end["held"], 0);
 }

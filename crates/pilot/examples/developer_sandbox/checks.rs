@@ -1,14 +1,14 @@
 //! Compare two fresh local executions. Never send expectations to the worker.
 use super::*;
 use factorium_domain::{
-    agent_workflow::{Artifacts, Checks, Example},
+    agent_workflow::{Artifacts, Checks, CodeRejection, Example},
     catalog::hash,
 };
 use std::io::Read;
 use tokio::sync::oneshot;
 
 pub(super) const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-const FILES: [(&str, &[u8]); 3] = [
+const FILES: [(&str, &[u8]); 4] = [
     (
         "tools/sandbox_worker.py",
         include_bytes!("../../../../tools/sandbox_worker.py"),
@@ -20,6 +20,10 @@ const FILES: [(&str, &[u8]); 3] = [
     (
         "tools/sandbox_profile.mjs",
         include_bytes!("../../../../tools/sandbox_profile.mjs"),
+    ),
+    (
+        "config/sandbox-workflow.json",
+        include_bytes!("../../../../config/sandbox-workflow.json"),
     ),
 ];
 pub(super) fn runner_digest() -> String {
@@ -83,9 +87,22 @@ fn parse(bytes: &[u8], count: usize) -> Result<Trace> {
     Ok(t)
 }
 
+// Only a clean parser rejection before the first container can request repair.
+// Any disagreement after replay begins is an infrastructure error.
+fn rejection(bytes: &[u8], source: &str) -> Result<CodeRejection> {
+    ensure!(bytes.len() <= 128);
+    let issue: CodeRejection = serde_json::from_slice(bytes)?;
+    ensure!(
+        issue.fits(source)
+            && serde_json::from_slice::<Value>(bytes)? == serde_json::to_value(issue)?
+    );
+    Ok(issue)
+}
+
 async fn replay(
     source: &str,
     case: &Example,
+    first_case: bool,
     clock: u8,
     deadline: Instant,
     cancel: &mut oneshot::Receiver<()>,
@@ -110,7 +127,7 @@ async fn replay(
         .stderr(Stdio::null())
         .spawn()?;
     let mut owner = child.stdin.take().context("worker pipe")?;
-    let mut wait = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+    let mut wait = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut out = Vec::new();
         let read = child
             .stdout
@@ -120,8 +137,7 @@ async fn replay(
             .read_to_end(&mut out);
         let status = child.wait()?;
         read?;
-        ensure!(status.success(), "worker refused or execution unavailable");
-        Ok(out)
+        Ok((status, out))
     });
     let sent = owner.write_all(&data).and_then(|_| owner.write_all(b"\n"));
     if sent.is_ok() {
@@ -131,7 +147,12 @@ async fn replay(
             _=tokio::time::sleep_until(end.into())=>{},
             output=&mut wait=>{
                 ensure!(Instant::now()<end,"worker deadline");
-                return parse(&output??,case.actions.len())
+                let (status,bytes)=output??;
+                if status.code()==Some(2) && first_case && clock==0 {
+                    return Err(rejection(&bytes,source)?.into());
+                }
+                ensure!(status.success(),"worker refused or execution unavailable");
+                return parse(&bytes,case.actions.len())
             }
         }
     }
@@ -202,8 +223,8 @@ pub async fn check(
     let mut failed = vec![];
     let mut observations = vec![];
     for (i, case) in plan.iter().enumerate() {
-        let a = replay(source, case, 0, deadline, &mut cancel).await?;
-        let b = replay(source, case, 1, deadline, &mut cancel).await?;
+        let a = replay(source, case, i == 0, 0, deadline, &mut cancel).await?;
+        let b = replay(source, case, i == 0, 1, deadline, &mut cancel).await?;
         observations.push(compare(case, &format!("AC{}", i + 1), &a, &b, &mut failed)?);
         evidence.push((a, b));
     }
@@ -235,5 +256,22 @@ mod tests {
         assert!(!accepts(&t));
         assert!(parse(&[0; 8193], 0).is_err());
         assert!(parse(br#"{"steps":[],"frame":null,"error":null}"#, 1).is_err());
+    }
+
+    #[test]
+    fn workflow_static_rejection_requires_trusted_rule_and_location() {
+        let source = "💡\r\nabc";
+        let valid = json!({"rule":"syntax","line":1,"column":3});
+        assert!(rejection(&serde_json::to_vec(&valid).unwrap(), source).is_ok());
+        for invalid in [
+            json!({"rule":"unknown","line":1,"column":1}),
+            json!({"rule":"syntax","line":2,"column":1,"guidance":"untrusted"}),
+            json!({"rule":"syntax","line":0,"column":1}),
+            json!({"rule":"syntax","line":3,"column":1}),
+            json!({"rule":"syntax","line":2,"column":0}),
+            json!({"rule":"syntax","line":1,"column":4}),
+        ] {
+            assert!(rejection(&serde_json::to_vec(&invalid).unwrap(), source).is_err());
+        }
     }
 }

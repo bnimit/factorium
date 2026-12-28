@@ -271,7 +271,7 @@ pub fn workflow_templates() -> Result<Value> {
                 .as_str()
                 .context("assessment prompt")?,
         };
-        let system = format!(
+        let mut system = format!(
             "Role {id} v{}, workflow v{}. {} {} {} {} {}",
             agent["version"],
             directives["version"],
@@ -285,6 +285,10 @@ pub fn workflow_templates() -> Result<Value> {
             directives[id].as_str().context("directive")?,
             extra
         );
+        if stage == Role::Frontend {
+            system.push_str(" Allowed JavaScript: ");
+            system.push_str(&directives["javascript"].to_string());
+        }
         templates[id] =
             json!({"system":system,"schema":workflow_schema(stage),"correction":CORRECT});
     }
@@ -323,7 +327,7 @@ impl Tariff {
         let input = serde_json::to_string(&run.input(role)?)?;
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v4");
+            format["name"] = json!("workflow_v5");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":MAX_OUTPUT,
                 "instructions":template["system"],"input":input,"text":{"format":format}})

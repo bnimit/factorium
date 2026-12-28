@@ -46,8 +46,8 @@ try {
     await page.locator(".wf-status").innerText(),
   );
   assert.match(await page.locator(".wf-status").innerText(), /Test fixture/);
-  assert.equal(await page.locator("[data-event]").count(), 10);
-  assert.match(await page.locator(".wf-stats").innerText(), /8 \/ 13/);
+  assert.equal(await page.locator("[data-event]").count(), 12);
+  assert.match(await page.locator(".wf-stats").innerText(), /9 \/ 13/);
   assert.equal(await page.locator('[data-handoff="intake/intake"]').count(), 0);
   assert.match(
     await page.locator('[data-agent="intake"]').innerText(),
@@ -57,15 +57,35 @@ try {
     await page.locator(".wf-stats").innerText(),
     /Corrections\s*1 \/ 4/,
   );
-  assert.match(await page.locator(".wf-stats").innerText(), /Repairs\s*1 \/ 3/);
+  assert.match(await page.locator(".wf-stats").innerText(), /Repairs\s*2 \/ 3/);
   assert.match(await page.locator(".wf-log").innerText(), /brief_comparison/);
   assert.match(
     await page.locator(".wf-log").innerText(),
     /Correct reply · Intake/,
   );
-  await button("Try revision 2").click();
+  assert.equal(
+    await page.locator('[data-handoff="worker/frontend"]').count(),
+    1,
+  );
+  assert.match(
+    await page.locator(".wf-log").innerText(),
+    /JSON\.stringify is unsupported/,
+  );
+  const revisions = page.getByLabel("Select revision");
+  await revisions.selectOption("1");
+  await page
+    .locator(".wf-source")
+    .getByText(/Code rejected before Docker/)
+    .waitFor();
+  await page
+    .locator(".wf-source")
+    .getByText(/app.mjs line 1, column/)
+    .first()
+    .waitFor();
+  await revisions.selectOption("3");
+  await button("Try revision 3").click();
   const screen = page.locator(".screen");
-  await page.getByText(/Fixture · revision 2 · local checks passed/).waitFor();
+  await page.getByText(/Fixture · revision 3 · local checks passed/).waitFor();
   await screen
     .getByText("Happy 0, Neutral 0, Sad 0", { exact: true })
     .waitFor();

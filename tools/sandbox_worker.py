@@ -114,6 +114,10 @@ def run(host, source, steps, cancel=None):
     return result
 
 
+class CodeRejected(ValueError):
+    """Only the local parser can produce a candidate diagnostic."""
+
+
 def trace(source, labels, clock, cancel=None):
     require(isinstance(source, str) and 0 < len(source.encode()) <= 1024)
     require(isinstance(labels, list) and len(labels) <= 32)
@@ -125,12 +129,14 @@ def trace(source, labels, clock, cancel=None):
     admitted = subprocess.run(
         ["node", "--max-old-space-size=128", str(profile)],
         input=source.encode(),
-        stdout=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         env={"PATH": os.environ["PATH"]},
         timeout=3,
     )
-    require(admitted.returncode == 0)
+    if admitted.returncode == 2 and 0 < len(admitted.stdout) <= 128:
+        raise CodeRejected(admitted.stdout)
+    require(admitted.returncode == 0 and not admitted.stdout)
     payload = archive(
         {
             "app.mjs": source.encode(),
@@ -244,5 +250,8 @@ if __name__ == "__main__":
                 stream if mode else None,
             )
         print(json.dumps(frame, ensure_ascii=False, separators=(",", ":")))
+    except CodeRejected as rejection:
+        sys.stdout.buffer.write(rejection.args[0])
+        sys.exit(2)
     except Exception:
         sys.exit(1)
