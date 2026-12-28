@@ -47,6 +47,22 @@ export async function workflowBrowser(browser, url) {
       if (mode === "restart")
         return route.fulfill({ status: 403, body: "Launch link expired" });
       let transitions = events.slice(0, count);
+      if (mode === "intake") {
+        const rejected = {
+          ...events[0],
+          problem: "brief_exclusions",
+          guidance: "exclusions must have at most 4 entries.",
+          inspectable: true,
+        };
+        transitions = [
+          rejected,
+          {
+            ...(state === "sending" ? events[0] : rejected),
+            sequence: 2,
+            correction: true,
+          },
+        ];
+      }
       if (mode === "reverse") transitions.reverse();
       if (mode === "duplicate") transitions.splice(2, 0, events[1]);
       if (mode === "gap") transitions.splice(1, 1);
@@ -115,6 +131,11 @@ export async function workflowBrowser(browser, url) {
       assert.equal(control.run, "local-2");
       state = "cancelled";
       return send({});
+    }
+    if (control.kind === "inspect_rejected") {
+      assert.equal(control.run, "local-2");
+      assert.equal(control.sequence, 2);
+      return send({ answer: "<b>Private fixture</b>" });
     }
     if (control.kind === "inspect") {
       const rev = control.revision;
@@ -361,6 +382,43 @@ export async function workflowBrowser(browser, url) {
     await page.getByText(/Stopped. In-flight/).waitFor();
     assert.equal(starts, 2);
     releaseStart();
+    mode = "intake";
+    count = 2;
+    state = "sending";
+    await page.reload();
+    const intake = graph.locator('[data-agent="intake"]');
+    await intake.getByText("Correcting reply").waitFor();
+    state = "correction_limit";
+    await intake.getByText("Reply rejected").waitFor();
+    assert.equal(
+      await graph.locator('[data-handoff="intake/intake"]').count(),
+      0,
+    );
+    await page.setViewportSize({ width: 1320, height: 950 });
+    await intake.focus();
+    await tip.getByText(/exclusions must have/).waitFor();
+    await intake.click();
+    if (process.env.SANDBOX_SCREENSHOTS) {
+      await graph.scrollIntoViewIfNeeded();
+      await page.locator(".wf-map").screenshot({
+        path: join(process.env.SANDBOX_SCREENSHOTS, "reply-rejected.png"),
+      });
+    }
+    await page
+      .locator(".wf-detail")
+      .getByText(/exclusions must have/)
+      .first()
+      .waitFor();
+    assert.equal(await page.getByText(/Private fixture/).count(), 0);
+    await btn("Inspect rejected reply 2").click();
+    await page.getByText("<b>Private fixture</b>", { exact: true }).waitFor();
+    assert.equal(
+      await page.locator("b").getByText("Private fixture").count(),
+      0,
+    );
+    await btn("Hide reply 2").click();
+    assert.equal(await page.getByText(/Private fixture/).count(), 0);
+    assert.equal(starts, 2);
     assert.deepEqual(errors, []);
   } finally {
     releaseStart();

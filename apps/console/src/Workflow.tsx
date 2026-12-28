@@ -71,7 +71,7 @@ const outcomes: Record<string, string> = {
   blocked: "An assessor needs a decision. Review the findings.",
   insufficient_time: "Too little time remains for independent checks.",
   correction_limit:
-    "No response correction remains within this approval. Inspect the rejected field and request history.",
+    "Correction limit reached for this turn or run. Check the rejected reply under Handoffs.",
   repair_limit: "Repair limit reached. Review the last revision.",
   expired: "Time expired. Review the last completed step.",
   cancelled: "Stopped. In-flight calls may still be billed.",
@@ -189,8 +189,9 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
             {quote.correction_limit ? (
               <>
                 <strong>Each correction is a paid call.</strong> Each turn
-                allows one retry with the same inputs and a format hint. Retries
-                use the same budget and can leave fewer calls for code repairs.
+                allows one retry with the same inputs and a specific rule.
+                Retries use the same budget and can leave fewer calls for code
+                repairs.
               </>
             ) : (
               <>
@@ -209,7 +210,8 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
             prevents new work. Requests already sent may still be billed.
           </li>
           <li>
-            <strong>Starting replaces your previous run.</strong> This run
+            <strong>Starting replaces your previous run.</strong> Run data,
+            including screened rejected replies held in memory for inspection,
             clears {quote.retention_seconds / 60} minutes after completion, or
             sooner if you clear it, replace it, disconnect or shut down.
           </li>
@@ -219,6 +221,59 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
           <pre tabIndex={0}>{JSON.stringify(quote, null, 2)}</pre>
         </details>
       </div>
+    </>
+  );
+}
+function RejectedReply({
+  run,
+  sequence,
+  api,
+}: {
+  run: string;
+  sequence: number;
+  api: Props["api"];
+}) {
+  const [answer, setAnswer] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function inspect() {
+    if (answer !== undefined) {
+      setAnswer(undefined);
+      return;
+    }
+    setLoading(true);
+    setFailed(false);
+    try {
+      const result = await api<{ answer: string }>({
+        action: "workflow",
+        control: { kind: "inspect_rejected", run, sequence },
+      });
+      setAnswer(result.answer);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <>
+      <button
+        aria-expanded={answer !== undefined}
+        disabled={loading}
+        onClick={() => void inspect()}
+      >
+        {answer === undefined ? "Inspect rejected reply " : "Hide reply "}
+        {sequence}
+      </button>
+      {failed && (
+        <span role="status">Reply unavailable. Check the current run.</span>
+      )}
+      {answer !== undefined && (
+        <>
+          <strong>Rejected output · For inspection only</strong>
+          <pre tabIndex={0}>{answer}</pre>
+        </>
+      )}
     </>
   );
 }
@@ -257,8 +312,13 @@ export function Workflow({
   const history = events.filter((e) => e.stage === role);
   const event =
     revision && role !== "intake"
-      ? history.find((e) => e.revision === revision)
+      ? history.filter((e) => e.revision === revision).at(-1)
       : history.at(-1);
+  const issue = event?.problem
+    ? event
+    : event?.correction
+      ? events[event.sequence - 2]
+      : undefined;
   const next = event ? events[event.sequence] : undefined;
   const ask = <T,>(control: object) => api<T>({ action: "workflow", control });
   const checking = s.state === "checking_worker";
@@ -510,6 +570,12 @@ export function Workflow({
                   ? "Agent workflow in progress"
                   : outcomes[s.state] || "Review the run before continuing."}
               </p>
+              {!active && last?.guidance && (
+                <p>
+                  <strong>{nameOf(last.stage)} · Reply rejected</strong> ·{" "}
+                  {last.guidance}
+                </p>
+              )}
               {s.note && <p>{s.note}</p>}
             </div>
             {active ? (
@@ -631,9 +697,16 @@ export function Workflow({
               {tasks[role] ||
                 "Idle for this module. No input was sent to this agent."}
             </p>
-            {event?.problem && (
+            {issue?.problem && (
               <p>
-                Last issue · <code>{event.problem}</code>
+                <strong>
+                  {issue === event
+                    ? "Last issue"
+                    : active && event === last
+                      ? "Correcting"
+                      : "Earlier issue"}
+                </strong>{" "}
+                · {issue.guidance || issue.problem}
               </p>
             )}
             {event && (
@@ -714,6 +787,19 @@ export function Workflow({
                       {e.micros ? " · " + usd(e.micros) : ""}
                     </small>
                   </button>
+                  {e.guidance && (
+                    <div className="wf-rejection">
+                      {e.guidance}
+                      {e.inspectable && s.run && !lost && !starting && (
+                        <RejectedReply
+                          key={s.run + "-" + e.sequence}
+                          run={s.run}
+                          sequence={e.sequence}
+                          api={api}
+                        />
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ol>

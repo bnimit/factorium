@@ -2,6 +2,7 @@
 use super::*;
 use std::{fs::File, os::unix::fs::OpenOptionsExt, path::Path};
 
+use factorium_domain::agent_workflow::OutputProblem;
 use factorium_pilot::provider::sandbox::SandboxReply;
 const KEEP: usize = 20;
 
@@ -18,6 +19,8 @@ struct Entry {
     http: Option<u16>,
     stop: Option<String>,
     problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guidance: Option<String>,
     input: Option<u64>,
     output: Option<u64>,
 }
@@ -36,6 +39,7 @@ impl Entry {
             http: None,
             stop: None,
             problem: Some("unconfirmed".into()),
+            guidance: None,
             input: None,
             output: None,
         })
@@ -209,7 +213,11 @@ impl Ledger {
         Ok(e.clone())
     }
     pub fn record_reply(&mut self, reply: &SandboxReply) -> Result<()> {
+        self.record_result(reply, None)
+    }
+    fn record_result(&mut self, reply: &SandboxReply, issue: Option<&OutputProblem>) -> Result<()> {
         let mut entry = self.pending()?;
+        entry.guidance = issue.map(|problem| problem.guidance().to_owned());
         entry.http = reply.http;
         entry.stop = reply.stop.map(str::to_owned);
         entry.problem = reply.problem.map(str::to_owned);
@@ -224,14 +232,19 @@ impl Ledger {
         }
     }
     // A delayed completion must never touch a later reservation.
-    pub fn finish_workflow(&mut self, hold: &str, reply: Option<&SandboxReply>) -> Result<bool> {
+    pub fn finish_workflow(
+        &mut self,
+        hold: &str,
+        reply: Option<&SandboxReply>,
+        issue: Option<&OutputProblem>,
+    ) -> Result<bool> {
         if self.data.hold_id != hold || hold.is_empty() {
             return Ok(false);
         }
         let pending = self.pending()?;
         ensure!(pending.effect.is_some());
         if let Some(reply) = reply {
-            self.record_reply(reply)?;
+            self.record_result(reply, issue)?;
         } else {
             self.finish(pending, 0, "unsent")?;
         }

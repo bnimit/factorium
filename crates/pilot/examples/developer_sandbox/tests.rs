@@ -700,7 +700,9 @@ fn workflow_limits_and_prompt_versions() {
         let agent = role(role_id).unwrap();
         let system = t[role_id]["system"].as_str().unwrap();
         assert!(system.contains(&format!("Role {role_id} v{}", agent["version"])));
-        assert!(system.contains(agent["system_prompt"].as_str().unwrap()));
+        if role_id != "intake" {
+            assert!(system.contains(agent["system_prompt"].as_str().unwrap()));
+        }
         let mut changed = t[role_id].clone();
         changed["system"] = json!(format!("{system} revised"));
         assert_ne!(
@@ -729,11 +731,26 @@ fn workflow_limits_and_prompt_versions() {
             .downcast_ref::<factorium_domain::agent_workflow::OutputProblem>()
             .unwrap();
         let corrected = rate
-            .workflow_attempt(&escaped, Role::Intake, Some(*problem))
+            .workflow_attempt(&escaped, Role::Intake, Some(problem.clone()))
             .unwrap();
         let request = corrected.body().to_string();
         assert!(request.contains("workflow_shape"));
         assert!(!request.contains("DO NOT FORWARD"));
+        let mut labels = brief();
+        labels["examples"][0]["field"] = json!("actions");
+        labels["examples"][0]["comparison"] = json!("equals");
+        labels["examples"][0]["expected"] = json!("invalid");
+        bad.answer = Some(labels.to_string());
+        let issue = rate
+            .workflow_body(&escaped, Role::Intake)
+            .unwrap()
+            .capture(&mut escaped, &bad)
+            .unwrap_err()
+            .downcast::<factorium_domain::agent_workflow::OutputProblem>()
+            .unwrap();
+        assert_eq!(issue.code(), "brief_labels");
+        rate.workflow_attempt(&escaped, Role::Intake, Some(issue))
+            .unwrap();
         assert!(escaped.receipts().is_empty());
         rate.workflow_body(&escaped, Role::Intake)
             .unwrap()
@@ -1041,14 +1058,14 @@ mod grants {
             problem: Some("timeout"),
             ..Default::default()
         };
-        assert!(ledger.finish_workflow(&hold, Some(&reply)).unwrap());
+        assert!(ledger.finish_workflow(&hold, Some(&reply), None).unwrap());
         assert_eq!(ledger.data.held, 60672);
         reply.usage = Some(Meter {
             input: 100,
             output: 50,
             micros: 1050,
         });
-        assert!(ledger.finish_workflow(&hold, Some(&reply)).unwrap());
+        assert!(ledger.finish_workflow(&hold, Some(&reply), None).unwrap());
         assert!(
             ledger
                 .hold_workflow(60672, Role::Automation, CLAUDE, effect)
@@ -1057,7 +1074,7 @@ mod grants {
         ledger
             .hold_workflow(60672, Role::Review, CLAUDE, nonce())
             .unwrap();
-        assert!(!ledger.finish_workflow(&hold, Some(&reply)).unwrap());
+        assert!(!ledger.finish_workflow(&hold, Some(&reply), None).unwrap());
         assert_eq!(ledger.data.spent, 1050);
         assert_eq!(ledger.data.held, 60672);
         let dir = folder();
@@ -1183,3 +1200,69 @@ async fn workflow_check_evidence() {
 #[cfg(debug_assertions)]
 #[path = "workflow_tests.rs"]
 mod journey;
+
+#[test]
+fn workflow_feedback_discovery_instead_of_ticket_triage() {
+    let run = Artifacts::new(nonce(), "Make a journal".into(), None).unwrap();
+    for model in [CLAUDE, OPENAI] {
+        let turn = tariff(model)
+            .unwrap()
+            .workflow_body(&run, Role::Intake)
+            .unwrap();
+        let packet = turn.body().to_string();
+        assert!(!packet.contains("reproduction steps"));
+        assert!(packet.contains("product discovery"));
+    }
+}
+
+#[test]
+fn workflow_feedback_correction_names_only_trusted_fields() {
+    for model in [CLAUDE, OPENAI] {
+        let mut run = Artifacts::new(nonce(), "Make a journal".into(), None).unwrap();
+        let rate = tariff(model).unwrap();
+        for (field, value, rule) in [
+            ("assumptions", json!(vec!["PRIVATE"; 5]), "at most 4"),
+            ("exclusions", json!(["PRIVATE", "é".repeat(81)]), "160"),
+            ("intent", json!("PRIVATE".repeat(74)), "512"),
+            ("intent", json!(" "), "blank"),
+            (
+                "examples",
+                json!([{"field":"body","actions":["PRIVATE"],"expected":false,"comparison":"equals"}]),
+                "expected",
+            ),
+        ] {
+            let mut b = brief();
+            b[field] = value;
+            let mut reply = workflow_answer(b);
+            reply.usage.as_mut().unwrap().micros = rate.charge(100, 50).unwrap();
+            if model == OPENAI {
+                reply.stop = Some("completed");
+            }
+            let turn = rate.workflow_body(&run, Role::Intake).unwrap();
+            let original = turn.body().clone();
+            let err = turn.capture(&mut run, &reply).unwrap_err();
+            let problem = err
+                .downcast_ref::<factorium_domain::agent_workflow::OutputProblem>()
+                .unwrap();
+            let fix = rate
+                .workflow_attempt(&run, Role::Intake, Some(problem.clone()))
+                .unwrap();
+            let key = if model == OPENAI {
+                "instructions"
+            } else {
+                "system"
+            };
+            let extra = fix.body()[key]
+                .as_str()
+                .unwrap()
+                .strip_prefix(original[key].as_str().unwrap())
+                .unwrap();
+            assert!(extra.contains(field) && extra.contains(rule), "{extra}");
+            assert!(!fix.body().to_string().contains("PRIVATE"));
+            for key in ["messages", "input"] {
+                assert_eq!(original[key], fix.body()[key]);
+            }
+            assert!(run.receipts().is_empty());
+        }
+    }
+}

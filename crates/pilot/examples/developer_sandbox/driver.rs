@@ -27,6 +27,10 @@ pub(super) enum Control {
         id: String,
     },
     Snapshot,
+    InspectRejected {
+        run: String,
+        sequence: usize,
+    },
     Inspect {
         run: String,
         revision: usize,
@@ -58,6 +62,8 @@ struct Active {
     next: NextEffect,
     interrupt: Option<tokio::sync::oneshot::Sender<()>>,
     transitions: Vec<Value>,
+    // Keyed by handoff sequence, never serialized by snapshot or passed to an agent.
+    rejected: std::collections::BTreeMap<usize, Zeroizing<String>>,
     worker: Option<std::process::ChildStdin>,
     grant: Grant,
     deadline: Instant,
@@ -340,6 +346,7 @@ fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
         next: NextEffect::Send(Role::Intake),
         interrupt: None,
         transitions: vec![],
+        rejected: Default::default(),
         worker: None,
         deadline: s.workflow.now() + q.duration,
         grant: q,
@@ -388,7 +395,7 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
     ensure!(
         expected == role && r.effects.len() < r.grant.calls && r.next == NextEffect::Send(role)
     );
-    let turn = rate.workflow_attempt(&r.grant.artifacts, role, r.correcting)?;
+    let turn = rate.workflow_attempt(&r.grant.artifacts, role, r.correcting.clone())?;
     let body = hash(serde_json::to_vec(turn.body())?);
     ensure!(next != 0 || r.correcting.is_some() || body == r.grant.first);
     let round = next.div_ceil(3);
@@ -438,6 +445,46 @@ fn matches_claim(r: &Active, c: &Claim) -> bool {
     r.grant.run == c.run && r.effects.last() == Some(&c.effect)
 }
 
+enum Screening {
+    Safe,
+    Incomplete,
+    Sensitive,
+}
+
+// Check each quoted string, including duplicate fields, before retaining text.
+// An incomplete string can be corrected without showing or forwarding it.
+fn screen(value: &str) -> Screening {
+    if !text(value, 8192) {
+        return Screening::Sensitive;
+    }
+    // JSON escapes can conceal sensitive strings from the envelope check.
+    let mut chars = value.char_indices();
+    while let Some((start, c)) = chars.next() {
+        if c != '"' {
+            continue;
+        }
+        let mut closed = false;
+        while let Some((end, c)) = chars.next() {
+            if c == '\\' {
+                chars.next();
+            } else if c == '"' {
+                let Ok(decoded) = serde_json::from_str::<String>(&value[start..=end]) else {
+                    return Screening::Incomplete;
+                };
+                if !decoded.trim().is_empty() && !text(&decoded, 8192) {
+                    return Screening::Sensitive;
+                }
+                closed = true;
+                break;
+            }
+        }
+        if !closed {
+            return Screening::Incomplete;
+        }
+    }
+    Screening::Safe
+}
+
 fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
     s.workflow.expire();
 
@@ -448,6 +495,10 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         .is_some_and(|r| matches_claim(r, &c) && r.state == "sending");
     let mut captured = None;
     let mut invalid = None;
+    let screening = reply.answer.as_deref().map(screen);
+    if valid && reply.problem.is_none() && matches!(screening, Some(Screening::Sensitive)) {
+        reply.problem = Some("unsafe_text");
+    }
     if valid {
         let artifacts = s
             .workflow
@@ -460,13 +511,19 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         match c.turn.complete(artifacts, &reply) {
             Ok(step) => captured = Some(step),
             Err(err) if reply.problem.is_none() => {
-                invalid = err.downcast_ref::<OutputProblem>().copied();
-                reply.problem = Some(invalid.map_or("workflow_output", OutputProblem::code));
+                invalid = err.downcast_ref::<OutputProblem>().cloned();
+                reply.problem = Some(
+                    invalid
+                        .as_ref()
+                        .map_or("workflow_output", OutputProblem::code),
+                );
             }
             Err(_) => {}
         }
     }
-    let settled = s.ledger.finish_workflow(&c.hold, Some(&reply));
+    let settled = s
+        .ledger
+        .finish_workflow(&c.hold, Some(&reply), invalid.as_ref());
     s.workflow.expire();
     let now = s.workflow.now();
     let Some(r) = s
@@ -489,6 +546,17 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         && let Some(event) = r.transitions.last_mut()
     {
         event["problem"] = json!(problem);
+        if let Some(issue) = &invalid {
+            event["guidance"] = json!(issue.guidance());
+            if r.stopped.is_none()
+                && s.ledger.data.held == 0
+                && let Some(answer) = reply.answer.take().map(Zeroizing::new)
+                && matches!(screening, Some(Screening::Safe))
+            {
+                event["inspectable"] = json!(true);
+                r.rejected.insert(r.transitions.len(), answer);
+            }
+        }
     }
     if r.stopped.is_none() {
         if let Some(artifacts) = captured {
@@ -550,7 +618,7 @@ async fn send(app: &App, c: Claim) -> Result<()> {
                 true
             });
         if !permitted || s.ledger.data.hold_id != c.hold {
-            s.ledger.finish_workflow(&c.hold, None)?;
+            s.ledger.finish_workflow(&c.hold, None, None)?;
             return Ok(());
         }
         // Poll once under the dispatch fence, then release the lock before waiting for I/O.
@@ -701,6 +769,16 @@ pub(super) async fn control(
             );
             s.workflow.reset();
         }
+        Control::InspectRejected { run, sequence } => {
+            let answer = s
+                .workflow
+                .active
+                .as_ref()
+                .filter(|r| r.grant.run == run)
+                .and_then(|r| r.rejected.get(&sequence))
+                .context("reply unavailable")?;
+            return Ok(json!({"answer":answer.as_str()}));
+        }
         Control::Inspect { run, revision } => {
             let active = s
                 .workflow
@@ -772,6 +850,7 @@ mod tests {
         use factorium_pilot::provider::sandbox::Meter;
         for condition in [
             "disabled",
+            "encoded",
             "unconfirmed",
             "refusal",
             "timeout",
@@ -809,7 +888,11 @@ mod tests {
                     output: 50,
                     micros: 1050,
                 }),
-                answer: Some("BROKEN ORIGINAL".into()),
+                answer: Some(if condition == "encoded" {
+                    r#"{"intent":"sk\u002dant-test-only"}"#.to_owned()
+                } else {
+                    "BROKEN ORIGINAL".into()
+                }),
                 problem: match condition {
                     "refusal" | "timeout" | "unsafe_text" | "truncated" => Some(condition),
                     _ => None,
@@ -819,6 +902,13 @@ mod tests {
             finish(&mut s, c, reply).unwrap();
             let snapshot = s.workflow.snapshot(&s.ledger);
             assert!(!s.status().to_string().contains("BROKEN ORIGINAL"));
+            assert_eq!(
+                snapshot["transitions"][0]["inspectable"] == true,
+                matches!(condition, "disabled" | "cancel" | "expired" | "changed")
+            );
+            if condition == "encoded" {
+                assert_eq!(snapshot["transitions"][0]["problem"], "unsafe_text");
+            }
             match condition {
                 "cancel" | "expired" | "changed" => {
                     assert_eq!(snapshot["state"], "ready");
@@ -837,6 +927,12 @@ mod tests {
                 _ => assert_eq!(snapshot["state"], "invalid_reply"),
             }
             assert_eq!(s.workflow.snapshot(&s.ledger)["calls"], 1);
+            if condition == "disabled" {
+                assert_eq!(s.workflow.active.as_ref().unwrap().rejected.len(), 1);
+                s.workflow.offset = RETENTION + Duration::from_secs(1);
+                s.workflow.expire();
+                assert!(s.workflow.active.is_none());
+            }
         }
     }
 }

@@ -48,7 +48,11 @@ try {
   assert.match(await page.locator(".wf-status").innerText(), /Test fixture/);
   assert.equal(await page.locator("[data-event]").count(), 10);
   assert.match(await page.locator(".wf-stats").innerText(), /8 \/ 13/);
-  assert.equal(await page.locator('[data-handoff="intake/intake"]').count(), 1);
+  assert.equal(await page.locator('[data-handoff="intake/intake"]').count(), 0);
+  assert.match(
+    await page.locator('[data-agent="intake"]').innerText(),
+    /Recovered/,
+  );
   assert.match(
     await page.locator(".wf-stats").innerText(),
     /Corrections\s*1 \/ 4/,

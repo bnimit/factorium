@@ -167,10 +167,6 @@
   font-size: 12px;
   color: var(--quiet);
 }
-.wf-node[data-stopped="true"] {
-  border-color: #bf1836;
-  background: #fff1f2;
-}
 .workflow .wf-correct {
   display: flex;
   align-items: center;
@@ -503,4 +499,47 @@
   .wf-approval-body {
     overflow: visible;
   }
+}
+
+.wf-node[data-outcome="error"] {
+  --ink: #aa1733;
+  background: #fff1f2;
+}
+.wf-node[data-outcome="retry"] {
+  --ink: #824100;
+  background: #fff5df;
+}
+.wf-node[data-outcome="recovered"] {
+  --ink: #006640;
+  background: #eafff4;
+}
+.wf-node[data-outcome] {
+  border-color: var(--ink);
+}
+.wf-node[data-outcome] svg {
+  stroke: var(--ink);
+}
+.wf-node[data-outcome] small {
+  color: var(--ink);
+  font-weight: 700;
+}
+.wf-log .wf-rejection {
+  background: #fff6f5;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wf-rejection button {
+  color: var(--blue);
+  min-height: 36px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+}
+.wf-rejection pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 210px;
+  overflow: auto;
 }

@@ -11,6 +11,8 @@ export type Handoff = {
   micros?: number;
   correction?: boolean;
   problem?: string;
+  guidance?: string;
+  inspectable?: boolean;
 };
 export type Snapshot = {
   cursor: number;
@@ -96,13 +98,6 @@ const paths: Record<string, string> = {
 const position = (id: string) =>
   id === "worker" ? worker : layout.pose(ids.indexOf(id));
 const palette = (id: string) => vivid.teams.find((t) => t.roles.includes(id));
-function route(a: string, b: string) {
-  if (a !== b) return paths[a + "/" + b];
-  const { x, y } = position(a);
-  if (a === "intake") return "M182 92 c26 6 26 -28 0 -19";
-  return "M" + (x - 83) + " " + (y + 9) + " c-32 6 -32 -28 0 -19";
-}
-
 export function WorkflowCanvas({
   events,
   active,
@@ -129,56 +124,76 @@ export function WorkflowCanvas({
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
+    // Keyboard focus can scroll the map into view after the focus event.
+    const scroll = () => {
+      const rect = tip.el.getBoundingClientRect();
+      if (
+        tip.el === document.activeElement &&
+        rect.bottom > 0 &&
+        rect.top < window.innerHeight &&
+        rect.left < window.innerWidth &&
+        rect.right > 0
+      )
+        setTip((current) => current && { ...current });
+      else close();
+    };
     window.addEventListener("keydown", key);
     window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", scroll, true);
     return () => {
       window.removeEventListener("keydown", key);
       window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", scroll, true);
     };
   }, [tip]);
   const last = events.at(-1);
   const current = active ? last?.stage : undefined;
-  const edges = new Map<
-    string,
-    { path: string; sequence: number; correction: boolean }
-  >();
+  const edges = new Map<string, { path: string; sequence: number }>();
   events.slice(1).forEach((e, i) => {
     const a = events[i].stage,
       b = e.stage;
-    edges.set(a + "/" + b, {
-      path: route(a, b),
-      sequence: e.sequence,
-      correction: a === b,
-    });
+    const key = a + "/" + b;
+    if (paths[key]) edges.set(key, { path: paths[key], sequence: e.sequence });
   });
   function info(id: string) {
     const turns = events.filter((e) => e.stage === id);
     const e = turns.at(-1);
-    const state =
-      id === current
-        ? e?.correction
-          ? "Correcting reply"
-          : "Working"
-        : e?.problem
-          ? "Reply issue"
-          : stopped && e === last && e
-            ? "Stopped"
-            : e?.revision
-              ? "Revision " + e.revision
-              : e
-                ? "Brief ready"
-                : id === "worker"
-                  ? "Local tool"
-                  : "Idle";
-    return { turns, e, state };
+    const previous = e?.correction ? turns.at(-2) : undefined;
+    const guidance = e?.guidance ?? previous?.guidance;
+    if (id === current)
+      return {
+        turns,
+        e,
+        guidance,
+        state: e?.correction || e?.guidance ? "Correcting reply" : "Working",
+        tone: e?.correction || e?.guidance ? "retry" : undefined,
+      };
+    if (e?.problem)
+      return {
+        turns,
+        e,
+        guidance,
+        state: e.guidance ? "Reply rejected" : "Request issue",
+        tone: "error",
+      };
+    if (stopped && e && e === last)
+      return { turns, e, guidance, state: "Stopped", tone: "error" };
+    if (e?.correction)
+      return { turns, e, guidance, state: "Recovered", tone: "recovered" };
+    const state = e?.revision
+      ? "Revision " + e.revision
+      : e
+        ? "Brief ready"
+        : id === "worker"
+          ? "Local tool"
+          : "Idle";
+    return { turns, e, state, guidance, tone: undefined };
   }
   const item = tip && info(tip.id);
   const box = tip?.el.getBoundingClientRect();
   function node(id: string) {
     const { x, y } = position(id);
-    const { state, e } = info(id);
+    const { state, e, tone } = info(id);
     const gate = ids.indexOf(id) - 20;
     const style = {
       left: (x - layout.w / 2) / 10 + "%",
@@ -205,7 +220,7 @@ export function WorkflowCanvas({
         data-stage={id}
         data-current={id === current}
         data-used={!!e}
-        data-stopped={!!e && stopped && e === last}
+        data-outcome={tone}
         aria-pressed={selected === id}
         aria-describedby={tip?.id === id ? tooltip : undefined}
         onPointerEnter={(event) => {
@@ -222,9 +237,13 @@ export function WorkflowCanvas({
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
             d={
-              id === "worker"
-                ? "M3 4H21V20H3Z M7 9L10 12L7 15 M12 15H17"
-                : icon(ids.indexOf(id))
+              tone === "error"
+                ? "M12 3L22 21H2Z M12 9V14 M12 17V18"
+                : tone === "recovered"
+                  ? "M4 12L10 18L20 6"
+                  : id === "worker"
+                    ? "M3 4H21V20H3Z M7 9L10 12L7 15 M12 15H17"
+                    : icon(ids.indexOf(id))
             }
           />
         </svg>
@@ -313,7 +332,7 @@ export function WorkflowCanvas({
                 markerEnd="url(#wf-tip2)"
               />
             ))}
-            {[...edges].map(([key, { path, sequence, correction }]) => {
+            {[...edges].map(([key, { path, sequence }]) => {
               const recent = active && sequence === events.length;
               return (
                 path && (
@@ -322,13 +341,7 @@ export function WorkflowCanvas({
                     <path
                       d={path}
                       fill="none"
-                      stroke={
-                        recent
-                          ? vivid.colors.handoff
-                          : correction
-                            ? "#b44f04"
-                            : "#46546b"
-                      }
+                      stroke={recent ? vivid.colors.handoff : "#46546b"}
                       strokeWidth={recent ? 3 : 2.2}
                       markerEnd={"url(#wf-tip" + Number(recent) + ")"}
                     />
@@ -370,7 +383,11 @@ export function WorkflowCanvas({
           <strong>
             {nameOf(tip.id)} · {item.state}
           </strong>
-          <p>{describe(tip.id, item.e?.revision ?? 0)}</p>
+          <p>
+            {item.guidance
+              ? (item.tone === "recovered" ? "Resolved · " : "") + item.guidance
+              : describe(tip.id, item.e?.revision ?? 0)}
+          </p>
           {item.e && (
             <small>
               Step {item.e.sequence}

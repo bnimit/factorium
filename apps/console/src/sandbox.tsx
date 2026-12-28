@@ -56,6 +56,7 @@ type HistoryItem = {
   http?: number;
   stop?: string;
   problem?: string;
+  guidance?: string;
   input?: number;
   output?: number;
 };
@@ -338,7 +339,10 @@ function RequestHistory({ entries }: { entries: HistoryItem[] }) {
           <p>
             {entry.problem ? (
               <>
-                <code>{entry.problem}</code> · {explanation[entry.problem]}
+                <code>{entry.problem}</code> ·{" "}
+                {entry.guidance ??
+                  explanation[entry.problem] ??
+                  "Check the workflow details."}
               </>
             ) : (
               "Valid reply"

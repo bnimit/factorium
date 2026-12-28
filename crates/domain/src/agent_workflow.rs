@@ -153,43 +153,166 @@ fn conflicting(b: &BriefV1) -> bool {
     })
 }
 
-/// Only these errors can authorize correction. Never forward parser text.
-#[derive(Debug, Clone, Copy)]
-pub struct OutputProblem(&'static str);
+pub fn workflow_schema(role: Role) -> Value {
+    fn object(properties: Value) -> Value {
+        let required = properties
+            .as_object()
+            .expect("schema object")
+            .keys()
+            .collect::<Vec<_>>();
+        json!({"type":"object","additionalProperties":false,"required":required,"properties":properties})
+    }
+    let s = json!({"type":"string"});
+    let list = json!({"type":"array","items":s});
+    match role {
+        Role::Intake => object(json!({
+            "profile":{"type":"string","enum":["buttons","native","audio","network","other","unknown"]},"outcome":{"type":"string","enum":["ready","question","unsupported"]},
+            "intent":s,"assumptions":list,"exclusions":list,
+            "examples":{"type":"array","items":object(json!({"actions":list,"field":{"type":"string","enum":["title","body","actions"]},"comparison":{"type":"string","enum":["equals","contains"]},"expected":s}))}
+        })),
+        Role::Frontend => object(json!({"source":s,"addressed":list})),
+        Role::Automation | Role::Review => object(json!({
+            "verdict":{"type":"string","enum":["pass","revise","blocked"]},"resolved":list,
+            "findings":{"type":"array","items":object(json!({
+                "criterion":s,"severity":{"type":"string","enum":["blocker","suggestion"]},
+                "category":s,"location":s,"actions":list,"expected":s,"observed":s,"evidence":s,"fix":s,"test":s
+            }))}
+        })),
+    }
+}
+
+/// Construct guidance only from trusted field names, positions and constraints.
+/// It can enter durable diagnostics and a paid correction prompt.
+#[derive(Debug, Clone)]
+pub struct OutputProblem {
+    code: &'static str,
+    guidance: String,
+}
 impl OutputProblem {
-    pub fn code(self) -> &'static str {
-        self.0
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+    pub fn guidance(&self) -> &str {
+        &self.guidance
+    }
+}
+fn issue(code: &'static str, guidance: impl Into<String>) -> OutputProblem {
+    OutputProblem {
+        code,
+        guidance: guidance.into(),
     }
 }
 impl std::fmt::Display for OutputProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
+        f.write_str(self.code)
     }
 }
 impl std::error::Error for OutputProblem {}
 
-fn parse_output<T: serde::de::DeserializeOwned>(bytes: &str) -> Result<T> {
-    serde_json::from_str(bytes).map_err(|err| {
-        OutputProblem(if err.is_data() {
-            "workflow_shape"
-        } else {
-            "workflow_json"
-        })
+// Visit only schema-defined keys. Never copy a submitted property name or parser message.
+fn shape_error(schema: &Value, value: &Value, path: &str) -> Option<String> {
+    let kind = schema["type"].as_str()?;
+    match kind {
+        "object" if value.is_object() => {
+            let fields = schema["properties"].as_object()?;
+            for (key, child) in fields {
+                let field = format!("{path}.{key}");
+                let Some(v) = value.get(key) else {
+                    return Some(format!("Include required field {field}."));
+                };
+                if let Some(message) = shape_error(child, v, &field) {
+                    return Some(message);
+                }
+            }
+            (value.as_object()?.len() != fields.len())
+                .then(|| format!("Remove extra fields from {path}."))
+        }
+        "array" if value.is_array() => value
+            .as_array()?
+            .iter()
+            .enumerate()
+            .find_map(|(i, v)| shape_error(&schema["items"], v, &format!("{path}[{i}]"))),
+        "string" if value.is_string() => None,
+        _ => Some(format!("Use type {kind} for {path}.")),
+    }
+}
+
+fn parse_output<T: serde::de::DeserializeOwned>(role: Role, bytes: &str) -> Result<T> {
+    let v: Value = serde_json::from_str(bytes).map_err(|_| {
+        issue(
+            "workflow_json",
+            "Return a single valid JSON object without Markdown.",
+        )
+    })?;
+    if let Some(message) = shape_error(&workflow_schema(role), &v, "reply") {
+        return Err(issue("workflow_shape", message).into());
+    }
+    // Deserialize the original bytes so duplicate fields are still rejected.
+    serde_json::from_str(bytes).map_err(|_| {
+        issue(
+            "workflow_shape",
+            "Include each required field exactly once.",
+        )
         .into()
     })
 }
-
-fn validate_brief(b: &BriefV1) -> Result<()> {
+fn check_text(value: &str, max: usize, code: &'static str, field: &str) -> Result<()> {
     ensure!(
-        text(&b.intent, 512) && bounded(&b.assumptions, 4, 160) && bounded(&b.exclusions, 4, 160),
-        OutputProblem("brief_text")
+        !value.trim().is_empty(),
+        issue(code, format!("{field} cannot be blank."))
     );
+    ensure!(
+        value.len() <= max,
+        issue(
+            code,
+            format!("Shorten {field} to at most {max} UTF-8 bytes.")
+        )
+    );
+    ensure!(
+        text(value, max),
+        issue(
+            code,
+            format!("Remove sensitive or control text from {field}.")
+        )
+    );
+    Ok(())
+}
+fn check_list(
+    list: &[String],
+    count: usize,
+    max: usize,
+    code: &'static str,
+    field: &str,
+) -> Result<()> {
+    ensure!(
+        list.len() <= count,
+        issue(code, format!("Use at most {count} entries in {field}."))
+    );
+    for (i, value) in list.iter().enumerate() {
+        check_text(value, max, code, &format!("{field}[{i}]"))?;
+    }
+    Ok(())
+}
+fn validate_brief(b: &BriefV1) -> Result<()> {
+    check_text(&b.intent, 512, "brief_intent", "intent")?;
+    check_list(&b.assumptions, 4, 160, "brief_assumptions", "assumptions")?;
+    check_list(&b.exclusions, 4, 160, "brief_exclusions", "exclusions")?;
     ensure!(
         matches!(
             b.profile.as_str(),
             "buttons" | "native" | "audio" | "network" | "other" | "unknown"
         ),
-        OutputProblem("brief_profile")
+        issue(
+            "brief_profile",
+            "Set profile to buttons, native, audio, network, other or unknown."
+        )
+    );
+    ensure!(
+        matches!(b.outcome.as_str(), "ready" | "unsupported" | "question"),
+        issue(
+            "brief_outcome",
+            "Use ready, unsupported or question for outcome."
+        )
     );
     ensure!(
         match b.outcome.as_str() {
@@ -197,36 +320,69 @@ fn validate_brief(b: &BriefV1) -> Result<()> {
             "question" | "unsupported" => b.examples.is_empty(),
             _ => false,
         },
-        OutputProblem("brief_examples")
+        issue(
+            "brief_examples",
+            "Supply 1 to 3 examples for ready. Use [] for question or unsupported."
+        )
     );
-    for case in &b.examples {
-        ensure!(
-            bounded(&case.actions, 32, 64),
-            OutputProblem("brief_actions")
-        );
-        ensure!(text(&case.expected, 256), OutputProblem("brief_expected"));
+    for (i, case) in b.examples.iter().enumerate() {
+        check_list(
+            &case.actions,
+            32,
+            64,
+            "brief_actions",
+            &format!("examples[{i}].actions"),
+        )?;
+        check_text(
+            &case.expected,
+            256,
+            "brief_expected",
+            &format!("examples[{i}].expected"),
+        )?;
         ensure!(
             matches!(case.comparison.as_str(), "equals" | "contains"),
-            OutputProblem("brief_comparison")
+            issue(
+                "brief_comparison",
+                format!("Use equals or contains for examples[{i}].comparison.")
+            )
         );
         if case.field == "actions" {
-            let labels: Vec<String> =
-                serde_json::from_str(&case.expected).map_err(|_| OutputProblem("brief_labels"))?;
             ensure!(
-                case.comparison == "equals"
-                    && !labels.is_empty()
-                    && bounded(&labels, 8, 64)
+                case.comparison == "equals",
+                issue(
+                    "brief_labels",
+                    format!("For actions, set examples[{i}].comparison to equals.")
+                )
+            );
+            let labels: Vec<String> = serde_json::from_str(&case.expected).map_err(|_| {
+                issue("brief_labels",format!("Set examples[{i}].expected to a JSON string encoding an array of button labels."))
+            })?;
+            ensure!(
+                !labels.is_empty()
                     && labels
                         .iter()
                         .collect::<std::collections::HashSet<_>>()
                         .len()
                         == labels.len(),
-                OutputProblem("brief_labels")
+                issue(
+                    "brief_labels",
+                    format!("Use 1 to 8 distinct button labels in examples[{i}].expected.")
+                )
             );
+            check_list(
+                &labels,
+                8,
+                64,
+                "brief_labels",
+                &format!("examples[{i}].expected"),
+            )?;
         } else {
             ensure!(
                 matches!(case.field.as_str(), "body" | "title"),
-                OutputProblem("brief_field")
+                issue(
+                    "brief_field",
+                    format!("Set examples[{i}].field to body, title or actions.")
+                )
             )
         }
     }
@@ -239,7 +395,10 @@ fn validate_assessment(
     checks: &Checks,
     source: &str,
 ) -> Result<()> {
-    ensure!(a.findings.len() <= 3, OutputProblem("assessment_findings"));
+    ensure!(
+        a.findings.len() <= 3,
+        issue("assessment_findings", "Use at most 3 findings.")
+    );
     let blocker = a.findings.iter().any(|f| f.severity == "blocker");
     ensure!(
         match a.verdict.as_str() {
@@ -248,13 +407,27 @@ fn validate_assessment(
             "blocked" => !a.findings.is_empty(),
             _ => false,
         },
-        OutputProblem("assessment_verdict")
+        issue(
+            "assessment_verdict",
+            "Set verdict to pass without blockers, revise with blockers, or blocked with a finding."
+        )
     );
-    for f in &a.findings {
+    for (i, f) in a.findings.iter().enumerate() {
         ensure!(
-            check_id(&f.criterion, count)
-                && matches!(f.severity.as_str(), "blocker" | "suggestion"),
-            OutputProblem("assessment_criterion")
+            check_id(&f.criterion, count),
+            issue(
+                "assessment_criterion",
+                format!(
+                    "Use AC1 through AC{count}, interface or replay for findings[{i}].criterion."
+                )
+            )
+        );
+        ensure!(
+            matches!(f.severity.as_str(), "blocker" | "suggestion"),
+            issue(
+                "assessment_severity",
+                format!("Use blocker or suggestion for findings[{i}].severity.")
+            )
         );
         ensure!(
             matches!(f.location.as_str(), "view" | "update")
@@ -262,23 +435,39 @@ fn validate_assessment(
                     .strip_prefix("app.mjs:")
                     .and_then(|s| s.parse::<usize>().ok())
                     .is_some_and(|n| (1..=source.lines().count()).contains(&n)),
-            OutputProblem("assessment_location")
+            issue(
+                "assessment_location",
+                format!(
+                    "Set findings[{i}].location to view, update or app.mjs:line using an existing line."
+                )
+            )
         );
-        ensure!(
-            text(&f.category, 48) && bounded(&f.actions, 32, 64),
-            OutputProblem("assessment_details")
-        );
-        ensure!(
-            [&f.expected, &f.observed, &f.fix, &f.test]
-                .iter()
-                .all(|s| text(s, 256)),
-            OutputProblem("assessment_details")
-        );
+        check_list(
+            &f.actions,
+            32,
+            64,
+            "assessment_actions",
+            &format!("findings[{i}].actions"),
+        )?;
+        for (field, value, code, max) in [
+            ("category", &f.category, "assessment_category", 48),
+            ("expected", &f.expected, "assessment_expected", 256),
+            ("observed", &f.observed, "assessment_observed", 256),
+            ("fix", &f.fix, "assessment_fix", 256),
+            ("test", &f.test, "assessment_test", 256),
+        ] {
+            check_text(value, max, code, &format!("findings[{i}].{field}"))?;
+        }
         ensure!(
             f.evidence == "inferred"
                 || (f.evidence == f.criterion
                     && (checks.failed.contains(&f.evidence) || criterion(&f.evidence, count))),
-            OutputProblem("assessment_evidence")
+            issue(
+                "assessment_evidence",
+                format!(
+                    "Set findings[{i}].evidence to the matching failed check, observed AC ID or inferred."
+                )
+            )
         );
     }
     Ok(())
@@ -416,27 +605,30 @@ impl Artifacts {
         }
         match role {
             Role::Intake => {
-                let b = parse_output(bytes)?;
+                let b = parse_output(role, bytes)?;
                 validate_brief(&b)?;
                 self.brief = Some(b);
             }
             Role::Frontend => {
-                let candidate: CandidateV1 = parse_output(bytes)?;
-                ensure!(
-                    text(&candidate.source, 1024),
-                    OutputProblem("candidate_source")
-                );
+                let candidate: CandidateV1 = parse_output(role, bytes)?;
+                check_text(&candidate.source, 1024, "candidate_source", "source")?;
                 let mut plan = self.brief.as_ref().context("brief")?.examples.clone();
                 if self.rounds.is_empty() {
                     ensure!(
                         candidate.addressed.is_empty(),
-                        OutputProblem("candidate_addressed")
+                        issue(
+                            "candidate_addressed",
+                            "Set addressed to [] on first build or copy finding_ids in order for repair."
+                        )
                     );
                 } else {
                     let packet = self.repair_input(&self.candidate_subject()?)?;
                     ensure!(
                         candidate.addressed == packet.finding_ids,
-                        OutputProblem("candidate_addressed")
+                        issue(
+                            "candidate_addressed",
+                            "Set addressed to [] on first build or copy finding_ids in order for repair."
+                        )
                     );
                     plan.extend(packet.regressions);
                 }
@@ -449,7 +641,7 @@ impl Artifacts {
                 });
             }
             Role::Review | Role::Automation => {
-                let a = parse_output(bytes)?;
+                let a = parse_output(role, bytes)?;
                 let current = self.rounds.last_mut().context("candidate")?;
                 validate_assessment(
                     &a,

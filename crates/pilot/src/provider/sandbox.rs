@@ -248,40 +248,12 @@ fn single_text(v: &Value, openai: bool, partial: bool) -> Check<&str> {
 }
 
 use factorium_domain::agent_workflow::{
-    Artifacts, Event, NextEffect, Receipt as WorkflowReceipt, Role, advance,
+    Artifacts, Event, NextEffect, Receipt as WorkflowReceipt, Role, advance, workflow_schema,
 };
 
 const WORKFLOW: &str = include_str!("../../../../config/sandbox-workflow.json");
 
-fn workflow_schema(role: Role) -> Value {
-    fn object(properties: Value) -> Value {
-        let required = properties
-            .as_object()
-            .expect("schema object")
-            .keys()
-            .collect::<Vec<_>>();
-        json!({"type":"object","additionalProperties":false,"required":required,"properties":properties})
-    }
-    let s = json!({"type":"string"});
-    let list = json!({"type":"array","items":s});
-    match role {
-        Role::Intake => object(json!({
-            "profile":{"type":"string","enum":["buttons","native","audio","network","other","unknown"]},"outcome":{"type":"string","enum":["ready","question","unsupported"]},
-            "intent":s,"assumptions":list,"exclusions":list,
-            "examples":{"type":"array","items":object(json!({"actions":list,"field":{"type":"string","enum":["title","body","actions"]},"comparison":{"type":"string","enum":["equals","contains"]},"expected":s}))}
-        })),
-        Role::Frontend => object(json!({"source":s,"addressed":list})),
-        Role::Automation | Role::Review => object(json!({
-            "verdict":{"type":"string","enum":["pass","revise","blocked"]},"resolved":list,
-            "findings":{"type":"array","items":object(json!({
-                "criterion":s,"severity":{"type":"string","enum":["blocker","suggestion"]},
-                "category":s,"location":s,"actions":list,"expected":s,"observed":s,"evidence":s,"fix":s,"test":s
-            }))}
-        })),
-    }
-}
-
-const CORRECT: &str = "Redo JSON. Fix: ";
+const CORRECT: &str = "Redo full JSON. ";
 
 /// Pin all role templates at approval, including the shared module constraints.
 pub fn workflow_templates() -> Result<Value> {
@@ -304,7 +276,11 @@ pub fn workflow_templates() -> Result<Value> {
             agent["version"],
             directives["version"],
             CATALOG["shared_instruction"].as_str().context("shared")?,
-            agent["system_prompt"].as_str().context("agent prompt")?,
+            if stage == Role::Intake {
+                ""
+            } else {
+                agent["system_prompt"].as_str().context("agent prompt")?
+            },
             directives["shared"].as_str().context("workflow")?,
             directives[id].as_str().context("directive")?,
             extra
@@ -338,12 +314,16 @@ impl Tariff {
         let mut template = workflow_templates()?[role.id()].take();
         if let Some(problem) = problem {
             let system = template["system"].as_str().context("role template")?;
-            template["system"] = json!(format!("{system} {CORRECT}{}", problem.code()));
+            template["system"] = json!(format!(
+                "{system} {CORRECT}{} ({})",
+                problem.guidance(),
+                problem.code()
+            ));
         }
         let input = serde_json::to_string(&run.input(role)?)?;
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v3");
+            format["name"] = json!("workflow_v4");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":MAX_OUTPUT,
                 "instructions":template["system"],"input":input,"text":{"format":format}})

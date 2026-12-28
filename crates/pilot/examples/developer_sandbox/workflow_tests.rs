@@ -593,3 +593,79 @@ async fn workflow_correction_during_repair() {
     assert_eq!(end["corrections"], 1);
     assert_eq!(end["repair_limit"], 1);
 }
+
+#[tokio::test]
+async fn workflow_feedback_inspection_is_explicit_and_run_bound() {
+    let mut qa = review("PRIVATE");
+    qa["findings"][0]["observed"] = json!(" ");
+    let mut rev = review(" ");
+    rev["findings"][0]["test"] = json!("PRIVATE");
+    let mut idea = brief();
+    idea["exclusions"] = json!(vec!["PRIVATE"; 5]);
+    let (app, _, server) = scripted(
+        vec![
+            idea,
+            brief(),
+            candidate("PRIVATE", &["fake"]),
+            candidate(GOOD, &[]),
+            qa,
+            pass(&[]),
+            rev,
+            pass(&[]),
+        ],
+        false,
+        String::new(),
+    )
+    .await;
+    let control = |cmd| driver::control(app.clone(), cmd, || Ok(None));
+    let q = control(Control::Preview {
+        note: "Count taps".into(),
+        base: None,
+        repairs: 3,
+        correct: true,
+        seconds: 600,
+        limit: 1_000_000,
+    })
+    .await
+    .unwrap();
+    let end = control(Control::Start {
+        id: q["id"].as_str().unwrap().into(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(end["state"], "verified");
+    assert!(!end.to_string().contains("PRIVATE"));
+    let run = q["run"].as_str().unwrap();
+    let inspect = |id: &str, sequence: usize| {
+        control(
+            serde_json::from_value(json!({"kind":"inspect_rejected","run":id,"sequence":sequence}))
+                .unwrap(),
+        )
+    };
+    for (i, field) in ["exclusions", "addressed", "observed", "fix"]
+        .iter()
+        .enumerate()
+    {
+        let e = &end["transitions"][i * 2 + usize::from(i >= 2)];
+        assert!(
+            e["guidance"].as_str().unwrap_or_default().contains(field),
+            "{field}"
+        );
+        assert_eq!(e["inspectable"], true);
+        let n = e["sequence"].as_u64().unwrap() as usize;
+        assert!(
+            inspect(run, n).await.unwrap()["answer"]
+                .as_str()
+                .unwrap()
+                .contains("PRIVATE")
+        );
+        assert!(inspect(run, n + 1).await.is_err());
+        assert!(inspect(&nonce(), n).await.is_err());
+    }
+    let balance = serde_json::to_string(&app.session.lock().await.ledger.data).unwrap();
+    assert!(!balance.contains("PRIVATE"));
+    assert!(balance.contains("exclusions"));
+    control(Control::Clear { run: run.into() }).await.unwrap();
+    assert!(inspect(run, 1).await.is_err());
+    server.abort();
+}
