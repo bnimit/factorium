@@ -215,20 +215,24 @@ Use zero to 32 presses and one to eight distinct visible buttons per button chec
 
 Run `cargo test --locked -p factorium-pilot --example developer_sandbox workflow_validation` for normalization, discovery, repeated errors, decision changes and budget boundaries. [User-facing limits](ai.md#response-corrections-and-code-repairs) apply to all seven workflow roles. Preserve exact evidence, labels, actions and test values. Keep manual operations single-send.
 
-A preview reports `corrections_per_turn` (0, 1 or 2) and `correction_limit` for the run. Paid corrections reuse the same role and task input under the original grant. Only repeated eligible format codes allow the second attempt. Its stronger instruction changes the request digest while the input digest remains stable. Each send rechecks available funds, remaining calls, time, binding and downstream verification reserves.
+A preview reports `corrections_per_turn` (0, 1 or 2) and `correction_limit` for the run. Paid corrections reuse the same role and task input under the original grant. QA and independent review can use the second attempt for two different eligible formatting errors on the same turn. Other agents require the same eligible error twice. Its stronger instruction changes the request digest while the input digest remains stable. Each send rechecks available funds, remaining calls, time, binding and downstream verification reserves.
 
 The live timeline and saved history expose these optional handoff fields.
 
 | Field | Meaning |
 |---|---|
 | `repair_strategy` | Host guidance sent with a frontend repair after a static rejection. |
-| `normalized` | Descriptive text was cleaned locally before acceptance. |
+| `normalized` | Descriptive text or an unambiguous assessment location was standardized locally before acceptance. |
 | `category` | `format`, `contract`, `source_size`, `code` or `context`. Provider and infrastructure errors keep their existing problem codes. |
 | `correction_attempt` | Paid response correction 1 or 2 within the same turn. |
 | `unsent` | The assembled request failed the 15 KiB context check before a charge reservation. |
 | `guidance` | Trusted instruction, with measured size or count, maximum and required reduction for oversized fields. |
 
-A `decision_changed` stop rejects an attempted change to an explicit blocking decision during formatting recovery. No corrected artifact is admitted. Earlier history can omit these fields.
+Use the `workflow_assessor` test filter for both provider envelopes, mixed correction sequences, limits and blocker preservation. The preview shows the full range of choices. Each request narrows the schema using the sealed revision. Locations include `view`, `update` and up to the first 32 existing lines of `app.mjs`. The host also accepts explicit references to later existing lines. It rejects ranges, foreign filenames and guessed locations.
+
+Both assessors receive `evidence_ids`. Each observed acceptance case contributes its one-based ID. Only failed invariants contribute `interface` or `replay`. A citation must match the criterion or use `inferred`. Factorium checks that relationship after schema validation. A location error followed by an evidence error can consume two corrections. Neither authorizes an extra revision or bypasses review.
+
+A `decision_changed` stop rejects changes to protected verdicts and lost or reassigned blockers. Each blocker is matched by severity, criterion, ordered actions and expected value, including duplicate counts. Descriptive wording can change. Ambiguous obligation fields can stop the run with `ambiguous_assessment`. Rejected text stays out of subsequent prompts and saved history. Prior blockers remain scoped to the originating reviewer and revision. Earlier history can omit the optional fields above.
 
 Use the `workflow_feedback` test filter to exercise field-specific corrections and run-scoped inspection. A workflow transition can include `problem`, `guidance` and `inspectable`. The authenticated workflow control `{"kind":"inspect_rejected","run":"<current run>","sequence":1}` returns only the screened answer for that turn. Keep rejected output out of ordinary snapshots, balance history, accepted artifacts and future requests. In corrections use only trusted diagnostic rules, schema field names, positions, counts and recognized decision values. Never include raw parser errors or model-supplied field names in a correction.
 

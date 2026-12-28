@@ -313,7 +313,8 @@ fn single_text(v: &Value, openai: bool, partial: bool, max: usize) -> Check<&str
 }
 
 use factorium_domain::agent_workflow::{
-    Artifacts, Event, NextEffect, Receipt as WorkflowReceipt, Role, advance, workflow_schema,
+    Artifacts, Event, NextEffect, OutputProblem, Receipt as WorkflowReceipt, Role, advance,
+    workflow_schema,
 };
 
 const WORKFLOW: &str = include_str!("../../../../config/sandbox-workflow.json");
@@ -382,6 +383,7 @@ pub struct WorkflowTurn {
     role: Role,
     input_digest: String,
     prompt_digest: String,
+    correction: Option<OutputProblem>,
 }
 
 impl Tariff {
@@ -393,11 +395,14 @@ impl Tariff {
         &self,
         run: &Artifacts,
         role: Role,
-        problem: Option<factorium_domain::agent_workflow::OutputProblem>,
+        problem: Option<OutputProblem>,
     ) -> Result<WorkflowTurn> {
         self.maximum()?;
         let mut template = workflow_templates_for(run.source_limit())?[role.id()].take();
-        if let Some(problem) = problem {
+        if matches!(role, Role::Review | Role::Automation) {
+            template["schema"] = run.response_schema(role)?;
+        }
+        if let Some(problem) = &problem {
             let system = template["system"].as_str().context("role template")?;
             template["system"] = json!(format!(
                 "{system} {CORRECT}{} ({})",
@@ -415,7 +420,7 @@ impl Tariff {
         let output = output_cap(Some(role));
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v10");
+            format["name"] = json!("workflow_v11");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":output,
                 "instructions":template["system"],"input":input,"text":{"format":format}})
@@ -431,6 +436,7 @@ impl Tariff {
             role,
             input_digest: run.input_digest(role)?,
             prompt_digest: hash(serde_json::to_vec(&template)?),
+            correction: problem,
         })
     }
 }
@@ -458,6 +464,10 @@ impl WorkflowTurn {
                 && meter.micros
                     == workflow_charge(&self.rate, Some(self.role), meter.input, meter.output)?
         );
+        let answer = reply.answer.as_deref().context("missing result")?;
+        if let Some(prior) = &self.correction {
+            prior.check_correction(answer)?;
+        }
         let receipt = WorkflowReceipt {
             role: self.role,
             model: self.rate.model,
@@ -466,9 +476,6 @@ impl WorkflowTurn {
             request_digest: hash(serde_json::to_vec(&self.body)?),
             micros: meter.micros,
         };
-        advance(
-            run,
-            Event::Reply(receipt, reply.answer.as_deref().context("missing result")?),
-        )
+        advance(run, Event::Reply(receipt, answer))
     }
 }

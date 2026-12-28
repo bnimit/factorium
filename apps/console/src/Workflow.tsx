@@ -94,8 +94,10 @@ const outcomes: Record<string, string> = {
   insufficient_budget:
     "Too little budget remains to finish verification. No further request was sent.",
   insufficient_time: "Too little time remains for independent checks.",
+  ambiguous_assessment:
+    "The original findings could not be identified safely. Inspect the rejected reply under Handoffs.",
   decision_changed:
-    "A correction changed a blocking decision. Review the handoffs before continuing.",
+    "A correction changed a decision or dropped a blocker. Review the handoffs before continuing.",
   context_limit:
     "Request too large. This step was stopped before sending or reserving funds.",
   correction_limit:
@@ -246,10 +248,10 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
             {quote.correction_limit ? (
               <>
                 <strong>Each correction is a paid call.</strong> Factorium first
-                cleans up descriptive text locally for free. Each turn allows
-                one correction using the same task inputs.
+                cleans up text and clear code references locally for free. Each
+                turn allows one correction using the same task inputs.
                 {quote.corrections_per_turn === 2
-                  ? " A second correction is allowed only if the same eligible formatting rule fails again."
+                  ? " QA and code review can use a second correction for a different formatting issue. Other agents must repeat the same eligible error. Corrections must preserve blockers."
                   : ""}{" "}
                 Corrections share the run limits and can leave fewer calls for
                 repairs.

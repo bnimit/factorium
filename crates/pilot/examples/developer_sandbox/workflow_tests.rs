@@ -541,7 +541,8 @@ fn malformed_brief() -> Value {
 #[tokio::test]
 async fn workflow_correction_per_role() {
     let mut wrong = pass(&[]);
-    wrong["verdict"] = json!("revise");
+    // A malformed verdict may be corrected. An explicit revise must be preserved.
+    wrong["verdict"] = json!("unknown");
     let (end, turns) = journey(
         vec![
             malformed_brief(),
@@ -2009,5 +2010,368 @@ async fn workflow_targeted_repair_capacity_requires_spare_calls() -> Result<()> 
     }
     assert_eq!(app.session.lock().await.ledger.data.held, 0);
     server.abort();
+    Ok(())
+}
+
+fn suggestion(location: &str, evidence: &str) -> Value {
+    let mut item = review("Make the count easier to read");
+    item["verdict"] = json!("pass");
+    let f = &mut item["findings"][0];
+    f["severity"] = json!("suggestion");
+    f["location"] = json!(location);
+    f["evidence"] = json!(evidence);
+    item
+}
+
+#[test]
+fn workflow_assessor_wire_choices_follow_the_revision() -> Result<()> {
+    for model in [CLAUDE, OPENAI] {
+        let rate = tariff(model)?;
+        let mut a = Artifacts::new(nonce(), "Count".into(), None)?;
+        let answer = |value| {
+            let mut r = workflow_answer(value);
+            r.usage.as_mut().unwrap().micros = rate.charge(100, 50).unwrap();
+            if model == OPENAI {
+                r.stop = Some("completed");
+            }
+            r
+        };
+        for (role, value) in [
+            (Role::Intake, brief()),
+            (Role::Frontend, candidate(GOOD, &[])),
+        ] {
+            rate.workflow_body(&a, role)?
+                .capture(&mut a, &answer(value))?;
+        }
+        a.record_checks(Checks {
+            subject: a.candidate_subject()?,
+            trace_digest: nonce(),
+            observations: vec!["mismatch".into()],
+            failed: vec!["replay".into()],
+        })?;
+        for role in [Role::Automation, Role::Review] {
+            let turn = rate.workflow_body(&a, role)?;
+            let b = turn.body();
+            let (format, input) = if model == OPENAI {
+                (&b["text"]["format"], &b["input"])
+            } else {
+                (&b["output_config"]["format"], &b["messages"][0]["content"])
+            };
+            let input: Value = serde_json::from_str(input.as_str().unwrap())?;
+            let fields = &format["schema"]["properties"]["findings"]["items"]["properties"];
+            assert_eq!(
+                fields["location"]["enum"],
+                json!(["view", "update", "app.mjs:1"])
+            );
+            assert_eq!(
+                fields["criterion"]["enum"],
+                json!(["AC1", "interface", "replay"])
+            );
+            assert_eq!(
+                fields["evidence"]["enum"],
+                json!(["AC1", "replay", "inferred"])
+            );
+            assert_eq!(input["evidence_ids"], fields["evidence"]["enum"]);
+            assert!(input.get("automation").is_none());
+            turn.capture(&mut a, &answer(pass(&[])))?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_assessor_recovers_location_then_evidence_on_both_roles() -> Result<()> {
+    let mut script = vec![brief(), candidate(GOOD, &[])];
+    for _ in 0..2 {
+        script.extend([
+            suggestion("PRIVATE.bad", "AC1"),
+            suggestion("view", "PRIVATE.citation"),
+            suggestion("view", "AC1"),
+        ]);
+    }
+    let (app, log, server) = scripted(script, false, String::new()).await;
+    let mut preview = discovery_preview(1_000_000);
+    if let Control::Preview { discovery, .. } = &mut preview {
+        *discovery = false;
+    }
+    let quote = driver::control(app.clone(), preview, || Ok(None)).await?;
+    let end = driver::control(
+        app.clone(),
+        Control::Start {
+            id: quote["id"].as_str().unwrap().into(),
+        },
+        || Ok(None),
+    )
+    .await?;
+    server.abort();
+    assert_eq!(end["state"], "verified");
+    let saved = app
+        .session
+        .lock()
+        .await
+        .ledger
+        .history
+        .get(quote["run"].as_str().unwrap())?;
+    let turns = log.lock().await;
+    assert_eq!(turns.len(), 8);
+    for i in [2, 5] {
+        assert_eq!(turns[i], turns[i + 1]);
+        assert_eq!(turns[i], turns[i + 2]);
+        assert_eq!(turns[i].1["evidence_ids"], json!(["AC1", "inferred"]));
+        assert_eq!(
+            saved["transitions"][i + 1]["problem"],
+            "assessment_location"
+        );
+        assert_eq!(
+            saved["transitions"][i + 2]["problem"],
+            "assessment_evidence"
+        );
+        assert_eq!(saved["transitions"][i + 3]["correction_attempt"], 2);
+    }
+    assert!(!saved.to_string().contains("PRIVATE"));
+    assert_eq!(end["corrections"], 4);
+    assert_eq!(end["held"], 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_assessor_normalizes_only_clear_locations() {
+    let mut qa = review("Increment");
+    qa["findings"][0]["location"] = json!(" update(state, action) ");
+    let mut rev = review("Increment");
+    rev["findings"][0]["location"] = json!("app.mjs:L1");
+    let (end, turns) = journey(
+        vec![
+            brief(),
+            candidate(BAD, &[]),
+            qa,
+            rev,
+            candidate(GOOD, &["qa-1", "review-1"]),
+            pass(&["qa-1"]),
+            pass(&["review-1"]),
+        ],
+        1,
+        false,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(
+        turns[4].1["automation"]["findings"][0]["location"],
+        "update"
+    );
+    assert_eq!(turns[4].1["review"]["findings"][0]["location"], "app.mjs:1");
+    for i in [3, 4] {
+        assert_eq!(end["transitions"][i]["normalized"], true);
+    }
+    let a = reviewed_base();
+    for loc in ["view()", "app.mjs:line 1", "app.mjs#L1", "Line 1"] {
+        let mut copy = a.clone();
+        tariff(CLAUDE)
+            .unwrap()
+            .workflow_body(&a, Role::Review)
+            .unwrap()
+            .capture(&mut copy, &workflow_answer(suggestion(loc, "AC1")))
+            .unwrap();
+        assert!(copy.normalized());
+    }
+    for loc in [
+        "app.mjs#LL1",
+        "app.mjs:0",
+        "app.mjs:2",
+        "app.mjs:+1",
+        "app.mjs:1-2",
+        "else.js:1",
+        "view and update",
+        "view(other())",
+    ] {
+        let mut copy = a.clone();
+        assert!(
+            tariff(CLAUDE)
+                .unwrap()
+                .workflow_body(&a, Role::Review)
+                .unwrap()
+                .capture(&mut copy, &workflow_answer(suggestion(loc, "AC1")))
+                .is_err(),
+            "{loc}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn workflow_assessor_retries_never_erase_or_replace_a_blocker() {
+    for is_qa in [true, false] {
+        let mut first = review("Increment");
+        first["findings"][0]["location"] = json!("other.file");
+        let mut swapped = review("Increment");
+        swapped["findings"][0]["actions"] = json!(["Add", "Add"]);
+        let mut doubled = first.clone();
+        doubled["findings"] = json!([first["findings"][0], first["findings"][0]]);
+        let mut wrong = first.clone();
+        wrong["verdict"] = json!("pass");
+        let mut second = review("Increment");
+        second["findings"][0]["evidence"] = json!("wrong");
+        for (bad, correction) in [
+            (first.clone(), pass(&[])),
+            (first.clone(), swapped),
+            (doubled, review("Increment")),
+            (wrong, pass(&[])),
+            (second.clone(), pass(&[])),
+        ] {
+            let mut script = vec![brief(), candidate(GOOD, &[])];
+            if !is_qa {
+                script.push(pass(&[]));
+            }
+            script.extend([bad, correction, pass(&[]), pass(&[])]);
+            let (end, turns) = journey(script, 0, false).await;
+            assert_eq!(end["state"], "decision_changed");
+            assert_eq!(turns.len(), if is_qa { 4 } else { 5 });
+            assert_eq!(end["held"], 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn workflow_assessor_second_attempt_preserves_budget_and_verification() -> Result<()> {
+    for (budget, enabled, expected) in [(580_608, false, 6), (519_936, true, 7), (580_608, true, 9)]
+    {
+        let (end, _, turns) = validation_run(
+            vec![
+                brief(),
+                insight("market"),
+                insight("research"),
+                insight("feasibility"),
+                candidate(GOOD, &[]),
+                suggestion("other.file", "AC1"),
+                suggestion("view", "interface"),
+                suggestion("view", "inferred"),
+                pass(&[]),
+            ],
+            budget,
+            enabled,
+        )
+        .await?;
+        assert_eq!(turns.len(), expected);
+        assert_eq!(end["held"], 0);
+        assert_eq!(
+            end["state"],
+            if expected == 9 {
+                "verified"
+            } else if enabled {
+                "correction_limit"
+            } else {
+                "invalid_reply"
+            }
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_assessor_preserves_obligations_through_final_correction() {
+    let mut first = review("Increment");
+    first["findings"][0]["location"] = json!("other.file");
+    let mut second = review("Increment");
+    second["findings"][0]["evidence"] = json!("wrong");
+    let mut changed = review("Increment");
+    changed["findings"][0]["expected"] = json!("new target");
+    for last in [changed, pass(&[])] {
+        let (end, turns) = journey(
+            vec![
+                brief(),
+                candidate(BAD, &[]),
+                first.clone(),
+                second.clone(),
+                last,
+                pass(&[]),
+            ],
+            0,
+            false,
+        )
+        .await;
+        assert_eq!(end["state"], "decision_changed");
+        assert_eq!(end["corrections"], 2);
+        assert_eq!(turns.len(), 5);
+    }
+    let (end, turns) = journey(
+        vec![
+            brief(),
+            candidate(BAD, &[]),
+            first,
+            second,
+            review("Increment"),
+            pass(&[]),
+            candidate(GOOD, &["qa-1"]),
+            pass(&["qa-1"]),
+            pass(&[]),
+        ],
+        1,
+        false,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(turns[6].1["finding_ids"], json!(["qa-1"]));
+    assert_eq!(turns[6].1["automation"]["findings"][0]["evidence"], "AC1");
+    assert_eq!(turns[6].1["automation"]["findings"][0]["expected"], "1");
+    assert!(turns[7].1["prior_blockers"]["qa-1"].is_object());
+    assert_eq!(turns[8].1["prior_blockers"], json!({}));
+}
+
+#[tokio::test]
+async fn workflow_assessor_negative_and_ambiguous_verdicts_fail_closed() {
+    for verdict in ["revise", "blocked"] {
+        let mut invalid = pass(&[]);
+        invalid["verdict"] = json!(verdict);
+        let (end, turns) = journey(
+            vec![brief(), candidate(GOOD, &[]), invalid, pass(&[]), pass(&[])],
+            0,
+            false,
+        )
+        .await;
+        assert_eq!(end["state"], "decision_changed");
+        assert_eq!(turns.len(), 4);
+    }
+    let mut run = reviewed_base();
+    let mut ambiguous = workflow_answer(review("Increment"));
+    ambiguous.answer = ambiguous.answer.map(|s| {
+        s.replace(
+            r#""severity":"blocker""#,
+            r#""severity":"blocker","severity":"suggestion""#,
+        )
+    });
+    let err = tariff(CLAUDE)
+        .unwrap()
+        .workflow_body(&run, Role::Review)
+        .unwrap()
+        .capture(&mut run, &ambiguous)
+        .unwrap_err();
+    assert_eq!(
+        err.downcast::<factorium_domain::agent_workflow::OutputProblem>()
+            .unwrap()
+            .code(),
+        "ambiguous_assessment"
+    );
+}
+
+#[test]
+fn workflow_assessor_provider_turn_enforces_blockers_without_driver() -> Result<()> {
+    let mut run = reviewed_base();
+    let rate = tariff(CLAUDE)?;
+    let mut bad = review("Increment");
+    bad["findings"][0]["location"] = json!("else.js:1");
+    let issue = rate
+        .workflow_body(&run, Role::Review)?
+        .capture(&mut run, &workflow_answer(bad))
+        .unwrap_err()
+        .downcast::<factorium_domain::agent_workflow::OutputProblem>()?;
+    let before = run.receipts().len();
+    let correction = rate.workflow_attempt(&run, Role::Review, Some(issue))?;
+    assert!(
+        correction
+            .capture(&mut run, &workflow_answer(pass(&[])))
+            .is_err()
+    );
+    assert_eq!(run.receipts().len(), before);
+    assert!(run.input(Role::Review).is_ok());
     Ok(())
 }

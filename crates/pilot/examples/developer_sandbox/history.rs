@@ -308,14 +308,17 @@ fn diagnose(v: &mut Value) {
         "insufficient_time" => {
             "Too little time remained to finish verification. No further request was sent."
         }
+        "ambiguous_assessment" => {
+            "Review the original findings. Their blocking status could not be established."
+        }
         "decision_changed" => {
-            "A correction changed a blocking decision. Review the handoffs before continuing."
+            "A correction changed a decision or dropped a blocker. Review the handoffs before continuing."
         }
         "context_limit" => {
             "The next request exceeded the context limit and was never sent. Reduce the starting module or brief."
         }
         "correction_limit" if last["category"] == "format" => {
-            "Formatting recovery stopped. Review the repeated rule and size guidance before a new approval."
+            "Formatting recovery stopped. Check the handoff rules and remaining calls before a new approval."
         }
         "source_limit" => "Review the source byte limit before approving a new build.",
         _ if v["active"] == true => "Run in progress.",

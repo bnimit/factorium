@@ -1,4 +1,5 @@
 //! Volatile, version-bound handoffs for one local module. Only the host sets provenance.
+mod assessment;
 mod source;
 mod validation;
 use crate::{catalog::hash, discovery::text};
@@ -246,7 +247,7 @@ pub fn workflow_schema(role: Role) -> Value {
     }
     let s = json!({"type":"string"});
     let list = json!({"type":"array","items":s});
-    match role {
+    let mut schema = match role {
         Role::Intake => object(json!({
             "profile":{"type":"string","enum":["buttons","native","audio","network","other","unknown"]},"outcome":{"type":"string","enum":["ready","question","unsupported"]},
             "intent":s,"assumptions":list,"exclusions":list,
@@ -267,7 +268,11 @@ pub fn workflow_schema(role: Role) -> Value {
                 "category":s,"location":s,"actions":list,"expected":{"anyOf":[s,list]},"observed":s,"evidence":s,"fix":s,"test":s
             }))}
         })),
+    };
+    if matches!(role, Role::Automation | Role::Review) {
+        assessment::Choices::preview().constrain(&mut schema);
     }
+    schema
 }
 
 /// Construct guidance only from trusted field names, positions and constraints.
@@ -278,6 +283,7 @@ pub struct OutputProblem {
     guidance: String,
     final_attempt: bool,
     decision: Option<(&'static str, &'static str)>,
+    blockers: assessment::Blockers,
 }
 impl OutputProblem {
     /// Only allowlisted presentation failures qualify for a second correction.
@@ -290,6 +296,8 @@ impl OutputProblem {
             | "brief_exclusions"
             | "discovery_finding"
             | "discovery_recommendation"
+            | "assessment_location"
+            | "assessment_evidence"
             | "assessment_category"
             | "assessment_observed"
             | "assessment_fix"
@@ -298,21 +306,31 @@ impl OutputProblem {
             _ => "contract",
         }
     }
-    // A prose correction cannot turn a refusal, blocker or request for
-    // clarification into permission to proceed. Retain only fixed vocabulary.
+    // Every assessor correction must preserve blocking decisions, even
+    // when the original rejection was for a contract violation.
     fn protect_decision(&mut self, role: Role, bytes: &str) {
-        if self.category() != "format" {
-            return;
-        }
         let field = match role {
-            Role::Intake => "outcome",
-            Role::Feasibility => "decision",
+            Role::Intake if self.category() == "format" => "outcome",
+            Role::Feasibility if self.category() == "format" => "decision",
             Role::Review | Role::Automation => "verdict",
             _ => return,
         };
         let Ok(v) = serde_json::from_str::<Value>(bytes) else {
             return;
         };
+        if field == "verdict" && v.is_object() {
+            if let Some(blockers) = assessment::Blockers::read(bytes) {
+                self.blockers = blockers;
+                if self.blockers.any() {
+                    self.guidance.push_str(
+                        " Keep all blockers, their criteria, actions and exact expectations.",
+                    );
+                }
+            } else if v.get("findings").is_some_and(Value::is_array) {
+                self.code = "ambiguous_assessment";
+                self.guidance = "Cannot establish the original findings. Review this assessment before continuing.".into();
+            }
+        }
         let value = match (field, v[field].as_str()) {
             ("outcome", Some("unsupported")) => "unsupported",
             ("outcome", Some("question")) => "question",
@@ -324,21 +342,38 @@ impl OutputProblem {
         self.guidance
             .push_str(&format!(" Keep {field} set to {value}."));
     }
-    pub fn decision_changed(&self, bytes: &str) -> bool {
-        let Some((field, value)) = self.decision else {
-            return false;
-        };
-        serde_json::from_str::<Value>(bytes).is_ok_and(|v| v[field] != value)
+    pub fn check_correction(&self, bytes: &str) -> Result<()> {
+        ensure!(
+            self.code != "ambiguous_assessment" && !self.decision_changed(bytes),
+            issue(
+                "decision_changed",
+                "A correction changed a protected decision or blocker. Review the original issue before approving a new run."
+            )
+        );
+        Ok(())
+    }
+    fn decision_changed(&self, bytes: &str) -> bool {
+        !self.blockers.preserved(bytes)
+            || self.decision.is_some_and(|(field, value)| {
+                !serde_json::from_str::<Value>(bytes).is_ok_and(|v| v[field] == value)
+            })
     }
     pub fn final_attempt(&self) -> bool {
         self.final_attempt
     }
-    pub fn repeat_after(mut self, prior: &Self) -> Option<Self> {
-        if self.category() != "format" || self.code != prior.code || prior.final_attempt {
+    pub fn repeat_after(mut self, prior: &Self, role: Role) -> Option<Self> {
+        let assessor = matches!(role, Role::Automation | Role::Review);
+        if self.category() != "format"
+            || prior.category() != "format"
+            || (!assessor && self.code != prior.code)
+            || prior.final_attempt
+        {
             return None;
         }
         self.final_attempt = true;
-        let hint = if matches!(self.code, "workflow_shape" | "workflow_json") {
+        let hint = if assessor {
+            " Final correction. Check every finding. Use view or update for location. Cite a matching evidence_ids entry or inferred. Preserve every blocker and verdict."
+        } else if matches!(self.code, "workflow_shape" | "workflow_json") {
             " Final correction. Verify each required field and type. Return only a single complete JSON object."
         } else {
             " Final correction. Use short phrases well below the limits. Preserve every requirement, decision and test."
@@ -359,6 +394,7 @@ fn issue(code: &'static str, guidance: impl Into<String>) -> OutputProblem {
         guidance: guidance.into(),
         final_attempt: false,
         decision: None,
+        blockers: assessment::Blockers::default(),
     }
 }
 impl std::fmt::Display for OutputProblem {
@@ -650,11 +686,13 @@ fn validate_brief(b: &mut BriefV1) -> Result<()> {
 }
 
 fn validate_assessment(
-    a: &AssessmentV1,
+    a: &mut AssessmentV1,
     count: usize,
     checks: &Checks,
     source: &str,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut normalized = false;
+    let lines = source.lines().count();
     ensure!(
         a.findings.len() <= 3,
         issue(
@@ -679,7 +717,7 @@ fn validate_assessment(
             "Set verdict to pass without blockers, revise with blockers, or blocked with a finding."
         )
     );
-    for (i, f) in a.findings.iter().enumerate() {
+    for (i, f) in a.findings.iter_mut().enumerate() {
         ensure!(
             check_id(&f.criterion, count),
             issue(
@@ -696,19 +734,14 @@ fn validate_assessment(
                 format!("Use blocker or suggestion for findings[{i}].severity.")
             )
         );
-        ensure!(
-            matches!(f.location.as_str(), "view" | "update")
-                || f.location
-                    .strip_prefix("app.mjs:")
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .is_some_and(|n| (1..=source.lines().count()).contains(&n)),
+        let location = assessment::location(&f.location, lines).ok_or_else(|| {
             issue(
                 "assessment_location",
-                format!(
-                    "Set findings[{i}].location to view, update or app.mjs:line using an existing line."
-                )
+                format!("Set findings[{i}].location to view, update or a listed app.mjs line."),
             )
-        );
+        })?;
+        normalized |= location != f.location;
+        f.location = location;
         check_list(
             &f.actions,
             32,
@@ -736,12 +769,12 @@ fn validate_assessment(
             issue(
                 "assessment_evidence",
                 format!(
-                    "Set findings[{i}].evidence to the matching failed check, observed AC ID or inferred."
+                    "Set findings[{i}].evidence to its criterion if listed in evidence_ids, otherwise use inferred."
                 )
             )
         );
     }
-    Ok(())
+    Ok(normalized)
 }
 
 impl Artifacts {
@@ -934,7 +967,9 @@ impl Artifacts {
                         && r.review.is_none()
                         && (role == Role::Review) == r.automation.is_some()
                 );
-                let mut input = json!({"note":self.note,"brief":self.brief,"candidate":r.candidate.source,"checks":r.checks});
+                let choices = assessment::Choices::for_round(r)?;
+                let mut input = json!({"note":self.note,"brief":self.brief,"candidate":r.candidate.source,
+                    "checks":r.checks,"evidence_ids":choices.evidence});
                 let base = self.brief.as_ref().context("brief")?.examples.len();
                 if r.plan.len() > base {
                     input["regressions"] = json!(&r.plan[base..]);
@@ -1050,8 +1085,8 @@ impl Artifacts {
                     normalized |= trim_prose(&mut finding.test);
                 }
                 let current = self.rounds.last_mut().context("candidate")?;
-                validate_assessment(
-                    &a,
+                normalized |= validate_assessment(
+                    &mut a,
                     current.plan.len(),
                     current.checks.as_ref().context("checks")?,
                     &current.candidate.source,

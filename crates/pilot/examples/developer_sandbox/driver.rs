@@ -411,7 +411,7 @@ fn quote(
     let first = rate.workflow_body(&artifacts, Role::Intake)?;
     let preview = json!({"history_days":s.ledger.history.days,"discovery":discovery,"run":run,"note":note,"base":base,"scope":scope,"first":first.body(),
         "source_limit":source_limit,"maximum":total,"calls":calls,"repairs":repair_limit,"full_repairs":full_repairs,
-        "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":correction_limit.min(2),"second_correction":"Only for a repeated eligible formatting rule. Uses the same run budget.","seconds":seconds,"expires_in":PREVIEW.as_secs(),
+        "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":correction_limit.min(2),"second_correction":"QA and review may correct a different eligible format issue. Other roles must repeat the same eligible rule. Uses the same run budget.","seconds":seconds,"expires_in":PREVIEW.as_secs(),
         "inputs":["brief","source","validation diagnostics","check results","QA and review findings"],
         "automatic_local_execution":true,"retention_seconds":RETENTION.as_secs(),
         "stop":"Cancel prevents new work. Sent requests may still be billed."});
@@ -659,15 +659,6 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
     }
     if valid {
         let current = s.workflow.active.as_ref().context("run")?;
-        if reply.problem.is_none()
-            && let Some(prior) = &current.correcting
-            && reply
-                .answer
-                .as_deref()
-                .is_some_and(|answer| prior.decision_changed(answer))
-        {
-            reply.problem = Some("decision_changed");
-        }
         let artifacts = current.grant.artifacts.clone();
         match c.turn.complete(artifacts, &reply) {
             Ok(step) => captured = Some(step),
@@ -718,12 +709,6 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         && let Some(event) = r.transitions.last_mut()
     {
         event["problem"] = json!(problem);
-        if problem == "decision_changed" {
-            event["category"] = json!("contract");
-            event["guidance"] = json!(
-                "A correction changed a blocking decision. Review the original issue before approving a new run."
-            );
-        }
         if let Some(issue) = &invalid {
             event["category"] = json!(issue.category());
             event["guidance"] = json!(issue.guidance());
@@ -738,8 +723,8 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         }
     }
     if r.stopped.is_none() {
-        if reply.problem == Some("decision_changed") {
-            r.stop(now, "decision_changed");
+        if let Some(reason @ ("decision_changed" | "ambiguous_assessment")) = reply.problem {
+            r.stop(now, reason);
         } else if let Some(artifacts) = captured {
             if artifacts.0.normalized()
                 && let Some(event) = r.transitions.last_mut()
@@ -773,7 +758,7 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
                 r.stop(now, "correction_limit");
             } else {
                 let next = match &r.correcting {
-                    Some(prior) => problem.repeat_after(prior),
+                    Some(prior) => problem.repeat_after(prior, role),
                     None => Some(problem),
                 };
                 if let Some(next) = next {

@@ -37,6 +37,10 @@ try {
     await page.getByRole("dialog").innerText(),
     /second correction/i,
   );
+  assert.match(
+    await page.getByRole("dialog").innerText(),
+    /different formatting/i,
+  );
   assert.match(await page.getByRole("dialog").innerText(), /saved calls/i);
   await button("Approve and start").click();
   await button("Stop run").waitFor();
