@@ -71,8 +71,14 @@ jobs:
               cargo +1.94.0 build --locked -p factorium-pilot --example local_web
               cargo +1.94.0 test --locked -p factorium-pilot --example local_web
               python3 -B tools/trial_flow.py --case local_slice --browser --faults
+              python3 -B tools/trial_flow.py --case product_turns --browser --faults
+              python3 -B tools/trial_flow.py --case design_intent --browser --faults
+              python3 -B tools/trial_flow.py --case design_decision --browser --faults
+              python3 -B tools/trial_flow.py --case trial_boundary --browser --faults
+              python3 -B tools/trial_flow.py --case journey_budget --browser --faults
               python3 -B tools/trial_flow.py --case readiness --browser --faults
               cargo +1.94.0 test --locked --release -p factorium-pilot --lib provider::trial::tests
+              cargo +1.94.0 test --locked --release -p factorium-pilot --lib provider::product_turn
               python3 -B tools/trial_flow.py --case exact_request --browser --faults
               RUSTUP_TOOLCHAIN=1.94.0 python3 -B tools/trial_flow.py --case release_dispatch --browser --faults
               python3 -B tools/trial_flow.py --case module_pair --browser --faults

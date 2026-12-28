@@ -178,7 +178,8 @@ pub(in crate::pilot::products) fn charge(r: &mut Value, proof: &Value, price: i6
         .ok_or(BAD)?;
     check(
         cost <= w["graph"]["ceiling"].as_i64().ok_or(BAD)?
-            && w["effects"].as_array().ok_or(BAD)?.len() < 22,
+            && (w["effects"].as_array().ok_or(BAD)?.len() as u64)
+                < w["graph"]["budget"]["required_calls"].as_u64().ok_or(BAD)?,
     )?;
     w["settled"] = json!(cost);
     w["effects"]
@@ -227,7 +228,10 @@ pub(in crate::pilot::products) async fn action(
             let effects = usage["effects"].as_array().cloned().unwrap_or_default();
             let messages = usage["messages"].as_array().cloned().unwrap_or_default();
             check(
-                effects.len() as u64 + 22 <= g["limits"]["calls"].as_u64().ok_or(BAD)?
+                (effects.len() as u64)
+                    .checked_add(g["budget"]["required_calls"].as_u64().ok_or(BAD)?)
+                    .ok_or(BAD)?
+                    <= g["limits"]["calls"].as_u64().ok_or(BAD)?
                     && settled
                         .checked_add(g["budget"]["maximum"].as_i64().ok_or(BAD)?)
                         .is_some_and(|n| Some(n) <= g["ceiling"].as_i64()),
@@ -287,4 +291,44 @@ pub(in crate::pilot::products) async fn action(
         _ => return Err(BAD),
     }
     Ok(())
+}
+
+pub(in crate::pilot::products) fn local_quote(completed: u64, superseded: u64) -> Api<Value> {
+    // Synthetic time and zero-cost rates are restricted to the rehearsal.
+    let mut budget = task_graph::JourneyBudget {
+        planned: 23,
+        completed,
+        extra: 0,
+        extra_approved: false,
+        repairs: 0,
+        seconds_per_call: 30,
+        tool_seconds: 360 + 300 + 240 + 120,
+        token_max: 0,
+        image_max: Some(0),
+        settled: 0,
+        held: 0,
+        ceiling: 0,
+    };
+    let mut quote = budget.quote().ok_or(S::CONFLICT)?;
+    budget.extra = superseded;
+    budget.completed += superseded;
+    // Never authorize a conditional call. Show the shortfall even when
+    // the creator can still inspect an edited scope without any paid work.
+    quote["blocked"] = json!(budget.quote().is_none());
+    quote["calls"] = json!(budget.planned + superseded);
+    quote["completed"] = json!(budget.completed);
+    quote["seconds"] =
+        json!((budget.planned + superseded) * budget.seconds_per_call + budget.tool_seconds);
+    Ok(quote)
+}
+
+pub(in crate::pilot::products) fn local_inputs(contract: &Value, decision: &Value) -> Api<Value> {
+    let mut inputs = json!({});
+    for role in ["frontend", "backend", "integration"] {
+        let files = &contract["owners"][role];
+        check(files.is_array())?;
+        inputs[role] = json!({"contract":contract["digest"],"approval":decision,"files":files,
+           "after":if role=="integration"{vec!["backend","frontend"]}else{vec![]}});
+    }
+    Ok(inputs)
 }

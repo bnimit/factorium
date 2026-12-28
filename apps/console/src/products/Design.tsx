@@ -872,6 +872,12 @@ function SketchDecision({
   }
   return (
     <section>
+      {item.design.subject.schema === "ux_spec.v2" && (
+        <p>
+          Offline product rehearsal · $0. Check both examples, simulated
+          recovery and the stated limits. No generated app is running.
+        </p>
+      )}
       <SketchPanel design={item.design} />
       <p>
         Check the behavior, exclusions, storage limits and dependencies. This

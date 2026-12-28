@@ -5,6 +5,7 @@
   "brief.v1":{"goal":"One layer after retry","acceptance":["AC3"]},
   "feasibility.v1":{"approach":"Atomic retry","risk":"Partial state"},
   "ux_spec.v1":{"interaction":"Correct and retry","focus":"Retry control"},
+  "ux_spec.v2":{"schema": "ux_spec.v2", "audience": "One person reviewing their own week", "title": "Daily reflections", "widget": "timeline", "rationale": "Keep the check-in close to the recent entries so a change is easy to spot.", "primary": "Save mood", "secondary": "Recent days", "layout": "task-first", "states": ["empty", "pending", "error", "retry", "success", "populated", "long-content"], "breakpoint": 600, "colors": ["#14213d", "#ffffff", "#4338ca"], "typography": [16, 24, 32], "spacing": [8, 16, 24], "focus": "visible", "motion": "none", "assets": "system fonts only", "screens": [{"goal": "record", "action": "Save a mood", "outcome": "Save Good and see it on the selected day.", "acceptance": "AC-record"}, {"goal": "history", "action": "Review recent moods", "outcome": "Record Okay then Good on different days. Show both newest first after reload.", "acceptance": "AC-history"}]},
   "technical_plan.v1":{"components":["import","retry"],"rollback":"Restore the base"},
   "test_plan.v1":{"cases":["invalid import","corrected retry"]},
   "backend_patch.v1":{"file":"fixture/import.rs","check":"retry persists one layer"},

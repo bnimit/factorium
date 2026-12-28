@@ -579,9 +579,16 @@ def main():
 
     parser = argparse.ArgumentParser()
     from test_local_app import local_slice
+    import test_local_plan
 
     cases = {
         "local_slice": local_slice,
+        "product_turns": test_local_plan.product_turns,
+        "design_intent": test_local_plan.design_intent,
+        "design_decision": test_local_plan.design_decision,
+        "trial_boundary": test_local_plan.trial_boundary,
+        "journey_budget": test_local_plan.journey_budget,
+
         "readiness": readiness,
         "exact_request": exact_request,
         "release_dispatch": release_dispatch,

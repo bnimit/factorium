@@ -80,8 +80,8 @@
       "id": "design",
       "name": "UX/UI designer",
       "team": "Define",
-      "version": 1,
-      "system_prompt": "Map the approved user story to a responsive, accessible flow. Specify empty, pending, error, retry and success states, keyboard movement, live announcements and design tokens. Attach a preview and connect states to acceptance IDs.",
+      "version": 2,
+      "system_prompt": "Map the approved user story to a responsive, accessible flow. Specify empty, pending, error, retry and success states, keyboard movement, live announcements and design tokens. Attach a preview and connect states to acceptance IDs. For local-web-v1 supply ux_spec.v2. Link each goal to an observable interaction and a recovery path using only approved guidance.",
       "model_profile": "advanced",
       "tools": [
         "evidence.read",

@@ -366,6 +366,15 @@ pub(super) async fn queue(State(app): State<Arc<App>>, h: HeaderMap) -> Api<Json
         .await
 }
 
+pub(super) fn rehearsal(app: &App) -> bool {
+    creator::enabled(app)
+        && app
+            .policy
+            .products
+            .as_ref()
+            .is_some_and(|p| p.trials && p.agents.as_ref().is_none_or(|a| !a.live))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

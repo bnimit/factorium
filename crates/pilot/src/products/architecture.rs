@@ -330,3 +330,65 @@ pub(super) fn trial_runtime(r: &Value, profile: &Value) -> Api<()> {
                 && r["needs"] == json!([])),
     )
 }
+
+/// This immutable subject is all the independent reviewer receives.
+pub(super) fn local_design(r: &Value, reply: &Value) -> Api<Value> {
+    let l = &r["local"];
+    let spec = factorium_domain::product_design::DesignSpecV2::propose(
+        &l["scope"],
+        reply,
+        l["feedback"].is_string(),
+    )
+    .ok_or(BAD)?;
+    let subject = json!({"schema":"ux_spec.v2","spec":spec,"brief":l["scope"]["digest"],"settings":l["scope"]["setting"],
+        "project":r["product"],"run":r["run"],"version":r["seq"].as_i64().ok_or(BAD)?+1,
+        "objection":l["feasibility"],"excluded":l["scope"]["excluded"],"guidance":l["guidance"],
+        "renderer":l["routes"]["renderer"],"parent":l["head"],"until":l["until"]});
+    Ok(json!({"state":"draft","subject":subject,"digest":hash(subject.to_string())}))
+}
+
+pub(super) fn local_current(r: &Value) -> bool {
+    let l = &r["local"];
+    let design = &r["design"];
+    let s = &design["subject"];
+    l["phase"] == "review"
+        && r["paused"] == false
+        && design["state"] == "pending"
+        && design["creator"]["digest"] == design["digest"]
+        && design["digest"] == hash(s.to_string())
+        && s["run"] == r["run"]
+        && s["project"] == r["product"]
+        && s["brief"] == l["scope"]["digest"]
+        && s["until"].as_u64().is_some_and(|v| v > now())
+        && l["stale"] != true
+}
+
+pub(super) fn local_contract(r: &Value, lead: &Value) -> Api<Value> {
+    let l = &r["local"];
+    let design = &r["design"];
+    let scope = &l["scope"];
+    let spec: factorium_domain::product_design::DesignSpecV2 =
+        serde_json::from_value(design["subject"]["spec"].clone()).map_err(|_| BAD)?;
+    check(
+        spec.matches(scope)
+            && design["engineering"]["approve"] == true
+            && design["creator"]["actor"] != design["engineering"]["actor"]
+            && design["creator"]["digest"] == design["digest"]
+            && design["engineering"]["digest"] == design["digest"]
+            && design["subject"]["brief"] == scope["digest"]
+            && design["digest"] == hash(design["subject"].to_string()),
+    )?;
+    let paths = json!({"frontend":["src/View.tsx","src/style.css","src/api.ts","src/view.test.tsx"],
+        "backend":["server/src/app.rs","server/migrations/001.sql","server/tests/api.rs"],
+        "integration":["src/main.tsx"]});
+    let mut contract = json!({"schema":"LocalProductV1","profile":factorium_domain::profiles::LOCAL_WEB,
+        "project":r["product"],"run":r["run"],"revision":r["revision"],"parent":l["head"],
+        "scope":scope,"scope_approval":l["g1"],"admission":l["admission"],"design":design["digest"],"approval":design["creator"],"engineering":design["engineering"],
+        "routes":l["routes"],"until":l["until"],"quote":l["quote"],"owners":paths,
+        "api":{"operations":["GET","POST"],"path":lead["path"],"request":lead["request"],"response":lead["response"],
+        "rule":lead["rule"],"error":lead["error"]},
+        "storage":{"engine":"PostgreSQL 17","table":lead["entity"],"columns":lead["columns"],"constraint":lead["constraint"],
+        "migration":"Apply the versioned migration to a copy in one transaction. Verify old rows and retain the prior snapshot for rollback."}});
+    contract["digest"] = json!(hash(contract.to_string()));
+    Ok(contract)
+}

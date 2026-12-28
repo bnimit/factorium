@@ -561,3 +561,25 @@ mod rights_tests {
         assert!(snapshot.validate(1000).is_err());
     }
 }
+
+/// Offline market comparisons are illustrative. No interviews, external
+/// citations or observed demand can be inferred from this evidence class.
+pub(super) fn local_evidence(market: &Value, research: &Value) -> Api<Value> {
+    check(
+        research["participants"] == 0
+            && research.as_object().is_some_and(|v| v.len() == 3)
+            && market.as_object().is_some_and(|v| v.len() == 2),
+    )?;
+    for (obj, key) in [
+        (market, "alternative"),
+        (market, "tradeoff"),
+        (research, "hypothesis"),
+        (research, "test"),
+    ] {
+        check(creator::safe(field(obj, key)?))?;
+    }
+    Ok(
+        json!({"rights":"offline fictional material only","demand":"unverified","source":"signed rehearsal",
+        "market":market,"research":research}),
+    )
+}

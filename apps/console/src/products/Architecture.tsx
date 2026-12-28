@@ -335,3 +335,54 @@ export function TrialFeasibility({
     </>
   );
 }
+
+export type LocalContract = {
+  digest: string;
+  api: {
+    operations: string[];
+    path: string;
+    request: string;
+    response: string;
+    rule: string;
+    error: string;
+  };
+  storage: {
+    table: string;
+    engine: string;
+    columns: string[];
+    constraint: string;
+    migration: string;
+  };
+  engineering: { actor: string; reason: string };
+  owners: Record<string, string[]>;
+};
+export function ContractReview({ contract: c }: { contract: LocalContract }) {
+  return (
+    <section aria-label="Engineering contract">
+      <h3>How the app would work</h3>
+      <p>
+        Reviewed by {c.engineering.actor} · {c.engineering.reason}
+      </p>
+      <p>
+        {c.api.rule} {c.storage.constraint}
+      </p>
+      <details>
+        <summary>API, storage and file ownership</summary>
+        <p>
+          {c.api.operations.join(" / ")} {c.api.path} · {c.api.request} →{" "}
+          {c.api.response} · {c.api.error}
+        </p>
+        <p>
+          {c.storage.engine} · {c.storage.table} ({c.storage.columns.join(", ")}
+          ). {c.storage.migration}
+        </p>
+        {Object.entries(c.owners).map(([role, files]) => (
+          <p key={role}>
+            <strong>{role}</strong> · {files.join(", ")}
+          </p>
+        ))}
+        <code>{c.digest}</code>
+      </details>
+    </section>
+  );
+}

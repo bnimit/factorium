@@ -174,7 +174,7 @@ export function Factory() {
         </nav>
         {data?.products && (
           <a href="/products?create" target="_blank" rel="noreferrer">
-            Create a product ↗
+            Start with an idea ↗
           </a>
         )}
         <a href="/?demo=1">Replay</a>

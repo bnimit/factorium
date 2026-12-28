@@ -485,3 +485,56 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# Separate from the browser evidence parser. Expanded slots are never accepted
+# as legacy stage receipts or as authority to dispatch.
+def journey_slots(profile, refined, changed, repairs):
+    require(profile in ("local-web-v1", "browser-local-v1"))
+    require(
+        isinstance(refined, bool) and isinstance(changed, bool) and len(repairs) <= 2
+    )
+    require(
+        all(
+            stage in ("verification", "retest") and owner in AUTHORS
+            for stage, owner in repairs
+        )
+    )
+    slots = []
+    counts = Counter()
+
+    def add(stage, actor):
+        counts[stage, actor] += 1
+        slots.append((stage, actor, counts[stage, actor]))
+
+    for stage, actor in [
+        ("interpretation", "intake"),
+        ("scope", "market"),
+        ("scope", "research"),
+        ("feasibility", "feasibility"),
+        ("scope", "product"),
+        ("design", "design"),
+    ]:
+        require(actor in TURN_ROLES[stage])
+        add(stage, actor)
+    if refined:
+        add("design", "design")
+    add("planning", "lead")
+    for implementation, critique, checks in [
+        ("code", "critique", "verification"),
+        ("change", "change_critique", "retest"),
+    ]:
+        if implementation == "change":
+            if profile == "local-web-v1":
+                add("change", "lead")
+            if changed:
+                add("change", "design")
+        for actor in AUTHORS:
+            add(implementation, actor)
+        add(critique, "review")
+        for stage, owner in repairs:
+            if stage == checks:
+                add(stage, owner)
+                add(stage, "review")
+    add("documentation", "docs")
+    return slots

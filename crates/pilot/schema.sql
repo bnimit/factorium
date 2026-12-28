@@ -221,6 +221,9 @@ CREATE TABLE IF NOT EXISTS trial_revisions (
  UNIQUE(tenant,project,owner,command)
 );
 ALTER TABLE trial_revisions ADD COLUMN IF NOT EXISTS effect uuid;
+-- Review decisions and their parent digests remain inside the encrypted revision.
+CREATE INDEX IF NOT EXISTS trial_owner_current ON trial_revisions
+ (tenant,project,owner,product,revision,seq DESC) WHERE sealed IS NOT NULL;
 CREATE TABLE IF NOT EXISTS trial_outbox (
  tenant text NOT NULL, project text NOT NULL, owner text NOT NULL, product text NOT NULL,
  run uuid NOT NULL, effect uuid NOT NULL, seq bigint NOT NULL, plan text NOT NULL,

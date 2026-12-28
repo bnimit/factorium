@@ -659,3 +659,38 @@ main.engineering {
   outline: 3px solid #1253b7;
   outline-offset: 3px;
 }
+
+.local-journey {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.local-journey details,
+.local-journey blockquote {
+  margin: 1rem 0;
+  padding: 1rem;
+  border-left: 3px solid #4338ca;
+  background: #f6f7ff;
+}
+.local-journey summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.local-journey button,
+.plan-tools button {
+  margin: 0.25rem 0.4rem 0.25rem 0;
+  max-width: 100%;
+  white-space: normal;
+}
+.plan-tools {
+  margin: 1rem 0;
+}
+.plan-tools button[aria-pressed="true"] {
+  color: white;
+  background: #4338ca;
+}
+.local-journey input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  min-height: 0;
+}

@@ -1,3 +1,4 @@
+import { LocalSketch } from "./LocalSketch";
 import { useState, useEffect } from "react";
 import { WorkPlan, type Work } from "./WorkPlan";
 import type { Product } from "./Workspace";
@@ -439,6 +440,8 @@ function SketchStep({ screen }: { screen: SketchScreen }) {
 export function SketchPanel({ design }: { design: TrialDesign }) {
   const s = design.subject;
   const [index, go] = useState(0);
+  if (s.schema === "ux_spec.v2")
+    return <LocalSketch key={design.digest} design={design} />;
   if (
     s.schema !== "trial.sketch.v1" ||
     !s.keyboard ||

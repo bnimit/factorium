@@ -180,3 +180,54 @@ def check_sketch(design, contract):
             screen["examples"]
             == [x for x in contract["examples"] if x["story"] == story["id"]]
         )
+
+
+def check_local_sketch(draft):
+    """Check the local design against independent goals and the fixed renderer."""
+    local = draft["local"]
+    scope = local["scope"]
+    design = draft["design"]
+    subject = design["subject"]
+
+    def pin(x):
+        return sha(canonical(x))
+
+    require(design["digest"] == pin(subject) and subject["schema"] == "ux_spec.v2")
+    require(
+        subject["renderer"]
+        == sha(Path("apps/console/src/products/LocalSketch.tsx").read_bytes())
+    )
+    require(
+        subject["brief"] == scope["digest"] and subject["settings"] == scope["setting"]
+    )
+    catalog = json.loads(Path("config/local-responses.json").read_text())
+    require(
+        subject["guidance"]
+        == dict(pack=catalog["guidance"], digest=pin(catalog["guidance"]))
+    )
+    expected = catalog[local["kind"]]
+    require(
+        subject["excluded"] == expected["product"]["excluded"]
+        and subject["objection"] == expected["feasibility"]
+    )
+    spec = json.loads(Path("config/outputs.json").read_text())["ux_spec.v2"]
+    spec.update(expected["design"])
+    if local.get("feedback"):
+        spec["layout"] = (
+            "task-first" if spec["layout"] == "summary-first" else "summary-first"
+        )
+    spec["audience"] = expected["product"]["audience"]
+    require(
+        [g["id"] for g in scope["goals"]]
+        == [g["id"] for g in expected["product"]["goals"]]
+    )
+    spec["screens"] = [
+        dict(
+            goal=g["id"],
+            action=g["action"],
+            acceptance="AC-" + g["id"],
+            outcome=g["example"],
+        )
+        for g in scope["goals"]
+    ]
+    require(subject["spec"] == spec)

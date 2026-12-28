@@ -1,3 +1,4 @@
+import { LocalJourney, type LocalPlan } from "./LocalJourney";
 import { TrialHandoff, type TrialPackage } from "./Handoff";
 import { TrialRepair, type RepairState } from "./Changes";
 import {
@@ -15,6 +16,7 @@ import { TrialEvidence, type Study } from "./Evidence";
 import { TrialFeasibility, type Assessment } from "./Architecture";
 
 type Draft = {
+  local?: LocalPlan;
   handoff?: TrialPackage;
   design?: TrialDesign;
   tasks?: TrialWork & {
@@ -58,6 +60,7 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
     [edit, mode] = useState(""),
     [source, choose] = useState("manual");
   const deadline = Math.min(
+    (draft?.local?.until ?? Infinity) * 1000,
     (draft?.design?.subject.until ?? Infinity) * 1000,
     ...(draft?.research?.sources.map((s) => s.expires * 1000) ?? []),
   );
@@ -174,6 +177,11 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
             <label>
               Planning mode
               <select value={source} onChange={(e) => choose(e.target.value)}>
+                {doc.creator && (
+                  <option value="local_web">
+                    Offline product rehearsal · $0
+                  </option>
+                )}
                 <option value="manual">Manual · no API key</option>
                 {doc.creator?.suggestion && (
                   <option value="simulated">
@@ -185,10 +193,32 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
                 </option>
               </select>
             </label>
+            {source === "local_web" && (
+              <p>
+                Use this saved note for a fictional mood journal or shared
+                expense exercise. Only the built-in Factorium design rubric and
+                signed examples are used. No model calls or file generation. You
+                decide whether to share a sketch later. Start with “Mood
+                journal” or “Split a bill” as your note. Additional requirements
+                need manual discovery.
+              </p>
+            )}
             <button className="primary" onClick={() => act("start")}>
               Confirm note and start
             </button>
           </>
+        ) : d.local ? (
+          <LocalJourney
+            key={d.run + d.seq}
+            local={d.local}
+            reviewer={!!d.has_reviewer}
+            design={d.design}
+            act={act}
+            note={d.note}
+            summary={d.summary}
+            paused={d.paused}
+            expired={expired === deadline || Date.now() >= deadline}
+          />
         ) : (
           <>
             {d.blocked && (

@@ -24,7 +24,114 @@ try {
   const click = (name) =>
     area.getByRole("button", { name, exact: true }).click();
   const see = (text) => area.getByText(text, { exact: true }).first().waitFor();
-  if (stage === "intent") {
+  if (stage === "local-timeline" || stage === "local-receipt") {
+    await area.getByLabel("Planning mode").selectOption("local_web");
+    await click("Confirm note and start");
+    await click("Review scope");
+    await see("Approve scope");
+    await page.reload();
+    await area
+      .getByLabel("I accept these examples, assumptions and exclusions.")
+      .check();
+    await click("Approve scope");
+    await click("Allow offline design · $0");
+    const journal = stage === "local-timeline";
+    const task = journal ? "Save mood" : "Add item";
+    const approve = area.getByRole("button", {
+      name: "Approve and share design",
+    });
+    await click("Phone");
+    assert(await approve.isDisabled());
+    if (journal) {
+      await click(task);
+      await see("Saved in this sketch.");
+      await click(task);
+      await area
+        .getByRole("listitem")
+        .filter({ hasText: "Day 2Good" })
+        .waitFor();
+      await area.getByLabel("I checked the task and recovery.").check();
+      assert(await approve.isDisabled());
+      await click("Reset sketch");
+    }
+    await click("Simulate save error");
+    await area.getByRole("button", { name: task }).press("Enter");
+    await click("Retry save");
+    await see("Saved in this sketch.");
+    if (!journal) {
+      await area.getByLabel("Item name").fill("Tea");
+      await area.getByLabel("Price").fill("2.01");
+    }
+    await click(task);
+    if (journal)
+      await area
+        .getByRole("listitem")
+        .filter({ hasText: "Day 2Good" })
+        .waitFor();
+    else await see("Total 12.01");
+    await click("Simulate reload");
+    await see("Saved entries restored in simulation.");
+    if (journal) {
+      const rows = await area.getByRole("listitem").allTextContents();
+      assert(
+        rows.indexOf("Day 2Good") >= 0 &&
+          rows.indexOf("Day 2Good") < rows.indexOf("Day 1Okay"),
+      );
+      await click("Correct latest entry");
+      await area.getByRole("combobox", { name: "Mood" }).selectOption("Low");
+      await area.getByLabel("Optional fictional note").fill("Rainy morning");
+      await click("Save correction");
+      await see("Latest change · Okay → Low");
+      await click("Simulate reload");
+      await see("Rainy morning");
+    } else {
+      assert.equal(await area.getByText("4.00", { exact: true }).count(), 2);
+      await see("4.01");
+    }
+    await area.getByLabel("I checked the task and recovery.").check();
+    assert(await approve.isEnabled());
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await click("Desktop");
+    if (journal) {
+      await approve.click();
+      await area
+        .getByText(/Waiting for a separate engineering reviewer/)
+        .waitFor();
+      const lead = await browser.newContext({
+        viewport: { width: 375, height: 820 },
+        extraHTTPHeaders: { authorization: "Bearer " + engineer },
+      });
+      await lead.route("**/*", (r) =>
+        new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
+      );
+      const reviewer = await lead.newPage();
+      reviewer.setDefaultTimeout(7500);
+      await reviewer.goto(origin + "/products?engineering-review");
+      await reviewer
+        .getByRole("button", { name: "Save mood", exact: true })
+        .waitFor();
+      await reviewer
+        .getByLabel("Feasibility reason")
+        .fill("The storage and examples fit");
+      await reviewer
+        .getByRole("button", { name: "Accept feasibility" })
+        .press("Enter");
+      await reviewer.getByText("No pending designs").waitFor();
+      await lead.close();
+      await page.reload();
+      await click("Approve engineering plan");
+      await click("Authorize offline handoff · $0");
+      await area.getByText(/Handoff ready/).waitFor();
+    } else {
+      await click("Reset sketch");
+      assert(await approve.isDisabled());
+    }
+  } else if (stage === "intent") {
     await click("Confirm note and start");
     await see("Must recording work offline?");
     const other = await context.newPage();

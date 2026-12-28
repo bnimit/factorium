@@ -1,0 +1,44 @@
+{
+  "schema": "offline.product.v1",
+  "guidance": {
+    "id": "factorium.design.1",
+    "source": "Factorium built-in design rubric",
+    "license": "CC0-1.0",
+    "rules": ["Give the primary task one clear starting control.", "Pair status with words. Preserve input after errors.", "Use semantic headings, visible focus and a narrow layout."]
+  },
+  "journal": {
+    "notes":["I want a little journal to see how my mood changes","A mood journal","Mood journal","I want a mood journal","A journal to see recent moods","Track my mood","Track my daily mood","Daily mood journal","I want to track my mood","I want to see how my mood changes"],
+    "intake": {"summary": "Keep a private daily mood journal and compare recent check-ins.", "question": "How many recent days would you like to see?", "unit": "days", "default": 7, "min": 2, "max": 31},
+    "alternate": {"summary": "Reflect on a longer history of daily moods.", "question": "How long should the reflection window be in days?", "unit": "days", "default": 14, "min": 2, "max": 31},
+    "market": {"alternative": "A paper diary", "tradeoff": "Works anywhere but makes it harder to compare several days."},
+    "research": {"hypothesis": "A short check-in may be easier to repeat than a blank diary page.", "test": "Ask someone to record two days and find the earlier entry without help.", "participants": 0},
+    "feasibility": {"approach": "One check-in per local calendar day. Correct the latest entry or add an optional note.", "objection": "Conflicting edits can replace an earlier note.", "mitigation": "Reject stale revisions and keep the unsaved draft."},
+    "product": {
+      "audience": "One person reviewing their own week",
+      "goals": [
+        {"id":"record","action":"Save a mood","example":"Save Good with a note. Correct the latest mood without adding another day.","check":"Reopening shows the corrected label and note on the same day."},
+        {"id":"history","action":"Review recent moods","example":"Record Okay then Good on different days. Show both newest first after reload.","check":"Two distinct dates survive restart in descending order and the trend reflects corrections."}
+      ],
+      "excluded":["Sharing with other people","Clinical advice"]
+    },
+    "design":{"title":"Daily reflections","widget":"timeline","rationale":"Keep the check-in close to the recent entries so a change is easy to spot.","primary":"Save mood","secondary":"Recent days","layout":"task-first"},
+    "lead":{"entity":"check_ins","columns":["day:date","mood:text","note:text?","revision:int"],"constraint":"Unique local day, one of three mood labels and an increasing revision.","path":"/entries","request":"CheckIn(day, mood, note?, revision)","response":"CheckIn[] ordered by day descending","rule":"Replace only a matching revision. Compare the latest two days in words. Limit notes to 120 characters.","error":"409 on stale update"}
+  },
+  "expense": {
+    "notes":["Help me split shared expenses with friends as one organizer","Split a bill","A shared expense calculator for one organizer","Shared expense calculator","Split shared expenses","Expense splitter","Split expenses with friends","I want to split a bill with friends"],
+    "intake": {"summary":"Split itemized expenses evenly for a single organizer.", "question":"How many people are sharing this bill?", "unit":"people","default":3,"min":2,"max":12},
+    "market":{"alternative":"A spreadsheet","tradeoff":"Flexible, but the organizer must check the formulas and rounding."},
+    "research":{"hypothesis":"Showing individual shares may help the organizer explain rounding.","test":"Ask an organizer to check that the shares add up to the original bill.","participants":0},
+    "feasibility":{"approach":"Store integer cents and allocate any remainder in participant order.","objection":"Rounding may lose a cent.","mitigation":"Check that all shares sum to the total."},
+    "product":{
+      "audience":"One organizer entering expenses for a group",
+      "goals":[
+        {"id":"items","action":"Add line items","example":"Enter Lunch at 10.00 and Tea at 2.01. Total is 12.01.","check":"Both lines persist after reload. Total equals 1201 cents."},
+        {"id":"shares","action":"Check the allocation","example":"Divide 1201 cents evenly and show who receives the extra cents.","check":"Shares sum to 1201 cents and differ by at most one cent."}
+      ],
+      "excluded":["Taking payments","Shared accounts"]
+    },
+    "design":{"title":"Split the bill","widget":"receipt","rationale":"Align prices in a receipt and show the total alongside each share.","primary":"Add item","secondary":"Allocation","layout":"summary-first"},
+    "lead":{"entity":"line_items","columns":["id:uuid","label:text","amount_cents:int","people:int"],"constraint":"At most 50 items with a unique identifier, a name up to 80 characters and a price from 0.01 to 999999.99.","path":"/items","request":"Item(id, label, amount_cents, people)","response":"Bill(items, total_cents, shares_cents)","rule":"Give one extra cent to each of the first remainder participants.","error":"422 on invalid amount or group size"}
+  }
+}

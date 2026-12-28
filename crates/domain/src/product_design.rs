@@ -399,3 +399,144 @@ mod trial_tests {
         assert!(trial_sketch(&c, "guided", 1, 1).is_none());
     }
 }
+
+/// Only semantic presets are accepted. Renderer never evaluates CSS, markup or URLs from turns.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignSpecV2 {
+    schema: String,
+    audience: String,
+    title: String,
+    widget: String,
+    rationale: String,
+    primary: String,
+    secondary: String,
+    layout: String,
+    states: Vec<String>,
+    breakpoint: u16,
+    colors: [String; 3],
+    typography: [u16; 3],
+    spacing: [u16; 3],
+    focus: String,
+    motion: String,
+    assets: String,
+    screens: Vec<GoalScreen>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GoalScreen {
+    goal: String,
+    action: String,
+    outcome: String,
+    acceptance: String,
+}
+
+impl DesignSpecV2 {
+    pub fn propose(scope: &Value, reply: &Value, refine: bool) -> Option<Self> {
+        let mut spec = crate::catalog::OUTPUTS["ux_spec.v2"].clone();
+        let proposal = reply.as_object()?;
+        if proposal.len() != 6 {
+            return None;
+        }
+        for key in [
+            "widget",
+            "title",
+            "rationale",
+            "primary",
+            "secondary",
+            "layout",
+        ] {
+            spec[key] = proposal.get(key)?.clone();
+        }
+        if refine {
+            spec["layout"] = json!(match spec["layout"].as_str()? {
+                "task-first" => "summary-first",
+                "summary-first" => "task-first",
+                _ => return None,
+            });
+        }
+        spec["audience"] = scope["audience"].clone();
+        spec["screens"]=Value::Array(scope["goals"].as_array()?.iter().map(|g|
+            json!({"goal":g["id"],"action":g["action"],"outcome":g["example"],"acceptance":g["acceptance"]})).collect());
+        let result: Self = serde_json::from_value(spec).ok()?;
+        result.matches(scope).then_some(result)
+    }
+    pub fn matches(&self, scope: &Value) -> bool {
+        let ids = match self.widget.as_str() {
+            "timeline" => ["record", "history"],
+            "receipt" => ["items", "shares"],
+            _ => return false,
+        };
+        self.schema == "ux_spec.v2"
+            && self.audience == scope["audience"]
+            && matches!(self.layout.as_str(), "task-first" | "summary-first")
+            && self.colors == ["#14213d", "#ffffff", "#4338ca"]
+            && self.typography == [16, 24, 32]
+            && self.spacing == [8, 16, 24]
+            && self.breakpoint == 600
+            && self.focus == "visible"
+            && self.motion == "none"
+            && self.assets == "system fonts only"
+            && self.states
+                == [
+                    "empty",
+                    "pending",
+                    "error",
+                    "retry",
+                    "success",
+                    "populated",
+                    "long-content",
+                ]
+            && [
+                &self.audience,
+                &self.title,
+                &self.rationale,
+                &self.primary,
+                &self.secondary,
+            ]
+            .iter()
+            .all(|x| label(x))
+            && self.screens.len() == ids.len()
+            && scope["goals"]
+                .as_array()
+                .is_some_and(|v| v.len() == ids.len())
+            && self.screens.iter().enumerate().all(|(i, s)| {
+                let g = &scope["goals"][i];
+                s.goal == ids[i]
+                    && s.goal == g["id"]
+                    && s.action == g["action"]
+                    && s.outcome == g["example"]
+                    && s.acceptance == format!("AC-{}", s.goal)
+                    && s.acceptance == g["acceptance"]
+                    && label(&s.action)
+                    && label(&s.outcome)
+            })
+    }
+}
+
+#[test]
+fn design_intent() {
+    let spec = &crate::catalog::OUTPUTS["ux_spec.v2"];
+    let scope = json!({"audience":spec["audience"],"goals":spec["screens"].as_array().unwrap().iter().map(|v|
+        json!({"id":v["goal"],"action":v["action"],"example":v["outcome"],"acceptance":v["acceptance"]})).collect::<Vec<_>>()});
+    for (key, invalid) in [
+        ("widget", json!("iframe")),
+        ("assets", json!("https://invalid.test")),
+        ("colors", json!(["white", "white", "white"])),
+        ("screens", json!([spec["screens"][0]])),
+        ("states", json!(["empty"])),
+    ] {
+        let mut v = spec.clone();
+        v[key] = invalid;
+        assert!(
+            !serde_json::from_value::<DesignSpecV2>(v)
+                .unwrap()
+                .matches(&scope)
+        );
+    }
+    assert!(
+        serde_json::from_value::<DesignSpecV2>(spec.clone())
+            .unwrap()
+            .matches(&scope)
+    );
+}

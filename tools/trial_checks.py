@@ -71,7 +71,9 @@ def browser(t, stage):
                 origin=f"http://127.0.0.1:{t.port}",
                 token=token(t.tmp, "operator"),
                 stage=stage,
-                engineer=token(t.tmp, "engineer") if stage == "design" else None,
+                engineer=token(t.tmp, "engineer")
+                if stage in ("design", "local-timeline")
+                else None,
                 path=t.root,
             )
         ).encode(),
@@ -853,7 +855,7 @@ def signing_gate(t):
         )
         keys[who] = base64.b64encode(raw[-32:]).decode()
     t.policy["cap_micros"] = 2000000
-    roles = "intake product feasibility design lead backend frontend integration review automation uat docs release".split()
+    roles = "intake market research product feasibility design lead backend frontend integration review automation uat docs release".split()
     from product_runner import canonical, sha
     from creation_verifier import trial_harness
 

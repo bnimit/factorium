@@ -1,4 +1,6 @@
 //! Owner-only discovery. A trial never issues a build grant or a provider request.
+#[path = "local_plan.rs"]
+mod local_plan;
 use super::tasks::{iteration::repair, trial_plan};
 use super::*;
 use axum::routing::post;
@@ -464,6 +466,21 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
     check(
         r["revision"] == d["revision"] && r["product"] == id && r["run"] == run && r["seq"] == seq,
     )?;
+    if r["local"].is_object() || r["contract"]["confirmed"] == true {
+        r["has_reviewer"] = json!(
+            s.app
+                .policy
+                .products
+                .as_ref()
+                .and_then(|p| p.engineering_lead.as_ref())
+                .is_some_and(|who| who != &s.app.policy.operator)
+        );
+    }
+    if r["local"].is_object() {
+        local_plan::refresh(s, &mut r).await?;
+        r["subject_digest"] = json!(hash(json!([s.app.pin, s.generation, r]).to_string()));
+        return Ok(r);
+    }
     memory::project_evidence(s, &mut r).await?;
     contract::project_scope(&mut r);
     if r["design"].is_object() && !architecture::current_sketch(&r) {
@@ -480,14 +497,6 @@ async fn load(s: &mut Session<'_>, d: &Value, requested: Option<&str>) -> Api<Va
                 now() + 1
             )
             .is_some()
-        );
-        r["has_reviewer"] = json!(
-            s.app
-                .policy
-                .products
-                .as_ref()
-                .and_then(|p| p.engineering_lead.as_ref())
-                .is_some_and(|who| who != &s.app.policy.operator)
         );
     }
     trial_plan::refresh(s, &mut r).await?;
@@ -515,8 +524,10 @@ async fn create(
     if let Some(receipt) = replay(&mut s, &a.command_id, &fp).await? {
         return s.finish(receipt).await;
     }
-    if !matches!(a.mode.as_str(), "manual" | "simulated" | "live")
-        || !uuid(&a.note_ref)
+    if !matches!(
+        a.mode.as_str(),
+        "manual" | "simulated" | "live" | "local_web" | "local_history"
+    ) || !uuid(&a.note_ref)
         || a.expected_revision < 1
     {
         return Err(BAD);
@@ -549,6 +560,19 @@ async fn create(
         "note":note,"summary":note,"quotes":IntentV1::draft(note).quotes,"questions":qs,"answers":[],"paused":false,
         "confidence":"unconfirmed","planning_only":device,"dispatch":false,"origin":"manual","requested":a.mode,
         "blocked":a.mode=="live"});
+    if matches!(a.mode.as_str(), "local_web" | "local_history") {
+        check(d["creator"].is_object())?;
+        // Never silently replace requirements from a separately edited brief.
+        if d["creator"]["intent"] != json!(IntentV1::draft(note))
+            || d["creator"]["answers"]
+                .as_array()
+                .is_none_or(|a| !a.is_empty())
+        {
+            r["planning_only"] = json!(true);
+        }
+        local_plan::start(&mut s, &mut r, a.mode == "local_history").await?;
+        return append(s, r, &a.command_id, &fp, "start").await;
+    }
     if a.mode == "simulated" {
         let q = &d["creator"]["suggestion"];
         check(
@@ -650,6 +674,13 @@ async fn command(
     }
     let mut r = load(&mut s, &d, Some(&run)).await?;
     check(r["seq"] == c.expected_seq && r["subject_digest"] == c.subject_digest)?;
+    if r["local"].is_object() {
+        if !matches!(c.action.as_str(), "withdraw" | "delete") {
+            check(d["expired"] != true && d["creator"]["phase"] != "paused")?;
+        }
+        local_plan::action(&app, &mut r, &c.action, c.payload)?;
+        return append(s, r, &c.command_id, &fp, &c.action).await;
+    }
     if !matches!(
         c.action.as_str(),
         "withdraw" | "delete" | "withdraw_source" | "withdraw_design"
@@ -780,6 +811,11 @@ async fn reviewer<'a>(app: &'a App, h: &HeaderMap, write: bool) -> Api<(Session<
 }
 
 async fn pending(s: &mut Session<'_>, d: &Value, r: &Value) -> Api<bool> {
+    if r["local"].is_object() {
+        return Ok(d["expired"] != true
+            && d["creator"]["phase"] != "paused"
+            && architecture::local_current(r));
+    }
     if d["expired"] == true
         || d["creator"]["phase"] == "paused"
         || (d["creator"].is_object() && !creator::enabled(s.app))
@@ -833,6 +869,9 @@ async fn review_design(State(app): State<Arc<App>>, h: HeaderMap, raw: Bytes) ->
     r["design"]["state"] = json!(if a.approve { "reviewed" } else { "declined" });
     r["design"]["engineering"] =
         json!({"digest":a.digest,"actor":who,"at":now(),"reason":a.reason,"approve":a.approve});
+    if r["local"].is_object() {
+        local_plan::reviewed(&mut r, a.approve)?;
+    }
     append(s, r, &a.command_id, &fp, "engineering_review").await
 }
 

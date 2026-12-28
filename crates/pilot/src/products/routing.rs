@@ -311,6 +311,8 @@ pub(super) async fn trial_routes(s: &mut Session<'_>, r: &Value) -> Api<Value> {
     let gate = p.products.as_ref().and_then(|p| p.trial_gate.as_ref());
     for role in [
         "intake",
+        "market",
+        "research",
         "product",
         "feasibility",
         "design",
@@ -358,4 +360,23 @@ pub(super) fn ceiling(app: &App) -> i64 {
         .as_ref()
         .and_then(|p| p.trial_gate.as_ref())
         .map_or(0, |g| g.ceiling.min(app.policy.cap_micros))
+}
+
+pub(super) async fn local_routes(s: &mut Session<'_>) -> Api<Value> {
+    use factorium_pilot::provider::product_turn::{ROLES, responses};
+    let mut prompts = json!({});
+    for role in ROLES {
+        prompts[role] = json!(super::prompts::active(s, role).await?.0);
+    }
+    #[cfg(debug_assertions)]
+    let renderer = hash(include_str!(
+        "../../../../apps/console/src/products/LocalSketch.tsx"
+    ));
+    #[cfg(not(debug_assertions))]
+    let renderer = "";
+    Ok(
+        json!({"model":"offline-fixture","catalog":hash(responses().map_err(|_|BAD)?.to_string()),
+        "prompts":prompts,"generation":s.generation,"policy":s.app.pin,
+        "renderer":renderer}),
+    )
 }

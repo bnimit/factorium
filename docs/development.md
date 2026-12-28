@@ -43,11 +43,29 @@ The commit hook checks the Git index. The push hook checks every commit reachabl
 
 Enable `products.trials` alongside `products.workspace` in the pilot policy and migrate the pilot database. The local product demo includes this option. Use an operator assertion for the current tenant and project, `X-Factorium: pilot` and JSON for writes. Browsers must use the same origin. See the [operator guide](products.md#guided-discovery).
 
-Under `/v1/products/{id}/trials`, POST a fresh UUID in `command_id`, the saved product ID in `note_ref`, its `expected_revision`, `confirmed: true` and a `mode` of `manual`, `simulated` or `live`. Confirmation applies only to the referenced note. Simulated mode requires an accepted local intake suggestion. Live intent returns a blocked manual plan. All modes have zero dispatch authority.
+Under `/v1/products/{id}/trials`, POST a fresh UUID in `command_id`, the saved product ID in `note_ref`, its `expected_revision`, `confirmed: true` and a `mode` of `manual`, `simulated`, `live` or `local_web`. Confirmation applies only to the referenced note. Simulated mode requires an accepted local intake suggestion. Live intent returns a blocked manual plan. All modes have zero dispatch authority.
 
 GET the collection for `current`, GET `/{run}` for the latest plan or GET `/{run}/events?after=0` for redacted changes. POST to `/{run}/commands` with `command_id`, `expected_seq`, `subject_digest`, `action` and `payload`. Supply `{"text":"..."}` for `correct`, `answer` or `resolve`. Use `{}` for `skip`, `pause`, `resume`, `confirm`, `withdraw` or `delete`. Repeat the identical command ID and body after a lost response. Reload on 409 and correct invalid fields on 422. Encrypted revisions follow the source retention window. Erasure leaves the receipt and redacted event metadata.
 
-Confirmed plans accept the following commands. Read the current `research` and `assessment` before each edit. An expiry can change `subject_digest` without advancing the sequence.
+For the [offline product rehearsal](products.md#rehearse-a-product-handoff), use `local_web` with a saved creator note, a debug pilot, `products.creator` and `products.trials` enabled and live agents disabled. The `local_history` test variant selects an alternate signed journal interpretation. The supported notes and replies are in [the offline catalog](../config/local-responses.json). The pilot verifies the exact catalog bytes. The active prompt digests and renderer are pinned to the rehearsal. Changes require fresh review. The signed catalog provides fictional content only.
+
+For `local.phase` use the same versioned command envelope and these payloads. Decisions require the current digest. Use `pause`, `resume`, `revise` or `withdraw` with `{}`. A revision discards current approvals and retains superseded turns in the capacity calculation.
+
+| Phase | Command | Payload |
+|---|---|---|
+| `clarify` | `answer` | `{"value":7}` within the supplied range or `{"skip":true}` |
+| `scope` | `confirm_scope` | `local.scope.digest` as `digest` and `accept_limits: true` |
+| `admission` | `admit_design` | The confirmed scope `digest` |
+| `design`, `review` or `declined` | `refine` | Current design `digest` and `feedback` once |
+| `design` | `approve_design` | Design `digest`, `tested: true` and `share: true` after trying recovery |
+| `design` or `review` | `decline` | Design `digest` |
+| `review` | Engineering decision | Use `/v1/products/trial-review` with the separate lead identity |
+| `architecture` | `confirm_plan` | `local.contract.digest` as `digest` |
+| `approved` | `authorize_handoff` | Same contract `digest` |
+
+At `ready`, inspect `local.inputs` for ownership and dependencies. These simulated inputs cannot authorize a build. Run `python3 -B tools/trial_flow.py --case design_intent --browser --faults` with the [local prerequisites](#local-checks). Use `product_turns`, `design_decision`, `journey_budget` and `trial_boundary` for receipt, decision, capacity and release checks.
+
+Confirmed manual discovery plans accept the following commands. Read the current `research` and `assessment` before each edit. An expiry can change `subject_digest` without advancing the sequence.
 
 | Action | JSON payload fields |
 |---|---|

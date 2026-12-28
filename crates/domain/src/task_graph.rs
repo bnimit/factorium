@@ -479,3 +479,130 @@ mod trial_tests {
         assert!(trial_nodes(&json!({"terms":{"goals":[{"id":"goal"}]},"examples":[]})).is_none());
     }
 }
+
+/// A reservation covers the entire assignment. Completed planned slots reduce
+/// the reserve. Superseded or additional attempts consume separate capacity.
+#[derive(Debug, Clone)]
+pub struct JourneyBudget {
+    pub planned: u64,
+    pub completed: u64,
+    pub extra: u64,
+    pub extra_approved: bool,
+    pub repairs: u64,
+    pub seconds_per_call: u64,
+    pub tool_seconds: u64,
+    pub token_max: u64,
+    pub image_max: Option<u64>,
+    pub settled: u64,
+    pub held: u64,
+    pub ceiling: u64,
+}
+impl JourneyBudget {
+    pub fn quote(&self) -> Option<Value> {
+        if !matches!(self.planned, 22 | 23)
+            || self.repairs > 2
+            || self.extra > 0 && !self.extra_approved
+            || !(1..=90).contains(&self.seconds_per_call)
+            || self.tool_seconds == 0
+        {
+            return None;
+        }
+        let calls = self.planned.checked_add(self.extra)?;
+        // Extra slots are prospective until their cost is held or settled.
+        let remaining = calls.checked_sub(self.completed)?;
+        let seconds = calls
+            .checked_mul(self.seconds_per_call)?
+            .checked_add(self.tool_seconds)?;
+        let per_call = self.token_max.checked_add(self.image_max?)?;
+        let maximum = remaining
+            .checked_mul(per_call)?
+            .checked_add(self.held)?
+            .checked_add(self.settled)?;
+        (calls<=24 && seconds<=1800 && maximum<=self.ceiling).then(||json!({
+            "calls":calls,"completed":self.completed,"remaining":remaining,"seconds":seconds,
+            "maximum":maximum,"held":self.held,"settled":self.settled,"repairs_left":2-self.repairs,
+            "tools_per_turn":4,"parallel":2,"dispatch":false
+        }))
+    }
+}
+
+#[test]
+fn journey_budget() {
+    let mut b = JourneyBudget {
+        planned: 23,
+        completed: 5,
+        extra: 0,
+        extra_approved: false,
+        repairs: 2,
+        seconds_per_call: 30,
+        tool_seconds: 1020,
+        token_max: 6,
+        image_max: Some(3),
+        settled: 30,
+        held: 2,
+        ceiling: 194,
+    };
+    let q = b.quote().unwrap();
+    assert_eq!(
+        (
+            q["calls"].as_u64(),
+            q["remaining"].as_u64(),
+            q["seconds"].as_u64()
+        ),
+        (Some(23), Some(18), Some(1710))
+    );
+    assert_eq!(q["maximum"], 194);
+    b.planned = 22;
+    assert_eq!(b.quote().unwrap()["remaining"], 17);
+    b.planned = 23;
+    for invalid in [
+        JourneyBudget {
+            extra: 1,
+            ..b.clone()
+        },
+        JourneyBudget {
+            extra: 2,
+            extra_approved: true,
+            ..b.clone()
+        },
+        JourneyBudget {
+            repairs: 3,
+            ..b.clone()
+        },
+        JourneyBudget {
+            tool_seconds: 1111,
+            ..b.clone()
+        },
+        JourneyBudget {
+            tool_seconds: 900,
+            seconds_per_call: 40,
+            ..b.clone()
+        },
+        JourneyBudget {
+            image_max: None,
+            ..b.clone()
+        },
+        JourneyBudget {
+            held: 3,
+            ..b.clone()
+        },
+        JourneyBudget {
+            settled: u64::MAX,
+            ..b.clone()
+        },
+        JourneyBudget {
+            completed: 24,
+            ..b.clone()
+        },
+    ] {
+        assert!(invalid.quote().is_none());
+    }
+    b.extra = 1;
+    b.extra_approved = true;
+    assert!(b.quote().is_none());
+    b.ceiling += 9;
+    assert_eq!(b.quote().unwrap()["calls"], 24);
+    b.completed += 1;
+    b.settled += 9;
+    assert_eq!(b.quote().unwrap()["maximum"], 203);
+}

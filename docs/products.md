@@ -25,13 +25,26 @@ If setup fails, check Docker Desktop, available memory, the default socket and d
 
 ## Create a product from a note
 
-In the [local product demo](../README.md#quick-start), choose **Create a product** in the factory or Product workspace. Describe one fictional idea. **Save my idea** starts a private draft without calling a model or creating a build. For an existing workspace idea, choose **Review this note for a new product**, check the exact text and permit the copy. Only the note is copied. Legacy Ideas and the orchestration replay stay separate.
+In the [local product demo](../README.md#quick-start), choose **Start with an idea** in the factory or **Create a product** in the Product workspace. Describe one fictional idea. **Save my idea** starts a private draft without calling a model or creating a build. For an existing workspace idea, choose **Review this note for a new product**, check the exact text and permit the copy. Only the note is copied. Legacy Ideas and the orchestration replay stay separate.
 
 Use **Save brief** for partial answers. Keep the original note visible as you correct the brief. Choose a target such as Browser or Android and mark required capabilities explicitly. **Confirm brief** checks available profiles. Native apps, microphone capture, automatic audio classification and shared services stay in planning. For example, preserve a voice-only journal as a native Android requirement. Changing it to a web form requires your own decision.
 
 **Pause saved draft** keeps saved answers. Reopen it from **Saved ideas** to resume or delete it. If another tab saves first, compare its version before retrying. The local demo loses its database when stopped.
 
 The standard demo uses manual entry. Debug workspaces with both the creator and simulated agent policies can preview an exact intake request, keep it private or request independent review. A separate test reviewer and worker must process that request. Refresh it, inspect the reply, accept it and choose **Add to draft**. Answer, skip or mark one question unsure at a time. Three skips or unsure answers leave a provisional brief. Resolve conflicts before confirming. The simulator cannot make paid requests.
+
+### Rehearse a product handoff
+
+Use the [local product demo](../README.md#quick-start) with a fictional idea. This exercise uses signed example replies, a built-in design guide and simulated saving. It costs $0. It ends with a reviewed engineering plan and file assignments. For a running app with real storage, try [Daylight](#run-the-local-journal).
+
+1. Choose **Start with an idea** in the factory. Enter **Mood journal** or **Split a bill** and select **Save my idea**. Open the saved idea to resume it later. Use a new note without an edited brief. Extra requirements, unsupported wording or a request for Android voice recording can stop the exercise at feasibility. Keep the note and use manual discovery in that case.
+2. In **Guided discovery**, set **Planning mode** to **Offline product rehearsal**. Read the disclosure and select **Confirm note and start**. Choose the number of recent days or people. **Skip for now** keeps the proposed number visible as an assumption.
+3. Review the goals, checks, tradeoffs and exclusions. The research is hypothetical. No participants have been interviewed. If the scope fits, accept it and choose **Approve scope**, then **Allow offline design**.
+4. Try **Phone** and **Desktop**. Choose **Simulate save error**, then save and choose **Retry save**. Save a second entry. In the journal, correct the latest mood and check the trend. For a bill, try Lunch at 10.00 and Tea at 2.01 split three ways. Expect 4.01, 4.00 and 4.00. **Simulate reload** restores the fictional entries in the sketch. A real page refresh clears sample entries.
+5. To compare the other layout, expand **Try another layout**, give a reason and reverse the order once. Repeat the task on the new version. You can also decline. Approval shares the sketch, examples and design constraints with the configured engineering lead. The lead opens `/products?engineering-review` under a separate identity, tries the design and records a decision. Without a separate reviewer the exercise stops at the sketch.
+6. After engineering accepts, inspect **API, storage and file ownership**. Approving the plan and authorizing the offline handoff are separate choices. The handoff records parallel frontend and backend inputs followed by integration. It creates no application files and sends no model requests.
+
+The simulated budget reserves 23 turns. Repeating discovery after changing an answer counts earlier turns too. If the total exceeds 24, the revised scope remains available for inspection only. Changing an answer clears earlier approvals. A change to the source, prompt or policy can invalidate the review. A rehearsal expires after 24 hours. **Withdraw rehearsal** removes its versions and keeps the original idea. Demo data disappears when the demo services are removed.
 
 ### Guided discovery
 

@@ -974,7 +974,7 @@ export function Creator({
           <i aria-hidden />
           Factorium
         </a>
-        <span>Create a product</span>
+        <span>Start with an idea</span>
         <span className="tag">Local · $0</span>
         <a href="/products">Saved ideas</a>
       </header>

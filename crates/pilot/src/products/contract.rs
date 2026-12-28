@@ -378,6 +378,41 @@ pub(super) fn trial_scope(r: &mut Value, action: &str, payload: Value) -> Api<()
     Ok(())
 }
 
+pub(super) fn local_scope(product: &Value, local: &Value) -> Api<Value> {
+    let mut scope = product.clone();
+    let goals = scope["goals"].as_array_mut().ok_or(BAD)?;
+    let ids = match local["kind"].as_str() {
+        Some("journal") => ["record", "history"],
+        Some("expense") => ["items", "shares"],
+        _ => return Err(BAD),
+    };
+    check(goals.len() == ids.len())?;
+    for (g, id) in goals.iter_mut().zip(ids) {
+        check(g["id"] == id && creator::safe(field(g, "check")?))?;
+        g["acceptance"] = json!(format!("AC-{id}"));
+    }
+    let n = local["amount"].as_u64().ok_or(BAD)?;
+    check(
+        (local["intake"]["min"].as_u64().ok_or(BAD)?
+            ..=local["intake"]["max"].as_u64().ok_or(BAD)?)
+            .contains(&n),
+    )?;
+    let extra = if ids[0] == "record" {
+        format!("Show {n} recent days.")
+    } else {
+        format!("Use {n} people.")
+    };
+    scope["goals"][1]["example"] =
+        json!(format!("{} {extra}", field(&scope["goals"][1], "example")?));
+    scope["setting"] =
+        json!({"amount":n,"unit":local["intake"]["unit"],"skipped":local["skipped"]});
+    scope["intent"] = local["intent"].clone();
+    scope["evidence"] = local["evidence"].clone();
+    scope["feasibility"] = local["feasibility"].clone();
+    scope["digest"] = json!(hash(scope.to_string()));
+    Ok(scope)
+}
+
 #[cfg(test)]
 mod scenario_tests {
     use super::*;

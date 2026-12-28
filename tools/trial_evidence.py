@@ -197,3 +197,201 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def check_product_turns(draft):
+    """Recompute a planning chain independently from the stored encrypted revision."""
+    from trial_cohort import journey_slots
+
+    local = draft["local"]
+    catalog = json.loads(Path("config/local-responses.json").read_text())
+    roles = {
+        r["id"]: r["version"]
+        for r in json.loads(Path("config/agents.json").read_text())["agents"]
+    }
+    require(
+        local["guidance"]
+        == dict(pack=catalog["guidance"], digest=pin(catalog["guidance"]))
+    )
+    require(draft["origin"] == "simulated" and draft["dispatch"] is False)
+    slots = journey_slots("local-web-v1", bool(local.get("feedback")), True, [])
+    turns = local["turns"]
+    require(len(turns) == slots.index(("code", "backend", 1)))
+    require(local["phase"] == "ready" and not local["superseded"])
+    require(
+        all(
+            isinstance(local.get(k), dict)
+            for k in ("g1", "g2", "execution", "inputs", "admission")
+        )
+    )
+    head = pin(
+        [
+            local["owner"],
+            draft["product"],
+            draft["run"],
+            draft["revision"],
+            draft["note"],
+        ]
+    )
+    require(head == local["intent"] and local["scope"]["intent"] == head)
+    require(
+        draft["note"].lower().strip().rstrip(".!?")
+        in [s.lower() for s in catalog[local["kind"]]["notes"]]
+    )
+    design = draft["design"]
+    require(
+        design["digest"] == pin(design["subject"]) and design["state"] == "reviewed"
+    )
+    require(
+        local["scope"]["digest"]
+        == pin({k: v for k, v in local["scope"].items() if k != "digest"})
+    )
+    seen = set()
+    for receipt, (stage, actor, ordinal) in zip(turns, slots):
+        subject = receipt["subject"]
+        context = subject["scope"]
+        variant = (
+            "alternate"
+            if actor == "intake"
+            and draft["requested"] == "local_history"
+            and local["kind"] == "journal"
+            else "standard"
+        )
+        reply = catalog[local["kind"]]["alternate" if variant == "alternate" else actor]
+        require(digest(context["input"]) and context["input"] not in seen)
+        planned = actor in ("lead", "design")
+        revised = ordinal == 2
+        prior_design = (
+            pin(local["previous"])
+            if revised
+            else design["digest"]
+            if actor == "lead"
+            else None
+        )
+        previous_review = (
+            local.get("previous_review")
+            if revised
+            else design["engineering"]
+            if actor == "lead"
+            else None
+        )
+        require(
+            context["input"]
+            == pin(
+                [
+                    local["intent"],
+                    head,
+                    local["guidance"],
+                    None,
+                    local["amount"] if actor != "intake" else None,
+                    local["skipped"] if actor != "intake" else None,
+                    local["g1"] if planned else None,
+                    local["admission"] if planned else None,
+                    local.get("feedback") if actor == "lead" or revised else None,
+                    prior_design,
+                    previous_review,
+                ]
+            )
+        )
+        if actor == "lead":
+            require(design["subject"]["parent"] == head)
+        seen.add(context["input"])
+        require(
+            context
+            == dict(
+                project=draft["product"],
+                run=draft["run"],
+                revision=draft["revision"],
+                actor=actor,
+                stage=stage,
+                ordinal=ordinal,
+                until=local["until"],
+                parent=head,
+                prompt=local["routes"]["prompts"][actor],
+                input=context["input"],
+            )
+        )
+        require(
+            subject
+            == dict(
+                schema="product.turn.v1",
+                scope=context,
+                role_version=roles[actor],
+                profile="local-web-v1",
+                model="offline-fixture",
+                files=[],
+                maximum=0,
+                origin="simulated",
+                catalog=pin(catalog),
+                scenario=local["kind"],
+                variant=variant,
+            )
+        )
+        require(receipt == dict(subject=subject, body=pin(subject), output=pin(reply)))
+        head = pin(receipt)
+    require(head == local["head"] and local["quote"]["remaining"] == 23 - len(turns))
+    contract = local["contract"]
+    require(
+        head == contract["parent"]
+        and contract["digest"]
+        == pin({k: v for k, v in contract.items() if k != "digest"})
+    )
+    require(
+        contract["scope"] == local["scope"]
+        and contract["design"] == draft["design"]["digest"]
+    )
+    require(contract["engineering"]["actor"] != contract["approval"]["actor"])
+    require(
+        contract["approval"]["digest"]
+        == contract["engineering"]["digest"]
+        == contract["design"]
+    )
+
+    require(
+        contract["approval"] == design["creator"]
+        and contract["engineering"] == design["engineering"]
+        and design["engineering"]["approve"] is True
+    )
+    require(
+        contract["scope_approval"] == local["g1"]
+        and contract["admission"] == local["admission"]
+    )
+    owner = design["creator"]["actor"]
+    g1, g2, admission, execution = (
+        local[k] for k in ("g1", "g2", "admission", "execution")
+    )
+    require(
+        g1["subject"] == local["scope"]["digest"]
+        and g1["parent"] == admission["parent"] == pin(turns[4])
+    )
+    require(
+        admission["subject"]
+        == pin([g1, local["guidance"], dict(local["quote"], completed=5, remaining=18)])
+    )
+    require(
+        g2["subject"] == contract["digest"]
+        and execution["subject"] == pin(g2)
+        and execution["parent"] == g2["parent"] == head
+    )
+    require(
+        g1["revision"]
+        < admission["revision"]
+        < g2["revision"]
+        < execution["revision"]
+        <= draft["seq"]
+    )
+    require(
+        all(decision["actor"] == owner for decision in [g1, admission, g2, execution])
+    )
+    require(
+        local["inputs"]
+        == {
+            role: dict(
+                contract=contract["digest"],
+                approval=execution,
+                files=contract["owners"][role],
+                after=["backend", "frontend"] if role == "integration" else [],
+            )
+            for role in ("frontend", "backend", "integration")
+        }
+    )
