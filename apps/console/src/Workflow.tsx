@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { WorkflowCanvas, nameOf, type Snapshot } from "./WorkflowCanvas";
 import "./workflow.css";
 import { CopyOutput } from "./CopyOutput";
+import { RunHistory } from "./RunHistory";
 import { RevisionSource } from "./RevisionSource";
 
 type Finding = {
@@ -32,6 +33,8 @@ type Version = {
   review?: Assessment;
 };
 type Quote = {
+  history_days: number;
+  discovery: boolean;
   source_limit: number;
   id: string;
   run: string;
@@ -58,6 +61,10 @@ type Props = {
 };
 const tasks: Record<string, string> = {
   intake: "Turn the idea into testable examples and flag unsupported requests.",
+  market: "Identify a competing approach and an opportunity to explore.",
+  research: "Propose a user need and a usability test.",
+  feasibility:
+    "Check the idea against the local module constraints before building.",
   frontend: "Write the module or revise its exact parent using the findings.",
   worker:
     "Validate the source, then replay each example twice and compare every state and screen.",
@@ -65,6 +72,10 @@ const tasks: Record<string, string> = {
   review: "Review correctness and replay independently of QA.",
 };
 const outcomes: Record<string, string> = {
+  history_error:
+    "Could not save local history. Check free space and permissions before continuing.",
+  infeasible:
+    "Feasibility stopped this build. Review the recommendation below.",
   verified:
     "Local checks passed. Try the module and decide whether to keep it.",
   question: "Answer the intake question in a new request.",
@@ -213,9 +224,15 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
         <h3>What happens when you approve</h3>
         <ul className="wf-terms">
           <li>
-            <strong>Four agents share this model.</strong> Intake, frontend, QA
-            and code review can send the {quote.inputs.join(", ")}. Later
-            requests depend on earlier replies.
+            <strong>
+              {quote.discovery ? "Seven" : "Four"} agents share this model.
+            </strong>{" "}
+            {quote.discovery
+              ? "Intake → Market → User research → Feasibility → Frontend → QA → Code review. Three paid discovery steps produce hypotheses without web searches or interviews. Feasibility can stop the build."
+              : "Quick prototype · Intake → Frontend → QA → Code review."}{" "}
+            Later requests may include your note,{" "}
+            {quote.discovery ? "discovery recommendations, " : ""}
+            {quote.inputs.join(", ")}.
           </li>
           <li>
             {quote.correction_limit ? (
@@ -254,10 +271,22 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
             prevents new work. Requests already sent may still be billed.
           </li>
           <li>
-            <strong>Starting replaces your previous run.</strong> Run data,
+            <strong>Starting replaces the live view.</strong> Session data,
             including screened rejected replies held in memory for inspection,
             clears {quote.retention_seconds / 60} minutes after completion, or
             sooner if you clear it, replace it, disconnect or shut down.
+          </li>
+          <li>
+            {quote.history_days ? (
+              <>
+                <strong>Encrypted history · {quote.history_days} days.</strong>{" "}
+                This checkout keeps up to 30 runs including the brief, findings,
+                generated code, handoffs and checks. Anyone with access to your
+                local account can read them. Delete runs in Run history.
+              </>
+            ) : (
+              "Persistent workflow history is off. The separate spending ledger is retained."
+            )}
           </li>
         </ul>
         <details>
@@ -333,6 +362,7 @@ export function Workflow({
   onTry,
   usd,
 }: Props) {
+  const [discovery, setDiscovery] = useState(true);
   const [correct, setCorrect] = useState(true);
   const [note, setNote] = useState("");
   const [limit, setLimit] = useState("1.00"),
@@ -462,6 +492,14 @@ export function Workflow({
           : "Preparing";
   return (
     <div className="workflow">
+      <RunHistory
+        api={api}
+        usd={usd}
+        reload={reload}
+        busy={active || lost || pending || !!quote}
+        live={s.run}
+        diff={Diff}
+      />
       {error && (
         <div role="alert" className="message warn">
           {error}
@@ -473,9 +511,13 @@ export function Workflow({
             {base ? "Revise version " + base.revision : "Start with an idea"}
           </h2>
           <p>
-            Intake, Frontend, QA and Code review build one local module in a
-            fixed text and button layout. Market research, feasibility and UX/UI
-            design stay idle in Module Lab.
+            {discovery
+              ? "Intake → Market → User research → Feasibility → Frontend → Local checks → QA → Code review"
+              : "Quick prototype · Intake → Frontend → Local checks → QA → Code review"}
+          </p>
+          <p>
+            The local module uses a fixed text and button layout. Backend and
+            UX/UI design stay idle.
           </p>
           <p>
             Use fictional details only. Exclude personal data and secrets.
@@ -489,6 +531,7 @@ export function Workflow({
                 setQuote(
                   await ask<Quote>({
                     kind: "preview",
+                    discovery,
                     correct,
                     note,
                     base: base?.source ?? null,
@@ -510,9 +553,20 @@ export function Workflow({
                 required
                 value={note}
                 disabled={pending}
-                placeholder="Track my mood with Happy, Neutral and Sad buttons. Show totals and the last five entries."
+                placeholder="I want to journal my mood and see how I’ve been feeling lately."
                 onChange={(e) => setNote(e.target.value)}
               />
+            </label>
+            <label className="wf-correct">
+              <input
+                type="checkbox"
+                checked={discovery}
+                disabled={pending}
+                onChange={(e) => setDiscovery(e.target.checked)}
+              />
+              Include discovery before building · Three paid turns for market
+              and user hypotheses and a feasibility decision. No web searches or
+              interviews.
             </label>
             <label className="wf-correct">
               <input
@@ -736,6 +790,22 @@ export function Workflow({
               ))}
             </div>
           )}
+          {!!s.insights?.length && (
+            <div className="wf-request">
+              <h3>Discovery · AI hypotheses</h3>
+              <p>No external research or user interviews.</p>
+              {s.insights.map((i) => (
+                <article className="wf-finding" key={i.stage}>
+                  <strong>
+                    {nameOf(i.stage)}
+                    {i.decision === "blocked" ? " · Blocked" : ""}
+                  </strong>
+                  <p>{i.finding}</p>
+                  <p>{i.recommendation}</p>
+                </article>
+              ))}
+            </div>
+          )}
           {s.brief && <p className="answer">{s.brief.intent}</p>}
           {!!s.brief?.assumptions?.length && (
             <div className="wf-request">
@@ -775,6 +845,8 @@ export function Workflow({
               return version.checks.failed.length
                 ? "Failed · " + version.checks.failed.join(", ")
                 : "All local checks passed.";
+            const insight = s.insights?.find((i) => i.stage === id);
+            if (insight) return insight.finding;
             if (id === "intake" && s.brief) return s.brief.intent;
             return (
               tasks[id] ||
@@ -806,6 +878,19 @@ export function Workflow({
               {tasks[role] ||
                 "Idle for this module. No input was sent to this agent."}
             </p>
+            {s.insights
+              ?.filter((i) => i.stage === role)
+              .map((i) => (
+                <div className="wf-request" key={i.stage}>
+                  <strong>AI assessment · {i.decision}</strong>
+                  <p>{i.finding}</p>
+                  <p>{i.recommendation}</p>
+                  <CopyOutput
+                    label={nameOf(role) + " findings"}
+                    text={JSON.stringify(i, null, 2)}
+                  />
+                </div>
+              ))}
             {issue?.problem && (
               <p>
                 <strong>

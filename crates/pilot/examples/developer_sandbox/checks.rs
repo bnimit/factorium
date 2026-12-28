@@ -48,7 +48,7 @@ struct Frame {
 }
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Trace {
+pub(super) struct Trace {
     steps: Vec<String>,
     frame: Option<Frame>,
     error: Option<String>,
@@ -227,11 +227,27 @@ fn compare(
 pub async fn check(
     run: &Artifacts,
     deadline: Instant,
-    mut cancel: oneshot::Receiver<()>,
+    cancel: oneshot::Receiver<()>,
 ) -> Result<Checks> {
     let (source, plan) = run.check_plan()?;
-    ensure!((1..=3).contains(&plan.len()));
     let subject = run.candidate_subject()?;
+    let (observations, failed, evidence) = evaluate(source, plan, deadline, cancel).await?;
+    let trace_digest = hash(serde_json::to_vec(&(runner_digest(), &subject, evidence))?);
+    Ok(Checks {
+        subject,
+        trace_digest,
+        observations,
+        failed,
+    })
+}
+
+pub(super) async fn evaluate(
+    source: &str,
+    plan: &[Example],
+    deadline: Instant,
+    mut cancel: oneshot::Receiver<()>,
+) -> Result<(Vec<String>, Vec<String>, Vec<(Trace, Trace)>)> {
+    ensure!((1..=3).contains(&plan.len()));
     let mut evidence = vec![];
     let mut failed = vec![];
     let mut observations = vec![];
@@ -245,13 +261,7 @@ pub async fn check(
         Instant::now() < deadline
             && matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty))
     );
-    let trace_digest = hash(serde_json::to_vec(&(runner_digest(), &subject, evidence))?);
-    Ok(Checks {
-        subject,
-        trace_digest,
-        observations,
-        failed,
-    })
+    Ok((observations, failed, evidence))
 }
 
 #[cfg(test)]

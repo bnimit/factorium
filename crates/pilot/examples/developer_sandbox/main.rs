@@ -1,6 +1,7 @@
 //! Standalone localhost developer console. No pilot, session or release grants.
 pub mod checks;
 mod driver;
+mod history;
 mod ledger;
 mod recovery;
 use recovery::Attempt;
@@ -62,6 +63,9 @@ fn tariff(model: &str) -> Result<Tariff> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    History {
+        query: history::Action,
+    },
     Workflow {
         control: driver::Control,
     },
@@ -264,7 +268,7 @@ impl Session {
                 self.pending = None;
             }
             Command::Disconnect => {
-                self.workflow.reset();
+                self.workflow.reset("disconnected");
                 self.generation = nonce();
                 self.pending = None;
                 self.last = None;
@@ -309,7 +313,9 @@ impl Session {
                 ensure!(self.ledger.data.hold_id == hold_id);
                 self.ledger.count_maximum()?;
             }
-            Command::Run { .. } | Command::Workflow { .. } => anyhow::bail!("dispatch only"),
+            Command::History { .. } | Command::Run { .. } | Command::Workflow { .. } => {
+                anyhow::bail!("dispatch only")
+            }
         }
         Ok(self.status())
     }
@@ -385,6 +391,14 @@ async fn api(State(app): State<Arc<App>>, headers: HeaderMap, Json(command): Jso
 }
 
 async fn dispatch(app: Arc<App>, command: Command) -> Api {
+    if let Command::History { query } = command {
+        return history::api(&app, query).await.map(Json).map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                "History unavailable. Check the run, local permissions and active workflow.",
+            )
+        });
+    }
     if let Command::Workflow { control } = command {
         if app.worker != LOCAL {
             return Err((StatusCode::FORBIDDEN, "Workflow unavailable."));
@@ -479,9 +493,22 @@ const HEADERS: [(&str, &str); 4] = [
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let mut session = Session::new(Ledger::open(&PathBuf::from(
-        ".factorium/developer-sandbox",
-    ))?);
+    let base = PathBuf::from(".factorium/developer-sandbox");
+    if let [flag, args @ ..] = env::args().skip(1).collect::<Vec<_>>().as_slice()
+        && flag == "--history"
+    {
+        return history::cli(&base, args).await;
+    }
+    let mut session = Session::new(Ledger::open(&base)?);
+    let archive = session.ledger.history.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            if archive.prune(false).is_err() {
+                eprintln!("Cannot expire workflow history. Check local permissions.");
+            }
+        }
+    });
     let worker = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => LOCAL.to_owned(),
         [flag, host] if flag == "--cloud" && worker_allowed(host) => host.clone(),

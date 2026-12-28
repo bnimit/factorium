@@ -12,6 +12,9 @@ pub use validation::CodeRejection;
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Intake,
+    Market,
+    Research,
+    Feasibility,
     Frontend,
     Automation,
     Review,
@@ -20,6 +23,9 @@ impl Role {
     pub fn id(self) -> &'static str {
         match self {
             Self::Intake => "intake",
+            Self::Market => "market",
+            Self::Research => "research",
+            Self::Feasibility => "feasibility",
             Self::Frontend => "frontend",
             Self::Automation => "automation",
             Self::Review => "review",
@@ -161,6 +167,14 @@ struct Round {
     automation: Option<AssessmentV1>,
     review: Option<AssessmentV1>,
 }
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Insight {
+    stage: Role,
+    finding: String,
+    recommendation: String,
+    decision: String,
+}
 #[derive(Clone)]
 pub struct Artifacts {
     run: String,
@@ -168,6 +182,8 @@ pub struct Artifacts {
     base: Option<String>,
     source_limit: usize,
     brief: Option<BriefV1>,
+    discovery: bool,
+    insights: Vec<Insight>,
     rounds: Vec<Round>,
     receipts: Vec<Receipt>,
 }
@@ -237,6 +253,10 @@ pub fn workflow_schema(role: Role) -> Value {
                 object(json!({"presses":list,"buttons":list})),
                 object(json!({"presses":list,"field":{"type":"string","enum":["title","body"]},"comparison":{"type":"string","enum":["equals","contains"]},"expected":s}))
             ]}}
+        })),
+        Role::Market | Role::Research | Role::Feasibility => object(json!({
+            "stage":{"type":"string","enum":[role.id()]},"finding":s,"recommendation":s,
+            "decision":{"type":"string","enum":if role==Role::Feasibility {vec!["continue","blocked"]}else{vec!["continue"]}}
         })),
         Role::Frontend => object(json!({"source":s,"addressed":list})),
         Role::Automation | Role::Review => object(json!({
@@ -640,9 +660,31 @@ impl Artifacts {
             base,
             source_limit,
             brief: None,
+            discovery: false,
+            insights: vec![],
             rounds: vec![],
             receipts: vec![],
         })
+    }
+    pub fn with_discovery(mut self) -> Result<Self> {
+        ensure!(self.receipts.is_empty());
+        self.discovery = true;
+        Ok(self)
+    }
+    pub fn discovery(&self) -> bool {
+        self.discovery
+    }
+    pub fn insights(&self) -> &[Insight] {
+        &self.insights
+    }
+    fn next_discovery(&self) -> Option<Role> {
+        self.discovery
+            .then(|| {
+                [Role::Market, Role::Research, Role::Feasibility]
+                    .get(self.insights.len())
+                    .copied()
+            })
+            .flatten()
     }
     pub fn receipts(&self) -> &[Receipt] {
         &self.receipts
@@ -726,12 +768,25 @@ impl Artifacts {
     }
     /// Independent assessors only receive the sealed candidate and common evidence.
     pub fn input(&self, role: Role) -> Result<Value> {
-        let payload = match role {
+        let mut payload = match role {
             Role::Intake => {
                 ensure!(self.brief.is_none());
                 json!({"note":self.note})
             }
+            Role::Market | Role::Research | Role::Feasibility => {
+                ensure!(
+                    self.next_discovery() == Some(role)
+                        && self.brief.as_ref().is_some_and(|b| b.outcome == "ready"
+                            && b.profile == "buttons"
+                            && !conflicting(b))
+                );
+                json!({"note":self.note,"brief":self.brief,"hypotheses":self.insights})
+            }
             Role::Frontend => {
+                ensure!(
+                    self.next_discovery().is_none()
+                        && self.insights.iter().all(|i| i.decision == "continue")
+                );
                 ensure!(self.brief.as_ref().is_some_and(|b| b.outcome == "ready"
                     && b.profile == "buttons"
                     && !conflicting(b)));
@@ -766,6 +821,9 @@ impl Artifacts {
                 input
             }
         };
+        if role == Role::Frontend && self.discovery {
+            payload["discovery"] = json!(self.insights);
+        }
         Ok(payload)
     }
     pub fn input_digest(&self, role: Role) -> Result<String> {
@@ -793,6 +851,26 @@ impl Artifacts {
                 let mut b = parse_output(role, bytes)?;
                 validate_brief(&mut b)?;
                 self.brief = Some(b);
+            }
+            Role::Market | Role::Research | Role::Feasibility => {
+                let insight: Insight = parse_output(role, bytes)?;
+                ensure!(
+                    insight.stage == role
+                        && (insight.decision == "continue"
+                            || (role == Role::Feasibility && insight.decision == "blocked")),
+                    issue(
+                        "discovery_decision",
+                        "Use the assigned stage and a permitted decision."
+                    )
+                );
+                check_text(&insight.finding, 320, "discovery_finding", "finding")?;
+                check_text(
+                    &insight.recommendation,
+                    240,
+                    "discovery_recommendation",
+                    "recommendation",
+                )?;
+                self.insights.push(insight);
             }
             Role::Frontend => {
                 let mut candidate: CandidateV1 = parse_output(role, bytes)?;
@@ -918,7 +996,7 @@ impl Artifacts {
         Ok(json!({"revision":revision,"source":round.candidate.source,
             "source_limit": self.source_limit,"source_bytes":round.candidate.source.len(),"generated_bytes":round.generated_bytes,
             "digest":hash(&round.candidate.source),"parent":parent.map(hash),
-            "addressed":round.candidate.addressed,"checks":round.checks,
+            "addressed":round.candidate.addressed,"checks":round.checks,"plan":round.plan,
             "validation":round.rejection.map(CodeRejection::detail),
             "automation":round.automation,"review":round.review}))
     }
@@ -1072,7 +1150,7 @@ pub fn advance(mut state: Artifacts, event: Event<'_>) -> Result<(Artifacts, Nex
                             Stop("needs_decision")
                         }
                         _ if brief.profile != "buttons" => Stop("unsupported"),
-                        _ => Send(Role::Frontend),
+                        _ => Send(state.next_discovery().unwrap_or(Role::Frontend)),
                     }
                 }
                 Role::Frontend => {
@@ -1086,6 +1164,17 @@ pub fn advance(mut state: Artifacts, event: Event<'_>) -> Result<(Artifacts, Nex
                         Stop("repeated_source")
                     } else {
                         Verify
+                    }
+                }
+                Role::Market | Role::Research | Role::Feasibility => {
+                    if state
+                        .insights
+                        .last()
+                        .is_some_and(|i| i.decision == "blocked")
+                    {
+                        Stop("infeasible")
+                    } else {
+                        Send(state.next_discovery().unwrap_or(Role::Frontend))
                     }
                 }
                 Role::Automation => Send(Role::Review),

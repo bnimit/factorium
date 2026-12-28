@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./sandbox.css";
 import { CopyOutput } from "./CopyOutput";
 import { Workflow } from "./Workflow";
-import { projection, type Snapshot } from "./WorkflowCanvas";
+import { nameOf, projection, type Snapshot } from "./WorkflowCanvas";
 
 const token = location.hash.slice(1) || sessionStorage.getItem("sandbox") || "";
 if (location.hash) {
@@ -347,9 +347,9 @@ function RequestHistory({ entries }: { entries: HistoryItem[] }) {
           <div className="output-heading">
             <strong>
               {roles.find((r) => r[0] === entry.role)?.[2] ||
-                (entry.role === "automation"
-                  ? "QA tests"
-                  : "Previous session")}{" "}
+                (entry.role === "legacy"
+                  ? "Previous session"
+                  : nameOf(entry.role))}{" "}
               · {methods[entry.resolution]} {usd(entry.micros)}
             </strong>
             <CopyOutput

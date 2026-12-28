@@ -168,6 +168,8 @@ export async function workflowBrowser(browser, url) {
       return send({
         run: "local-" + (starts + 1),
         id: "once",
+        discovery: control.discovery,
+        history_days: 7,
         calls: 13,
         source_limit: control.source_limit,
         repairs: 3,
@@ -250,6 +252,8 @@ export async function workflowBrowser(browser, url) {
       "Build a mood journal with Happy, Neutral and Sad buttons. Show individual totals and the last five moods, newest first. Start with zero entries and keep state in memory.";
     await page.getByLabel("Your idea", { exact: true }).fill(idea);
     assert(await page.getByLabel(/Correct malformed/).isChecked());
+    assert(await page.getByLabel(/Include discovery/).isChecked());
+    await page.getByLabel(/Include discovery/).uncheck();
     const size = page.getByLabel("Source limit");
     assert.equal(await size.inputValue(), "8192");
     await size.selectOption("2048");

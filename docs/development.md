@@ -175,7 +175,32 @@ npm --prefix apps/console run test:sandbox
 
 Each manual sandbox request expects a single structured JSON response. Test each direct adapter with local fixtures for metered invalid output and unconfirmed charges. The browser test exercises explicit reply inspection, offline editing, source loading and one-time accounting for older reservations in a temporary checkout. Keep the streaming pilot and its independent review rules separate.
 
-The sandbox example also tests typed role handoffs with local provider fixtures. Run `cargo test --locked -p factorium-pilot --example developer_sandbox workflow_` to exercise both provider envelopes. A valid meter settles independently of content validation. Role-specific replies belong to the run that requested them. A diagnostic entry contains no module or review findings. Keep the versioned templates in `config/sandbox-workflow.json` aligned with the role IDs in `config/agents.json`. Sandbox intake uses its own product discovery instructions in place of ticket triage. The other three roles retain their catalog instructions. Both provider adapters use the same role schemas and host-generated validation guidance.
+The sandbox example also tests typed role handoffs with local provider fixtures. Run `cargo test --locked -p factorium-pilot --example developer_sandbox workflow_` to exercise both provider envelopes. A valid meter settles independently of content validation. Role-specific replies belong to the run that requested them. The spending ledger contains no module or review findings. Keep the versioned templates in `config/sandbox-workflow.json` aligned with the role IDs in `config/agents.json`. Intake, Market, Research and Feasibility use bounded sandbox instructions. Frontend, QA and Review also use their catalog instructions. Both provider adapters use the same role schemas and host-generated validation guidance.
+
+### Sandbox workflow history
+
+The console sends `discovery: true` on a workflow preview by default. An omitted or false flag keeps the four-role API path. The quote binds discovery, history days, templates and limits. The three additional role IDs are `market`, `research` and `feasibility`. Each returns its stage, finding, recommendation and decision. Only feasibility may return `blocked`. The frontend receives the accumulated findings with the frozen brief. Each paid attempt retains the same correction, timing and reserve checks.
+
+Use the CLI from the checkout that owns the runs. It reads local files without a browser session, provider key or checkout balance lock. Replace `RUN` with the full ID from the list. The wrapper builds the locked binary offline, which requires cached dependencies.
+
+```sh
+./tools/developer-sandbox --history list
+./tools/developer-sandbox --history report RUN
+./tools/developer-sandbox --history show RUN
+./tools/developer-sandbox --history replay RUN 1
+```
+
+Start with `report` for a diagnosis, handoffs and per-revision outcomes without source or agent prose. Treat `show` as private. It includes saved artifacts and tests. Replay explicitly executes the saved revision after validation and may return observed text. Use the spending ledger for late settlements or unresolved holds. Costs in the archive are the usage known when the run was recorded.
+
+The local sandbox accepts POST `/api` with the same origin, JSON and the current `x-sandbox-token`. Use the console session for browser access. This example requests a diagnostic summary.
+
+```json
+{"action":"history","query":{"kind":"report","run":"<run ID>"}}
+```
+
+The `query.kind` values are `list` (no ID), `report`, `show`, `replay` (also supply integer `revision`, starting at 1) and `delete`. Deletion requires a finished run. The SSH profile rejects history commands. The archive never restores workflow authority. Expired or unreadable records cannot be replayed. See [retention and deletion](ai.md#inspect-a-saved-workflow).
+
+### Sandbox workflow tests
 
 Run the Docker-enabled example tests with the `workflow_buttons` filter for intake, replay and review. The intake user message carries the exact idea once. The versioned response schema permits two shapes for each example. Both start from a fresh state.
 

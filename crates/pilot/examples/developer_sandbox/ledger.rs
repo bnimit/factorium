@@ -62,6 +62,7 @@ pub struct Balance {
 }
 
 pub struct Ledger {
+    pub history: history::Store,
     dir: PathBuf,
     _lock: CheckoutLock,
     pub data: Balance,
@@ -118,6 +119,7 @@ impl Ledger {
         }
         ensure!(data.history.last().is_some_and(|e| e.resolution == "held") == (data.held > 0));
         Ok(Self {
+            history: history::Store::open(dir, true)?,
             dir: dir.to_owned(),
             _lock: CheckoutLock(lock),
             data,

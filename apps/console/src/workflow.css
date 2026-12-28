@@ -581,3 +581,33 @@
 .wf-source pre {
   font-family: "SFMono-Regular", Menlo, Consolas, monospace;
 }
+
+.wf-archive .inline p {
+  margin: 4px 0 0;
+  color: #49576e;
+}
+.wf-archive article,
+.archive-row {
+  margin-top: 16px;
+  border-top: 1px solid #dde3ec;
+  padding-top: 16px;
+}
+.archive-steps {
+  padding-left: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.archive-steps li {
+  padding: 10px 12px;
+  border-left: 3px solid #7351ee;
+  background: #f6f7fb;
+  margin: 6px 0;
+}
+.archive-steps small {
+  display: block;
+  margin-top: 4px;
+  color: #485776;
+}
+.wf-archive select {
+  width: auto;
+  max-width: 100%;
+}

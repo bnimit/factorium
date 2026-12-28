@@ -39,6 +39,7 @@ async fn budget_journey(
     let q = driver::control(
         app.clone(),
         Control::Preview {
+            discovery: false,
             source_limit: MAX_SOURCE,
             note: "Count taps".into(),
             base: None,
@@ -368,12 +369,16 @@ async fn scripted(
     (app, log, server)
 }
 
+fn insight(stage: &str) -> Value {
+    json!({"stage":stage,"finding":format!("Hypothesis from {stage}"),"recommendation":"Use simple labels","decision":"continue"})
+}
+
 #[tokio::test]
 async fn workflow_journal_journey() -> Result<()> {
     if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
         return Ok(());
     }
-    let note = "Make a mood journal with Happy, Neutral and Sad buttons. Show totals and the last five moods newest first.";
+    let note = "I want to journal my mood and see how I have been feeling lately.";
     let mut plan = brief();
     plan["intent"] = json!(note);
     plan["examples"] = json!([
@@ -393,6 +398,9 @@ async fn workflow_journal_journey() -> Result<()> {
         vec![
             rejected,
             plan,
+            insight("market"),
+            insight("research"),
+            insight("feasibility"),
             candidate(&invalid, &[]),
             candidate(&hidden, &["validation"]),
             pass(&[]),
@@ -444,27 +452,37 @@ async fn workflow_journal_journey() -> Result<()> {
     );
     assert!(result);
     let turns = log.lock().await;
-    assert_eq!(turns.len(), 9);
+    assert_eq!(turns.len(), 12);
     assert_eq!(turns[0], turns[1]);
     assert_eq!(turns[0].1, note);
     assert_eq!(
-        turns[2].1["brief"]["examples"][0]["buttons"],
+        turns[5].1["brief"]["examples"][0]["buttons"],
         json!(["Happy", "Neutral", "Sad"])
     );
-    assert_eq!(turns[6].1["checks"]["failed"], json!(["replay"]));
-    assert_eq!(turns[3].1["source"], invalid);
-    assert_eq!(turns[3].1["validation"]["rule"], "json_stringify");
-    assert_eq!(turns[6].1["source"], hidden);
-    assert_eq!(turns[7].1["checks"]["failed"], json!([]));
-    assert_eq!(turns[7].1, turns[8].1);
+    assert_eq!(turns[9].1["checks"]["failed"], json!(["replay"]));
+    assert_eq!(turns[6].1["source"], invalid);
+    assert_eq!(turns[6].1["validation"]["rule"], "json_stringify");
+    assert_eq!(turns[9].1["source"], hidden);
+    assert_eq!(turns[10].1["checks"]["failed"], json!([]));
+    assert_eq!(turns[10].1, turns[11].1);
     assert_eq!(end["state"], "verified");
     assert_eq!(end["corrections"], 1);
     assert_eq!(end["checks"], 2);
     assert_eq!(end["versions"], 3);
-    assert_eq!(end["spent"], 40500);
+    assert_eq!(end["spent"], 54000);
     assert_eq!(end["held"], 0);
-    assert_eq!(timings.len(), 12);
+    assert_eq!(timings.len(), 15);
     assert!(timings.iter().all(|(_, ms)| ms.is_u64()));
+    assert_eq!(
+        turns[5].1["discovery"],
+        json!([
+            insight("market"),
+            insight("research"),
+            insight("feasibility")
+        ])
+    );
+    assert_eq!(turns[3].1["hypotheses"][0], insight("market"));
+    assert_eq!(turns[4].1["hypotheses"][1], insight("research"));
     Ok(())
 }
 
@@ -635,6 +653,7 @@ async fn workflow_feedback_inspection_is_explicit_and_run_bound() {
     .await;
     let control = |cmd| driver::control(app.clone(), cmd, || Ok(None));
     let q = control(Control::Preview {
+        discovery: false,
         source_limit: MAX_SOURCE,
         note: "Count taps".into(),
         base: None,
@@ -848,6 +867,7 @@ async fn workflow_static_worker_failure_never_orders_repair() {
     app.session.lock().await.workflow.test_check = Some(|_| anyhow::bail!("worker unavailable"));
     let control = |cmd| driver::control(app.clone(), cmd, || Ok(None));
     let q = control(Control::Preview {
+        discovery: false,
         source_limit: MAX_SOURCE,
         note: "Count taps".into(),
         base: None,
@@ -1388,4 +1408,160 @@ fn workflow_size_base_and_limit_are_bounded() {
     assert!(
         Artifacts::with_source_limit(nonce(), "Timer".into(), Some("é".repeat(513)), 1024).is_err()
     );
+}
+
+fn discovery_preview(limit: i64) -> Control {
+    Control::Preview {
+        discovery: true,
+        source_limit: 8192,
+        note: "Fictional seed not retained".into(),
+        base: None,
+        repairs: 3,
+        correct: true,
+        seconds: 600,
+        limit,
+    }
+}
+
+#[tokio::test]
+async fn workflow_discovery_budget_block_and_history() -> Result<()> {
+    let mut block = insight("feasibility");
+    block["decision"] = json!("blocked");
+    let (app, log, server) = scripted(
+        vec![
+            brief(),
+            insight("research"),
+            insight("market"),
+            insight("research"),
+            block,
+        ],
+        false,
+        "http://localhost".into(),
+    )
+    .await;
+    let call = |cmd| driver::control(app.clone(), cmd, || Ok(None));
+    assert!(call(discovery_preview(459_263)).await.is_err());
+    let minimum = call(discovery_preview(459_264)).await?;
+    assert_eq!(minimum["calls"], 7);
+    assert_eq!(minimum["repairs"], 0);
+    let quote = call(discovery_preview(802_102)).await?;
+    assert_eq!(quote["calls"], 12);
+    assert_eq!(quote["maximum"], 802_102);
+    assert_eq!(quote["repairs"], 1);
+    assert!(
+        call(Control::Start {
+            id: minimum["id"].as_str().unwrap().into()
+        })
+        .await
+        .is_err()
+    );
+    let run = quote["run"].as_str().unwrap().to_owned();
+    let end = call(Control::Start {
+        id: quote["id"].as_str().unwrap().into(),
+    })
+    .await?;
+    assert_eq!(end["state"], "infeasible");
+    assert_eq!(end["corrections"], 1);
+    assert_eq!(end["held"], 0);
+    let turns = log.lock().await;
+    assert_eq!(
+        turns.iter().map(|v| v.0.as_str()).collect::<Vec<_>>(),
+        ["intake", "market", "market", "research", "feasibility"]
+    );
+    assert_eq!(turns[1], turns[2]);
+    assert_eq!(end["insights"].as_array().unwrap().len(), 3);
+    assert!(matches!(
+        api(
+            State(app.clone()),
+            HeaderMap::new(),
+            Json(Command::History {
+                query: history::Action::List
+            })
+        )
+        .await,
+        Err((StatusCode::FORBIDDEN, _))
+    ));
+    let h = |q| history::api(&app, q);
+    let row = h(history::Action::Report { run: run.clone() }).await?;
+    assert_eq!(row["diagnosis"]["issues"][0]["stage"], "market");
+    assert_eq!(row["transitions"][2]["correction"], true);
+    assert!(!row.to_string().contains("Hypothesis"));
+    let saved = h(history::Action::Show { run: run.clone() }).await?;
+    assert_eq!(saved["insights"], end["insights"]);
+    for secret in [
+        app.token.as_str(),
+        quote["id"].as_str().unwrap(),
+        "Fictional seed not retained",
+        "inspectable",
+        "effect",
+    ] {
+        assert!(!saved.to_string().contains(secret));
+    }
+    assert!(
+        h(history::Action::Replay {
+            run: run.clone(),
+            revision: 1
+        })
+        .await
+        .is_err()
+    );
+    h(history::Action::Delete { run: run.clone() }).await?;
+    assert!(h(history::Action::Show { run }).await.is_err());
+    assert_eq!(app.session.lock().await.ledger.data.spent, 22500);
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn workflow_history_repeated_local_rule_and_restart() -> Result<()> {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return Ok(());
+    }
+    let invalid = GOOD.replace("String(s.n||0)", "JSON.stringify(s)");
+    let (app, log, server) = scripted(
+        vec![
+            brief(),
+            candidate(&invalid, &[]),
+            candidate(&(invalid.clone() + " "), &["validation"]),
+        ],
+        true,
+        String::new(),
+    )
+    .await;
+    let mut q = discovery_preview(1_000_000);
+    if let Control::Preview {
+        discovery, repairs, ..
+    } = &mut q
+    {
+        *discovery = false;
+        *repairs = 1;
+    }
+    let quote = driver::control(app.clone(), q, || Ok(None)).await?;
+    let end = driver::control(
+        app.clone(),
+        Control::Start {
+            id: quote["id"].as_str().unwrap().into(),
+        },
+        driver::preflight,
+    )
+    .await?;
+    assert_eq!(end["state"], "repair_limit");
+    let run = quote["run"].as_str().unwrap();
+    let store = app.session.lock().await.ledger.history.clone();
+    let v = store.get(run)?;
+    assert_eq!(v["diagnosis"]["issues"][1]["repeated"], true);
+    assert_eq!(v["revisions"][1]["validation"]["line"], 1);
+    assert_eq!(v["revisions"][1]["validation"]["rule"], "json_stringify");
+    assert_eq!(
+        v["transitions"][4]["guidance"],
+        v["revisions"][1]["validation"]["guidance"]
+    );
+    assert_eq!(
+        history::replay(&v, 2).await?["validation"],
+        v["revisions"][1]["validation"]
+    );
+    assert_eq!(store.get(run)?, v);
+    assert_eq!(log.lock().await.len(), 3);
+    server.abort();
+    Ok(())
 }

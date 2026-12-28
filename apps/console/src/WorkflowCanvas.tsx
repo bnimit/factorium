@@ -16,7 +16,15 @@ export type Handoff = {
   guidance?: string;
   inspectable?: boolean;
 };
+export type Insight = {
+  stage: string;
+  finding: string;
+  recommendation: string;
+  decision: string;
+};
 export type Snapshot = {
+  insights?: Insight[];
+  discovery?: boolean;
   cursor: number;
   run?: string;
   state: string;
@@ -92,6 +100,10 @@ export function projection(
 const layout = geometry(1000, -1, 0);
 const worker = { x: layout.pose(0).x, y: 332 };
 const paths: Record<string, string> = {
+  "intake/market": "M182 83 H188 Q197 83 197 74 V39 Q197 30 206 30 H215",
+  "market/research": "M300 52 V61",
+  "research/feasibility": "M300 105 V114",
+  "feasibility/frontend": "M300 158 V176",
   "intake/frontend":
     "M99 105 V161 Q99 174 112 174 H185 Q198 174 198 187 V190 Q198 198 206 198 H215",
   "frontend/worker":
@@ -212,7 +224,9 @@ export function WorkflowCanvas({
     const state = e?.revision
       ? "Revision " + e.revision
       : e
-        ? "Brief ready"
+        ? id === "intake"
+          ? "Brief ready"
+          : "Findings ready"
         : id === "worker"
           ? "Local tool"
           : "Idle";

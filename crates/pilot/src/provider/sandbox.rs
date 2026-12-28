@@ -317,12 +317,20 @@ pub fn workflow_templates_for(limit: usize) -> Result<Value> {
     let module: Value =
         serde_json::from_str(include_str!("../../../../config/module-prompt.json"))?;
     let mut templates = json!({});
-    for stage in [Role::Intake, Role::Frontend, Role::Automation, Role::Review] {
+    for stage in [
+        Role::Intake,
+        Role::Market,
+        Role::Research,
+        Role::Feasibility,
+        Role::Frontend,
+        Role::Automation,
+        Role::Review,
+    ] {
         let id = stage.id();
         let agent = role(id)?;
         let extra = match stage {
             Role::Frontend => module["instruction"].as_str().context("module prompt")?,
-            Role::Intake => "",
+            Role::Intake | Role::Market | Role::Research | Role::Feasibility => "",
             _ => directives["assessment"]
                 .as_str()
                 .context("assessment prompt")?,
@@ -332,7 +340,10 @@ pub fn workflow_templates_for(limit: usize) -> Result<Value> {
             agent["version"],
             directives["version"],
             CATALOG["shared_instruction"].as_str().context("shared")?,
-            if stage == Role::Intake {
+            if matches!(
+                stage,
+                Role::Intake | Role::Market | Role::Research | Role::Feasibility
+            ) {
                 ""
             } else {
                 agent["system_prompt"].as_str().context("agent prompt")?
@@ -391,7 +402,7 @@ impl Tariff {
         let output = output_cap(Some(role));
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v7");
+            format["name"] = json!("workflow_v8");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":output,
                 "instructions":template["system"],"input":input,"text":{"format":format}})

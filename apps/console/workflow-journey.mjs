@@ -31,6 +31,8 @@ try {
     .getByRole("dialog")
     .getByText(/13 model calls/)
     .waitFor();
+  assert.match(await page.getByRole("dialog").innerText(), /Seven agents/);
+  assert.match(await page.getByRole("dialog").innerText(), /Encrypted history/);
   await button("Approve and start").click();
   await button("Stop run").waitFor();
   // Wait for server confirmation, not the optimistic start indicator.
@@ -46,8 +48,8 @@ try {
     await page.locator(".wf-status").innerText(),
   );
   assert.match(await page.locator(".wf-status").innerText(), /Test fixture/);
-  assert.equal(await page.locator("[data-event]").count(), 12);
-  assert.match(await page.locator(".wf-stats").innerText(), /9 \/ 13/);
+  assert.equal(await page.locator("[data-event]").count(), 15);
+  assert.match(await page.locator(".wf-stats").innerText(), /12 \/ 13/);
   assert.equal(await page.locator('[data-handoff="intake/intake"]').count(), 0);
   assert.match(
     await page.locator('[data-agent="intake"]').innerText(),
@@ -57,7 +59,7 @@ try {
     await page.locator(".wf-stats").innerText(),
     /Corrections\s*1 \/ 4/,
   );
-  assert.match(await page.locator(".wf-stats").innerText(), /Repairs\s*2 \/ 3/);
+  assert.match(await page.locator(".wf-stats").innerText(), /Repairs\s*2 \/ 2/);
   assert.match(
     await page.locator(".wf-log").innerText(),
     /brief_buttons_empty/,
@@ -74,6 +76,40 @@ try {
     await page.locator(".wf-log").innerText(),
     /JSON\.stringify is unsupported/,
   );
+  for (const edge of [
+    "intake/market",
+    "market/research",
+    "research/feasibility",
+    "feasibility/frontend",
+  ]) {
+    assert.equal(
+      await page.locator('[data-handoff="' + edge + '"]').count(),
+      1,
+    );
+  }
+  assert.equal(
+    await page.locator('[data-handoff="intake/frontend"]').count(),
+    0,
+  );
+  await button("Browse runs").click();
+  await button("Inspect run").click();
+  await page.getByText("Execution timeline").waitFor();
+  assert.equal(await page.locator(".archive-steps li").count(), 15);
+  await button("Compare saved revisions").click();
+  assert.equal(await page.locator(".wf-archive del").count(), 1);
+  await page
+    .getByLabel("Saved revision", { exact: false })
+    .first()
+    .selectOption("0");
+  await button("Replay offline").click();
+  await page.getByText("Replay · rejected").waitFor();
+  await page
+    .getByLabel("Saved revision", { exact: false })
+    .first()
+    .selectOption("2");
+  await button("Replay offline").click();
+  await page.getByText("Replay · passed").waitFor({ timeout: 60000 });
+  await button("Close history").click();
   const revisions = page.getByLabel("Select revision");
   await revisions.selectOption("1");
   await page
@@ -101,7 +137,7 @@ try {
     )
     .waitFor();
   assert.deepEqual(
-    actions.filter((a) => !["status", "inspect", "run"].includes(a)),
+    actions.filter((a) => !["status", "inspect", "run", "history"].includes(a)),
     ["preview", "start"],
   );
   assert.deepEqual(errors, []);

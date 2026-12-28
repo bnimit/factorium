@@ -695,12 +695,20 @@ fn workflow_reply_binding() {
 fn workflow_limits_and_prompt_versions() {
     use factorium_pilot::provider::sandbox::workflow_templates;
     let t = workflow_templates().unwrap();
-    assert_eq!(t.as_object().unwrap().len(), 4);
-    for role_id in ["intake", "frontend", "automation", "review"] {
+    assert_eq!(t.as_object().unwrap().len(), 7);
+    for role_id in [
+        "intake",
+        "market",
+        "research",
+        "feasibility",
+        "frontend",
+        "automation",
+        "review",
+    ] {
         let agent = role(role_id).unwrap();
         let system = t[role_id]["system"].as_str().unwrap();
         assert!(system.contains(&format!("Role {role_id} v{}", agent["version"])));
-        if role_id != "intake" {
+        if matches!(role_id, "frontend" | "automation" | "review") {
             assert!(system.contains(agent["system_prompt"].as_str().unwrap()));
         }
         let mut changed = t[role_id].clone();
@@ -877,6 +885,7 @@ mod grants {
     }
     fn preview() -> Control {
         Control::Preview {
+            discovery: false,
             source_limit: MAX_SOURCE,
             note: "Count taps".into(),
             base: None,
@@ -961,7 +970,7 @@ mod grants {
 
     #[tokio::test]
     async fn workflow_revocation_deadline_and_clear() {
-        for end in ["disconnect", "clear", "deadline", "reconciled"] {
+        for end in ["disconnect", "clear", "deleted", "deadline", "reconciled"] {
             let (app, arrived, release, calls) = fixture(1_000_000).await;
             let q = issue(&app, preview()).await.unwrap();
             let job = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
@@ -969,6 +978,18 @@ mod grants {
             match end {
                 "disconnect" => {
                     let _ = dispatch(app.clone(), Command::Disconnect).await.unwrap();
+                }
+                "deleted" => {
+                    let run = q["run"].as_str().unwrap().to_owned();
+                    assert!(
+                        history::api(&app, history::Action::Delete { run: run.clone() })
+                            .await
+                            .is_err()
+                    );
+                    let _ = dispatch(app.clone(), Command::Disconnect).await.unwrap();
+                    history::api(&app, history::Action::Delete { run })
+                        .await
+                        .unwrap();
                 }
                 "clear" => {
                     issue(
@@ -997,6 +1018,22 @@ mod grants {
             assert!(s["artifacts"].as_u64().unwrap_or(0) == 0);
             if end == "deadline" {
                 assert_eq!(s["state"], "expired");
+            }
+            let record = app
+                .session
+                .lock()
+                .await
+                .ledger
+                .history
+                .get(q["run"].as_str().unwrap());
+            if end == "deleted" {
+                assert!(record.is_err())
+            } else if matches!(end, "clear" | "disconnect") {
+                let v = record.unwrap();
+                assert_eq!(v["run_spent"], 4500);
+                assert_eq!(v["transitions"][0]["late"], true);
+                assert!(v["brief"].is_null());
+                assert!(!v.to_string().contains("Which total"));
             }
             app.session.lock().await.workflow.offset = Duration::from_secs(1600);
             assert_eq!(

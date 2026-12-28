@@ -24,6 +24,8 @@ const CLEANUP: Duration = Duration::from_secs(10);
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Control {
     Preview {
+        #[serde(default)]
+        discovery: bool,
         #[serde(default = "default_source_limit")]
         source_limit: usize,
         note: String,
@@ -70,6 +72,7 @@ struct Grant {
 }
 
 struct Active {
+    recording: Option<history::Recording>,
     next: NextEffect,
     interrupt: Option<tokio::sync::oneshot::Sender<()>>,
     transitions: Vec<Value>,
@@ -88,6 +91,39 @@ struct Active {
 }
 
 impl Active {
+    fn save(&self) -> Result<()> {
+        let Some(recording) = &self.recording else {
+            return Ok(());
+        };
+        let a = &self.grant.artifacts;
+        let revisions = (1..=a.versions().count())
+            .map(|i| a.inspect_version(i))
+            .collect::<Result<Vec<_>>>()?;
+        let mut transitions = self.transitions.clone();
+        for t in &mut transitions {
+            if let Some(obj) = t.as_object_mut() {
+                obj.remove("inspectable");
+                obj.remove("effect");
+            }
+        }
+        recording.save(json!({"run":self.grant.run,"state":self.state,"active":self.stopped.is_none(),
+            "run_spent":self.spent,"maximum":self.grant.maximum,"calls":self.effects.len(),"call_limit":self.grant.calls,
+            "repair_limit":self.grant.repairs,"corrections":self.corrections,"size_retries":self.size_retries,
+            "elapsed_ms":self.stopped.unwrap_or_else(Instant::now).saturating_duration_since(self.deadline-self.grant.duration).as_millis(),
+            "transitions":transitions,"versions":revisions.len(),"revisions":revisions,
+            "brief":a.brief(),"insights":a.insights(),"discovery":a.discovery()}))
+    }
+    fn checkpoint(&mut self) -> bool {
+        if self.save().is_ok() {
+            return true;
+        }
+        self.recording = None;
+        self.stopped = Some(Instant::now());
+        self.state = "history_error";
+        self.interrupt.take();
+        self.worker.take();
+        false
+    }
     fn apply(&mut self, now: Instant, (artifacts, next): (Artifacts, NextEffect)) {
         self.correcting = None;
         self.grant.artifacts = artifacts;
@@ -131,6 +167,7 @@ impl Active {
             self.interrupt.take();
             self.stopped = Some(now);
             self.state = reason;
+            self.checkpoint();
         }
     }
 }
@@ -158,7 +195,18 @@ impl Driver {
     pub fn invalidate_preview(&mut self) {
         self.preview = None;
     }
-    pub fn reset(&mut self) {
+    pub fn forget(&mut self, run: &str) -> Result<()> {
+        if self.active.as_ref().is_some_and(|a| a.grant.run == run) {
+            ensure!(!self.busy());
+            self.active = None;
+        }
+        Ok(())
+    }
+    pub fn reset(&mut self, reason: &'static str) {
+        let now = self.now();
+        if let Some(active) = &mut self.active {
+            active.stop(now, reason);
+        }
         self.preview = None;
         self.active = None;
     }
@@ -203,6 +251,8 @@ impl Driver {
             s["size_retries"] = json!(r.size_retries);
             s["corrections"] = json!(r.corrections);
             s["versions"] = json!(r.grant.artifacts.versions().count());
+            s["insights"] = json!(r.grant.artifacts.insights());
+            s["discovery"] = json!(r.grant.artifacts.discovery());
             s["brief"] = json!(r.grant.artifacts.brief());
             s["note"] = json!(r.grant.artifacts.note());
             s["elapsed_ms"] = json!(
@@ -288,6 +338,7 @@ fn active_binding(s: &Session, worker: &str) -> Result<Value> {
 }
 
 struct Limits {
+    discovery: bool,
     source_limit: usize,
     limit: i64,
     seconds: u64,
@@ -302,6 +353,7 @@ fn quote(
     limits: Limits,
 ) -> Result<Value> {
     let Limits {
+        discovery,
         source_limit,
         limit,
         seconds,
@@ -316,13 +368,18 @@ fn quote(
     let frontend = workflow_maximum(rate, Role::Frontend)?;
     let round_cost = frontend + 2 * maximum;
     let budget = limit.min(s.ledger.data.limit - s.ledger.data.spent);
-    // Intake plus complete rounds. Each round reserves three calls and six local checks.
+    let planning = if discovery { 4usize } else { 1 };
+    let planning_cost = planning as i64 * maximum;
+    // Intake and optional discovery plus complete rounds. Each round reserves three calls and six local checks.
     let rounds = (1..=u64::from(repairs) + 1)
         .rev()
-        .find(|n| maximum + (*n as i64) * round_cost <= budget && 72 + 132 * n <= seconds)
+        .find(|n| {
+            planning_cost + (*n as i64) * round_cost <= budget
+                && 42 + planning as u64 * CALL.as_secs() + 132 * n <= seconds
+        })
         .context("no complete round fits")?;
-    let normal = (1 + 3 * rounds) as usize;
-    let normal_cost = maximum + rounds as i64 * round_cost;
+    let normal = planning + 3 * rounds as usize;
+    let normal_cost = planning_cost + rounds as i64 * round_cost;
     // Corrections may displace a future repair. Keep enough time for at
     // least the first complete round and never grant more than 13 sends.
     // Reserve 42s for local replays and another 42s for setup and cleanup.
@@ -334,15 +391,24 @@ fn quote(
     } else {
         normal
     };
-    let correction_limit = if correct { 4.min(calls - 4) } else { 0 };
+    let correction_limit = if correct {
+        4.min(calls - planning - 3)
+    } else {
+        0
+    };
     // A correction may be a larger frontend call. Keep every dispatch
     // under both this quote and the independent checkout balance.
     let total = budget.min(normal_cost + (calls - normal) as i64 * frontend);
     let run = nonce();
     let artifacts =
         Artifacts::with_source_limit(run.clone(), note.clone(), base.clone(), source_limit)?;
+    let artifacts = if discovery {
+        artifacts.with_discovery()?
+    } else {
+        artifacts
+    };
     let first = rate.workflow_body(&artifacts, Role::Intake)?;
-    let preview = json!({"run":run,"note":note,"base":base,"scope":scope,"first":first.body(),
+    let preview = json!({"history_days":s.ledger.history.days,"discovery":discovery,"run":run,"note":note,"base":base,"scope":scope,"first":first.body(),
         "source_limit":source_limit,"maximum":total,"calls":calls,"repairs":rounds-1,
         "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":usize::from(correction_limit>0),"seconds":seconds,"expires_in":PREVIEW.as_secs(),
         "inputs":["brief","source","validation diagnostics","check results","QA and review findings"],
@@ -373,6 +439,10 @@ fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
     s.workflow.expire();
     ensure!(!s.workflow.busy() && s.ledger.data.held == 0);
     ensure!(s.workflow.preview.as_ref().is_some_and(|q| q.id == id));
+    ensure!(
+        s.ledger.history.replay_lock.try_lock().is_ok(),
+        "Replay in progress"
+    );
     let q = s.workflow.preview.take().context("expired")?;
     ensure!(
         q.binding
@@ -385,7 +455,15 @@ fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
     ensure!(q.maximum <= s.ledger.data.limit - s.ledger.data.spent);
     let run = q.run.clone();
     s.pending = None;
+    let model = s
+        .connection
+        .as_ref()
+        .context("missing connection")?
+        .1
+        .model
+        .clone();
     s.workflow.active = Some(Active {
+        recording: history::Recording::new(&s.ledger.history, model),
         next: NextEffect::Send(Role::Intake),
         interrupt: None,
         transitions: vec![],
@@ -401,6 +479,21 @@ fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
         correcting: None,
         spent: 0,
     });
+    ensure!(
+        s.workflow
+            .active
+            .as_mut()
+            .context("missing run")?
+            .checkpoint(),
+        "History unavailable"
+    );
+    if let Err(e) = s.ledger.history.prune(false) {
+        let now = s.workflow.now();
+        if let Some(r) = s.workflow.active.as_mut() {
+            r.stop(now, "history_error");
+        }
+        return Err(e);
+    }
     Ok(run)
 }
 
@@ -413,9 +506,18 @@ struct Claim {
 }
 /// Include the current call and reserve the other roles needed to
 /// complete verification of this revision.
-fn calls_to_finish(role: Role) -> usize {
+fn calls_to_finish(role: Role, discovery: bool) -> usize {
     match role {
-        Role::Intake => 4,
+        Role::Intake => {
+            if discovery {
+                7
+            } else {
+                4
+            }
+        }
+        Role::Market => 6,
+        Role::Research => 5,
+        Role::Feasibility => 4,
         Role::Frontend => 3,
         Role::Automation => 2,
         Role::Review => 1,
@@ -446,17 +548,12 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
     ))?);
     ensure!(!r.effects.contains(&effect));
     let max = workflow_maximum(rate, role)?;
-    let required = calls_to_finish(role);
-    let seconds = required as u64 * CALL.as_secs()
-        + if matches!(role, Role::Intake | Role::Frontend) {
-            42
-        } else {
-            0
-        };
+    let required = calls_to_finish(role, r.grant.artifacts.discovery());
+    let seconds = required as u64 * CALL.as_secs() + if required >= 3 { 42 } else { 0 };
     ensure!(r.effects.len() + required <= r.grant.calls);
     let remaining = (r.grant.maximum - r.spent).min(s.ledger.data.limit - s.ledger.data.spent);
     let reserve = rate.maximum()? * required as i64
-        + if matches!(role, Role::Intake | Role::Frontend) {
+        + if required >= 3 {
             workflow_maximum(rate, Role::Frontend)? - rate.maximum()?
         } else {
             0
@@ -579,13 +676,24 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
         .as_mut()
         .filter(|r| r.grant.run == c.run && r.effects.last() == Some(&c.effect))
     else {
-        return settled.map(|_| ());
+        if settled? {
+            s.ledger.history.late_usage(&c.run, &reply)?;
+        }
+        return Ok(());
     };
     if !matches!(settled, Ok(true)) {
         r.stop(now, "accounting");
         return settled.map(|_| ());
     }
     r.completed(reply.usage.as_ref().map(|m| m.micros));
+    if let Some(t) = r.transitions.last_mut() {
+        t["http"] = json!(reply.http);
+        t["stop"] = json!(reply.stop);
+        if let Some(m) = reply.usage.as_ref() {
+            t["input"] = json!(m.input);
+            t["output"] = json!(m.output);
+        }
+    }
     if let Some(m) = reply.usage {
         r.spent += m.micros;
     }
@@ -616,7 +724,7 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
                 r.stop(now, "invalid_reply");
                 return Ok(());
             };
-            let remaining = calls_to_finish(role);
+            let remaining = calls_to_finish(role, r.grant.artifacts.discovery());
             if problem.code() == "candidate_size" {
                 if !r.grant.correct
                     || r.size_retries >= 1
@@ -675,7 +783,7 @@ async fn send(app: &App, c: Claim) -> Result<()> {
                     return false;
                 }
                 r.state = "sending";
-                true
+                r.checkpoint()
             });
         if !permitted || s.ledger.data.hold_id != c.hold {
             s.ledger.finish_workflow(&c.hold, None, None)?;
@@ -697,7 +805,11 @@ async fn send(app: &App, c: Claim) -> Result<()> {
         })
     };
     let mut s = app.session.lock().await;
-    finish(&mut s, c, reply)
+    let result = finish(&mut s, c, reply);
+    if let Some(r) = s.workflow.active.as_mut() {
+        r.checkpoint();
+    }
+    result
 }
 
 fn sweep(app: &Arc<App>, after: Duration) {
@@ -719,6 +831,7 @@ pub(super) async fn control(
     s.workflow.expire();
     match cmd {
         Control::Preview {
+            discovery,
             source_limit,
             note,
             base,
@@ -735,6 +848,7 @@ pub(super) async fn control(
                 note,
                 base,
                 Limits {
+                    discovery,
                     source_limit,
                     limit,
                     seconds,
@@ -829,7 +943,7 @@ pub(super) async fn control(
                     .is_some_and(|r| r.grant.run == run)
                     || s.workflow.preview.as_ref().is_some_and(|q| q.run == run)
             );
-            s.workflow.reset();
+            s.workflow.reset("cleared");
         }
         Control::InspectRejected { run, sequence } => {
             let answer = s
@@ -871,6 +985,7 @@ mod tests {
                 "Count taps".into(),
                 None,
                 Limits {
+                    discovery: false,
                     source_limit: MAX_SOURCE,
                     limit: 1_000_000,
                     seconds,
@@ -933,6 +1048,7 @@ mod tests {
                 "Count taps".into(),
                 None,
                 Limits {
+                    discovery: false,
                     source_limit: MAX_SOURCE,
                     limit: 1_000_000,
                     seconds: 600,
@@ -963,7 +1079,11 @@ mod tests {
                 },
                 ..Default::default()
             };
-            finish(&mut s, c, reply).unwrap();
+            let result = finish(&mut s, c, reply);
+            if let Some(r) = s.workflow.active.as_mut() {
+                r.checkpoint();
+            }
+            result.unwrap();
             let snapshot = s.workflow.snapshot(&s.ledger);
             assert!(!s.status().to_string().contains("BROKEN ORIGINAL"));
             assert_eq!(
@@ -1052,6 +1172,9 @@ async fn drive(app: &App, run: &str) -> Result<()> {
                 r.interrupt = Some(tx);
                 r.state = "checking";
                 r.transition("worker", &subject.source_digest);
+                if !r.checkpoint() {
+                    return Ok(());
+                }
                 drop(s);
                 let check = checks::check(&copy, checks_deadline, rx);
                 #[cfg(test)]
@@ -1081,9 +1204,22 @@ async fn drive(app: &App, run: &str) -> Result<()> {
                     return Ok(());
                 }
                 let event = match evidence {
-                    Ok(report) => Event::Checked(report),
+                    Ok(report) => {
+                        if let Some(t) = r.transitions.last_mut() {
+                            t["failed"] = json!(report.failed);
+                            t["result"] = json!(if report.failed.is_empty() {
+                                "passed"
+                            } else {
+                                "failed"
+                            });
+                        }
+                        Event::Checked(report)
+                    }
                     Err(err) => {
                         let Some(issue) = err.downcast_ref::<CodeRejection>().copied() else {
+                            if let Some(t) = r.transitions.last_mut() {
+                                t["problem"] = json!("inconclusive_checks");
+                            }
                             r.stop(now, "inconclusive_checks");
                             return Ok(());
                         };
@@ -1097,7 +1233,10 @@ async fn drive(app: &App, run: &str) -> Result<()> {
                 };
                 let step = advance(r.grant.artifacts.clone(), event);
                 match step {
-                    Ok(step) => r.apply(now, step),
+                    Ok(step) => {
+                        r.apply(now, step);
+                        r.checkpoint();
+                    }
                     Err(_) => r.stop(now, "inconclusive_checks"),
                 }
             }
