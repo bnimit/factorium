@@ -715,7 +715,7 @@ fn workflow_limits_and_prompt_versions() {
         let run = Artifacts::new(nonce(), "é".repeat(750), None).unwrap();
         assert!(rate.workflow_body(&run, Role::Intake).is_ok());
         assert!(Artifacts::new(nonce(), "é".repeat(751), None).is_err());
-        let escaped = Artifacts::new(nonce(), "\\".repeat(1500), Some("\\".repeat(1024))).unwrap();
+        let escaped = Artifacts::new(nonce(), "\\".repeat(1500), Some("\\".repeat(8192))).unwrap();
         let mut escaped = escaped;
         let mut answer = workflow_answer(brief());
         answer.usage.as_mut().unwrap().micros = rate.charge(100, 50).unwrap();
@@ -877,6 +877,7 @@ mod grants {
     }
     fn preview() -> Control {
         Control::Preview {
+            source_limit: MAX_SOURCE,
             note: "Count taps".into(),
             base: None,
             limit: 1_000_000,
@@ -906,11 +907,11 @@ mod grants {
 
     #[tokio::test]
     async fn workflow_grant_race() {
-        let (low, _, _, _) = fixture(242_687).await;
+        let (low, _, _, _) = fixture(277_247).await;
         assert!(issue(&low, preview()).await.is_err());
-        let (app, arrived, release, calls) = fixture(242_688).await;
+        let (app, arrived, release, calls) = fixture(277_248).await;
         let q = issue(&app, preview()).await.unwrap();
-        assert_eq!(q["maximum"], 242_688);
+        assert_eq!(q["maximum"], 277_248);
         assert_eq!(q["calls"], 4);
         let one = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
         let two = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
@@ -942,7 +943,7 @@ mod grants {
     async fn workflow_late_meter() {
         let (app, arrived, release, calls) = fixture(1_000_000).await;
         let q = issue(&app, preview()).await.unwrap();
-        assert_eq!(q["maximum"], 788_736);
+        assert_eq!(q["maximum"], 926_976);
         let job = tokio::spawn(driver::control(app.clone(), start(&q), || Ok(None)));
         wait(&arrived).await;
         issue(&app, cancel(&q)).await.unwrap();

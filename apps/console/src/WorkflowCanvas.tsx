@@ -10,6 +10,7 @@ export type Handoff = {
   duration_ms?: number;
   micros?: number;
   correction?: boolean;
+  resize?: boolean;
   validation?: boolean;
   problem?: string;
   guidance?: string;
@@ -30,6 +31,8 @@ export type Snapshot = {
   call_limit: number;
   repair_limit: number;
   corrections: number;
+  source_limit: number;
+  size_retries: number;
   correction_limit: number;
   checks: number;
   maximum: number;
@@ -61,6 +64,7 @@ export function projection(
       existing &&
       (existing.stage !== e.stage ||
         existing.revision !== e.revision ||
+        !!existing.resize !== !!e.resize ||
         !!existing.correction !== !!e.correction)
     )
       return;
@@ -77,6 +81,7 @@ export function projection(
       (old, i) =>
         transitions[i]?.stage !== old.stage ||
         transitions[i]?.revision !== old.revision ||
+        !!transitions[i]?.resize !== !!old.resize ||
         !!transitions[i]?.correction !== !!old.correction,
     )
   )
@@ -161,8 +166,12 @@ export function WorkflowCanvas({
   function info(id: string) {
     const turns = events.filter((e) => e.stage === id);
     const e = turns.at(-1);
-    const previous = e?.correction ? turns.at(-2) : undefined;
+    const previous = e?.correction || e?.resize ? turns.at(-2) : undefined;
     const guidance = e?.guidance ?? previous?.guidance;
+    if (e?.problem === "candidate_size")
+      return { turns, e, guidance, state: "Source too large", tone: "error" };
+    if (id === current && e?.resize && !e.problem)
+      return { turns, e, guidance, state: "Shortening code", tone: "retry" };
     if (e?.validation)
       return { turns, e, guidance, state: "Code rejected", tone: "error" };
     const prior = e && events[e.sequence - 2];
@@ -198,7 +207,7 @@ export function WorkflowCanvas({
       };
     if (stopped && e && e === last)
       return { turns, e, guidance, state: "Stopped", tone: "error" };
-    if (e?.correction)
+    if (e?.correction || e?.resize)
       return { turns, e, guidance, state: "Recovered", tone: "recovered" };
     const state = e?.revision
       ? "Revision " + e.revision

@@ -1,7 +1,34 @@
 //! The standalone workbench needs separate decisions for usage and content.
 //! Keep the streaming pilot's receipt rules unchanged.
 use super::*;
-use factorium_domain::{agent::TurnRequestV1, discovery::text};
+use factorium_domain::{
+    agent::TurnRequestV1,
+    agent_workflow::{MAX_CANDIDATE_REPLY, MAX_SOURCE},
+    discovery::text,
+};
+
+// Keep the higher caps local to typed workflow calls. Manual and pilot
+// requests retain their existing transport and metering limits.
+pub const FRONTEND_OUTPUT: u64 = 3072;
+const WORKFLOW_REQUEST: usize = 15 * 1024;
+fn output_cap(role: Option<Role>) -> u64 {
+    if role == Some(Role::Frontend) {
+        FRONTEND_OUTPUT
+    } else {
+        MAX_OUTPUT
+    }
+}
+fn workflow_charge(t: &Tariff, role: Option<Role>, input: u64, output: u64) -> Result<i64> {
+    ensure!(input <= MAX_INPUT && output <= output_cap(role));
+    accounting::Extras::default().total(
+        (input, t.input_micros_per_million),
+        (output, t.output_micros_per_million),
+    )
+}
+pub fn workflow_maximum(t: &Tariff, role: Role) -> Result<i64> {
+    t.maximum()?;
+    workflow_charge(t, Some(role), MAX_INPUT, output_cap(Some(role)))
+}
 
 impl Tariff {
     pub fn sandbox_body(&self, request: &TurnRequestV1) -> Result<Value> {
@@ -54,13 +81,33 @@ fn transport(e: reqwest::Error) -> &'static str {
 impl Provider {
     pub async fn sandbox_turn(&self, body: Value) -> SandboxReply {
         let mut reply = SandboxReply::default();
-        reply.problem = self.collect_sandbox(&body, &mut reply).await.err();
+        reply.problem = self.collect_sandbox(&body, &mut reply, None).await.err();
         reply
     }
 
-    async fn collect_sandbox(&self, body: &Value, reply: &mut SandboxReply) -> Check<()> {
+    pub async fn workflow_turn(&self, turn: &WorkflowTurn) -> SandboxReply {
+        let mut reply = SandboxReply::default();
+        reply.problem = self
+            .collect_sandbox(turn.body(), &mut reply, Some(turn.role))
+            .await
+            .err();
+        reply
+    }
+    async fn collect_sandbox(
+        &self,
+        body: &Value,
+        reply: &mut SandboxReply,
+        role: Option<Role>,
+    ) -> Check<()> {
         let mut response = self
-            .prepare(body)
+            .prepare_bounded(
+                body,
+                if role.is_some() {
+                    WORKFLOW_REQUEST
+                } else {
+                    8192
+                },
+            )
             .map_err(|_| "request")?
             .timeout(Duration::from_secs(90))
             .send()
@@ -128,8 +175,13 @@ impl Provider {
             },
         );
         // A well-formed final meter survives an unusable proposal.
-        let meter = measure(&self.tariff, &v);
-        let answer = extract(&v, openai, reply);
+        let meter = measure(&self.tariff, &v, role);
+        let max = if role == Some(Role::Frontend) {
+            MAX_CANDIDATE_REPLY
+        } else {
+            8192
+        };
+        let answer = extract(&v, openai, reply, max);
         if let Ok(value) = answer {
             reply.answer = Some(value.to_owned());
         }
@@ -139,7 +191,7 @@ impl Provider {
     }
 }
 
-fn measure(rate: &Tariff, v: &Value) -> Check<Meter> {
+fn measure(rate: &Tariff, v: &Value, role: Option<Role>) -> Check<Meter> {
     let u = &v["usage"];
     let input = u["input_tokens"]
         .as_u64()
@@ -147,7 +199,7 @@ fn measure(rate: &Tariff, v: &Value) -> Check<Meter> {
         .ok_or("usage")?;
     let output = u["output_tokens"]
         .as_u64()
-        .filter(|n| *n <= MAX_OUTPUT)
+        .filter(|n| *n <= output_cap(role))
         .ok_or("usage")?;
     for extra in [
         &u["cache_creation_input_tokens"],
@@ -179,11 +231,11 @@ fn measure(rate: &Tariff, v: &Value) -> Check<Meter> {
     Ok(Meter {
         input,
         output,
-        micros: rate.charge(input, output).map_err(|_| "usage")?,
+        micros: workflow_charge(rate, role, input, output).map_err(|_| "usage")?,
     })
 }
 
-fn extract<'a>(v: &'a Value, openai: bool, reply: &mut SandboxReply) -> Check<&'a str> {
+fn extract<'a>(v: &'a Value, openai: bool, reply: &mut SandboxReply, max: usize) -> Check<&'a str> {
     let partial = if openai {
         v["status"] == "incomplete"
     } else {
@@ -193,14 +245,14 @@ fn extract<'a>(v: &'a Value, openai: bool, reply: &mut SandboxReply) -> Check<&'
         )
     };
     if partial {
-        if let Ok(text) = single_text(v, openai, true) {
+        if let Ok(text) = single_text(v, openai, true, max) {
             reply.answer = Some(text.to_owned());
         }
         return Err("truncated");
     }
-    single_text(v, openai, false)
+    single_text(v, openai, false, max)
 }
-fn single_text(v: &Value, openai: bool, partial: bool) -> Check<&str> {
+fn single_text(v: &Value, openai: bool, partial: bool, max: usize) -> Check<&str> {
     let (message, kind) = if openai {
         if (!partial && v["status"] != "completed") || !v["error"].is_null() {
             return Err("completion");
@@ -238,10 +290,10 @@ fn single_text(v: &Value, openai: bool, partial: bool) -> Check<&str> {
         return Err("content");
     }
     let answer = block["text"].as_str().ok_or("content")?;
-    if answer.len() > 8192 {
+    if answer.len() > max {
         return Err("oversized");
     }
-    if !text(answer, 8192) {
+    if !text(answer, max) {
         return Err("unsafe_text");
     }
     Ok(answer)
@@ -257,6 +309,10 @@ const CORRECT: &str = "Redo full JSON. ";
 
 /// Pin all role templates at approval, including the shared module constraints.
 pub fn workflow_templates() -> Result<Value> {
+    workflow_templates_for(MAX_SOURCE)
+}
+pub fn workflow_templates_for(limit: usize) -> Result<Value> {
+    ensure!((1024..=MAX_SOURCE).contains(&limit));
     let directives: Value = serde_json::from_str(WORKFLOW)?;
     let module: Value =
         serde_json::from_str(include_str!("../../../../config/module-prompt.json"))?;
@@ -286,6 +342,7 @@ pub fn workflow_templates() -> Result<Value> {
             extra
         );
         if stage == Role::Frontend {
+            system = system.replace("{source_limit}", &limit.to_string());
             system.push_str(" Allowed JavaScript: ");
             system.push_str(&directives["javascript"].to_string());
         }
@@ -315,7 +372,7 @@ impl Tariff {
         problem: Option<factorium_domain::agent_workflow::OutputProblem>,
     ) -> Result<WorkflowTurn> {
         self.maximum()?;
-        let mut template = workflow_templates()?[role.id()].take();
+        let mut template = workflow_templates_for(run.source_limit())?[role.id()].take();
         if let Some(problem) = problem {
             let system = template["system"].as_str().context("role template")?;
             template["system"] = json!(format!(
@@ -331,19 +388,20 @@ impl Tariff {
         } else {
             serde_json::to_string(&run.input(role)?)?
         };
+        let output = output_cap(Some(role));
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v6");
+            format["name"] = json!("workflow_v7");
             format["strict"] = json!(true);
-            json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":MAX_OUTPUT,
+            json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":output,
                 "instructions":template["system"],"input":input,"text":{"format":format}})
         } else {
-            json!({"model":self.model,"stream":false,"max_tokens":MAX_OUTPUT,"system":template["system"],
+            json!({"model":self.model,"stream":false,"max_tokens":output,"system":template["system"],
                 "messages":[{"role":"user","content":input}],"output_config":{"format":format}})
         };
         ensure!(
-            serde_json::to_vec(&body)?.len() <= 8192,
-            "workflow request exceeds 8192 bytes"
+            serde_json::to_vec(&body)?.len() <= WORKFLOW_REQUEST,
+            "workflow request exceeds bounded context"
         );
         Ok(WorkflowTurn {
             body,
@@ -373,7 +431,11 @@ impl WorkflowTurn {
         };
         ensure!(reply.http == Some(200) && reply.problem.is_none() && reply.stop == Some(expected));
         let meter = reply.usage.as_ref().context("missing usage")?;
-        ensure!(meter.input > 0 && meter.micros == self.rate.charge(meter.input, meter.output)?);
+        ensure!(
+            meter.input > 0
+                && meter.micros
+                    == workflow_charge(&self.rate, Some(self.role), meter.input, meter.output)?
+        );
         let receipt = WorkflowReceipt {
             role: self.role,
             model: self.rate.model,

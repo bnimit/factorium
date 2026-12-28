@@ -139,7 +139,8 @@ const explanation: Record<string, string> = {
   brief_buttons_duplicate:
     "A visible button was listed twice. Put repeated taps in presses.",
   brief_field: "Check the title, body or visible buttons.",
-  candidate_source: "The module must be nonempty and fit 1,024 bytes.",
+  candidate_source: "The module must contain valid source text.",
+  candidate_size: "Source exceeds the approved byte limit.",
   candidate_addressed:
     "The repair did not identify the expected findings in order.",
   assessment_findings: "At most three findings are supported.",
@@ -995,7 +996,13 @@ function App() {
                 ) : (
                   <>
                     <div className="inline mini">
-                      <span>{sourceLabel} · app.mjs</span>
+                      <span>
+                        {sourceLabel} · app.mjs ·{" "}
+                        {new TextEncoder()
+                          .encode(code)
+                          .length.toLocaleString("en-US")}{" "}
+                        of 8,192 bytes
+                      </span>
                       <div className="actions">
                         <button onClick={download}>Download source</button>
                         <CopyOutput label="workspace source" text={code} />

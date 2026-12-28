@@ -16,7 +16,11 @@ type Finding = {
   evidence: string;
 };
 type Assessment = { verdict: string; resolved: string[]; findings: Finding[] };
+const countBytes = (source: string) => new TextEncoder().encode(source).length;
+const digits = (n: number) => n.toLocaleString("en-US");
 type Version = {
+  generated_bytes: number;
+  source_limit: number;
   revision: number;
   source: string;
   digest: string;
@@ -28,6 +32,7 @@ type Version = {
   review?: Assessment;
 };
 type Quote = {
+  source_limit: number;
   id: string;
   run: string;
   note: string;
@@ -76,6 +81,8 @@ const outcomes: Record<string, string> = {
   insufficient_time: "Too little time remains for independent checks.",
   correction_limit:
     "Correction limit reached for this turn or run. Check the rejected reply under Handoffs.",
+  source_limit:
+    "The complete source exceeds the approved size. Choose a larger limit or simplify the idea.",
   repair_limit: "Repair limit reached. Review the last revision.",
   expired: "Time expired. Review the last completed step.",
   cancelled: "Stopped. In-flight calls may still be billed.",
@@ -226,6 +233,13 @@ function ApprovalSummary({ quote, usd }: { quote: Quote; usd: Props["usd"] }) {
             )}
           </li>
           <li>
+            <strong>Source limit · {digits(quote.source_limit)} bytes.</strong>{" "}
+            Factorium first tries to remove extra spacing locally.
+            {quote.correction_limit > 0
+              ? " If needed, Frontend can make one paid attempt per run to shorten the module within the same limits."
+              : " Oversized source stops the workflow."}
+          </li>
+          <li>
             <strong>Code is checked before Docker.</strong> Invalid source goes
             back to frontend for a paid repair if limits allow. QA and review
             wait for the replacement to pass validation.
@@ -322,6 +336,7 @@ export function Workflow({
   const [correct, setCorrect] = useState(true);
   const [note, setNote] = useState("");
   const [limit, setLimit] = useState("1.00"),
+    [sourceLimit, setSourceLimit] = useState(8192),
     [repairs, setRepairs] = useState("3"),
     [minutes, setMinutes] = useState("10");
   const [base, setBase] = useState<Version>();
@@ -349,7 +364,7 @@ export function Workflow({
       : history.at(-1);
   const issue = event?.problem
     ? event
-    : event?.correction
+    : event?.correction || event?.resize
       ? events[event.sequence - 2]
       : undefined;
   const next = event ? events[event.sequence] : undefined;
@@ -429,19 +444,22 @@ export function Workflow({
   function choose(v?: Version) {
     setDraft(true);
     setBase(v);
+    if (v && countBytes(v.source) > sourceLimit) setSourceLimit(8192);
     setNote("");
     setError("");
   }
   const available = connected && !s.held && !lost && !pending && !active;
   const hasRun = !!s.run;
   const repairing = last?.stage === "frontend" && events.at(-2)?.validation;
-  const phase = repairing
-    ? "Frontend · Repairing code"
-    : checking
-      ? "Checking local Docker"
-      : last
-        ? nameOf(last.stage)
-        : "Preparing";
+  const phase = last?.resize
+    ? "Frontend · Shortening code"
+    : repairing
+      ? "Frontend · Repairing code"
+      : checking
+        ? "Checking local Docker"
+        : last
+          ? nameOf(last.stage)
+          : "Preparing";
   return (
     <div className="workflow">
       {error && (
@@ -455,7 +473,11 @@ export function Workflow({
             {base ? "Revise version " + base.revision : "Start with an idea"}
           </h2>
           <p>
-            Four agents can build and repair one local text and button module.
+            Intake, Frontend, QA and Code review build one local module in a
+            fixed text and button layout. Market research, feasibility and UX/UI
+            design stay idle in Module Lab.
+          </p>
+          <p>
             Use fictional details only. Exclude personal data and secrets.
             Review workflow tests the built-in starter in local Docker before
             showing the approval. No model call is made until you approve.
@@ -471,6 +493,7 @@ export function Workflow({
                     note,
                     base: base?.source ?? null,
                     limit: Math.round(Number(limit) * 1e6),
+                    source_limit: sourceLimit,
                     repairs: Number(repairs),
                     seconds: Number(minutes) * 60,
                   }),
@@ -498,7 +521,8 @@ export function Workflow({
                 disabled={pending}
                 onChange={(e) => setCorrect(e.target.checked)}
               />
-              Correct malformed replies within the same limits
+              Correct malformed replies and shorten oversized code within the
+              same limits
             </label>
             <div className="wf-options">
               <label>
@@ -523,6 +547,25 @@ export function Workflow({
                 >
                   {[0, 1, 2, 3].map((n) => (
                     <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Source limit
+                <select
+                  aria-label="Source limit"
+                  disabled={pending}
+                  value={sourceLimit}
+                  onChange={(e) => setSourceLimit(Number(e.target.value))}
+                >
+                  {[1024, 2048, 4096, 8192].map((n) => (
+                    <option
+                      key={n}
+                      value={n}
+                      disabled={!!base && countBytes(base.source) > n}
+                    >
+                      {digits(n)} bytes
+                    </option>
                   ))}
                 </select>
               </label>
@@ -610,7 +653,11 @@ export function Workflow({
                 <p>
                   <strong>
                     {nameOf(last.stage)} ·{" "}
-                    {last.validation ? "Code rejected" : "Reply rejected"}
+                    {last.problem === "candidate_size"
+                      ? "Source too large"
+                      : last.validation
+                        ? "Code rejected"
+                        : "Reply rejected"}
                   </strong>{" "}
                   · {last.guidance}
                 </p>
@@ -668,13 +715,16 @@ export function Workflow({
                   Math.max(
                     0,
                     events.filter(
-                      (t) => t.stage === "frontend" && !t.correction,
+                      (t) =>
+                        t.stage === "frontend" && !t.correction && !t.resize,
                     ).length - 1,
                   ) +
                     " / " +
                     s.repair_limit,
                 ],
                 ["Corrections", s.corrections + " / " + s.correction_limit],
+                ["Source limit", digits(s.source_limit) + " B"],
+                ["Size retries", String(s.size_retries)],
                 ["Run spend", usd(s.run_spent)],
                 ["Held", usd(s.held)],
                 ["Available", usd(s.available)],
@@ -772,9 +822,11 @@ export function Workflow({
               <p>
                 {history.length} {history.length === 1 ? "turn" : "turns"} ·{" "}
                 {next
-                  ? next.correction
-                    ? "Response correction requested"
-                    : "Handed to " + nameOf(next.stage)
+                  ? next.resize
+                    ? "Shorter source requested"
+                    : next.correction
+                      ? "Response correction requested"
+                      : "Handed to " + nameOf(next.stage)
                   : active
                     ? "Current step"
                     : "Last step"}
@@ -873,6 +925,7 @@ export function Workflow({
                         stage,
                         revision,
                         correction,
+                        resize,
                         validation,
                         elapsed_ms,
                         duration_ms,
@@ -884,6 +937,7 @@ export function Workflow({
                         stage,
                         revision,
                         correction,
+                        resize,
                         validation,
                         elapsed_ms,
                         duration_ms,
@@ -913,13 +967,15 @@ export function Workflow({
                     }}
                   >
                     <span>
-                      {e.correction
-                        ? "Correct reply · "
-                        : events[i - 1]?.validation
-                          ? "Repair code · "
-                          : i
-                            ? nameOf(events[i - 1].stage) + " → "
-                            : ""}
+                      {e.resize
+                        ? "Shorten code · "
+                        : e.correction
+                          ? "Correct reply · "
+                          : events[i - 1]?.validation
+                            ? "Repair code · "
+                            : i
+                              ? nameOf(events[i - 1].stage) + " → "
+                              : ""}
                       {nameOf(e.stage)}
                       {e.problem && <small> · {e.problem}</small>}
                     </span>
@@ -980,6 +1036,15 @@ export function Workflow({
               )}
             </div>
           </div>
+          <p className="wf-bytes">
+            <strong>
+              {digits(countBytes(chosen.source))} of{" "}
+              {digits(chosen.source_limit)} bytes
+            </strong>{" "}
+            · UTF-8
+            {chosen.generated_bytes > countBytes(chosen.source) &&
+              " · Compacted from " + digits(chosen.generated_bytes) + " bytes"}
+          </p>
           {chosen.validation && (
             <div className="wf-rejection">
               <strong>Code rejected before Docker · Original source</strong>

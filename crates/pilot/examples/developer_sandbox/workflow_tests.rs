@@ -39,6 +39,7 @@ async fn budget_journey(
     let q = driver::control(
         app.clone(),
         Control::Preview {
+            source_limit: MAX_SOURCE,
             note: "Count taps".into(),
             base: None,
             repairs,
@@ -476,10 +477,9 @@ async fn workflow_review_only_repair_obeys_quoted_rounds() {
     let mut script = vec![brief(), candidate(&stuck, &[]), pass(&[]), finding];
     // One microdollar short of admitting a repair. Cheaper actual
     // completions never expand the number of approved calls.
-    let cost = tariff(CLAUDE).unwrap().maximum().unwrap();
-    let (stop, turns) = budget_journey(script.clone(), 3, false, 7 * cost - 1).await;
+    let (stop, turns) = budget_journey(script.clone(), 3, false, 493_824 - 1).await;
     assert_eq!(stop["state"], "repair_limit");
-    assert_eq!(stop["call_limit"], 6);
+    assert_eq!(stop["call_limit"], 7);
     assert_eq!(stop["repair_limit"], 0);
     assert_eq!(turns.len(), 4);
     assert_eq!(stop["held"], 0);
@@ -493,7 +493,7 @@ async fn workflow_review_only_repair_obeys_quoted_rounds() {
         script,
         3,
         env::var_os("SANDBOX_DOCKER_TEST").is_some(),
-        7 * cost,
+        493_824,
     )
     .await;
     assert_eq!(turns.len(), 7);
@@ -556,8 +556,7 @@ async fn workflow_correction_per_role() {
 
 #[tokio::test]
 async fn workflow_correction_caps() {
-    let cost = tariff(CLAUDE).unwrap().maximum().unwrap();
-    for (budget, attempts) in [(4 * cost, 1), (5 * cost, 2)] {
+    for (budget, attempts) in [(277_248, 1), (337_920, 2)] {
         let (end, turns) =
             budget_journey(vec![malformed_brief(), malformed_brief()], 0, false, budget).await;
         assert_eq!(end["state"], "correction_limit");
@@ -636,6 +635,7 @@ async fn workflow_feedback_inspection_is_explicit_and_run_bound() {
     .await;
     let control = |cmd| driver::control(app.clone(), cmd, || Ok(None));
     let q = control(Control::Preview {
+        source_limit: MAX_SOURCE,
         note: "Count taps".into(),
         base: None,
         repairs: 3,
@@ -693,8 +693,7 @@ async fn workflow_static_repair_uses_one_grant() {
         return;
     }
     let invalid = GOOD.replace("String(s.n||0)", "JSON.stringify(s)");
-    let cost = tariff(CLAUDE).unwrap().maximum().unwrap();
-    for (budget, repairs) in [(cost * 7 - 1, 3), (cost * 13, 0)] {
+    for (budget, repairs) in [(493_823, 3), (926_976, 0)] {
         let (end, turns) = budget_journey(
             vec![brief(), candidate(&invalid, &[])],
             repairs,
@@ -812,7 +811,7 @@ fn workflow_static_contract_for_both_providers() {
             "join",
             "Math.floor",
             "numeric",
-            "1024",
+            "8192",
             "startsWith",
         ] {
             assert!(system.contains(required), "{required}");
@@ -849,6 +848,7 @@ async fn workflow_static_worker_failure_never_orders_repair() {
     app.session.lock().await.workflow.test_check = Some(|_| anyhow::bail!("worker unavailable"));
     let control = |cmd| driver::control(app.clone(), cmd, || Ok(None));
     let q = control(Control::Preview {
+        source_limit: MAX_SOURCE,
         note: "Count taps".into(),
         base: None,
         repairs: 3,
@@ -1195,4 +1195,197 @@ fn workflow_buttons_object_required_even_for_valid_positional_values() {
         .capture(&mut run, &reply);
     assert!(result.is_err());
     assert!(run.receipts().is_empty());
+}
+
+async fn size_journey(
+    script: Vec<Value>,
+    limit: usize,
+    correct: bool,
+) -> (Value, Value, Vec<(String, Value)>) {
+    let (app, log, server) = scripted(script, false, String::new()).await;
+    let control = |cmd| driver::control(app.clone(), cmd, || Ok(None));
+    let preview=serde_json::from_value(json!({"kind":"preview","note":"Count taps","source_limit":limit,"seconds":600,"limit":838432,"repairs":3,"correct":correct})).unwrap();
+    let q = control(preview).await.unwrap();
+    let end = control(Control::Start {
+        id: q["id"].as_str().unwrap().to_owned(),
+    })
+    .await
+    .unwrap();
+    let mut inspected = if end["versions"] != 0 {
+        control(Control::Inspect {
+            run: q["run"].as_str().unwrap().to_string(),
+            revision: 1,
+        })
+        .await
+        .unwrap()
+    } else {
+        json!({})
+    };
+    inspected["quote"] = q;
+    server.abort();
+    let turns = log.lock().await.clone();
+    (end, inspected, turns)
+}
+
+#[tokio::test]
+async fn workflow_size_default_full_module_reaches_real_docker_and_review() {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return;
+    }
+    let code = format!("{}{}", GOOD, " ".repeat(8192 - GOOD.len()));
+    let (end, turns) = journey(
+        vec![brief(), candidate(&code, &[]), pass(&[]), pass(&[])],
+        3,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["source_limit"], 8192);
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(turns[2].1["candidate"], code);
+    assert_eq!(turns[2].1, turns[3].1);
+    assert_eq!(run(LOCAL, &code, &[0]).unwrap()["body"], "1");
+    assert!(run(LOCAL, &format!("{code} "), &[]).is_err());
+}
+
+#[tokio::test]
+async fn workflow_size_compaction_preserves_literals_and_identity() {
+    let code = GOOD
+        .replace("Taps", "A   naïve   counter")
+        .replace("return {", "return     {");
+    let original = code.replace(
+        "export function",
+        &format!("{}export function", " ".repeat(535)),
+    );
+    let (end, v, turns) = size_journey(
+        vec![brief(), candidate(&original, &[]), pass(&[]), pass(&[])],
+        1024,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["spent"], 18000);
+    assert_eq!(v["generated_bytes"], original.len());
+    let accepted = v["source"].as_str().unwrap();
+    assert!(accepted.contains("A   naïve   counter"));
+    assert!(accepted.len() <= 1024);
+    assert_eq!(turns[2].1["candidate"], accepted);
+    assert_eq!(
+        end["verified"]["source_digest"],
+        factorium_domain::catalog::hash(accepted)
+    );
+    assert_eq!(v["quote"]["source_limit"], 1024);
+    assert_eq!(v["quote"]["repairs"], 2);
+    assert_eq!(v["quote"]["maximum"], 838432);
+    assert_eq!(v["quote"]["calls"], 12);
+    assert_eq!(v["quote"]["scope"]["frontend_output_tokens"], 3072);
+    assert!(
+        v["quote"]["scope"]["templates"]["frontend"]["system"]
+            .as_str()
+            .unwrap()
+            .contains("max 1024 UTF-8 bytes")
+    );
+}
+
+#[tokio::test]
+async fn workflow_size_rewrite_has_numeric_guidance_and_separate_limit() {
+    let code = "é".repeat(513);
+    let (end, _, turns) = size_journey(
+        vec![
+            brief(),
+            candidate(&code, &[]),
+            candidate(GOOD, &[]),
+            pass(&[]),
+            pass(&[]),
+        ],
+        1024,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["size_retries"], 1);
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(end["versions"], 1);
+    assert_eq!(end["spent"], 22500);
+    assert_eq!(turns[1], turns[2]);
+    let e = &end["transitions"][1];
+    assert_eq!(e["problem"], "candidate_size");
+    let hint = e["guidance"].as_str().unwrap();
+    assert!(hint.contains("1026") && hint.contains("1024") && hint.contains("2 bytes"));
+    assert!(!end.to_string().contains("éé"));
+    for enabled in [false, true] {
+        let (end, _, turns) = size_journey(
+            vec![brief(), candidate(&code, &[]), candidate(&code, &[])],
+            1024,
+            enabled,
+        )
+        .await;
+        assert_eq!(end["state"], "source_limit");
+        assert_eq!(end["held"], 0);
+        assert_eq!(turns.len(), if enabled { 3 } else { 2 });
+        assert_eq!(end["versions"], 0);
+    }
+}
+
+#[test]
+fn workflow_size_frontend_output_and_followup_envelopes() {
+    for model in [CLAUDE, OPENAI] {
+        let rate = tariff(model).unwrap();
+        let mut run = Artifacts::new(nonce(), "Count taps".into(), Some("x".repeat(8192))).unwrap();
+        let mut reply = workflow_answer(brief());
+        reply.usage.as_mut().unwrap().micros = rate.charge(100, 50).unwrap();
+        if model == OPENAI {
+            reply.stop = Some("completed");
+        }
+        rate.workflow_body(&run, Role::Intake)
+            .unwrap()
+            .capture(&mut run, &reply)
+            .unwrap();
+        let fe = rate.workflow_body(&run, Role::Frontend).unwrap();
+        assert_eq!(
+            fe.body()[if model == OPENAI {
+                "max_output_tokens"
+            } else {
+                "max_tokens"
+            }],
+            3072
+        );
+        let unsafe_base = Artifacts::new(nonce(), "Count taps".into(), Some("x".repeat(8193)));
+        assert!(unsafe_base.is_err());
+    }
+}
+
+#[tokio::test]
+async fn workflow_size_meter_is_scoped_to_the_frontend_turn() {
+    let rate = tariff(CLAUDE).unwrap();
+    let mut run = Artifacts::new(nonce(), "Count taps".into(), None).unwrap();
+    let intake = rate.workflow_body(&run, Role::Intake).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = Provider::loopback(rate.clone(), listener.local_addr().unwrap().port()).unwrap();
+    let server = tokio::spawn(async move {
+        let router = Router::new().fallback(|| async {
+            let mut body = message(&candidate(GOOD, &[]).to_string());
+            body["usage"]["output_tokens"] = json!(3072);
+            Json(body)
+        });
+        axum::serve(listener, router).await.unwrap()
+    });
+    assert!(provider.workflow_turn(&intake).await.usage.is_none());
+    intake.capture(&mut run, &workflow_answer(brief())).unwrap();
+    let turn = rate.workflow_body(&run, Role::Frontend).unwrap();
+    let reply = provider.workflow_turn(&turn).await;
+    assert_eq!(reply.usage.as_ref().unwrap().micros, 47_580);
+    turn.capture(&mut run, &reply).unwrap();
+    assert!(rate.charge(500, 3072).is_err());
+    server.abort();
+}
+
+#[test]
+fn workflow_size_base_and_limit_are_bounded() {
+    for limit in [0, 1023, 8193] {
+        assert!(Artifacts::with_source_limit(nonce(), "Timer".into(), None, limit).is_err());
+    }
+    assert!(
+        Artifacts::with_source_limit(nonce(), "Timer".into(), Some("é".repeat(513)), 1024).is_err()
+    );
 }

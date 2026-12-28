@@ -14,6 +14,15 @@ export function update(s,a){return {n:(s.n||0)+2}}"""
 
 
 class WorkerTests(unittest.TestCase):
+    def test_source_limit_uses_encoded_bytes_before_launch(self):
+        too_large = "é" * 4097
+        with patch.object(worker, "execute") as execute:
+            with self.assertRaises(ValueError):
+                worker.run(worker.LOCAL, too_large, [])
+            with self.assertRaises(ValueError):
+                worker.trace(too_large, [], 0)
+            execute.assert_not_called()
+
     def test_code_rejection_is_distinct_from_worker_failure(self):
         def run(source):
             return subprocess.run(

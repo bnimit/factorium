@@ -15,7 +15,9 @@ use axum::{
     response::{Html, IntoResponse},
     routing::{get, post},
 };
-use factorium_domain::{agent::TurnRequestV1, catalog::role, discovery::text};
+use factorium_domain::{
+    agent::TurnRequestV1, agent_workflow::MAX_SOURCE, catalog::role, discovery::text,
+};
 use factorium_pilot::provider::{Provider, Tariff, catalog::Adapter};
 use ledger::Ledger;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -156,7 +158,7 @@ impl Session {
     }
     fn quote(&mut self, agent: String, note: String, source: String) -> Result<Value> {
         let (_, t) = self.connection.as_ref().context("connect first")?;
-        ensure!(text(&note, 1500) && (source.is_empty() || text(&source, 1024)));
+        ensure!(text(&note, 1500) && (source.is_empty() || text(&source, MAX_SOURCE)));
         let recipe: Value = serde_json::from_str(MODULE)?;
         let mut goal = note;
         let (directive, module) = match agent.as_str() {
@@ -333,7 +335,7 @@ fn worker_allowed(host: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
 }
 fn run(worker: &str, source: &str, steps: &[u8]) -> Result<Value> {
-    ensure!(text(source, 1024) && steps.len() <= 32 && steps.iter().all(|i| *i < 8));
+    ensure!(text(source, MAX_SOURCE) && steps.len() <= 32 && steps.iter().all(|i| *i < 8));
     let mut cmd = Process::new("python3");
     cmd.env_clear();
     #[cfg(test)]
@@ -491,10 +493,11 @@ async fn main() -> Result<()> {
             );
             use std::io::Read;
             let mut source = String::new();
-            file.take(1025).read_to_string(&mut source)?;
+            file.take(MAX_SOURCE as u64 + 1)
+                .read_to_string(&mut source)?;
             ensure!(
-                text(&source, 1024),
-                "Use a nonempty module under 1025 bytes without secrets"
+                text(&source, MAX_SOURCE),
+                "Use a nonempty module up to 8192 bytes without secrets"
             );
             session.review_source = Some(source);
             LOCAL.to_owned()
@@ -536,7 +539,7 @@ fn sandbox_router(app: Arc<App>, host: String, js: String, css: String) -> Route
         )
         .route("/api", post(api))
         .with_state(app)
-        .layer(DefaultBodyLimit::max(16384))
+        .layer(DefaultBodyLimit::max(32768))
         .layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
                 let allowed =

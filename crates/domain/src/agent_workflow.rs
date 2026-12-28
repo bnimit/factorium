@@ -1,9 +1,11 @@
 //! Volatile, version-bound handoffs for one local module. Only the host sets provenance.
+mod source;
 mod validation;
 use crate::{catalog::hash, discovery::text};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use source::{MAX_CANDIDATE_REPLY, MAX_SOURCE};
 pub use validation::CodeRejection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +155,7 @@ pub struct Receipt {
 struct Round {
     plan: Vec<Example>,
     candidate: CandidateV1,
+    generated_bytes: usize,
     rejection: Option<CodeRejection>,
     checks: Option<Checks>,
     automation: Option<AssessmentV1>,
@@ -163,6 +166,7 @@ pub struct Artifacts {
     run: String,
     note: String,
     base: Option<String>,
+    source_limit: usize,
     brief: Option<BriefV1>,
     rounds: Vec<Round>,
     receipts: Vec<Receipt>,
@@ -613,13 +617,28 @@ fn validate_assessment(
 
 impl Artifacts {
     pub fn new(run: String, note: String, base: Option<String>) -> Result<Self> {
+        Self::with_source_limit(run, note, base, MAX_SOURCE)
+    }
+    pub fn source_limit(&self) -> usize {
+        self.source_limit
+    }
+    pub fn with_source_limit(
+        run: String,
+        note: String,
+        base: Option<String>,
+        source_limit: usize,
+    ) -> Result<Self> {
+        ensure!((1024..=MAX_SOURCE).contains(&source_limit));
         ensure!(
-            text(&run, 128) && text(&note, 1500) && base.as_ref().is_none_or(|s| text(s, 1024))
+            text(&run, 128)
+                && text(&note, 1500)
+                && base.as_ref().is_none_or(|s| text(s, source_limit))
         );
         Ok(Self {
             run,
             note,
             base,
+            source_limit,
             brief: None,
             rounds: vec![],
             receipts: vec![],
@@ -760,7 +779,12 @@ impl Artifacts {
     /// No deserialization path from a diagnostic record. No mutations on validation errors.
     pub fn validate_output(&mut self, receipt: Receipt, bytes: &str) -> Result<()> {
         let role = receipt.role;
-        ensure!(text(bytes, 8192) && receipt.input_digest == self.input_digest(role)?);
+        let max_reply = if role == Role::Frontend {
+            MAX_CANDIDATE_REPLY
+        } else {
+            8192
+        };
+        ensure!(text(bytes, max_reply) && receipt.input_digest == self.input_digest(role)?);
         if let Some(first) = self.receipts.first() {
             ensure!(first.model == receipt.model);
         }
@@ -771,8 +795,14 @@ impl Artifacts {
                 self.brief = Some(b);
             }
             Role::Frontend => {
-                let candidate: CandidateV1 = parse_output(role, bytes)?;
-                check_text(&candidate.source, 1024, "candidate_source", "source")?;
+                let mut candidate: CandidateV1 = parse_output(role, bytes)?;
+                check_text(
+                    &candidate.source,
+                    MAX_CANDIDATE_REPLY,
+                    "candidate_source",
+                    "source",
+                )?;
+                let generated_bytes = candidate.source.len();
                 let mut plan = self.brief.as_ref().context("brief")?.examples.clone();
                 let expected = if let Some(previous) = self.rounds.last() {
                     if previous.rejection.is_some() {
@@ -793,8 +823,10 @@ impl Artifacts {
                         "Set addressed to [] on first build or copy finding_ids in order for repair."
                     )
                 );
+                source::fit(&mut candidate.source, self.source_limit)?;
                 self.rounds.push(Round {
                     plan,
+                    generated_bytes,
                     candidate,
                     rejection: None,
                     checks: None,
@@ -884,6 +916,7 @@ impl Artifacts {
             Some(self.rounds[i - 1].candidate.source.as_str())
         };
         Ok(json!({"revision":revision,"source":round.candidate.source,
+            "source_limit": self.source_limit,"source_bytes":round.candidate.source.len(),"generated_bytes":round.generated_bytes,
             "digest":hash(&round.candidate.source),"parent":parent.map(hash),
             "addressed":round.candidate.addressed,"checks":round.checks,
             "validation":round.rejection.map(CodeRejection::detail),

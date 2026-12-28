@@ -1,10 +1,19 @@
 //! Server-owned grants. A quote is volatile. A claim is durable before any network I/O.
 use super::*;
 use factorium_domain::{
-    agent_workflow::{Artifacts, CodeRejection, Event, NextEffect, OutputProblem, Role, advance},
+    agent_workflow::{
+        Artifacts, CodeRejection, Event, MAX_CANDIDATE_REPLY, MAX_SOURCE, NextEffect,
+        OutputProblem, Role, advance,
+    },
     catalog::hash,
 };
-use factorium_pilot::provider::sandbox::{SandboxReply, WorkflowTurn, workflow_templates};
+use factorium_pilot::provider::sandbox::{
+    FRONTEND_OUTPUT, SandboxReply, WorkflowTurn, workflow_maximum, workflow_templates_for,
+};
+
+fn default_source_limit() -> usize {
+    MAX_SOURCE
+}
 
 const PREVIEW: Duration = Duration::from_secs(300);
 const RETENTION: Duration = Duration::from_secs(900);
@@ -15,6 +24,8 @@ const CLEANUP: Duration = Duration::from_secs(10);
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Control {
     Preview {
+        #[serde(default = "default_source_limit")]
+        source_limit: usize,
         note: String,
         base: Option<String>,
         limit: i64,
@@ -70,6 +81,7 @@ struct Active {
     stopped: Option<Instant>,
     state: &'static str,
     corrections: usize,
+    size_retries: usize,
     correcting: Option<OutputProblem>,
     effects: Vec<String>,
     spent: i64,
@@ -187,6 +199,8 @@ impl Driver {
             s["call_limit"] = json!(r.grant.calls);
             s["repair_limit"] = json!(r.grant.repairs);
             s["correction_limit"] = json!(r.grant.correction_limit);
+            s["source_limit"] = json!(r.grant.artifacts.source_limit());
+            s["size_retries"] = json!(r.size_retries);
             s["corrections"] = json!(r.corrections);
             s["versions"] = json!(r.grant.artifacts.versions().count());
             s["brief"] = json!(r.grant.artifacts.brief());
@@ -249,17 +263,32 @@ pub(super) fn preflight() -> Result<Option<std::process::Child>> {
     Ok(Some(child))
 }
 
-fn binding(s: &Session, worker: &str) -> Result<Value> {
+fn binding(s: &Session, worker: &str, source_limit: usize) -> Result<Value> {
     ensure!(worker == LOCAL);
     let (_, rate) = s.connection.as_ref().context("connect first")?;
     Ok(
         json!({"worker":worker,"worker_digest":checks::runner_digest(),"tariff":rate,
         "endpoint":Adapter::direct(&rate.provider)?.direct_endpoint(),
-        "generation":s.generation,"templates":workflow_templates()?}),
+        "generation":s.generation,"source_limit":source_limit,"frontend_output_tokens":FRONTEND_OUTPUT,"templates":workflow_templates_for(source_limit)?}),
+    )
+}
+
+fn active_binding(s: &Session, worker: &str) -> Result<Value> {
+    binding(
+        s,
+        worker,
+        s.workflow
+            .active
+            .as_ref()
+            .context("missing run")?
+            .grant
+            .artifacts
+            .source_limit(),
     )
 }
 
 struct Limits {
+    source_limit: usize,
     limit: i64,
     seconds: u64,
     repairs: u8,
@@ -273,6 +302,7 @@ fn quote(
     limits: Limits,
 ) -> Result<Value> {
     let Limits {
+        source_limit,
         limit,
         seconds,
         repairs,
@@ -280,34 +310,40 @@ fn quote(
     } = limits;
     ensure!(!s.workflow.busy() && s.ledger.data.held == 0);
     ensure!((1..=1_000_000).contains(&limit) && repairs <= 3 && seconds <= 600);
-    let scope = binding(s, worker)?;
+    let scope = binding(s, worker, source_limit)?;
     let (_, rate) = s.connection.as_ref().context("connect first")?;
     let maximum = rate.maximum()?;
+    let frontend = workflow_maximum(rate, Role::Frontend)?;
+    let round_cost = frontend + 2 * maximum;
     let budget = limit.min(s.ledger.data.limit - s.ledger.data.spent);
     // Intake plus complete rounds. Each round reserves three calls and six local checks.
     let rounds = (1..=u64::from(repairs) + 1)
         .rev()
-        .find(|n| (1 + 3 * (*n as i64)) * maximum <= budget && 72 + 132 * n <= seconds)
+        .find(|n| maximum + (*n as i64) * round_cost <= budget && 72 + 132 * n <= seconds)
         .context("no complete round fits")?;
     let normal = (1 + 3 * rounds) as usize;
+    let normal_cost = maximum + rounds as i64 * round_cost;
     // Corrections may displace a future repair. Keep enough time for at
     // least the first complete round and never grant more than 13 sends.
     // Reserve 42s for local replays and another 42s for setup and cleanup.
     let calls = if correct {
         (normal + 4)
             .min(13)
-            .min((budget / maximum) as usize)
+            .min(normal + ((budget - normal_cost) / maximum) as usize)
             .min(((seconds - 84) / CALL.as_secs()) as usize)
     } else {
         normal
     };
     let correction_limit = if correct { 4.min(calls - 4) } else { 0 };
-    let total = maximum.checked_mul(calls as i64).context("maximum")?;
+    // A correction may be a larger frontend call. Keep every dispatch
+    // under both this quote and the independent checkout balance.
+    let total = budget.min(normal_cost + (calls - normal) as i64 * frontend);
     let run = nonce();
-    let artifacts = Artifacts::new(run.clone(), note.clone(), base.clone())?;
+    let artifacts =
+        Artifacts::with_source_limit(run.clone(), note.clone(), base.clone(), source_limit)?;
     let first = rate.workflow_body(&artifacts, Role::Intake)?;
     let preview = json!({"run":run,"note":note,"base":base,"scope":scope,"first":first.body(),
-        "maximum":total,"calls":calls,"repairs":rounds-1,
+        "source_limit":source_limit,"maximum":total,"calls":calls,"repairs":rounds-1,
         "correct":correct,"correction_limit":correction_limit,"corrections_per_turn":usize::from(correction_limit>0),"seconds":seconds,"expires_in":PREVIEW.as_secs(),
         "inputs":["brief","source","validation diagnostics","check results","QA and review findings"],
         "automatic_local_execution":true,"retention_seconds":RETENTION.as_secs(),
@@ -338,7 +374,14 @@ fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
     ensure!(!s.workflow.busy() && s.ledger.data.held == 0);
     ensure!(s.workflow.preview.as_ref().is_some_and(|q| q.id == id));
     let q = s.workflow.preview.take().context("expired")?;
-    ensure!(q.binding == hash(serde_json::to_vec(&binding(s, worker)?)?));
+    ensure!(
+        q.binding
+            == hash(serde_json::to_vec(&binding(
+                s,
+                worker,
+                q.artifacts.source_limit()
+            )?)?)
+    );
     ensure!(q.maximum <= s.ledger.data.limit - s.ledger.data.spent);
     let run = q.run.clone();
     s.pending = None;
@@ -354,6 +397,7 @@ fn start(s: &mut Session, worker: &str, id: &str) -> Result<String> {
         state: "ready",
         effects: vec![],
         corrections: 0,
+        size_retries: 0,
         correcting: None,
         spent: 0,
     });
@@ -380,7 +424,7 @@ fn calls_to_finish(role: Role) -> usize {
 
 fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> {
     s.workflow.expire();
-    let bound = hash(serde_json::to_vec(&binding(s, worker)?)?);
+    let bound = hash(serde_json::to_vec(&active_binding(s, worker)?)?);
     let now = s.workflow.now();
     let r = s.workflow.active.as_mut().context("missing run")?;
     ensure!(r.grant.run == run && r.state == "ready" && r.grant.binding == bound);
@@ -401,7 +445,7 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
         body,
     ))?);
     ensure!(!r.effects.contains(&effect));
-    let max = rate.maximum()?;
+    let max = workflow_maximum(rate, role)?;
     let required = calls_to_finish(role);
     let seconds = required as u64 * CALL.as_secs()
         + if matches!(role, Role::Intake | Role::Frontend) {
@@ -411,19 +455,28 @@ fn claim(s: &mut Session, worker: &str, run: &str, role: Role) -> Result<Claim> 
         };
     ensure!(r.effects.len() + required <= r.grant.calls);
     let remaining = (r.grant.maximum - r.spent).min(s.ledger.data.limit - s.ledger.data.spent);
-    ensure!(
-        max.checked_mul(required as i64)
-            .is_some_and(|n| n <= remaining)
-    );
+    let reserve = rate.maximum()? * required as i64
+        + if matches!(role, Role::Intake | Role::Frontend) {
+            workflow_maximum(rate, Role::Frontend)? - rate.maximum()?
+        } else {
+            0
+        };
+    ensure!(reserve <= remaining);
     ensure!(now + Duration::from_secs(seconds) + CLEANUP <= r.deadline);
     let hold = s
         .ledger
         .hold_workflow(max, role, &rate.model, effect.clone())?;
     r.effects.push(effect.clone());
     r.transition(role.id(), &effect);
-    if r.correcting.is_some() {
-        r.corrections += 1;
-        r.transitions.last_mut().expect("claimed transition")["correction"] = json!(true);
+    if let Some(problem) = &r.correcting {
+        let transition = r.transitions.last_mut().context("claimed transition")?;
+        if problem.code() == "candidate_size" {
+            r.size_retries += 1;
+            transition["resize"] = json!(true);
+        } else {
+            r.corrections += 1;
+            transition["correction"] = json!(true);
+        }
     }
     r.state = "reserved";
     Ok(Claim {
@@ -448,7 +501,7 @@ enum Screening {
 // Check each quoted string, including duplicate fields, before retaining text.
 // An incomplete string can be corrected without showing or forwarding it.
 fn screen(value: &str) -> Screening {
-    if !text(value, 8192) {
+    if !text(value, MAX_CANDIDATE_REPLY) {
         return Screening::Sensitive;
     }
     // JSON escapes can conceal sensitive strings from the envelope check.
@@ -465,7 +518,7 @@ fn screen(value: &str) -> Screening {
                 let Ok(decoded) = serde_json::from_str::<String>(&value[start..=end]) else {
                     return Screening::Incomplete;
                 };
-                if !decoded.trim().is_empty() && !text(&decoded, 8192) {
+                if !decoded.trim().is_empty() && !text(&decoded, MAX_CANDIDATE_REPLY) {
                     return Screening::Sensitive;
                 }
                 closed = true;
@@ -557,14 +610,25 @@ fn finish(s: &mut Session, c: Claim, mut reply: SandboxReply) -> Result<()> {
             r.apply(now, artifacts);
         } else if let Some(problem) = invalid
             && s.ledger.data.held == 0
-            && r.grant.correct
+            && (r.grant.correct || problem.code() == "candidate_size")
         {
             let NextEffect::Send(role) = r.next else {
                 r.stop(now, "invalid_reply");
                 return Ok(());
             };
             let remaining = calls_to_finish(role);
-            if r.correcting.is_some()
+            if problem.code() == "candidate_size" {
+                if !r.grant.correct
+                    || r.size_retries >= 1
+                    || r.correcting.is_some()
+                    || r.effects.len() + remaining > r.grant.calls
+                {
+                    r.stop(now, "source_limit");
+                } else {
+                    r.correcting = Some(problem);
+                    r.state = "ready";
+                }
+            } else if r.correcting.is_some()
                 || r.corrections >= r.grant.correction_limit
                 || r.effects.len() + remaining > r.grant.calls
             {
@@ -594,7 +658,9 @@ async fn send(app: &App, c: Claim) -> Result<()> {
         let mut s = app.session.lock().await;
         s.workflow.expire();
         let now = s.workflow.now();
-        let current = binding(&s, &app.worker).ok().map(|b| hash(b.to_string()));
+        let current = active_binding(&s, &app.worker)
+            .ok()
+            .map(|b| hash(b.to_string()));
         let permitted = s
             .workflow
             .active
@@ -616,7 +682,7 @@ async fn send(app: &App, c: Claim) -> Result<()> {
             return Ok(());
         }
         // Poll once under the dispatch fence, then release the lock before waiting for I/O.
-        let future = tokio::time::timeout(CALL, c.provider.sandbox_turn(c.turn.body().clone()));
+        let future = tokio::time::timeout(CALL, c.provider.workflow_turn(&c.turn));
         tokio::pin!(future);
         let initial =
             std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await;
@@ -653,6 +719,7 @@ pub(super) async fn control(
     s.workflow.expire();
     match cmd {
         Control::Preview {
+            source_limit,
             note,
             base,
             limit,
@@ -668,6 +735,7 @@ pub(super) async fn control(
                 note,
                 base,
                 Limits {
+                    source_limit,
                     limit,
                     seconds,
                     repairs,
@@ -803,6 +871,7 @@ mod tests {
                 "Count taps".into(),
                 None,
                 Limits {
+                    source_limit: MAX_SOURCE,
                     limit: 1_000_000,
                     seconds,
                     repairs,
@@ -864,6 +933,7 @@ mod tests {
                 "Count taps".into(),
                 None,
                 Limits {
+                    source_limit: MAX_SOURCE,
                     limit: 1_000_000,
                     seconds: 600,
                     repairs: 3,
@@ -939,7 +1009,9 @@ async fn drive(app: &App, run: &str) -> Result<()> {
         let now = s.workflow.now();
         #[cfg(test)]
         let fixture = s.workflow.test_check;
-        let binding_now = binding(&s, &app.worker).ok().map(|v| hash(v.to_string()));
+        let binding_now = active_binding(&s, &app.worker)
+            .ok()
+            .map(|v| hash(v.to_string()));
         let Some(r) = s
             .workflow
             .active

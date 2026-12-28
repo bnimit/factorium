@@ -59,8 +59,15 @@ impl Provider {
         Ok(p)
     }
     pub(super) fn prepare(&self, body: &Value) -> Result<reqwest::RequestBuilder> {
+        self.prepare_bounded(body, 8192)
+    }
+    pub(super) fn prepare_bounded(
+        &self,
+        body: &Value,
+        max_bytes: usize,
+    ) -> Result<reqwest::RequestBuilder> {
         ensure!(
-            body["model"] == self.tariff.model && body.to_string().len() <= 8192,
+            body["model"] == self.tariff.model && body.to_string().len() <= max_bytes,
             "route mismatch"
         );
         let req = self.client.post(&self.endpoint).json(body);

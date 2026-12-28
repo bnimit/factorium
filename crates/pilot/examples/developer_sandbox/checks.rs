@@ -115,7 +115,7 @@ async fn replay(
     ensure!(Instant::now() < end);
     verify_runner()?;
     let data = serde_json::to_vec(&json!({"source":source,"labels":case.presses(),"clock":clock}))?;
-    ensure!(data.len() < 16384);
+    ensure!(data.len() < 32768);
     let mut child = Process::new("python3")
         .current_dir(ROOT)
         .env_clear()

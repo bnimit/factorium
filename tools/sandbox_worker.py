@@ -15,6 +15,8 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from product_runner import archive, require
 
+MAX_SOURCE = 8192
+MAX_REQUEST = 32768
 LOCAL = "unix:///var/run/docker.sock"
 IMAGE = "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
 RUNNER = b"""
@@ -94,7 +96,7 @@ def run(host, source, steps, cancel=None):
             host,
         )
     )
-    require(isinstance(source, str) and 0 < len(source.encode()) <= 1024)
+    require(isinstance(source, str) and 0 < len(source.encode()) <= MAX_SOURCE)
     require(
         isinstance(steps, list)
         and len(steps) <= 32
@@ -119,7 +121,7 @@ class CodeRejected(ValueError):
 
 
 def trace(source, labels, clock, cancel=None):
-    require(isinstance(source, str) and 0 < len(source.encode()) <= 1024)
+    require(isinstance(source, str) and 0 < len(source.encode()) <= MAX_SOURCE)
     require(isinstance(labels, list) and len(labels) <= 32)
     require(
         all(isinstance(a, str) and a.strip() and len(a.encode()) <= 64 for a in labels)
@@ -237,12 +239,14 @@ if __name__ == "__main__":
         mode = sys.argv[2:]
         if mode == ["--trace"]:
             require(sys.argv[1] == LOCAL)
-            req = json.loads(stream.readline(16384))
+            req = json.loads(stream.readline(MAX_REQUEST))
             require(set(req) == {"source", "labels", "clock"})
             frame = trace(req["source"], req["labels"], req["clock"], stream)
         else:
             require(mode in ([], ["--managed"]))
-            request = json.loads(stream.readline(8192) if mode else stream.read(8192))
+            request = json.loads(
+                stream.readline(MAX_REQUEST) if mode else stream.read(MAX_REQUEST)
+            )
             frame = run(
                 sys.argv[1],
                 request["source"],

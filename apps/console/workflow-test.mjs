@@ -92,6 +92,23 @@ export async function workflowBrowser(browser, url) {
           },
         ];
       }
+      if (mode === "size") {
+        const failed = {
+          ...events[1],
+          problem: "candidate_size",
+          guidance:
+            "Source is 2200 UTF-8 bytes. Limit 2048. Reduce by at least 152 bytes.",
+        };
+        transitions = [
+          events[0],
+          failed,
+          {
+            ...(state === "sending" ? events[1] : failed),
+            sequence: 3,
+            resize: true,
+          },
+        ];
+      }
       if (mode === "validation") {
         transitions = [
           events[0],
@@ -128,7 +145,9 @@ export async function workflowBrowser(browser, url) {
           repair_limit: 3,
           corrections: 0,
           correction_limit: 4,
-          maximum: 788736,
+          maximum: 926976,
+          source_limit: 2048,
+          size_retries: 0,
           run_spent: 31000,
           held: 0,
           available: 969000,
@@ -150,9 +169,10 @@ export async function workflowBrowser(browser, url) {
         run: "local-" + (starts + 1),
         id: "once",
         calls: 13,
+        source_limit: control.source_limit,
         repairs: 3,
         correction_limit: control.correct ? 4 : 0,
-        maximum: 788736,
+        maximum: 926976,
         seconds: 600,
         expires_in: 300,
         retention_seconds: 900,
@@ -191,6 +211,8 @@ export async function workflowBrowser(browser, url) {
       return send({
         revision: rev,
         digest: "source-" + rev,
+        source_limit: 2048,
+        generated_bytes: rev === 1 ? 2150 : moduleText.length,
         source: rev === 1 ? "return 2" : moduleText,
         addressed: rev === 1 ? [] : ["review-1"],
         checks: {
@@ -228,6 +250,9 @@ export async function workflowBrowser(browser, url) {
       "Build a mood journal with Happy, Neutral and Sad buttons. Show individual totals and the last five moods, newest first. Start with zero entries and keep state in memory.";
     await page.getByLabel("Your idea", { exact: true }).fill(idea);
     assert(await page.getByLabel(/Correct malformed/).isChecked());
+    const size = page.getByLabel("Source limit");
+    assert.equal(await size.inputValue(), "8192");
+    await size.selectOption("2048");
     await btn("Review workflow").click();
     await page
       .getByRole("dialog")
@@ -249,7 +274,8 @@ export async function workflowBrowser(browser, url) {
       4,
     );
     assert.equal(await approval.getByText(idea, { exact: true }).count(), 1);
-    assert.match(await approval.innerText(), /\$0\.788736/);
+    assert.match(await approval.innerText(), /\$0\.926976/);
+    assert.match(await approval.innerText(), /2,048 bytes/);
     for (const [width, height] of [
       [1320, 950],
       [375, 740],
@@ -347,6 +373,14 @@ export async function workflowBrowser(browser, url) {
     assert.doesNotMatch(log, /PRIVATE_FIXTURE_ID|local-1|127\.0\.0\.1/);
     assert.equal(await copied("revision 1 source"), "return 2");
     assert.match(
+      await page.locator(".wf-source").innerText(),
+      /8 of 2,048 bytes/,
+    );
+    assert.match(
+      await page.locator(".wf-source").innerText(),
+      /Compacted from 2,150 bytes/,
+    );
+    assert.match(
       await page.locator(".wf-finding").innerText(),
       /Expected buttons.*Add, Undo/,
     );
@@ -425,6 +459,14 @@ export async function workflowBrowser(browser, url) {
     await btn("Show formatted").click();
     await btn("Compare revisions").click();
     assert.equal(await copied("revision 1 source"), "return 2");
+    assert.match(
+      await page.locator(".wf-source").innerText(),
+      /135 of 2,048 bytes/,
+    );
+    assert.doesNotMatch(
+      await page.locator(".wf-source").innerText(),
+      /Compacted from/,
+    );
     assert.equal(await copied("revision 2 source"), moduleText);
     await page.getByText("return 2", { exact: true }).first().waitFor();
     await btn("Zoom in").click();
@@ -517,6 +559,21 @@ export async function workflowBrowser(browser, url) {
     await btn("Hide reply 2").click();
     assert.equal(await page.getByText(/Private fixture/).count(), 0);
     assert.equal(starts, 2);
+    mode = "size";
+    count = 3;
+    state = "sending";
+    await page.reload();
+    await frontend.getByText("Shortening code").waitFor();
+    assert.match(
+      await page.locator(".wf-stats").innerText(),
+      /Repairs\s*0 \/ 3/,
+    );
+    state = "source_limit";
+    await frontend.getByText("Source too large").waitFor();
+    await page
+      .locator(".wf-status")
+      .getByText(/152 bytes/)
+      .waitFor();
     mode = "validation";
     count = 4;
     state = "sending";
