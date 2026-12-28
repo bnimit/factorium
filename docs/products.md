@@ -57,7 +57,7 @@ Use fictional data on a single-user development machine. Install the [quick star
 
 Open the printed **Factory** URL, start a local session and [rehearse a product handoff](#rehearse-a-product-handoff) with **Mood journal** or **Split a bill**. The demo prints a separate engineer URL for feasibility review. The demo identities are for practice. Keep all links private and on this computer.
 
-After authorizing the offline handoff, choose **Build local app · $0**. This extra decision starts the build. Watch the frontend and backend checks run together. Integration waits for both, builds the combined project, starts a temporary database and tests invalid entries, repeated requests and concurrent changes. **Open app** appears only after those checks pass. It opens a private local address in another tab.
+After authorizing the offline handoff, choose **Build local app · $0**. This extra decision starts the build. Watch the frontend and backend checks run together. Integration waits for both, builds the combined project, starts a temporary database and tests invalid entries, repeated requests and concurrent changes. The QA worker then checks the app in Chrome. A separate offline reviewer compares the results and source with the signed example. **Open app** appears only after both pass. It opens a private local address in another tab.
 
 - **Daily reflections** saves one mood and an optional short note per day. Pick another date to add history. Select a recent day to correct it. Reload the app tab to confirm your entries.
 - **Split the bill** records up to 50 items for the approved group. The server divides whole cents and assigns any remainder in order. Reload to see the saved items and shares.
@@ -65,6 +65,14 @@ After authorizing the offline handoff, choose **Build local app · $0**. This ex
 The worker serves one preview at a time. Close an earlier preview before starting another. A build request expires after five minutes. A running preview lasts up to 15 minutes. **Stop build**, **Close preview**, pause, withdrawal, expiry or shutdown invalidates access. Preview records are temporary and a new build starts empty. Closing the app tab alone leaves the preview running. Press Ctrl+C in the studio terminal to end the demo.
 
 If a build fails, inspect **Build history** for the affected team. Check Docker and the prepared dependencies, then authorize a fresh build. Rebuilding reruns both teams’ tests. These offline examples use reviewed source templates. The studio does not generate arbitrary projects from free text, publish code or use an API key.
+
+#### Review quality and try a correction
+
+**QA and review** shows measured build, browser and storage setup times, asset size, JavaScript heap use and the results of 21 comparisons. Each measurement appears beside its limit. An **Over limit** result blocks the preview. QA exercises seven states at phone, tablet and desktop widths. It checks keyboard focus, contrast, reduced motion, narrow layouts, saving, error recovery and the stored result. The reviewer uses fixed rules for these signed examples. The exercise sends no screenshots to a model. It does not certify accessibility or production readiness.
+
+To see a failure, expand **Try a repair exercise** and choose **Build with a clipped button · $0**. QA stops the affected version and identifies the control, screen size and responsible team. Choose **Approve correction · $0** to restore the affected file from the signed example and repeat the complete build and verification. Reload the creator page to resume. **Build history** shows the earlier finding and file fingerprints. At most two corrections are allowed per rehearsal. A failed check without a matching correction or a disagreement with review stops the workflow. Start a new rehearsal to reconsider the scope.
+
+Open the verified app, try your own fictional examples, then choose **Accept this version** in Factorium to record your decision. The first acceptance stays on record through later builds in that handoff. Acceptance does not publish the app, keep the database after expiry or authorize an export.
 
 ### Guided discovery
 

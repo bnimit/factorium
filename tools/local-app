@@ -16,6 +16,7 @@ studio=0
 if [ "${1:-}" = studio ] && [ "$#" -eq 1 ]; then
     shift
     export FACTORIUM_GENERATION=visualizer-import-pilot
+    export FACTORIUM_EVALUATION=visualizer-import-pilot
     export FACTORIUM_PRODUCTS=visualizer-import-pilot
     studio=1
 fi

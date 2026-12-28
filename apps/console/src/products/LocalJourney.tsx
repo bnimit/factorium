@@ -36,6 +36,7 @@ export type LocalPlan = {
   feedback?: string;
   contract?: LocalContract;
   build?: BuildRecord;
+  accepted?: { seal: string };
 };
 export function LocalJourney({
   local: l,
@@ -320,6 +321,7 @@ export function LocalJourney({
                     {phase === "ready" && (
                       <LocalBuild
                         build={l.build}
+                        accepted={l.accepted}
                         available={builder}
                         digest={c.digest}
                         act={act}

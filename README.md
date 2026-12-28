@@ -24,7 +24,13 @@ flowchart TD
     LS --> LA[Check the Rust service and migration]
     LC --> LI[Integrate and test against PostgreSQL]
     LA --> LI
-    LI -->|Pass| LP[Open the private app in a new tab]
+    LI --> LQ[Run independent browser and storage checks]
+    LQ -->|Fix available| LR[Review and approve a correction]
+    LR --> LC
+    LR --> LA
+    LQ -->|Pass| LV[Review against the approved sketch and source]
+    LV -->|Pass| LP[Open the verified local app in a new tab]
+    LP --> LY[Accept the version]
     TW -->|Signed offline exercise| TV[Verify generated browser source]
     TV -->|Defect| TF[Review a bounded repair]
     TF --> TV

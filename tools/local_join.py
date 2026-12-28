@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
+import visual_checks
 from uuid import uuid4
 
 import local_worker as worker
@@ -177,7 +179,7 @@ def verify_service(runtime):
     require(runtime.count() == 0)
 
 
-def once(call, stop):
+def once(call, stop, evaluate, critique, probes=False):
     job = call("claim", command=str(uuid4()))
     if not job:
         return
@@ -191,7 +193,8 @@ def once(call, stop):
             lanes[role] = fields
         if action == "publish":
             fields["lanes"] = sha(canonical(lanes))
-        return call(
+        actor = {"observe": evaluate, "review": critique}.get(action, call)
+        return actor(
             action,
             command=str(uuid4()),
             product=job["product"],
@@ -207,16 +210,20 @@ def once(call, stop):
     owner = "integration"
     try:
         require(current())
+        start = time.monotonic()
         package = generate(job, report)
+        metrics = dict(build_ms=visual_checks.elapsed(start))
         require(current())
         with tempfile.TemporaryDirectory() as tmp, Workspace(Path(tmp), package) as app:
             owner = "backend"
+            start = time.monotonic()
             app.open()
+            metrics["migration_ms"] = visual_checks.elapsed(start)
             verify_service(app.worker)
             owner = "integration"
             require(current())
             package["guard"] = current
-            report(
+            receipt = report(
                 "publish",
                 files=job["files"]["integration"],
                 passed=True,
@@ -227,6 +234,18 @@ def once(call, stop):
                 url=app.app_link,
                 remaining=int(app.status()["remaining"]),
             )
+            observation = visual_checks.observe(
+                job, app, receipt["seal"], metrics, probes
+            )
+            receipt = report("observe", **observation)
+            if receipt["state"] != "reviewing":
+                return
+            review = visual_checks.critique(job, observation, receipt)
+            receipt = report("review", **review)
+            if receipt["state"] != "verified":
+                return
+            require(current())
+            report("release", seal=receipt["seal"], url=app.app_link)
             while not stop.wait(1) and current():
                 with app.lock:
                     app.tick()
@@ -239,14 +258,18 @@ def once(call, stop):
         raise
 
 
-def start(stack, port, token):
+def start(stack, port, token, probes=False):
     stop = threading.Event()
-    call = runner.connect(port, token, ENDPOINT)
+
+    def client(role):
+        return runner.connect(port, lambda: token(role), ENDPOINT)
+
+    call, evaluate, critique = map(client, ("builder", "evaluator", "case-worker"))
 
     def run():
         while not stop.wait(1):
             try:
-                once(call, stop)
+                once(call, stop, evaluate, critique, probes)
             except (
                 RuntimeError,
                 ValueError,

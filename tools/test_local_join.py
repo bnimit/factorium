@@ -8,7 +8,9 @@ ROOT = "/v1/products/local-builder"
 
 def local_join(args):
     with workspace() as t:
-        t.policy["products"].update(generation=True, build_broker="builder")
+        t.policy["products"].update(
+            generation=True, build_broker="builder", evaluator="evaluator"
+        )
         setup_review(t)
         d = approved(t, JOURNAL, keep=True)
         digest = d["local"]["contract"]["digest"]
@@ -107,28 +109,34 @@ def local_join(args):
     )
 
     if args.browser:
-        import subprocess
-        import json
-        from contextlib import ExitStack
-        import local_join
-        from phase6 import token
+        run_browser(("build-timeline", "build-receipt"))
 
-        with workspace() as t, ExitStack() as stack:
-            t.policy["products"].update(generation=True, build_broker="builder")
-            setup_review(t)
-            local_join.start(stack, t.port, lambda: token(t.tmp, "builder"))
-            for stage in ("build-timeline", "build-receipt"):
-                subprocess.run(
-                    ["node", "apps/console/trial-test.mjs"],
-                    input=json.dumps(
-                        dict(
-                            origin=f"http://127.0.0.1:{t.port}",
-                            path=t.root if hasattr(t, "root") else "/",
-                            stage=stage,
-                            token=token(t.tmp, "operator"),
-                            engineer=token(t.tmp, "engineer"),
-                        )
-                    ).encode(),
-                    check=True,
-                    timeout=370,
-                )
+
+def run_browser(stages, probes=False):
+    import subprocess
+    import json
+    from contextlib import ExitStack
+    import local_join
+    from phase6 import token
+
+    with workspace() as t, ExitStack() as stack:
+        t.policy["products"].update(
+            generation=True, build_broker="builder", evaluator="evaluator"
+        )
+        setup_review(t)
+        local_join.start(stack, t.port, lambda role: token(t.tmp, role), probes)
+        for stage in stages:
+            subprocess.run(
+                ["node", "apps/console/trial-test.mjs"],
+                input=json.dumps(
+                    dict(
+                        origin=f"http://127.0.0.1:{t.port}",
+                        path=t.root if hasattr(t, "root") else "/",
+                        stage=stage,
+                        token=token(t.tmp, "operator"),
+                        engineer=token(t.tmp, "engineer"),
+                    )
+                ).encode(),
+                check=True,
+                timeout=610,
+            )

@@ -745,3 +745,14 @@ main.engineering {
   text-decoration: none;
   font-weight: 600;
 }
+.local-finding {
+  margin-block: 1rem;
+  padding: 1rem;
+  border-left: 4px solid #be123c;
+  background: #fff1f2;
+  color: #70112e;
+  overflow-wrap: anywhere;
+}
+.local-build code {
+  overflow-wrap: anywhere;
+}

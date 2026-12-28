@@ -48,10 +48,11 @@ export function View() {
   const form = (
     <section>
       <h2>How did the day feel?</h2>
-      <fieldset disabled={busy || !ready}>
+      <fieldset disabled={!ready}>
         <label>
           Day
           <input
+            readOnly={busy}
             type="date"
             max={today()}
             value={day}
@@ -60,7 +61,12 @@ export function View() {
         </label>
         <div role="group" aria-label="Mood">
           {moods.map((m, i) => (
-            <button key={m} aria-pressed={m === mood} onClick={() => pick(m)}>
+            <button
+              key={m}
+              disabled={busy}
+              aria-pressed={m === mood}
+              onClick={() => pick(m)}
+            >
               <svg viewBox="0 0 44 44" width="44" aria-hidden="true">
                 <circle
                   cx="22"
@@ -85,6 +91,7 @@ export function View() {
         <label>
           Note (optional)
           <textarea
+            readOnly={busy}
             maxLength={120}
             rows={3}
             value={note}
@@ -94,9 +101,10 @@ export function View() {
         </label>
         <button
           className="primary"
+          aria-disabled={busy}
           disabled={!day || day > today()}
           onClick={() =>
-            sync({ day, mood, note, revision: active?.revision ?? 0 })
+            !busy && sync({ day, mood, note, revision: active?.revision ?? 0 })
           }
         >
           {busy && ready ? "Saving…" : active ? "Save correction" : "Save mood"}

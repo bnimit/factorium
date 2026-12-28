@@ -54,10 +54,11 @@ export function View() {
   const form = (
     <section>
       <h2>Line items</h2>
-      <fieldset disabled={busy || !bill || bill.items.length >= 50}>
+      <fieldset disabled={!bill || bill.items.length >= 50}>
         <label>
           Item name
           <input
+            readOnly={busy}
             maxLength={80}
             placeholder="Lunch"
             value={label}
@@ -67,13 +68,18 @@ export function View() {
         <label>
           Price
           <input
+            readOnly={busy}
             inputMode="decimal"
             placeholder="0.00"
             value={price}
             onChange={(e) => enter(e.target.value)}
           />
         </label>
-        <button className="primary" onClick={add}>
+        <button
+          className="primary"
+          aria-disabled={busy}
+          onClick={() => !busy && add()}
+        >
           {busy ? "Working…" : pending.current ? "Retry save" : "Add item"}
         </button>
       </fieldset>

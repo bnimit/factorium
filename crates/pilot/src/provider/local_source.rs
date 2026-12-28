@@ -15,6 +15,9 @@ pub fn render(input: &Value) -> Result<Value> {
         STANDARD.decode(include_str!("../../../../fixtures/local-build/sources.sig").trim())?;
     UnparsedPublicKey::new(&ED25519, key).verify(catalog, &sig)?;
     let pins: Value = serde_json::from_slice(catalog)?;
+    let rules = include_str!("../../../../config/local-quality.json");
+    ensure!(pins["quality"] == hash(rules));
+    let mut quality: Value = serde_json::from_str(rules)?;
     let count = input["amount"]
         .as_u64()
         .ok_or_else(|| anyhow::anyhow!("missing setting"))?;
@@ -74,7 +77,40 @@ pub fn render(input: &Value) -> Result<Value> {
                 .replace("__TITLE__", title)
         );
     }
-    Ok(json!({"starter":pins["starter"],"catalog":hash(catalog),"files":rendered}))
+    // Only the signed, bounded exercises may depart from the clean source.
+    // Each correction removes exactly one transformation.
+    if let Some(name) = input.get("exercise") {
+        let faults = quality["exercises"][name.as_str().unwrap_or_default()]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("unknown exercise"))?;
+        for id in faults {
+            ensure!(id != "aggregate" || path == "/items");
+            let patch = &quality["patches"][id.as_str().unwrap_or_default()];
+            let part = |i: usize| {
+                patch[i]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("unknown edit"))
+            };
+            let file = part(0)?;
+            let text = rendered[file]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing file"))?;
+            let from = part(1)?;
+            rendered[file] = json!(if file == "src/style.css" {
+                format!("{text}{from}\n")
+            } else {
+                ensure!(text.matches(from).count() == 1);
+                text.replace(from, part(2)?)
+            });
+        }
+    }
+    if let Some(map) = quality.as_object_mut() {
+        map.remove("exercises");
+        map.remove("patches");
+    }
+    Ok(
+        json!({"quality":quality,"starter":pins["starter"],"catalog":hash(catalog),"files":rendered}),
+    )
 }
 
 #[cfg(not(debug_assertions))]

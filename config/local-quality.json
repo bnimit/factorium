@@ -1,0 +1,57 @@
+{
+  "schema": "offline.quality.v1",
+  "viewports": [
+    [360, 800],
+    [768, 1024],
+    [1440, 900]
+  ],
+  "states": [
+    "empty",
+    "pending",
+    "error",
+    "retry",
+    "success",
+    "populated",
+    "long-content"
+  ],
+  "limits": {
+    "assets_bytes": 400000,
+    "startup_ms": 8000,
+    "response_ms": 5000,
+    "heap_bytes": 67108864,
+    "build_ms": 300000,
+    "migration_ms": 30000,
+    "checks_ms": 120000
+  },
+  "criteria": [
+    "clarity",
+    "hierarchy",
+    "legibility",
+    "consistency",
+    "responsive",
+    "feedback",
+    "correctness"
+  ],
+  "exercises": {
+    "clip": ["clip"],
+    "focus": ["focus"],
+    "save": ["save"],
+    "aggregate": ["aggregate"],
+    "focus_save": ["focus", "save"],
+    "pair": ["clip", "focus"],
+    "triple": ["clip", "focus", "save"]
+  },
+  "patches": {
+    "clip": [
+      "src/style.css",
+      "@media (max-width: 400px) { .primary { width: 42px; white-space: nowrap; overflow: hidden; } }"
+    ],
+    "focus": ["src/style.css", ".primary:focus-visible { outline: none; }"],
+    "save": [
+      "src/api.ts",
+      "method: body ? \"POST\" : \"GET\"",
+      "method: \"GET\""
+    ],
+    "aggregate": ["src/View.tsx", "money(bill?.total_cents ?? 0)", "money(0)"]
+  }
+}

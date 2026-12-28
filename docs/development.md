@@ -67,11 +67,17 @@ At `ready`, inspect `local.inputs` for ownership and dependencies. A separate bu
 
 ### Build a local rehearsal
 
-The debug pilot requires the creator, trials and generation options, a separate builder and engineering lead, live agents disabled and a zero trial build cap. The [local studio](products.md#build-and-open-a-local-app) starts the worker. At `ready`, the creator can send `build_local` with the current contract `digest`. Inspect `local.build` for the job, stages, lane receipts, history, assembly digest, expiry and private preview link. Send `stop_local` with the current job `id` as `digest` to revoke the lease. Never log preview links.
+The debug pilot requires the creator, trials and generation options, separate builder, evaluator, design evaluator and engineering lead identities, live agents disabled and a zero trial build cap. The [local studio](products.md#build-and-open-a-local-app) starts the worker. At `ready`, the creator can send `build_local` with the current contract `digest`. Inspect `local.build` for the job, stages, lane receipts, history, assembly digest, expiry and private preview link. Send `stop_local` with the current job `id` as `digest` to revoke the lease. Never log preview links.
 
 Only the configured builder can POST to `/v1/products/local-builder`. A claim returns one immutable recipe, ownership lists and pinned digests. Each lane reports its job, interface, complete file hashes and test result. Publication to the local owner requires matching receipts from both lanes, the integration files, asset and binary digests and an unexpired loopback preview. The worker checks the current lease for every API operation. A lost claim expires without automatic reassignment.
 
 After preparing dependencies and building the console, debug pilot and `local_web` helper, run `python3 -B tools/trial_flow.py --case local_join --browser --faults`. The test uses Docker, Chrome and temporary databases. It exercises both note paths and writes fictional browser screenshots under `.factorium/local-checks`.
+
+The builder's `publish` command seals the candidate in `checking`. The evaluator submits `observe` with the sealed assembly, environment digest, viewport and state pairs, measurement values and result. Limits are frozen in the [signed quality configuration](../config/local-quality.json). The design evaluator submits `review` against the QA receipt, matching screen references and any correction digest. Only the builder can then `release` the matching private address. Use the local launcher to configure all roles. Demo identities share one supervisor.
+
+The creator may add `exercise: "clip"` to `build_local` for a deliberate failure. The `repair` state exposes the owner, safe steps and allowed file change. Send `approve_correction` with the finding `digest` to queue a new job. A `blocked` finding requires further review. Only a verified `preview` accepts `accept_local` with the assembly seal as `digest`. Stopping the worker prevents new work. A lost claim expires and needs a fresh decision.
+
+Use the same browser and fault flags with `creator_release`, `design_fidelity` and `visual_repair` to check acceptance, approval, repair limits, visual comparisons and deliberately defective clients. Tests require local Chrome and use temporary databases. Raw screen comparisons stay in memory. The trial history records hashes and measurements.
 
 Confirmed manual discovery plans accept the following commands. Read the current `research` and `assessment` before each edit. An expiry can change `subject_digest` without advancing the sequence.
 

@@ -109,7 +109,7 @@ pub(super) fn action(r: &mut Value, name: &str, payload: Value) -> Api<()> {
     Ok(())
 }
 
-pub(super) fn local_publish(b: &mut Value, e: &Value, deadline: u64) -> Api<()> {
+pub(super) fn local_publish(b: &mut Value, e: &Value) -> Api<()> {
     let job = &b["job"];
     check(b["state"] == "joining")?;
     for role in ["frontend", "backend"] {
@@ -141,8 +141,8 @@ pub(super) fn local_publish(b: &mut Value, e: &Value, deadline: u64) -> Api<()> 
     });
     b["seal"] = json!(hash(manifest.to_string()));
     b["manifest"] = manifest;
-    b["until"] = json!(deadline.min(now() + remaining));
-    b["url"] = json!(url);
-    b["state"] = json!("preview");
+    b["link_digest"] = json!(hash(url));
+    b["lease"] = json!(now() + remaining);
+    b["state"] = json!("checking");
     Ok(())
 }

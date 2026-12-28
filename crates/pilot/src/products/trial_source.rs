@@ -210,7 +210,14 @@ pub(in crate::pilot::products) fn action(
     Ok(())
 }
 
-pub(in crate::pilot::products) fn local_job(c: &Value, seq: i64, execution: &Value) -> Api<Value> {
+pub(in crate::pilot::products) fn local_job(
+    c: &Value,
+    seq: i64,
+    execution: &Value,
+    exercise: Option<&str>,
+    spec: &Value,
+    parent: &Value,
+) -> Api<Value> {
     let mut contract = c.clone();
     let digest = contract
         .as_object_mut()
@@ -223,8 +230,12 @@ pub(in crate::pilot::products) fn local_job(c: &Value, seq: i64, execution: &Val
             && c["schema"] == "LocalProductV1"
             && c["owners"] == factorium_domain::task_graph::local_owners(),
     )?;
-    let recipe = &c["recipe"];
-    let bundle = factorium_pilot::provider::local_source::render(recipe).map_err(|_| BAD)?;
+    let mut recipe = c["recipe"].clone();
+    if let Some(name) = exercise {
+        recipe["exercise"] = json!(name);
+    }
+    let bundle =
+        factorium_pilot::provider::local_source::render(&recipe).map_err(|_| S::CONFLICT)?;
     check(c["catalog"] == bundle["catalog"] && c["starter"] == bundle["starter"])?;
     let mut files = json!({});
     for (owner, paths) in c["owners"].as_object().ok_or(BAD)? {
@@ -236,6 +247,8 @@ pub(in crate::pilot::products) fn local_job(c: &Value, seq: i64, execution: &Val
     let mut job = json!({"schema":"local.build.v1","contract":digest,"product":c["project"],"run":c["run"],
  "revision":c["revision"],"seq":seq,"execution":hash(execution.to_string()),"design":c["design"],
  "starter":c["starter"],"catalog":c["catalog"],"recipe":recipe,"files":files,
+ "verifier":c["routes"]["verifier"],"renderer":c["routes"]["renderer"],
+ "quality":bundle["quality"],"spec":spec,"correction":parent,
  "path":c["api"]["path"],"interface":hash(json!([c["api"],c["storage"]]).to_string())});
     job["id"] = json!(hash(job.to_string()));
     Ok(job)

@@ -146,7 +146,22 @@ pub(super) fn action(app: &App, r: &mut Value, name: &str, p: Value) -> Api<()> 
     let l = &r["local"];
     let phase = field(l, "phase")?.to_owned();
     match (phase.as_str(), name) {
-        ("ready", "build_local") => local_build::queue(app, r, &p)?,
+        ("ready", "build_local" | "approve_correction") => {
+            local_build::queue(app, r, &p, name == "approve_correction")?
+        }
+        ("ready", "accept_local") => {
+            let b = &l["build"];
+            require_digest(&p, &b["seal"])?;
+            check(
+                local_build::enabled(app)
+                    && b["state"] == "preview"
+                    && b["critique"]["seal"] == b["seal"]
+                    && b["qa"]["failure"] == "pass"
+                    && l["accepted"].is_null(),
+            )?;
+            r["local"]["accepted"] = json!({"seal":b["seal"],"job":b["job"]["id"],
+                "qa":b["qa_digest"],"at":now()});
+        }
         ("ready", "stop_local") => {
             require_digest(&p, &l["build"]["job"]["id"])?;
             local_build::stop(&mut r["local"]["build"], "stopped")?;
@@ -250,7 +265,7 @@ pub(super) fn action(app: &App, r: &mut Value, name: &str, p: Value) -> Api<()> 
             // Retain the signed intake. Earlier answers and approvals stay in the sealed revision log.
             let mut reset = json!({});
             for k in [
-                "owner", "kind", "until", "routes", "guidance", "intent", "intake",
+                "repairs", "owner", "kind", "until", "routes", "guidance", "intent", "intake",
             ] {
                 reset[k] = old[k].clone();
             }

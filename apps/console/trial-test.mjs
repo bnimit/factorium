@@ -30,7 +30,7 @@ try {
     await page.goto(origin + "/products?create");
     await page
       .getByLabel("Your idea")
-      .fill(stage === "build-timeline" ? "Mood journal" : "Split a bill");
+      .fill(stage.endsWith("-timeline") ? "Mood journal" : "Split a bill");
     await page.getByRole("button", { name: "Save my idea" }).click();
     await page.waitForURL(/product=/);
   } else await page.goto(url);
@@ -140,13 +140,41 @@ try {
       await click("Authorize offline handoff · $0");
       await area.getByText(/Handoff ready/).waitFor();
       if (build) {
-        await click("Build local app · $0");
+        const drill = stage === "build-repair-timeline";
+        if (drill) {
+          await area.getByText("Try a repair exercise").click();
+          await click("Build with a clipped button · $0");
+        } else await click("Build local app · $0");
         const zone = area.getByRole("region", { name: "Local app build" });
         await zone.getByText("Frontend", { exact: true }).waitFor();
         await page.reload();
         const link = zone.getByRole("link", { name: /Open app/ });
+        if (drill) {
+          await zone.getByRole("alert").waitFor({ timeout: 285000 });
+          if (!(await zone.getByText("src/style.css").isVisible()))
+            throw Error(await zone.innerText());
+          await zone.getByText("The save button is clipped").waitFor();
+          assert.equal(await link.count(), 0);
+          await zone.screenshot({
+            path: ".factorium/local-checks/correction-review.png",
+          });
+          await page.reload();
+          await click("Approve correction · $0");
+          await zone.getByRole("alert").waitFor({ state: "hidden" });
+        }
         await link.or(zone.getByRole("alert")).waitFor({ timeout: 280000 });
         if (!(await link.isVisible())) throw Error(await zone.innerText());
+        await zone.getByText(/21 of 21 screen comparisons/).waitFor();
+        await zone
+          .getByText(
+            drill ? /1 of 2 corrections used/ : /0 of 2 corrections used/,
+          )
+          .waitFor();
+        if (drill) {
+          await zone.screenshot({
+            path: ".factorium/local-checks/correction-verified.png",
+          });
+        }
         const href = await link.getAttribute("href");
         previewOrigin = new URL(href).origin;
         assert.match(previewOrigin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -223,6 +251,11 @@ try {
             fullPage: true,
           });
         }
+        await click("Accept this version");
+        await zone.getByText(/Accepted version/).waitFor();
+        await page.reload();
+        await zone.getByText(/Accepted version/).waitFor();
+        assert.equal(await zone.getByText("Accept this version").count(), 0);
         await click("Close preview");
         await see("Build local app · $0");
         const canRead = await app.evaluate(async (path) => {
@@ -328,9 +361,22 @@ try {
     await see("Browser candidate");
     await page.reload();
     await see("Browser candidate");
+    // Page routes take precedence over the authenticated context route.
+    const fetchTrial = async (route) => {
+      assert.equal(new URL(route.request().url()).origin, origin);
+      const response = await route.fetch({
+        headers: {
+          ...route.request().headers(),
+          authorization: "Bearer " + token,
+        },
+        maxRedirects: 0,
+      });
+      assert(response.ok(), "Trial fetch failed with " + response.status());
+      return response;
+    };
     const disconnected = await context.newPage();
     await disconnected.route("**/trials", async (route) => {
-      const response = await route.fetch();
+      const response = await fetchTrial(route);
       const data = await response.json();
       data.current.research.sources[0].expires = Date.now() / 1000 + 2;
       await route.fulfill({ response, json: data });
@@ -362,7 +408,7 @@ try {
     );
     // An older intake server still serves confirmed summaries during rollback.
     await page.route("**/trials", async (route) => {
-      const response = await route.fetch();
+      const response = await fetchTrial(route);
       const data = await response.json();
       delete data.current.research;
       await route.fulfill({ response, json: data });

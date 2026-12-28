@@ -317,6 +317,107 @@ pub(in crate::pilot::products) fn action(
     record_patch(&mut r["tasks"], output, proof, &ctx)
 }
 
+// A correction can only remove a signed edit at the path implicated by the
+// observer. Never guess at a fix for an ambiguous or infrastructure failure.
+pub(in crate::pilot::products) fn local_finding(b: &mut Value, cause: &str) -> Api<()> {
+    let job = &b["job"];
+    let goal = if job["recipe"]["kind"] == "journal" {
+        "record"
+    } else {
+        "items"
+    };
+    let (file, goal, steps) = match cause {
+        "clip" => (
+            "src/style.css",
+            goal,
+            "At phone width, check that the full save label fits.",
+        ),
+        "focus" => (
+            "src/style.css",
+            goal,
+            "Tab to the save button and check the focus ring.",
+        ),
+        "aggregate" => (
+            "src/View.tsx",
+            "shares",
+            "Add an item and compare the displayed total with the stored price.",
+        ),
+        "save" => (
+            "src/api.ts",
+            goal,
+            "Save one entry and reload. It should still be present.",
+        ),
+        "storage" => (
+            "server/src/app.rs",
+            goal,
+            "Check the saved row and duplicate write handling.",
+        ),
+        "review" => (
+            "",
+            goal,
+            "The reviewer disagreed with the checks. Request independent adjudication.",
+        ),
+        "budget" => (
+            "",
+            goal,
+            "A measured limit was exceeded. Review the measurements before another build.",
+        ),
+        "render" => (
+            "",
+            goal,
+            "A screen could not be verified. Check layout, controls and local assets.",
+        ),
+        "motion" => (
+            "src/style.css",
+            goal,
+            "Enable reduced motion and check the screen for animation.",
+        ),
+        "contrast" => (
+            "src/style.css",
+            goal,
+            "Compare text, control edges and backgrounds against the approved palette.",
+        ),
+        _ => return Err(S::CONFLICT),
+    };
+    let owner = if file.starts_with("src/") {
+        "frontend"
+    } else if file.starts_with("server/") {
+        "backend"
+    } else {
+        "review"
+    };
+    let available = b["repairs"].as_array().ok_or(BAD)?.len() < 2;
+    let variant = job["recipe"]["exercise"].as_str();
+    let next = match (variant, cause) {
+        (Some("pair"), "clip") => Some("focus"),
+        (Some("triple"), "clip") => Some("focus_save"),
+        (Some("focus_save"), "focus") => Some("save"),
+        (Some(id), failure) if id == failure => Some(""),
+        _ => None,
+    };
+    let mut finding = json!({"parent":job["id"],"seal":b["seal"],"evidence":b["qa_digest"],
+        "owner":owner,"file":file,"goal":goal,"cause":cause,"steps":steps,
+        "at":b["qa"]["at"],"next":next,"before":job["files"][owner][file]});
+    if available && let Some(target) = next {
+        let mut recipe = job["recipe"].clone();
+        recipe.as_object_mut().ok_or(BAD)?.remove("exercise");
+        if !target.is_empty() {
+            recipe["exercise"] = json!(target);
+        }
+        let fixed = factorium_pilot::provider::local_source::render(&recipe).map_err(|_| BAD)?;
+        let after = hash(field(&fixed["files"], file)?);
+        check(finding["before"].is_string() && finding["before"] != after)?;
+        finding["after"] = json!(after);
+        b["state"] = json!("repair");
+    } else {
+        b["state"] = json!("blocked");
+    }
+    finding["digest"] = json!(hash(finding.to_string()));
+    b["finding"] = finding;
+    b["owner"] = json!(owner);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

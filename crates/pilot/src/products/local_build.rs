@@ -2,11 +2,17 @@
 //! The builder receives only a bounded recipe and digests, never note text.
 use super::*;
 use tasks::parallel;
+#[path = "local_quality.rs"]
+mod quality;
 
 pub(super) fn enabled(app: &App) -> bool {
     admission::rehearsal(app)
         && app.policy.products.as_ref().is_some_and(|p| {
-            p.generation && p.build_broker.is_some() && p.trial_build_cap_micros == Some(0)
+            p.generation
+                && p.build_broker.is_some()
+                && p.evaluator.is_some()
+                && p.design_evaluator.is_some()
+                && p.trial_build_cap_micros == Some(0)
         })
 }
 fn event(b: &mut Value, stage: &str) -> Api<()> {
@@ -26,7 +32,7 @@ fn event(b: &mut Value, stage: &str) -> Api<()> {
 pub(super) fn stop(b: &mut Value, reason: &str) -> Api<()> {
     if matches!(
         b["state"].as_str(),
-        Some("queued" | "parallel" | "joining" | "preview")
+        Some("queued" | "parallel" | "joining" | "checking" | "reviewing" | "verified" | "preview")
     ) {
         b["state"] = json!(reason);
         b["url"] = Value::Null;
@@ -40,19 +46,55 @@ pub(super) fn expire(b: &mut Value) -> Api<()> {
     }
     Ok(())
 }
-pub(super) fn queue(app: &App, r: &mut Value, p: &Value) -> Api<()> {
-    // Reserve room for queue, claim, two lanes, publication and stop.
+pub(super) fn queue(app: &App, r: &mut Value, p: &Value, correcting: bool) -> Api<()> {
+    // Reserve room through QA, independent critique, acceptance and stop.
     let seq = r["seq"].as_i64().ok_or(BAD)?;
-    check(seq <= 94)?;
+    check(seq <= 90)?;
     let l = &r["local"];
     let c = &l["contract"];
+    let old = &l["build"];
+    let mut repairs = l["repairs"].as_array().cloned().unwrap_or_default();
+    let (exercise, parent) = if correcting {
+        let f = &old["finding"];
+        check(
+            old["state"] == "repair"
+                && f["parent"] == old["job"]["id"]
+                && p == &json!({"digest":f["digest"]})
+                && repairs.len() < 2
+                && f["evidence"] == old["qa_digest"]
+                && old["job"]["contract"] == c["digest"],
+        )?;
+        repairs.push(f.clone());
+        (Some(field(f, "next")?), f.clone())
+    } else {
+        let ex = p["exercise"].as_str();
+        check(
+            (ex.is_none() || repairs.len() < 2)
+                && old["state"] != "repair"
+                && old["state"] != "blocked"
+                && (p == &json!({"digest":c["digest"]})
+                    || (matches!(
+                        ex,
+                        Some("clip" | "focus" | "save" | "aggregate" | "pair" | "triple")
+                    ) && p == &json!({"digest":c["digest"],"exercise":ex}))),
+        )?;
+        (ex, Value::Null)
+    };
     check(
         enabled(app)
-            && p == &json!({"digest":c["digest"]})
+            && l["quote"]["blocked"] == false
             && l["phase"] == "ready"
             && !matches!(
                 l["build"]["state"].as_str(),
-                Some("queued" | "parallel" | "joining" | "preview")
+                Some(
+                    "queued"
+                        | "parallel"
+                        | "joining"
+                        | "checking"
+                        | "reviewing"
+                        | "verified"
+                        | "preview"
+                )
             )
             && l["g2"]["subject"] == c["digest"]
             && l["execution"]["subject"] == hash(l["g2"].to_string())
@@ -67,14 +109,30 @@ pub(super) fn queue(app: &App, r: &mut Value, p: &Value) -> Api<()> {
             && c["revision"] == r["revision"]
             && l["inputs"] == trial_plan::local_inputs(c, &l["execution"])?,
     )?;
-    let job = authoring::trial_source::local_job(c, seq + 1, &l["execution"])?;
+    let job = authoring::trial_source::local_job(
+        c,
+        seq + 1,
+        &l["execution"],
+        exercise.filter(|s| !s.is_empty()),
+        &r["design"]["subject"]["spec"],
+        &parent,
+    )?;
+    if correcting {
+        let mut expected = old["job"]["files"].clone();
+        expected[field(&parent, "owner")?][field(&parent, "file")?] = parent["after"].clone();
+        check(job["files"] == expected && job["interface"] == old["job"]["interface"])?;
+    }
     let until = l["until"].as_u64().ok_or(BAD)?.min(now() + 300);
     let history = l["build"]["history"]
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let mut b = json!({"job":job,"state":"queued","until":until,"lanes":{},"history":history});
+    let mut b = json!({"job":job,"repairs":repairs,"state":"queued","until":until,"lanes":{},"history":history});
+    if correcting {
+        event(&mut b, "correction")?;
+    }
     event(&mut b, "queued")?;
+    r["local"]["repairs"] = json!(repairs);
     r["local"]["build"] = b;
     Ok(())
 }
@@ -105,8 +163,13 @@ pub(super) async fn worker(
     if !enabled(&app) {
         return Err(S::NOT_FOUND);
     }
-    let mut s = Session::authenticate(&app, &h, Access::Builder).await?;
     let a: Report = serde_json::from_slice(&raw).map_err(|_| BAD)?;
+    let (access, action) = match a.action.as_str() {
+        "observe" => (Access::Evaluator, "local_qa"),
+        "review" => (Access::DesignEvaluator, "local_critique"),
+        _ => (Access::Builder, "local_worker"),
+    };
+    let mut s = Session::authenticate(&app, &h, access).await?;
     check(uuid(&a.command))?;
     let fp = hash(json!(["local.builder", a]).to_string());
     if a.action == "claim" {
@@ -144,9 +207,10 @@ pub(super) async fn worker(
         b["job"]["id"] == a.id
             && matches!(
                 b["state"].as_str(),
-                Some("parallel" | "joining" | "preview")
+                Some("parallel" | "joining" | "checking" | "reviewing" | "verified" | "preview")
             ),
     )?;
+    check(b["lease"].as_u64().is_none_or(|v| v > now()))?;
     match a.action.as_str() {
         "check" => return s.finish(json!({"active":true})).await,
         "lane" => {
@@ -158,7 +222,28 @@ pub(super) async fn worker(
             }
         }
         "publish" => {
-            trial_versions::local_publish(b, &a.evidence, deadline)?;
+            trial_versions::local_publish(b, &a.evidence)?;
+            event(b, "checking")?;
+        }
+        "observe" | "review" => {
+            if a.action == "observe" {
+                quality::observe(b, &a.evidence)?;
+            } else {
+                quality::review(b, &a.evidence)?;
+            }
+            let stage = field(b, "state")?.to_owned();
+            event(b, &stage)?;
+        }
+        "release" => {
+            let url = field(&a.evidence, "url")?;
+            check(
+                b["state"] == "verified"
+                    && b["link_digest"] == hash(url)
+                    && a.evidence == json!({"url":url,"seal":b["seal"]}),
+            )?;
+            b["until"] = json!(deadline.min(b["lease"].as_u64().ok_or(BAD)?));
+            b["state"] = json!("preview");
+            b["url"] = json!(url);
             event(b, "preview")?;
         }
         "failed" => {
@@ -171,7 +256,9 @@ pub(super) async fn worker(
         }
         _ => return Err(BAD),
     }
-    append(s, r, &a.command, &fp, "local_worker").await
+    let receipt = json!({"seal":b["seal"],"state":b["state"],"qa":b["qa_digest"]});
+    let _saved = append(s, r, &a.command, &fp, action).await?;
+    Ok(Json(receipt))
 }
 
 #[cfg(test)]

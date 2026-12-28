@@ -420,6 +420,16 @@ async fn append(
             .and_then(|p| p.agents.as_ref())
             .ok_or(BAD)?
             .worker
+    } else if action == "local_qa" {
+        p.products
+            .as_ref()
+            .and_then(|v| v.evaluator.as_deref())
+            .ok_or(BAD)?
+    } else if action == "local_critique" {
+        p.products
+            .as_ref()
+            .and_then(|v| v.design_evaluator.as_deref())
+            .ok_or(BAD)?
     } else if action == "local_worker" {
         p.products
             .as_ref()
@@ -658,7 +668,7 @@ async fn events(
     let items: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('seq',seq,'action',action,'origin',origin,'at',saved,
         'role',CASE action WHEN 'engineering_review' THEN 'lead' WHEN 'preflight' THEN 'worker'
-        WHEN 'local_worker' THEN 'builder' ELSE 'creator' END,
+        WHEN 'local_qa' THEN 'qa' WHEN 'local_critique' THEN 'review' WHEN 'local_worker' THEN 'builder' ELSE 'creator' END,
         'decision',fingerprint,'effect',effect)
         FROM trial_revisions WHERE product=$1 AND run=$2::uuid AND seq>$3 ORDER BY seq",
     )

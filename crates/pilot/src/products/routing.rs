@@ -372,11 +372,19 @@ pub(super) async fn local_routes(s: &mut Session<'_>) -> Api<Value> {
     let renderer = hash(include_str!(
         "../../../../apps/console/src/products/LocalSketch.tsx"
     ));
+    #[cfg(debug_assertions)]
+    let verifier = hash(concat!(
+        include_str!("../../../../apps/console/local-observer.mjs"),
+        include_str!("../../../../tools/visual_checks.py"),
+        include_str!("../../../../apps/console/package-lock.json"),
+        include_str!("../../../../fixtures/local-build/sources.json")
+    ));
     #[cfg(not(debug_assertions))]
-    let renderer = "";
+    let (renderer, verifier) = ("", "");
+
     Ok(
         json!({"model":"offline-fixture","catalog":hash(responses().map_err(|_|BAD)?.to_string()),
         "prompts":prompts,"generation":s.generation,"policy":s.app.pin,
-        "renderer":renderer}),
+        "renderer":renderer,"verifier":verifier}),
     )
 }

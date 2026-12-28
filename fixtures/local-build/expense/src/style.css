@@ -139,3 +139,22 @@ input,
 button {
   border-radius: 0;
 }
+
+@media (max-width: 400px) {
+  section {
+    padding: 16px;
+  }
+  [role="group"] {
+    flex-wrap: wrap;
+  }
+  [aria-pressed] {
+    flex: 1 1 64px;
+    min-width: min-content;
+  }
+  .row {
+    flex-wrap: wrap;
+  }
+}
+.primary[aria-disabled="true"] {
+  cursor: progress;
+}
