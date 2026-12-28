@@ -167,11 +167,14 @@ For the [Developer Sandbox](ai.md#developer-sandbox), use the same target direct
 
 ```sh
 npm --prefix apps/console run build:sandbox
+cargo test --locked -p factorium-pilot --lib provider::gateway::tests::sandbox_ -- --ignored
 SANDBOX_DOCKER_TEST=1 cargo test --locked -p factorium-pilot --example developer_sandbox
 cargo build --locked -p factorium-pilot --example developer_sandbox
 SANDBOX_DOCKER_TEST=1 python3 -B tools/test_sandbox_worker.py
 npm --prefix apps/console run test:sandbox
 ```
+
+The sandbox transport tests use loopback sockets to stall or reject TLS, delay HTTP headers and interrupt a response after HTTP 200. The stalled handshake exercises the full 15-second connection allowance. The standard pilot keeps its five-second setup limit. The browser check opens a temporary ledger with a held request and older timeout records.
 
 Each manual sandbox request expects a single structured JSON response. Test each direct adapter with local fixtures for metered invalid output and unconfirmed charges. The browser test exercises explicit reply inspection, offline editing, source loading and one-time accounting for older reservations in a temporary checkout. Keep the streaming pilot and its independent review rules separate.
 

@@ -290,7 +290,7 @@ impl Session {
                         && key.starts_with("sk-")
                         && (t.provider == "anthropic") == key.starts_with("sk-ant-")
                 );
-                let provider = Provider::new(t.clone(), &key)?;
+                let provider = Provider::for_sandbox(t.clone(), &key)?;
                 // Reconnecting with the existing limit never mutates a pending hold.
                 if self.ledger.data.limit != limit {
                     self.ledger.limit(limit)?;

@@ -10,6 +10,7 @@ use factorium_domain::{
 // Keep the higher caps local to typed workflow calls. Manual and pilot
 // requests retain their existing transport and metering limits.
 pub const FRONTEND_OUTPUT: u64 = 3072;
+pub const WORKFLOW_CALL_LIMIT: Duration = Duration::from_secs(30);
 const WORKFLOW_REQUEST: usize = 15 * 1024;
 #[derive(Debug)]
 pub struct WorkflowContextLimit(usize);
@@ -81,13 +82,14 @@ pub struct SandboxReply {
 
 type Check<T> = std::result::Result<T, &'static str>;
 
-fn transport(e: reqwest::Error) -> &'static str {
-    if e.is_timeout() {
-        "timeout"
-    } else if e.is_connect() {
-        "connection"
-    } else {
-        "transport"
+// A connector error can also be a timeout. Use the transport's evidence,
+// never a guess from elapsed time or a missing HTTP status.
+fn before_headers(e: reqwest::Error) -> &'static str {
+    match (e.is_connect(), e.is_timeout()) {
+        (true, true) => "connect_timeout",
+        (true, false) => "connection",
+        (false, true) => "response_timeout",
+        (false, false) => "transport",
     }
 }
 
@@ -112,6 +114,13 @@ impl Provider {
         reply: &mut SandboxReply,
         role: Option<Role>,
     ) -> Check<()> {
+        // Leave a second for the driver to observe a phase-specific error
+        // before its hard deadline. Setup is included in both total budgets.
+        let total = if role.is_some() {
+            WORKFLOW_CALL_LIMIT - Duration::from_secs(1)
+        } else {
+            Duration::from_secs(90)
+        };
         let mut response = self
             .prepare_bounded(
                 body,
@@ -122,10 +131,10 @@ impl Provider {
                 },
             )
             .map_err(|_| "request")?
-            .timeout(Duration::from_secs(90))
+            .timeout(total)
             .send()
             .await
-            .map_err(transport)?;
+            .map_err(before_headers)?;
         reply.http = Some(response.status().as_u16());
         let openai = self.adapter == Adapter::Openai;
         reply.request_id = response
@@ -150,7 +159,13 @@ impl Provider {
             return Err("envelope");
         }
         let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(transport)? {
+        while let Some(chunk) = response.chunk().await.map_err(|e| {
+            if e.is_timeout() {
+                "body_timeout"
+            } else {
+                "transport"
+            }
+        })? {
             if data.len() + chunk.len() > 65536 {
                 return Err("oversized");
             }

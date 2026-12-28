@@ -55,6 +55,7 @@ jobs:
           set -x
           case "$SUITE" in
             provider-product)
+              cargo +1.94.0 test --locked -p factorium-pilot --lib provider::gateway::tests::sandbox_ -- --ignored
               npm --prefix apps/console run build:sandbox
               SANDBOX_DOCKER_TEST=1 cargo +1.94.0 test --locked -p factorium-pilot --example developer_sandbox
               cargo +1.94.0 build --locked -p factorium-pilot --example developer_sandbox

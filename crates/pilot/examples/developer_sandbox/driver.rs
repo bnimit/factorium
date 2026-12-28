@@ -8,8 +8,8 @@ use factorium_domain::{
     catalog::hash,
 };
 use factorium_pilot::provider::sandbox::{
-    FRONTEND_OUTPUT, SandboxReply, WorkflowContextLimit, WorkflowTurn, workflow_maximum,
-    workflow_templates_for,
+    FRONTEND_OUTPUT, SandboxReply, WORKFLOW_CALL_LIMIT as CALL, WorkflowContextLimit, WorkflowTurn,
+    workflow_maximum, workflow_templates_for,
 };
 
 fn default_source_limit() -> usize {
@@ -18,7 +18,6 @@ fn default_source_limit() -> usize {
 
 const PREVIEW: Duration = Duration::from_secs(300);
 const RETENTION: Duration = Duration::from_secs(900);
-const CALL: Duration = Duration::from_secs(30);
 const CLEANUP: Duration = Duration::from_secs(10);
 
 #[derive(Deserialize)]
@@ -827,7 +826,7 @@ async fn send(app: &App, c: Claim) -> Result<()> {
             std::task::Poll::Pending => future.await,
         }
         .unwrap_or_else(|_| SandboxReply {
-            problem: Some("timeout"),
+            problem: Some("workflow_timeout"),
             ..Default::default()
         })
     };
@@ -1143,6 +1142,10 @@ mod tests {
             "disabled",
             "encoded",
             "unconfirmed",
+            "connect_timeout",
+            "response_timeout",
+            "body_timeout",
+            "workflow_timeout",
             "refusal",
             "timeout",
             "unsafe_text",
@@ -1173,24 +1176,33 @@ mod tests {
             let run = start(&mut s, LOCAL, q["id"].as_str().unwrap()).unwrap();
             let c = claim(&mut s, LOCAL, &run, Role::Intake).unwrap();
             s.workflow.active.as_mut().unwrap().state = "sending";
-            let reply = SandboxReply {
-                http: Some(200),
-                stop: Some("end_turn"),
-                usage: (condition != "unconfirmed").then(|| Meter {
-                    input: 100,
-                    output: 50,
-                    micros: 1050,
-                }),
-                answer: Some(if condition == "encoded" {
-                    r#"{"intent":"sk\u002dant-test-only"}"#.to_owned()
-                } else {
-                    "BROKEN ORIGINAL".into()
-                }),
-                problem: match condition {
-                    "refusal" | "timeout" | "unsafe_text" | "truncated" => Some(condition),
-                    _ => None,
-                },
-                ..Default::default()
+            let timed_out = condition.ends_with("_timeout");
+            let reply = if timed_out {
+                SandboxReply {
+                    http: (condition == "body_timeout").then_some(200),
+                    problem: Some(condition),
+                    ..Default::default()
+                }
+            } else {
+                SandboxReply {
+                    http: Some(200),
+                    stop: Some("end_turn"),
+                    usage: (condition != "unconfirmed").then(|| Meter {
+                        input: 100,
+                        output: 50,
+                        micros: 1050,
+                    }),
+                    answer: Some(if condition == "encoded" {
+                        r#"{"intent":"sk\u002dant-test-only"}"#.to_owned()
+                    } else {
+                        "BROKEN ORIGINAL".into()
+                    }),
+                    problem: match condition {
+                        "refusal" | "timeout" | "unsafe_text" | "truncated" => Some(condition),
+                        _ => None,
+                    },
+                    ..Default::default()
+                }
             };
             let result = finish(&mut s, c, reply);
             if let Some(r) = s.workflow.active.as_mut() {
@@ -1217,7 +1229,11 @@ mod tests {
                     }
                     assert!(claim(&mut s, LOCAL, &run, Role::Intake).is_err());
                 }
-                "unconfirmed" => {
+                _ if timed_out || condition == "unconfirmed" => {
+                    if timed_out {
+                        assert_eq!(snapshot["transitions"][0]["problem"], condition);
+                        assert_eq!(s.status()["balance"]["history"][0]["problem"], condition);
+                    }
                     assert_eq!(snapshot["state"], "unconfirmed");
                     assert_eq!(snapshot["held"], rate.maximum().unwrap());
                 }

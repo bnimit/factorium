@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./sandbox.css";
+import { transportIssues } from "./sandboxTransport";
 import { CopyOutput } from "./CopyOutput";
 import {
   CaseList,
@@ -173,9 +174,7 @@ const explanation: Record<string, string> = {
   unconfirmed: "No final result was recorded. Delivery is uncertain.",
   legacy: "Older reservation. No diagnostic details were saved.",
   request: "Could not prepare the approved request.",
-  timeout: "The provider request timed out. Check the provider log.",
-  connection: "Could not connect to the provider.",
-  transport: "The connection ended before a complete reply arrived.",
+  ...transportIssues,
   http: "The provider returned an HTTP error. Check the status and provider log.",
   oversized: "The response exceeded the local size limit.",
   envelope: "The provider response was incomplete or unreadable.",
@@ -707,6 +706,7 @@ function App() {
   const dialog = useRef<HTMLDialogElement>(null);
   const remote = status?.worker.startsWith("ssh://");
   const balance = status?.balance;
+  const heldAttempt = balance?.held ? balance.history.at(-1) : undefined;
   const conflict = !!status?.billing?.conflicts;
   const role = roles[agent];
   const connected = !!status?.model;
@@ -1034,13 +1034,25 @@ function App() {
           </div>
         )}
         {!!balance?.held && !status?.workflow?.active && (
-          <div className="message warn">
+          <div className="message warn" role="alert">
             <strong>{usd(balance.held)} held · Paid requests paused</strong>
+            {heldAttempt?.problem && (
+              <p>
+                {explanation[heldAttempt.problem] || "Delivery is uncertain."}
+              </p>
+            )}
+            {heldAttempt && heldAttempt.time > 0 && (
+              <p>
+                {heldAttempt.model} ·{" "}
+                {new Date(heldAttempt.time * 1000).toLocaleString()}
+                {heldAttempt.http && " · HTTP " + heldAttempt.http}
+              </p>
+            )}
             <p>
-              You can connect now. Resolve the previous charge here to unlock
-              Review request and limit changes. Counting the maximum records the
-              full hold locally without sending anything.
-            </p>{" "}
+              Check provider activity before resolving this hold. You can
+              connect now. Counting the maximum permanently deducts the full
+              hold from your local budget without sending another request.
+            </p>
             <button
               disabled={locked}
               onClick={() =>

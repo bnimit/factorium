@@ -13,7 +13,35 @@ const dir = mkdtempSync(join(tmpdir(), "factorium-local-"));
 for (const name of ["apps", "tools", "fixtures", "config"])
   symlinkSync(resolve("../..", name), join(dir, name));
 const browser = await chromium.launch({ channel: "chrome", headless: true });
-async function exercise(cloud, review = false) {
+async function exercise(cloud, review = false, paused = false) {
+  if (paused) {
+    const history = [
+      "timeout",
+      "connection",
+      "response_timeout",
+      "body_timeout",
+      "workflow_timeout",
+      "connect_timeout",
+    ].map((problem, index) => ({
+      time: 1800000000 + index,
+      role: "frontend",
+      model: "claude-sonnet-4-6",
+      micros: 60672,
+      problem,
+      resolution: problem === "connect_timeout" ? "held" : "maximum",
+    }));
+    writeFileSync(
+      join(dir, ".factorium/developer-sandbox/balance.json"),
+      JSON.stringify({
+        limit: 1000000,
+        spent: 303360,
+        held: 60672,
+        hold_id: "fixture",
+        current_format: true,
+        history,
+      }),
+    );
+  }
   if (review) {
     writeFileSync(
       join(dir, ".factorium/developer-sandbox/balance.json"),
@@ -86,6 +114,29 @@ async function exercise(cloud, review = false) {
     if (!cloud && !review) await workflowBrowser(browser, url);
     await page.goto(url);
     const btn = (name) => page.getByRole("button", { name, exact: true });
+    if (paused) {
+      const notice = page
+        .locator(".message")
+        .filter({ hasText: "Paid requests paused" });
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /Connection timed out/);
+      assert.match(await notice.innerText(), /provider activity/i);
+      assert(await btn("Review request").isDisabled());
+      await page.locator("details.history summary").click();
+      const history = await page.locator("details.history").innerText();
+      for (const reason of [
+        "stage is unknown",
+        "Could not connect",
+        "waiting for response headers",
+        "reading the response body",
+        "workflow call deadline",
+      ])
+        assert(history.includes(reason), reason);
+      assert.deepEqual(external, []);
+      assert.deepEqual(errors, []);
+      await page.close();
+      return;
+    }
     if (review) {
       await page
         .getByText("export const sourceForReview = 1;", { exact: true })
@@ -387,6 +438,7 @@ try {
   await exercise(false);
   await exercise(true);
   await exercise(false, true);
+  await exercise(false, false, true);
   await billingExercise();
   await revisionBrowser(browser);
   console.log(

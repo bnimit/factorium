@@ -437,10 +437,14 @@ fn validate(adapter: Adapter, model: &str, agent: &str, v: &Value) -> Option<Val
     Some(out)
 }
 pub fn client() -> Result<reqwest::Client> {
+    client_with_connect_timeout(Duration::from_secs(5))
+}
+
+fn client_with_connect_timeout(connect: Duration) -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent("Factorium-Pilot/0.1")
         .no_proxy()
-        .connect_timeout(Duration::from_secs(5))
+        .connect_timeout(connect)
         .timeout(Duration::from_secs(35))
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())

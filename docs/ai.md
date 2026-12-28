@@ -168,6 +168,20 @@ In the manual sandbox, Review returns advice for you to inspect. It does not aut
 
 **Agent response** shows the HTTP status and provider request ID when available. A problem label identifies the stage that failed. A timeout or connection problem can leave delivery uncertain. An HTTP error comes from the provider. An invalid response envelope, unexpected model or incomplete usage can prevent settlement. If the provider reports success but the result fails a format check, inspect it locally before considering another paid request.
 
+If **Paid requests paused** appears with an amount held, look for the reason, model and local time in the notice. Check that attempt in the provider's activity before deciding how to account for the hold. A timeout alone cannot establish whether the provider billed the request. Leave the hold in place while delivery is uncertain. Reconnecting preserves it. Factorium never automatically resends a timed-out request or treats it as a formatting correction.
+
+| Diagnostic | What happened |
+|---|---|
+| `connection` | Connection setup failed. Check network access and provider availability. |
+| `connect_timeout` | Connection setup timed out. The sandbox allows up to 15 seconds for setup, including the secure handshake. |
+| `response_timeout` | The request timed out before response headers arrived. The provider may still have processed it. |
+| `body_timeout` | Headers arrived but the response body timed out. Even HTTP 200 can leave usage unconfirmed. |
+| `workflow_timeout` | The workflow reached its 30-second call deadline. The final network stage is unknown. |
+| `timeout` | An older record lacks the stage. |
+| `transport` | The connection ended without a complete reply. |
+
+Manual requests have a 90-second total limit. In **Run with agents**, the HTTP client has 29 seconds within the 30-second call deadline so the workflow can record the reason. Both limits include connection setup.
+
 Open **Request history** below **Agent response** for the latest 20 attempts. Each reservation is recorded before dispatch. A completed attempt shows the role, model, time, HTTP status and stop reason when available, failure category, and accounting outcome. An interruption can leave an unconfirmed entry. Older reservations may have no details. History survives restart in the local balance file and excludes provider identifiers, prompts, keys, source and answer text. Discarding the reply leaves that record intact. Check a provider log only if you need information the local record cannot establish, such as whether an interrupted delivery was billed.
 
 1. Choose **Inspect reply** when available. The sandbox keeps one screened, bounded text reply in the running process, including malformed or truncated text when safe to display. It excludes raw HTTP errors, refusals and content that fails local safety checks. Replies from before this feature cannot be recovered.

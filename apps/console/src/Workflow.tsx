@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { WorkflowCanvas, nameOf, type Snapshot } from "./WorkflowCanvas";
 import "./workflow.css";
+import { transportIssues } from "./sandboxTransport";
 import { CopyOutput } from "./CopyOutput";
 import { RunHistory } from "./RunHistory";
 import { RevisionSource } from "./RevisionSource";
@@ -737,6 +738,12 @@ export function Workflow({
                   ? "Agent workflow in progress"
                   : outcomes[s.state] || "Review the run before continuing."}
               </p>
+              {!active && last?.problem && transportIssues[last.problem] && (
+                <p>
+                  <strong>{nameOf(last.stage)}</strong> ·{" "}
+                  {transportIssues[last.problem]}
+                </p>
+              )}
               {!active && last?.guidance && (
                 <p>
                   <strong>
@@ -939,7 +946,10 @@ export function Workflow({
                       ? "Correcting"
                       : "Earlier issue"}
                 </strong>{" "}
-                · {issue.guidance || issue.problem}
+                ·{" "}
+                {issue.guidance ||
+                  transportIssues[issue.problem] ||
+                  issue.problem}
               </p>
             )}
             {event && (

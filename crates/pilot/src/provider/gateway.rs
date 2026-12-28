@@ -17,6 +17,19 @@ impl Adapter {
 }
 impl Provider {
     pub fn new(tariff: Tariff, key: &str) -> Result<Self> {
+        Self::with_client(tariff, key, client()?)
+    }
+
+    /// Only the interactive developer sandbox opts into a longer setup window.
+    pub fn for_sandbox(tariff: Tariff, key: &str) -> Result<Self> {
+        Self::with_client(
+            tariff,
+            key,
+            client_with_connect_timeout(Duration::from_secs(15))?,
+        )
+    }
+
+    fn with_client(tariff: Tariff, key: &str, client: reqwest::Client) -> Result<Self> {
         tariff.maximum()?;
         ensure!(!key.trim().is_empty(), "missing provider secret");
         let adapter = Adapter::direct(&tariff.provider)?;
@@ -34,7 +47,7 @@ impl Provider {
         key.set_sensitive(true);
         Ok(Self {
             adapter,
-            client: client()?,
+            client,
             endpoint: adapter.direct_endpoint().into(),
             tariff,
             key,
@@ -194,5 +207,87 @@ mod tests {
             };
             assert!(Provider::new(tariff, "sk-or-fixture-only").is_err());
         }
+    }
+
+    // A listener with no reply stalls TLS or HTTP according to the URL scheme.
+    // Exercise the real sandbox setup deadline. Shorten only HTTP reads.
+    async fn stall(phase: &str) -> sandbox::SandboxReply {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut provider = Provider::for_sandbox(
+            Tariff {
+                provider: "anthropic".into(),
+                model: "claude-test".into(),
+                input_micros_per_million: 3_000_000,
+                output_micros_per_million: 15_000_000,
+            },
+            "test-only",
+        )
+        .unwrap();
+        let tls = matches!(phase, "tls" | "reject");
+        if !tls {
+            provider.client = reqwest::Client::builder()
+                .no_proxy()
+                .read_timeout(Duration::from_secs(1))
+                .retry(reqwest::retry::never())
+                .build()
+                .unwrap();
+        }
+        let scheme = if tls { "https" } else { "http" };
+        provider.endpoint = format!("{scheme}://{addr}/");
+        let server = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert!(socket.read(&mut [0; 4096]).await.unwrap() > 0);
+            if phase == "reject" {
+                socket.write_all(b"not a TLS handshake").await.unwrap();
+            } else if phase == "body" {
+                let headers = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nRequest-Id: req_fixture\r\nContent-Length: 10\r\n\r\n{";
+                socket.write_all(headers).await.unwrap();
+            }
+            let _duplicate = listener.accept().await.unwrap();
+            panic!("unexpected second connection");
+        };
+        tokio::select! {
+            reply = provider.sandbox_turn(json!({"model":"claude-test"})) => reply,
+            _ = server => unreachable!(),
+            _ = tokio::time::sleep(Duration::from_secs(22)) => panic!("sandbox did not stop"),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "uses a loopback TLS listener"]
+    async fn sandbox_tls_stall_is_a_connection_timeout() {
+        let start = std::time::Instant::now();
+        let reply = stall("tls").await;
+        assert!(start.elapsed() >= Duration::from_secs(14));
+        assert_eq!(reply.problem, Some("connect_timeout"));
+        assert!(reply.http.is_none() && reply.usage.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "uses a loopback TLS listener"]
+    async fn sandbox_tls_failure_is_distinct_from_timeout() {
+        let reply = stall("reject").await;
+        assert_eq!(reply.problem, Some("connection"));
+        assert!(reply.http.is_none() && reply.usage.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "uses a loopback HTTP listener"]
+    async fn sandbox_header_stall_is_a_response_timeout() {
+        let reply = stall("headers").await;
+        assert_eq!(reply.problem, Some("response_timeout"));
+        assert!(reply.http.is_none() && reply.usage.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "uses a loopback HTTP listener"]
+    async fn sandbox_body_stall_keeps_response_metadata() {
+        let reply = stall("body").await;
+        assert_eq!(reply.http, Some(200));
+        assert_eq!(reply.request_id.as_deref(), Some("req_fixture"));
+        assert_eq!(reply.problem, Some("body_timeout"));
+        assert!(reply.answer.is_none() && reply.usage.is_none());
     }
 }
