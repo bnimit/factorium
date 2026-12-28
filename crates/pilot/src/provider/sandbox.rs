@@ -324,10 +324,16 @@ impl Tariff {
                 problem.code()
             ));
         }
-        let input = serde_json::to_string(&run.input(role)?)?;
+        // Intake receives only the note. Avoid escaping it twice inside JSON,
+        // so even a quote-heavy note fits the same bounded request.
+        let input = if role == Role::Intake {
+            run.note().to_owned()
+        } else {
+            serde_json::to_string(&run.input(role)?)?
+        };
         let mut format = json!({"type":"json_schema","schema":template["schema"]});
         let body = if Adapter::direct(&self.provider)? == Adapter::Openai {
-            format["name"] = json!("workflow_v5");
+            format["name"] = json!("workflow_v6");
             format["strict"] = json!(true);
             json!({"model":self.model,"stream":false,"store":false,"max_output_tokens":MAX_OUTPUT,
                 "instructions":template["system"],"input":input,"text":{"format":format}})

@@ -58,7 +58,10 @@ try {
     /Corrections\s*1 \/ 4/,
   );
   assert.match(await page.locator(".wf-stats").innerText(), /Repairs\s*2 \/ 3/);
-  assert.match(await page.locator(".wf-log").innerText(), /brief_comparison/);
+  assert.match(
+    await page.locator(".wf-log").innerText(),
+    /brief_buttons_empty/,
+  );
   assert.match(
     await page.locator(".wf-log").innerText(),
     /Correct reply · Intake/,

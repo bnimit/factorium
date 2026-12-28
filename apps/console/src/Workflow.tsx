@@ -9,7 +9,7 @@ type Finding = {
   severity: string;
   location: string;
   actions: string[];
-  expected: string;
+  expected: string | string[];
   observed: string;
   fix: string;
   test: string;
@@ -111,8 +111,11 @@ function Findings({ report, label }: { report?: Assessment; label: string }) {
           </strong>
           <p>{f.fix}</p>
           <p>
-            {f.actions.join(" → ")} · Expected {f.expected} · Observed{" "}
-            {f.observed}
+            {f.actions.join(" → ") || "Initial screen"} · Expected{" "}
+            {Array.isArray(f.expected)
+              ? "buttons · " + f.expected.join(", ")
+              : f.expected}{" "}
+            · Observed {f.observed}
           </p>
           <p>Test · {f.test}</p>
           <p>Evidence · {f.evidence}</p>
@@ -684,6 +687,18 @@ export function Workflow({
             </div>
           )}
           {s.brief && <p className="answer">{s.brief.intent}</p>}
+          {!!s.brief?.assumptions?.length && (
+            <div className="wf-request">
+              <h3>Intake assumptions</h3>
+              <ul className="wf-assumptions">
+                {s.brief.assumptions.map((item, i) => (
+                  <li key={i} dir="auto">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
       <section className="wf-graph">

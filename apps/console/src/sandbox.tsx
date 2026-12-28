@@ -128,12 +128,17 @@ const explanation: Record<string, string> = {
   brief_profile: "Unsupported intake profile.",
   brief_examples:
     "A ready brief needs one to three examples. Questions and unsupported ideas need none.",
-  brief_actions: "Check the number and length of action labels.",
+  brief_actions:
+    "Check the list of button presses. Repeated presses are allowed.",
   brief_expected: "Expected values must be nonempty and at most 256 bytes.",
   brief_comparison: "Only equals and contains comparisons are allowed.",
   brief_labels:
-    "Action checks need equals with a JSON list of distinct button names.",
-  brief_field: "Checks must target title, body or actions.",
+    "Check the list of visible buttons. Use one to eight distinct labels.",
+  brief_buttons_empty:
+    "The expected screen has no buttons. List the visible buttons even before the first press.",
+  brief_buttons_duplicate:
+    "A visible button was listed twice. Put repeated taps in presses.",
+  brief_field: "Check the title, body or visible buttons.",
   candidate_source: "The module must be nonempty and fit 1,024 bytes.",
   candidate_addressed:
     "The repair did not identify the expected findings in order.",

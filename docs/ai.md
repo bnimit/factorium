@@ -62,6 +62,14 @@ Use the two-sheet icon beside an output to copy just that item as plain text. Ho
 
 Copying requires no model call. A clipboard copy can survive clearing the run and may sync to other devices. Check the contents before pasting into a shared tool.
 
+### How intake handles missing details
+
+Describe the behavior you want. You can leave the button wording and order open. Intake can choose defaults within the fixed text-and-button layout and list its choices under **Intake assumptions**. Frontend, QA and the code reviewer receive the same brief. If the core behavior is unclear, intake can ask a question. To change an assumption, stop the run and include your preference in a fresh request.
+
+Each example starts on the initial screen. **Presses** are the taps a user makes in order. Repeated taps count. **Buttons** are the distinct labels visible after those taps, in display order. They can change between screens. For a counter, one example could check that Add and Reset are visible before any taps. Another could press Add twice and check that the total is 2. A text check can stand alone when the exact buttons do not matter.
+
+Factorium reads the earlier list format and normalizes capitalization and surrounding spaces in the field and comparison names locally. It preserves label spelling, repeated taps and expected text. These formatting fixes use no extra model call. An empty or duplicate button list needs a corrected reply. Factorium never fills in a missing expectation on the agent’s behalf.
+
 ### Response corrections and code repairs
 
 A **response correction** asks the same agent to return valid JSON for the same task. It uses the approved inputs and a field or format instruction. For example, if the first assumption is too long, the instruction names `assumptions[0]` and its 160-byte limit. Factorium never sends the rejected response back to the model. This can happen during intake, generation, QA or review, including during a repair. A correction consumes a paid call and time. It never creates a new revision by itself.
@@ -72,7 +80,7 @@ If a valid reply contains unsupported JavaScript, **Local checks** shows **Code 
 
 - Each agent turn can receive one correction, with at most four across the run. Time, funds and the calls needed to finish the current round can reduce that number. Setting repairs to zero still allows corrections if selected.
 - Factorium only corrects a completed, metered reply that fails an eligible format rule. It stops on unconfirmed usage, connection failure, refusal, truncation, unsafe text or a failed worker. A question, an unsupported request or a conflicting requirement needs your decision.
-- Check **Handoffs** and **Request history** for the validation code and guidance. For example, `brief_comparison` means intake must use `equals` or `contains`. An `actions` check requires `equals` with a JSON array of distinct labels encoded as a string. Older `workflow_output` and `brief_text` records cannot identify the failed field. A stopped workflow requires a fresh approval.
+- Check **Handoffs** and **Request history** for the validation code and guidance. For example, `brief_comparison` means intake must use `equals` or `contains`. `brief_buttons_empty` means the expected screen has no buttons. `brief_buttons_duplicate` identifies the two positions with the same label. Only the press sequence may contain repeats. An older `brief_labels` entry may lack those details. Older `workflow_output` and `brief_text` records cannot identify the failed field. A stopped workflow requires a fresh approval.
 
 Under **Handoffs**, choose **Inspect rejected reply** on a failed turn to see screened text. **Hide reply** closes the viewer. Inspection is read-only and free. The sandbox keeps eligible rejected text in memory with the current run, up to 8,192 bytes per reply, for at most 15 minutes after the run ends. **Clear run**, starting another run, disconnecting or shutting down removes the server copy sooner. Avoid sharing the screen while inspecting. Unsafe, unscreenable, unmetered, refused and truncated replies are unavailable. Request history keeps the rule and field when available, without the reply.
 

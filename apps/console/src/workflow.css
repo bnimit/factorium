@@ -368,6 +368,13 @@
   border-left: 3px solid #2458e5;
   background: #f3f6ff;
 }
+.wf-assumptions {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
 .wf-request h3 {
   font-size: 14px;
   margin: 0;

@@ -135,7 +135,11 @@ export async function workflowBrowser(browser, url) {
           seconds_left: 391,
           versions: count > 6 ? 2 : count > 2 ? 1 : 0,
           note: "Count taps",
-          brief: { intent: "Count taps", examples: [] },
+          brief: {
+            intent: "Count taps",
+            assumptions: ["Use Add as the increment label."],
+            examples: [],
+          },
           verified: state === "verified" ? { revision: 2 } : undefined,
         },
       });
@@ -205,7 +209,7 @@ export async function workflowBrowser(browser, url) {
                     location: "update",
                     fix: "Increment once <b>only</b>",
                     test: "Add once",
-                    expected: "1",
+                    expected: ["Add", "Undo"],
                     observed: "2",
                     actions: ["Add"],
                   },
@@ -295,6 +299,10 @@ export async function workflowBrowser(browser, url) {
     assert.equal(starts, 0);
     await btn("Approve and start").click();
     await btn("Stop run").waitFor();
+    await page
+      .locator(".wf-status")
+      .getByText("Use Add as the increment label.")
+      .waitFor();
     const graph = page.getByRole("region", { name: "Agent map" });
     assert.equal(await graph.locator("[data-agent]").count(), 20);
     const tip = page.getByRole("tooltip");
@@ -338,6 +346,14 @@ export async function workflowBrowser(browser, url) {
     assert.equal(JSON.parse(log).length, 5);
     assert.doesNotMatch(log, /PRIVATE_FIXTURE_ID|local-1|127\.0\.0\.1/);
     assert.equal(await copied("revision 1 source"), "return 2");
+    assert.match(
+      await page.locator(".wf-finding").innerText(),
+      /Expected buttons.*Add, Undo/,
+    );
+    assert.deepEqual(
+      JSON.parse(await copied("code review")).findings[0].expected,
+      ["Add", "Undo"],
+    );
     assert.match(await copied("code review"), /Increment once <b>only<\/b>/);
     assert.deepEqual(JSON.parse(await copied("check results")), {
       failed: ["AC1"],
@@ -515,11 +531,9 @@ export async function workflowBrowser(browser, url) {
     await tip.getByText(/JSON.stringify is unsupported/).waitFor();
     await page.keyboard.press("Escape");
     if (process.env.SANDBOX_SCREENSHOTS) {
-      await page
-        .locator(".wf-map")
-        .screenshot({
-          path: join(process.env.SANDBOX_SCREENSHOTS, "repair.png"),
-        });
+      await page.locator(".wf-map").screenshot({
+        path: join(process.env.SANDBOX_SCREENSHOTS, "repair.png"),
+      });
     }
     count = 7;
     state = "verified";

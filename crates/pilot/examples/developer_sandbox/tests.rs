@@ -604,7 +604,7 @@ fn workflow_answer(value: Value) -> SandboxReply {
 
 fn brief() -> Value {
     json!({"profile":"buttons","outcome":"ready","intent":"Count taps","assumptions":[],"exclusions":[],
-       "examples":[{"actions":["Add"],"field":"body","comparison":"contains","expected":"1"}]})
+       "examples":[{"presses":["Add"],"field":"body","comparison":"contains","expected":"1"}]})
 }
 
 fn review(fix: &str) -> Value {
@@ -781,16 +781,29 @@ async fn workflow_adapter_meter_and_content_are_independent() {
                     &body["output_config"]["format"]["schema"]
                 };
                 assert_eq!(schema["additionalProperties"], false);
-                let example = &schema["properties"]["examples"]["items"]["properties"];
+                let cases = schema["properties"]["examples"]["items"]["anyOf"]
+                    .as_array()
+                    .unwrap();
+                assert_eq!(cases.len(), 2);
+                for case in cases {
+                    assert_eq!(case["additionalProperties"], false);
+                    assert_eq!(case["properties"]["presses"]["items"]["type"], "string");
+                }
+                assert_eq!(cases[0]["properties"]["buttons"]["items"]["type"], "string");
                 assert_eq!(
-                    example["field"]["enum"],
-                    json!(["title", "body", "actions"])
+                    cases[1]["properties"]["field"]["enum"],
+                    json!(["title", "body"])
                 );
-                assert_eq!(example["comparison"]["enum"], json!(["equals", "contains"]));
                 assert_eq!(
-                    schema["properties"]["examples"]["items"]["additionalProperties"],
-                    false
+                    cases[1]["properties"]["comparison"]["enum"],
+                    json!(["equals", "contains"])
                 );
+                let input = if model == OPENAI {
+                    &body["input"]
+                } else {
+                    &body["messages"][0]["content"]
+                };
+                assert_eq!(input, "Count taps");
                 let text = if valid {
                     brief().to_string()
                 } else {

@@ -26,12 +26,54 @@ impl Role {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Example {
-    pub actions: Vec<String>,
-    pub field: String,
-    pub comparison: String,
-    pub expected: String,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Example {
+    Buttons {
+        #[serde(alias = "actions")]
+        presses: Vec<String>,
+        buttons: Vec<String>,
+    },
+    Text {
+        #[serde(alias = "actions")]
+        presses: Vec<String>,
+        field: String,
+        comparison: String,
+        expected: String,
+    },
+}
+impl Example {
+    pub fn presses(&self) -> &[String] {
+        match self {
+            Self::Buttons { presses, .. } | Self::Text { presses, .. } => presses,
+        }
+    }
+
+    fn agrees(&self, expected: &Expected) -> bool {
+        match (self, expected) {
+            (Self::Buttons { buttons, .. }, Expected::Buttons(actual)) => buttons == actual,
+            (
+                Self::Text {
+                    field,
+                    comparison,
+                    expected,
+                    ..
+                },
+                Expected::Text(actual),
+            ) => {
+                field == "invariant"
+                    || expected == actual
+                    || (comparison == "contains" && actual.contains(expected))
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+enum Expected {
+    Text(String),
+    Buttons(Vec<String>),
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -57,7 +99,7 @@ pub struct FindingV1 {
     category: String,
     location: String,
     actions: Vec<String>,
-    expected: String,
+    expected: Expected,
     observed: String,
     evidence: String,
     pub fix: String,
@@ -138,21 +180,37 @@ fn check_id(id: &str, count: usize) -> bool {
 
 fn conflicting(b: &BriefV1) -> bool {
     b.examples.iter().any(|a| {
-        a.comparison == "equals"
-            && b.examples.iter().any(|other| {
-                if a.actions != other.actions || a.field != other.field {
-                    return false;
+        b.examples.iter().any(|other| {
+            if a.presses() != other.presses() {
+                return false;
+            }
+            match (a, other) {
+                (Example::Buttons { buttons, .. }, Example::Buttons { buttons: right, .. }) => {
+                    buttons != right
                 }
-                if a.field == "actions" {
-                    return serde_json::from_str::<Vec<String>>(&a.expected).ok()
-                        != serde_json::from_str(&other.expected).ok();
+                (
+                    Example::Text {
+                        field,
+                        comparison,
+                        expected,
+                        ..
+                    },
+                    Example::Text {
+                        field: f,
+                        comparison: c,
+                        expected: e,
+                        ..
+                    },
+                ) if field == f && comparison == "equals" => {
+                    if c == "equals" {
+                        expected != e
+                    } else {
+                        !expected.contains(e)
+                    }
                 }
-                if other.comparison == "equals" {
-                    a.expected != other.expected
-                } else {
-                    !a.expected.contains(&other.expected)
-                }
-            })
+                _ => false,
+            }
+        })
     })
 }
 
@@ -171,14 +229,17 @@ pub fn workflow_schema(role: Role) -> Value {
         Role::Intake => object(json!({
             "profile":{"type":"string","enum":["buttons","native","audio","network","other","unknown"]},"outcome":{"type":"string","enum":["ready","question","unsupported"]},
             "intent":s,"assumptions":list,"exclusions":list,
-            "examples":{"type":"array","items":object(json!({"actions":list,"field":{"type":"string","enum":["title","body","actions"]},"comparison":{"type":"string","enum":["equals","contains"]},"expected":s}))}
+            "examples":{"type":"array","items":{"anyOf":[
+                object(json!({"presses":list,"buttons":list})),
+                object(json!({"presses":list,"field":{"type":"string","enum":["title","body"]},"comparison":{"type":"string","enum":["equals","contains"]},"expected":s}))
+            ]}}
         })),
         Role::Frontend => object(json!({"source":s,"addressed":list})),
         Role::Automation | Role::Review => object(json!({
             "verdict":{"type":"string","enum":["pass","revise","blocked"]},"resolved":list,
             "findings":{"type":"array","items":object(json!({
                 "criterion":s,"severity":{"type":"string","enum":["blocker","suggestion"]},
-                "category":s,"location":s,"actions":list,"expected":s,"observed":s,"evidence":s,"fix":s,"test":s
+                "category":s,"location":s,"actions":list,"expected":{"anyOf":[s,list]},"observed":s,"evidence":s,"fix":s,"test":s
             }))}
         })),
     }
@@ -214,13 +275,46 @@ impl std::error::Error for OutputProblem {}
 
 // Visit only schema-defined keys. Never copy a submitted property name or parser message.
 fn shape_error(schema: &Value, value: &Value, path: &str) -> Option<String> {
+    if let Some(choices) = schema["anyOf"].as_array() {
+        if choices
+            .iter()
+            .any(|choice| shape_error(choice, value, path).is_none())
+        {
+            return None;
+        }
+        // For an invalid example, point to the relevant shape without
+        // reflecting any supplied labels or unrecognized field names.
+        if choices.iter().all(|c| c["type"] == "object") {
+            if value.get("buttons").is_none()
+                && value.get("field").is_none()
+                && value.get("expected").is_none()
+                && value.get("comparison").is_none()
+            {
+                return Some(format!(
+                    "Include presses and either buttons or field, comparison and expected in {path}."
+                ));
+            }
+            let buttons = value.get("buttons").is_some();
+            let choice = choices
+                .iter()
+                .find(|c| c["properties"].get("buttons").is_some() == buttons)?;
+            return shape_error(choice, value, path);
+        }
+        return Some(format!("Use text or an array of button labels for {path}."));
+    }
     let kind = schema["type"].as_str()?;
     match kind {
         "object" if value.is_object() => {
             let fields = schema["properties"].as_object()?;
             for (key, child) in fields {
                 let field = format!("{path}.{key}");
-                let Some(v) = value.get(key) else {
+                let Some(v) = value.get(key).or_else(|| {
+                    if key == "presses" {
+                        value.get("actions")
+                    } else {
+                        None
+                    }
+                }) else {
                     return Some(format!("Include required field {field}."));
                 };
                 if let Some(message) = shape_error(child, v, &field) {
@@ -250,7 +344,7 @@ fn parse_output<T: serde::de::DeserializeOwned>(role: Role, bytes: &str) -> Resu
     if let Some(message) = shape_error(&workflow_schema(role), &v, "reply") {
         return Err(issue("workflow_shape", message).into());
     }
-    // Deserialize the original bytes so duplicate fields are still rejected.
+    // Decode the original bytes so duplicate keys cannot be overwritten.
     serde_json::from_str(bytes).map_err(|_| {
         issue(
             "workflow_shape",
@@ -296,7 +390,37 @@ fn check_list(
     }
     Ok(())
 }
-fn validate_brief(b: &BriefV1) -> Result<()> {
+fn check_buttons(buttons: &[String], path: &str, intake: bool) -> Result<()> {
+    let code = if intake {
+        "brief_labels"
+    } else {
+        "assessment_expected"
+    };
+    ensure!(
+        !buttons.is_empty(),
+        issue(
+            if intake { "brief_buttons_empty" } else { code },
+            format!("{path} is empty. List 1 to 8 visible buttons. Only presses may be empty.")
+        )
+    );
+    check_list(buttons, 8, 64, code, path)?;
+    for (i, label) in buttons.iter().enumerate() {
+        if let Some(first) = buttons[..i].iter().position(|v| v == label) {
+            let rule = if intake {
+                "brief_buttons_duplicate"
+            } else {
+                code
+            };
+            let message = format!(
+                "{path}[{i}] duplicates {path}[{first}]. List each button once. Repeated taps belong in presses."
+            );
+            return Err(issue(rule, message).into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_brief(b: &mut BriefV1) -> Result<()> {
     check_text(&b.intent, 512, "brief_intent", "intent")?;
     check_list(&b.assumptions, 4, 160, "brief_assumptions", "assumptions")?;
     check_list(&b.exclusions, 4, 160, "brief_exclusions", "exclusions")?;
@@ -328,65 +452,72 @@ fn validate_brief(b: &BriefV1) -> Result<()> {
             "Supply 1 to 3 examples for ready. Use [] for question or unsupported."
         )
     );
-    for (i, case) in b.examples.iter().enumerate() {
+    for (i, case) in b.examples.iter_mut().enumerate() {
         check_list(
-            &case.actions,
+            case.presses(),
             32,
             64,
             "brief_actions",
-            &format!("examples[{i}].actions"),
+            &format!("examples[{i}].presses"),
         )?;
-        check_text(
-            &case.expected,
-            256,
-            "brief_expected",
-            &format!("examples[{i}].expected"),
-        )?;
-        ensure!(
-            matches!(case.comparison.as_str(), "equals" | "contains"),
-            issue(
-                "brief_comparison",
-                format!("Use equals or contains for examples[{i}].comparison.")
-            )
-        );
-        if case.field == "actions" {
+        if let Example::Text {
+            presses,
+            field,
+            comparison,
+            expected,
+        } = case
+        {
+            // Normalize protocol vocabulary only. Labels and expected text are exact.
+            *field = field.trim().to_ascii_lowercase();
+            *comparison = comparison.trim().to_ascii_lowercase();
             ensure!(
-                case.comparison == "equals",
+                matches!(comparison.as_str(), "equals" | "contains"),
                 issue(
-                    "brief_labels",
-                    format!("For actions, set examples[{i}].comparison to equals.")
+                    "brief_comparison",
+                    format!("Use equals or contains for examples[{i}].comparison.")
                 )
             );
-            let labels: Vec<String> = serde_json::from_str(&case.expected).map_err(|_| {
-                issue("brief_labels",format!("Set examples[{i}].expected to a JSON string encoding an array of button labels."))
-            })?;
-            ensure!(
-                !labels.is_empty()
-                    && labels
-                        .iter()
-                        .collect::<std::collections::HashSet<_>>()
-                        .len()
-                        == labels.len(),
-                issue(
-                    "brief_labels",
-                    format!("Use 1 to 8 distinct button labels in examples[{i}].expected.")
-                )
-            );
-            check_list(
-                &labels,
-                8,
-                64,
-                "brief_labels",
-                &format!("examples[{i}].expected"),
-            )?;
-        } else {
-            ensure!(
-                matches!(case.field.as_str(), "body" | "title"),
-                issue(
-                    "brief_field",
-                    format!("Set examples[{i}].field to body, title or actions.")
-                )
-            )
+            if field == "actions" {
+                // Read the previous wire format once, before freezing the plan.
+                ensure!(
+                    comparison == "equals",
+                    issue(
+                        "brief_labels",
+                        format!(
+                            "Use presses and buttons for examples[{i}] with an exact list of visible buttons."
+                        )
+                    )
+                );
+                let buttons = serde_json::from_str::<Vec<String>>(expected).map_err(|_| {
+                    issue(
+                        "brief_labels",
+                        format!("Use a buttons array of visible labels in examples[{i}]."),
+                    )
+                })?;
+                *case = Example::Buttons {
+                    presses: std::mem::take(presses),
+                    buttons,
+                };
+            } else {
+                ensure!(
+                    matches!(field.as_str(), "body" | "title"),
+                    issue(
+                        "brief_field",
+                        format!(
+                            "Use title or body for examples[{i}].field, or supply a buttons array."
+                        )
+                    )
+                );
+                check_text(
+                    expected,
+                    256,
+                    "brief_expected",
+                    &format!("examples[{i}].expected"),
+                )?;
+            }
+        }
+        if let Example::Buttons { buttons, .. } = case {
+            check_buttons(buttons, &format!("examples[{i}].buttons"), true)?;
         }
     }
     Ok(())
@@ -452,9 +583,13 @@ fn validate_assessment(
             "assessment_actions",
             &format!("findings[{i}].actions"),
         )?;
+        let path = format!("findings[{i}].expected");
+        match &f.expected {
+            Expected::Text(value) => check_text(value, 256, "assessment_expected", &path)?,
+            Expected::Buttons(labels) => check_buttons(labels, &path, false)?,
+        }
         for (field, value, code, max) in [
             ("category", &f.category, "assessment_category", 48),
-            ("expected", &f.expected, "assessment_expected", 256),
             ("observed", &f.observed, "assessment_observed", 256),
             ("fix", &f.fix, "assessment_fix", 256),
             ("test", &f.test, "assessment_test", 256),
@@ -631,8 +766,8 @@ impl Artifacts {
         }
         match role {
             Role::Intake => {
-                let b = parse_output(role, bytes)?;
-                validate_brief(&b)?;
+                let mut b = parse_output(role, bytes)?;
+                validate_brief(&mut b)?;
                 self.brief = Some(b);
             }
             Role::Frontend => {
@@ -777,25 +912,18 @@ impl Artifacts {
             for f in r.blockers(role)?.values() {
                 if let Some(id) = f.criterion.strip_prefix("AC") {
                     let case = &r.plan[id.parse::<usize>()? - 1];
-                    ensure!(case.actions == f.actions, "new expectation");
-                    if case.field != "invariant" {
-                        ensure!(
-                            f.expected == case.expected
-                                || (case.comparison == "contains"
-                                    && f.expected.contains(&case.expected)),
-                            "conflicting expectation"
-                        );
-                    }
-                } else if !plan.iter().any(|e| e.actions == f.actions) {
+                    ensure!(case.presses() == f.actions, "new expectation");
+                    ensure!(case.agrees(&f.expected), "conflicting expectation");
+                } else if !plan.iter().any(|e| e.presses() == f.actions) {
                     ensure!(
                         plan.len() < 3
                             && f.actions
                                 .iter()
-                                .all(|a| frozen.iter().any(|e| e.actions.contains(a))),
+                                .all(|a| frozen.iter().any(|e| e.presses().contains(a))),
                         "unsupported regression"
                     );
-                    plan.push(Example {
-                        actions: f.actions.clone(),
+                    plan.push(Example::Text {
+                        presses: f.actions.clone(),
                         field: "invariant".into(),
                         comparison: "equals".into(),
                         expected: "deterministic".into(),

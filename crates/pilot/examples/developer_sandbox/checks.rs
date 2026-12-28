@@ -114,7 +114,7 @@ async fn replay(
     let end = (Instant::now() + Duration::from_secs(7)).min(deadline);
     ensure!(Instant::now() < end);
     verify_runner()?;
-    let data = serde_json::to_vec(&json!({"source":source,"labels":case.actions,"clock":clock}))?;
+    let data = serde_json::to_vec(&json!({"source":source,"labels":case.presses(),"clock":clock}))?;
     ensure!(data.len() < 16384);
     let mut child = Process::new("python3")
         .current_dir(ROOT)
@@ -152,7 +152,7 @@ async fn replay(
                     return Err(rejection(&bytes,source)?.into());
                 }
                 ensure!(status.success(),"worker refused or execution unavailable");
-                return parse(&bytes,case.actions.len())
+                return parse(&bytes,case.presses().len())
             }
         }
     }
@@ -180,7 +180,7 @@ fn compare(
             .iter()
             .zip(&b.steps)
             .position(|(x, y)| x != y)
-            .unwrap_or_else(|| a.steps.len().min(b.steps.len()).min(case.actions.len()));
+            .unwrap_or_else(|| a.steps.len().min(b.steps.len()).min(case.presses().len()));
         mark("replay");
         return Ok(format!("{id} differs at step {step} across clocks"));
     }
@@ -190,19 +190,32 @@ fn compare(
         return Ok(format!("{id} invalid {error} at step {}", a.steps.len()));
     }
     let frame = a.frame.as_ref().context("missing view")?;
-    let actual = match case.field.as_str() {
-        "invariant" => return Ok("Replay and interface passed".into()),
-        "title" => frame.title.clone(),
-        "body" => frame.body.clone(),
-        "actions" => serde_json::to_string(&frame.actions)?,
-        _ => anyhow::bail!("invalid field"),
-    };
-    let matches = if case.field == "actions" {
-        frame.actions == serde_json::from_str::<Vec<String>>(&case.expected)?
-    } else if case.comparison == "contains" {
-        actual.contains(&case.expected)
-    } else {
-        actual == case.expected
+    let (actual, matches) = match case {
+        Example::Buttons { buttons, .. } => (
+            serde_json::to_string(&frame.actions)?,
+            frame.actions == *buttons,
+        ),
+        Example::Text {
+            field,
+            comparison,
+            expected,
+            ..
+        } => {
+            let actual = match field.as_str() {
+                "invariant" => return Ok("Replay and interface passed".into()),
+                "title" => &frame.title,
+                "body" => &frame.body,
+                _ => anyhow::bail!("invalid field"),
+            };
+            (
+                actual.clone(),
+                if comparison == "contains" {
+                    actual.contains(expected)
+                } else {
+                    actual == expected
+                },
+            )
+        }
     };
     if !matches {
         mark(id);

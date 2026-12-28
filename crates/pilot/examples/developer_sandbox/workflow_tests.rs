@@ -338,7 +338,12 @@ async fn scripted(
             .nth(1)
             .unwrap()
             .to_owned();
-        let input = serde_json::from_str(body["messages"][0]["content"].as_str().unwrap()).unwrap();
+        let message_text = &body["messages"][0]["content"];
+        let input = if role == "intake" {
+            message_text.clone()
+        } else {
+            serde_json::from_str(message_text.as_str().unwrap()).unwrap()
+        };
         seen.lock().await.push((role, input));
         let reply = replies
             .lock()
@@ -371,11 +376,13 @@ async fn workflow_journal_journey() -> Result<()> {
     let mut plan = brief();
     plan["intent"] = json!(note);
     plan["examples"] = json!([
-        {"actions":[],"field":"body","comparison":"equals","expected":"Happy 0, Neutral 0, Sad 0"},
-        {"actions":["Happy","Sad","Neutral","Happy","Happy","Sad"],"field":"body","comparison":"equals",
+        {"presses":[],"buttons":["Happy","Neutral","Sad"]},
+        {"presses":["Happy","Sad","Neutral","Happy","Happy","Sad"],"field":"body","comparison":"equals",
         "expected":"Happy 3, Neutral 1, Sad 2. Recent Sad, Happy, Happy, Neutral, Sad"},
-        {"actions":vec!["Happy";32],"field":"body","comparison":"equals","expected":"Happy 32, Neutral 0, Sad 0. Recent Happy, Happy, Happy, Happy, Happy"}
+        {"presses":vec!["Happy";32],"field":"body","comparison":"equals","expected":"Happy 32, Neutral 0, Sad 0. Recent Happy, Happy, Happy, Happy, Happy"}
     ]);
+    let mut rejected = plan.clone();
+    rejected["examples"][0]["buttons"] = json!([]);
     let source = "export function view(s){const e=s.list||[];const labels=['Happy','Neutral','Sad'];return {title:'Journal',body:labels.map(m=>m+' '+e.filter(x=>x===m).length).join(', ')+(e.length?'. Recent '+e.slice(-5).reverse().join(', '):''),actions:labels}} export function update(s,a){return {list:[...(s.list||[]),a]}}";
     let invalid = source.replace("title:'Journal'", "title:JSON.stringify(s)");
     let hidden = source.replace("{list:", "{stamp:Date.now(),list:");
@@ -383,7 +390,7 @@ async fn workflow_journal_journey() -> Result<()> {
     let host = listener.local_addr()?.to_string();
     let (app, log, provider) = scripted(
         vec![
-            malformed_brief(),
+            rejected,
             plan,
             candidate(&invalid, &[]),
             candidate(&hidden, &["validation"]),
@@ -438,7 +445,11 @@ async fn workflow_journal_journey() -> Result<()> {
     let turns = log.lock().await;
     assert_eq!(turns.len(), 9);
     assert_eq!(turns[0], turns[1]);
-    assert_eq!(turns[0].1["note"], note);
+    assert_eq!(turns[0].1, note);
+    assert_eq!(
+        turns[2].1["brief"]["examples"][0]["buttons"],
+        json!(["Happy", "Neutral", "Sad"])
+    );
     assert_eq!(turns[6].1["checks"]["failed"], json!(["replay"]));
     assert_eq!(turns[3].1["source"], invalid);
     assert_eq!(turns[3].1["validation"]["rule"], "json_stringify");
@@ -494,7 +505,7 @@ async fn workflow_review_only_repair_obeys_quoted_rounds() {
     );
     assert_eq!(turns[4].1["finding_ids"], json!(["review-1"]));
     assert_eq!(
-        turns[4].1["regressions"][0]["actions"],
+        turns[4].1["regressions"][0]["presses"],
         json!(["Add", "Add"])
     );
     assert_eq!(turns[5].1["checks"]["failed"], json!([]));
@@ -763,7 +774,7 @@ async fn workflow_static_repair_preserves_prior_review() {
     assert_eq!(turns[5].1["finding_ids"], json!(["review-1", "validation"]));
     assert_eq!(turns[5].1["regressions"], turns[4].1["regressions"]);
     assert_eq!(
-        turns[7].1["regressions"][0]["actions"],
+        turns[7].1["regressions"][0]["presses"],
         json!(["Add", "Add"])
     );
     assert_eq!(
@@ -918,4 +929,270 @@ async fn workflow_static_rejections_exhaust_repairs_even_with_unused_calls() {
     assert_eq!(turns[5].1["finding_ids"], json!(["validation"]));
     assert_eq!(end["spent"], 6 * 4500);
     assert_eq!(end["held"], 0);
+}
+
+fn screen(examples: Value) -> Value {
+    let mut b = brief();
+    b["examples"] = examples;
+    b
+}
+
+#[tokio::test]
+async fn workflow_buttons_frozen_across_real_replay_and_reviews() {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return;
+    }
+    let plan = screen(json!([
+        {"presses":[],"buttons":["Start"]},
+        {"presses":["Start","Add","Add"],"buttons":["Add","Clear"]},
+        {"presses":["Start","Add","Add"],"field":"body","comparison":"equals","expected":"2"}
+    ]));
+    let src = "export function view(s){return {title:'Total',body:String(s.n||0),actions:s.started?['Add','Clear']:['Start']}} export function update(s,a){return {started:true,n:a==='Add'?(s.n||0)+1:0}}";
+    let (end, turns) = journey(
+        vec![plan.clone(), candidate(src, &[]), pass(&[]), pass(&[])],
+        1,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(turns.len(), 4);
+    for (_, data) in &turns[1..] {
+        assert_eq!(data["brief"], plan);
+    }
+    assert_eq!(turns[2].1["checks"]["failed"], json!([]));
+}
+
+#[tokio::test]
+async fn workflow_buttons_legacy_format_only_costs_one_intake_call() {
+    let legacy = screen(json!([
+        {"actions":[],"field":"actions","comparison":"equals","expected":r#" [ "Ä", "Clear" ] "#},
+        {"actions":["Ä","Ä"],"field":" Body ","comparison":" EQUALS ","expected":" 2 "}
+    ]));
+    let (end, turns) = journey(
+        vec![legacy, candidate(GOOD, &[]), pass(&[]), pass(&[])],
+        1,
+        false,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(
+        turns[1].1["brief"]["examples"],
+        json!([
+            {"presses":[],"buttons":["Ä","Clear"]},
+            {"presses":["Ä","Ä"],"field":"body","comparison":"equals","expected":" 2 "}
+        ])
+    );
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(end["calls"], 4);
+    assert_eq!(end["spent"], 4 * 4500);
+}
+
+#[tokio::test]
+async fn workflow_buttons_faults_are_distinct_and_stop_after_one_correction() {
+    let empty = screen(json!([{"presses":[],"buttons":[]}]));
+    let duplicate =
+        screen(json!([{"presses":["PRIVATE","PRIVATE"],"buttons":["PRIVATE","PRIVATE"]}]));
+    let (end, turns) = journey(vec![empty, duplicate], 3, false).await;
+    assert_eq!(end["state"], "correction_limit");
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0], turns[1]);
+    assert_eq!(end["held"], 0);
+    assert_eq!(end["spent"], 9000);
+    assert_eq!(end["transitions"][0]["problem"], "brief_buttons_empty");
+    assert_eq!(end["transitions"][1]["problem"], "brief_buttons_duplicate");
+    let hint = end["transitions"][1]["guidance"].as_str().unwrap();
+    assert!(hint.contains("buttons[1]") && hint.contains("buttons[0]"));
+    assert!(!end.to_string().contains("PRIVATE"));
+}
+
+#[tokio::test]
+async fn workflow_buttons_conflicting_order_needs_a_decision() {
+    let conflict = screen(json!([
+        {"presses":[],"buttons":["Next","Reset"]},
+        {"presses":[],"buttons":["Reset","Next"]}
+    ]));
+    let (end, turns) = journey(vec![conflict], 3, false).await;
+    assert_eq!(end["state"], "needs_decision");
+    assert_eq!(turns.len(), 1);
+}
+
+#[tokio::test]
+async fn workflow_buttons_blocker_keeps_the_ordered_expectation() {
+    let plan = screen(json!([{"presses":["Add"],"buttons":["Add","Reset"]}]));
+    let mut finding = review("Show the reset button");
+    finding["findings"][0]["expected"] = json!(["Add", "Reset"]);
+    let (end, turns) = journey(
+        vec![
+            plan,
+            candidate(BAD, &[]),
+            pass(&[]),
+            finding,
+            candidate(GOOD, &["review-1"]),
+            pass(&[]),
+            pass(&["review-1"]),
+        ],
+        1,
+        false,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(
+        turns[4].1["review"]["findings"][0]["expected"],
+        json!(["Add", "Reset"])
+    );
+}
+
+#[test]
+fn workflow_buttons_generic_provider_contract_and_rejections() {
+    for model in [CLAUDE, OPENAI] {
+        let rate = tariff(model).unwrap();
+        let mut run = Artifacts::new(nonce(), "A timer".into(), None).unwrap();
+        let turn = rate.workflow_body(&run, Role::Intake).unwrap();
+        let body = turn.body();
+        let format = if model == OPENAI {
+            &body["text"]["format"]
+        } else {
+            &body["output_config"]["format"]
+        };
+        let choices = &format["schema"]["properties"]["examples"]["items"]["anyOf"];
+        assert!(
+            choices
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["properties"]["buttons"]["type"] == "array"
+                    && v["properties"]["presses"]["type"] == "array")
+        );
+        for (example, code) in [
+            (json!({"presses":[],"buttons":[" "]}), "brief_labels"),
+            (
+                json!({"presses":[],"buttons":["é".repeat(33)]}),
+                "brief_labels",
+            ),
+            (json!({"presses":[],"buttons":vec!["A";9]}), "brief_labels"),
+            (
+                json!({"presses":vec!["A";33],"buttons":["B"]}),
+                "brief_actions",
+            ),
+            (json!({"presses":[],"buttons":false}), "workflow_shape"),
+            (json!([[], ["Go"]]), "workflow_shape"),
+            (json!({"presses":[]}), "workflow_shape"),
+            (json!({"buttons":["Next"]}), "workflow_shape"),
+            (
+                json!({"presses":[],"actions":[],"buttons":["A"]}),
+                "workflow_shape",
+            ),
+            (
+                json!({"presses":[],"buttons":["A"],"expected":"A"}),
+                "workflow_shape",
+            ),
+            (
+                json!({"actions":[],"field":"actions","comparison":"equals","expected":"[]"}),
+                "brief_buttons_empty",
+            ),
+            (
+                json!({"presses":[],"buttons":["A"],"PRIVATE":true}),
+                "workflow_shape",
+            ),
+        ] {
+            let mut reply = workflow_answer(screen(json!([example])));
+            reply.usage.as_mut().unwrap().micros = rate.charge(100, 50).unwrap();
+            if model == OPENAI {
+                reply.stop = Some("completed");
+            }
+            let err = rate
+                .workflow_body(&run, Role::Intake)
+                .unwrap()
+                .capture(&mut run, &reply)
+                .unwrap_err();
+            let problem = err
+                .downcast::<factorium_domain::agent_workflow::OutputProblem>()
+                .unwrap();
+            assert_eq!(problem.code(), code);
+            assert!(!problem.guidance().contains("PRIVATE"));
+            assert!(run.receipts().is_empty());
+        }
+    }
+}
+
+#[test]
+fn workflow_buttons_duplicate_fields_rejected_before_normalization() {
+    let rate = tariff(CLAUDE).unwrap();
+    let mut run = Artifacts::new(nonce(), "A timer".into(), None).unwrap();
+    let mut reply = workflow_answer(screen(json!([{"presses":[],"buttons":["Start"]}])));
+    reply.answer = Some(
+        reply
+            .answer
+            .unwrap()
+            .replace(r#""buttons":"#, r#""buttons":[],"buttons":"#),
+    );
+    let err = rate
+        .workflow_body(&run, Role::Intake)
+        .unwrap()
+        .capture(&mut run, &reply)
+        .unwrap_err();
+    assert_eq!(
+        err.downcast::<factorium_domain::agent_workflow::OutputProblem>()
+            .unwrap()
+            .code(),
+        "workflow_shape"
+    );
+    assert!(run.receipts().is_empty());
+}
+
+#[tokio::test]
+async fn workflow_buttons_order_is_checked_in_replay() {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return;
+    }
+    let plan = screen(json!([{"presses":[],"buttons":["Left","Right"]}]));
+    let src = GOOD.replace("['Add']", "['Right','Left']");
+    let (end, turns) = journey(
+        vec![plan, candidate(&src, &[]), pass(&[]), pass(&[])],
+        0,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "repair_limit");
+    assert_eq!(turns[2].1["checks"]["failed"], json!(["AC1"]));
+    assert_eq!(turns[2].1, turns[3].1);
+}
+
+#[tokio::test]
+async fn workflow_buttons_assumed_label_allows_a_behavior_only_check() {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return;
+    }
+    let mut plan = screen(
+        json!([{"presses":["Add","Add"],"field":"body","comparison":"contains","expected":"2"}]),
+    );
+    plan["assumptions"] = json!(["Use Add as the increment label."]);
+    let (end, turns) = journey(
+        vec![plan.clone(), candidate(GOOD, &[]), pass(&[]), pass(&[])],
+        0,
+        true,
+    )
+    .await;
+    assert_eq!(end["state"], "verified");
+    assert_eq!(end["corrections"], 0);
+    assert_eq!(turns[2].1["checks"]["observations"], json!(["2"]));
+    for (_, input) in &turns[1..] {
+        assert_eq!(input["brief"], plan);
+    }
+}
+
+#[test]
+fn workflow_buttons_object_required_even_for_valid_positional_values() {
+    let rate = tariff(CLAUDE).unwrap();
+    let mut run = Artifacts::new(nonce(), "A timer".into(), None).unwrap();
+    let reply = workflow_answer(
+        json!(["buttons","ready","A timer",[],[],[{"presses":[],"buttons":["Go"]}]]),
+    );
+    let result = rate
+        .workflow_body(&run, Role::Intake)
+        .unwrap()
+        .capture(&mut run, &reply);
+    assert!(result.is_err());
+    assert!(run.receipts().is_empty());
 }

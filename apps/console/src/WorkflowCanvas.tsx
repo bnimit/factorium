@@ -24,7 +24,7 @@ export type Snapshot = {
   transitions: Handoff[];
   versions: number;
   note?: string;
-  brief?: { intent: string; examples: unknown[] };
+  brief?: { intent: string; assumptions?: string[]; examples: unknown[] };
   model?: string;
   calls: number;
   call_limit: number;
