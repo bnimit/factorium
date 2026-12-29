@@ -1,3 +1,4 @@
+import { AppDecisions, type AppRun } from "./AppDecisions";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./sandbox.css";
@@ -74,6 +75,7 @@ type HistoryItem = {
   output?: number;
 };
 type Status = {
+  app_run?: AppRun;
   personal?: PersonalStatus;
   billing?: Billing;
   report_error?: boolean;
@@ -761,6 +763,15 @@ function App() {
       { action: "status" },
       AbortSignal.timeout(initial ? 120000 : 5000),
     );
+    if (value.app_run) {
+      setStatus((previous) =>
+        (previous?.app_run?.cursor ?? -1) > value.app_run!.cursor
+          ? previous
+          : value,
+      );
+      setLost(false);
+      return;
+    }
     if (value.workflow) {
       const current = projection(value.workflow, snapshot.current);
       if (!current) {
@@ -830,7 +841,8 @@ function App() {
     if (quote) dialog.current?.showModal();
     else dialog.current?.close();
   }, [quote]);
-  const observing = !!status?.workflow && !busy && !quote;
+  const observing =
+    (!!status?.workflow || !!status?.app_run) && !busy && !quote;
   useEffect(() => {
     if (!observing) return;
     let waiting = false;
@@ -846,10 +858,10 @@ function App() {
           waiting = false;
         }
       },
-      agents ? 500 : 2500,
+      agents || status?.app_run ? 500 : 2500,
     );
     return () => clearInterval(interval);
-  }, [observing, agents]);
+  }, [observing, agents, !!status?.app_run]);
   function load(
     value: string,
     label = "Unverified source",
@@ -987,6 +999,18 @@ function App() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  if (status?.app_run)
+    return (
+      <AppDecisions
+        run={status.app_run}
+        balance={status.balance}
+        model={status.model}
+        api={api}
+        refresh={refresh}
+        lost={lost}
+        billingBlocked={!!status.report_error || conflict}
+      />
+    );
   const runButton = (
     <button
       className="primary"

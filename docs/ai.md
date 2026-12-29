@@ -40,6 +40,30 @@ The workspace runs modules up to 8,192 UTF-8 bytes. Manual proposals still limit
 
 To review a previously downloaded module, launch `./tools/developer-sandbox --review-file /path/to/app.mjs`. The sandbox reads the file into memory and opens **Review** with the local worker. Check the source and adjust the review question. Opening a file never executes it or contacts the provider. A different launch file takes precedence over unrelated saved work. A saved revision matching the file or derived from it as the starting file or immediate parent can reopen instead. Confirm the displayed version before reviewing or sending.
 
+### Plan an app
+
+Use **Plan an app** to explore an idea before building. You get a brief, examples you can test, and a sketch with sample records. This opt-in developer session ends at the proposal. It does not generate code, save sketch records or start a build. To build a local record keeper today, use [Personal app](#build-a-personal-app) separately.
+
+Prepare the [sandbox dependencies](#developer-sandbox) and run `./tools/local-app prepare` once. Start Docker Desktop. Use one of these commands from the repository root and open its private link.
+
+| Command | What happens |
+|---|---|
+| `./tools/developer-sandbox --app-run-fixture` | Try a fixed garden diary with fictional replies and a separate simulated balance. No key or external calls. Changes exercise the controls with the same example. |
+| `./tools/developer-sandbox --app-run` | Use your own fictional note and direct Anthropic Sonnet 4.6 key. This shares the regular sandbox balance, holds and checkout lock. Stop the ordinary launcher first. No request is sent on connection. |
+
+1. Write one sentence, for example “I want a reading journal where I can log several books a day.” Keep the note under 1,500 UTF-8 bytes. Use fictional information only.
+2. Choose your involvement. **Collaborative** is the default and asks for one combined proposal review. **Supervised** separates the requirements and design decisions. **Fully autonomous** delegates reversible choices and records why. All three require spending approval. Unsupported scope or unresolved conflicts block progress.
+3. Choose **Discovery only** for a brief or **Brief and sketch** to include design. Select **Review cost** and inspect the recipient, first request and maximum. The direct session can send your idea, prior role outputs, feedback and answers to Anthropic. **Approve and send** authorizes that sequence. Funding and design approval are separate.
+4. Follow intake, market, user research, feasibility and product. Open **Discovery findings** to inspect the evidence. The market and user research outputs are hypotheses and proposed tests. The agents do not browse the web or interview anyone. If the proposed scope leaves something out, check what you lose before choosing an alternative. A new quote is required.
+5. Answer consequential questions together. Pick a displayed recommendation, another option or **Other**. The designer receives the agreed inputs and acceptance examples. Try **Empty**, **Populated**, **Loading** and **Error**. Interactions use temporary sample data.
+6. **Revise** changes the brief and replaces the sketch. **Revise sketch** keeps the brief and requests only a new design. **Edit answers** changes a decision and invalidates the affected design. Review a new quote before continuing. The original deadline, spending and call count remain in force.
+
+At the sandbox tariff each call reserves up to $0.060672. Discovery budgets five calls ($0.303360) and a proposal budgets six ($0.364032). A fresh product and design pair requires up to $0.121344. The lower of the checkout limit and $1 applies, including earlier checkout use. There are at most 13 calls in ten minutes, including time for decisions. Quotes expire after five minutes or sooner at the run deadline. A consent action alone costs nothing.
+
+**Pause** lets an in-flight request finish. **Stop** prevents further calls and discards late results, which can still incur charges. Closing a tab leaves the server running. Reopen the private link to inspect progress. After a restart, reconnect and review the continuation. Returning to an existing sketch for a decision requires zero new model calls. An uncertain send stays held until reconciled. Check provider activity before counting its maximum.
+
+The local history keeps up to 30 encrypted runs for up to seven days from start. A shorter `FACTORIUM_HISTORY_DAYS` setting applies and zero disables this workflow. The encryption key is stored locally. Protect the checkout. See the [developer API guide](development.md#offline-app-admission-rehearsal) for history deletion and request formats.
+
 ### Build a personal app
 
 One person can develop and test a record keeper on one Mac. A separate reviewer and a second computer are unnecessary for this mode. Personal testing grants no product trial, publication, repository access or deployment permissions.

@@ -31,7 +31,7 @@ Run `cargo test --locked -p factorium-domain app_run_policy` to exercise the [de
 
 ### Offline app admission rehearsal
 
-Use the debug sandbox to test approval, pausing and recovery with fictional data. A loopback server returns fixed summaries. The rehearsal accepts no API key, charges no real money and stops before engineering. Its private page identifies the API-only session. The normal sandbox dashboard and its balance stay separate.
+Use the debug sandbox to test approval, pausing and recovery with fictional data. A loopback server returns a fixed garden diary through the same structured contracts as [Plan an app](ai.md#plan-an-app). The rehearsal accepts no API key, charges no real money and stops before engineering. Open the private link for the review controls. The normal sandbox dashboard and its balance stay separate.
 
 Run the [sandbox checks](#local-checks) first to prepare the console bundle, local build dependencies and Docker images. Then run the following commands from the repository root.
 
@@ -55,11 +55,19 @@ Use the printed loopback origin for `POST /api` and the `Origin` header. Send th
 }
 ```
 
-- Review `body`, `endpoint`, `disclosure`, `calls`, `maximum` and `shortfall`. Amounts are simulated microdollars. `discovery` budgets five calls. `full` checks coverage for ten, with three extra calls if `repairs` is 1. The fixture exercises at most six calls. A shortfall prevents approval. A new preview supersedes the previous quote.
+- Review `body`, `endpoint`, `disclosure`, `calls`, `maximum` and `shortfall`. Amounts are simulated microdollars. `discovery` budgets five calls. `proposal` budgets six through design. The fixture-only `full` checks coverage for ten, with three extra calls if `repairs` is 1. Initial proposals stop after at most six calls. Edits require a fresh quote. A shortfall prevents approval. A new preview supersedes the previous quote.
 - Replace `control` with `{"op":"start","operation":"garden-2","run":"<run>","revision":0,"quote":"<id>"}` using the returned values within five minutes. Each mutation needs a new operation ID. Include the current `run` and `revision` after starting, except for `reconnect`. Use `status.app_run` for the current revision, next action, spending and history.
 - For `decide`, include the current `decision` and `choice` of `approve` or `reject`. Use `pause` to finish the current request or `stop` to prevent further work and discard any late result. A stop may use an older revision of the same run. An already sent request still counts.
 - At a settled checkpoint between groups, `switch` can change `autonomy`. To continue a paused run use `requote` with `scope`, then `resume` with the new quote. The original ten-minute deadline includes waiting. After restarting, use `{"op":"reconnect","operation":"garden-3"}` before requesting a new quote. An uncertain dispatch stays held and is never retried automatically. To count the simulated maximum once, send `{"action":"count_maximum","hold_id":"<balance.hold_id>"}`.
 - The fixture stores encrypted checkpoints in `.factorium/app-run-fixture` alongside local accounting metadata. It keeps up to 30 runs for seven days or the shorter `FACTORIUM_HISTORY_DAYS` setting. Zero disables admission. Use `delete` with the saved run and revision after work stops. Deleting a checkpoint leaves charges and holds intact.
+
+The debug `--app-run` launcher uses the normal checkout ledger and direct Sonnet connection. Use `connect` with the existing limit. Never send a key to a fixture. A direct quote reports the maximum in `real_cost`. `origin` distinguishes `anthropic` from `loopback_fixture`. Only `discovery` and `proposal` are available for direct calls.
+
+The [discovery prompts](../config/app-run.json) use the six role IDs from the [catalog](../config/agents.json). Change the relevant instruction, increment the prompt version and rebuild. The [adapter](../crates/pilot/src/provider/app_run.rs) defines the response schemas and validates owner quotations, topic and answer limits, acceptance IDs, constraints and sketch fields. Inputs remain data. A changed prompt version prevents continuation of older work.
+
+- Read `prior`, `brief`, `sketch`, `alternative` and `decisions` from `app_run`. For `clarification`, send `decide` with the displayed decision and `choice.answer` containing a JSON-encoded array of strings in question order, up to 140 UTF-8 bytes each.
+- For `revise` send `decision` equal to the current `edit_subject` and either `answers` as an array or `feedback` up to 320 UTF-8 bytes. Set `design_only` to true for a sketch-only change. Send `narrow` only after the creator accepts the displayed alternative. Requote the paused revision before resuming.
+- The earlier summary-only rehearsal history is read-only. Use a fresh draft for typed discovery.
 
 ### Configuration
 
@@ -266,6 +274,8 @@ cargo build --locked -p factorium-pilot --example developer_sandbox
 SANDBOX_DOCKER_TEST=1 python3 -B tools/test_sandbox_worker.py
 npm --prefix apps/console run test:sandbox
 ```
+
+With the personal build dependencies available, `PERSONAL_DOCKER_TEST=1 npm --prefix apps/console run test:sandbox` also exercises the compiled discovery rehearsal, restart and all three autonomy levels through Chrome.
 
 For the [personal app](ai.md#build-a-personal-app) integration check, run `./tools/local-app prepare` once. Run `PERSONAL_DOCKER_TEST=1 cargo test --locked -p factorium-pilot --example developer_sandbox personal_app_one`. A loopback provider supplies a fictional design. The test drives Chrome, Docker and PostgreSQL through creation, changes, stale writes, stop, reopen and deletion. It needs no API key.
 

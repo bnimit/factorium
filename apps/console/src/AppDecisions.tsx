@@ -1,0 +1,920 @@
+import React, { useState, useRef, useEffect } from "react";
+import "./AppDecisions.css";
+
+type Question = {
+  topic: string;
+  question: string;
+  recommendation: string;
+  consequence: string;
+  alternative: string;
+  tradeoff: string;
+};
+type Brief = {
+  title: string;
+  scope: string;
+  assumptions: string[];
+  examples: { id: string; action: string; expected: string }[];
+  questions: Question[];
+};
+type Design = {
+  title: string;
+  layout: string;
+  accent: string;
+  action: string;
+  fields: { kind: string; label: string; sample: string }[];
+  reason: string;
+  empty: string;
+  loading: string;
+  error: string;
+  populated: string;
+};
+type Evidence = {
+  intake?: { goal: string; facts: { quote: string }[] };
+  market?: { substitute: string; tradeoff: string; hypothesis: string };
+  research?: { hypothesis: string; test: string };
+  feasibility?: {
+    fit: string;
+    constraint: string;
+    alternative: string;
+    loss: string;
+  };
+};
+export type AppRun = {
+  origin: string;
+  cursor: number;
+  state: string;
+  reason: string;
+  gate?: string;
+  decision?: string;
+  edit_subject?: string;
+  alternative?: { constraint: string; alternative: string; loss: string };
+  run: string;
+  revision: number;
+  autonomy: string;
+  note: string;
+  feedback: string[];
+  prior?: Evidence;
+  brief?: Brief;
+  sketch?: Design;
+  answer?: Record<string, string>;
+  decisions?: { gate: string; by: string; reason: string }[];
+  role?: string;
+  in_flight: boolean;
+  calls: number;
+  spent: number;
+  deadline: number;
+};
+type Quote = {
+  id?: string;
+  run: string;
+  revision: number;
+  note: string;
+  endpoint: string;
+  autonomy: string;
+  body: unknown;
+  maximum: number;
+  calls: number;
+  shortfall: number;
+  disclosure: string;
+  seconds: number;
+  retention_days: number;
+  expires: number;
+  real_cost: number;
+};
+type API = <T>(data: object) => Promise<T>;
+const money = (n: number) => "$" + (n / 1e6).toFixed(6);
+const roles = [
+  "intake",
+  "market",
+  "research",
+  "feasibility",
+  "product",
+  "design",
+];
+const policies = [
+  [
+    "collaborative",
+    "Collaborative",
+    "Decide what matters and review a single proposal.",
+  ],
+  [
+    "fully_autonomous",
+    "Fully autonomous",
+    "Delegate reversible choices and see the reasons.",
+  ],
+  ["supervised", "Supervised", "Approve requirements and design separately."],
+];
+const states: Record<string, string> = {
+  running: "Working",
+  awaiting_input: "Your input",
+  awaiting_approval: "Ready for review",
+  paused: "Paused",
+  blocked: "Needs attention",
+  failed: "Request failed",
+  stopped: "Stopped",
+};
+const reasons: Record<string, string> = {
+  legacy_history:
+    "This earlier run is read-only. Start a new draft to use the current discovery contracts.",
+  unsupported:
+    "This idea requires capabilities outside the local web app profile.",
+  conflict: "The requirements conflict. Resolve the scope before continuing.",
+  design_conflict:
+    "The designer found an unresolved constraint. Review the idea before trying again.",
+  revision_needs_quote:
+    "Your change invalidated the earlier design. Review the remaining cost before continuing.",
+  alternative_needs_quote:
+    "The original note is preserved. Confirm the cost to explore the narrower scope.",
+  segment_complete:
+    "Discovery is complete. Continuing to design requires a new quote.",
+  restart:
+    "Recovered from an encrypted checkpoint. Reconnect and review the remaining cost.",
+  deadline: "The ten-minute window has expired.",
+  billing_conflict: "Check the billing report before requesting more work.",
+  unconfirmed_dispatch: "The request outcome is unknown. No automatic retry.",
+  invalid_reply:
+    "The response failed validation. Your last valid work is preserved.",
+  preflight_or_storage:
+    "Check Docker, storage, time remaining and the available balance.",
+  late_result: "A late response was discarded. Its usage still counts.",
+  declined: "You declined this version.",
+};
+
+function Sketch({ design: d }: { design: Design }) {
+  const [scene, setScene] = useState<
+    "empty" | "populated" | "loading" | "error"
+  >("populated");
+  const [values, setValues] = useState(d.fields.map((f) => f.sample));
+  const [rows, setRows] = useState([values]);
+  return (
+    <section className="plan-sketch">
+      <h2>Interactive sketch</h2>
+      <p>{d.reason}</p>
+      <div className="plan-line" role="group" aria-label="Sketch state">
+        {(["empty", "populated", "loading", "error"] as const).map((s) => (
+          <button
+            key={s}
+            aria-pressed={scene === s}
+            onClick={() => setScene(s)}
+          >
+            {s[0].toUpperCase() + s.slice(1)}
+          </button>
+        ))}
+      </div>
+      <div className="plan-device" data-ink={d.accent}>
+        <h3>{d.title}</h3>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setRows([values, ...(scene === "empty" ? [] : rows)].slice(0, 5));
+            setScene("populated");
+          }}
+        >
+          {d.fields.map((f, i) => (
+            <label key={i}>
+              {f.label}
+              <input
+                type={f.kind}
+                step={f.kind === "number" ? "any" : undefined}
+                required
+                maxLength={100}
+                value={values[i]}
+                onChange={(e) =>
+                  setValues(
+                    values.map((v, j) => (j === i ? e.target.value : v)),
+                  )
+                }
+              />
+            </label>
+          ))}
+          <button
+            disabled={scene === "loading" || scene === "error"}
+            className="ink"
+          >
+            {d.action}
+          </button>
+        </form>
+        <p role="status">{d[scene]}</p>
+        {scene === "error" && (
+          <button onClick={() => setScene("populated")}>Try again</button>
+        )}
+        {scene === "populated" && (
+          <div className={"plan-rows " + d.layout}>
+            {rows.map((row, i) => (
+              <div key={i}>
+                <strong>{row[0]}</strong>
+                {row.slice(1).map((v, j) => (
+                  <span key={j}>{v}</span>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <small>
+        Fictional sample data. Changes stay in this sketch and disappear when
+        you leave.
+      </small>
+    </section>
+  );
+}
+
+function Questions({
+  questions,
+  initial,
+  busy,
+  submit,
+}: {
+  questions: Question[];
+  initial?: Record<string, string>;
+  busy: boolean;
+  submit: (a: string[]) => void;
+}) {
+  const [answers, set] = useState(
+    questions.map((q) => initial?.[q.topic] ?? ""),
+  );
+  const [other, custom] = useState(
+    questions.map(
+      (q, i) =>
+        !!answers[i] && ![q.recommendation, q.alternative].includes(answers[i]),
+    ),
+  );
+  function update(i: number, value: string, free = false) {
+    set(answers.map((v, j) => (i === j ? value : v)));
+    custom(other.map((v, j) => (i === j ? free : v)));
+  }
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit(answers);
+      }}
+    >
+      {questions.map((q, i) => (
+        <fieldset key={q.topic} disabled={busy}>
+          <legend>{q.question}</legend>
+          <small>Recommended</small>
+          <button
+            type="button"
+            aria-pressed={!other[i] && answers[i] === q.recommendation}
+            onClick={() => update(i, q.recommendation)}
+          >
+            {q.recommendation}
+          </button>
+          <p>{q.consequence}</p>
+          <button
+            type="button"
+            aria-pressed={!other[i] && answers[i] === q.alternative}
+            onClick={() => update(i, q.alternative)}
+          >
+            {q.alternative}
+          </button>
+          <p>{q.tradeoff}</p>
+          <div className="plan-line">
+            <button
+              type="button"
+              onClick={() => update(i, "", true)}
+              aria-pressed={other[i]}
+            >
+              Other
+            </button>
+            <button type="button" onClick={() => update(i, q.recommendation)}>
+              Use your recommendation
+            </button>
+          </div>
+          {other[i] && (
+            <label>
+              Your answer
+              <input
+                required
+                maxLength={140}
+                value={answers[i]}
+                onChange={(e) => update(i, e.target.value, true)}
+              />
+            </label>
+          )}
+        </fieldset>
+      ))}
+      {answers.some((v) => new TextEncoder().encode(v).length > 140) && (
+        <p role="alert">Keep each answer within 140 UTF-8 bytes.</p>
+      )}
+      <button
+        className="primary"
+        disabled={
+          busy ||
+          answers.some(
+            (v) => !v.trim() || new TextEncoder().encode(v).length > 140,
+          )
+        }
+      >
+        {initial ? "Save changed answers" : "Confirm answers"}
+      </button>
+    </form>
+  );
+}
+
+function Findings({ run: r }: { run: AppRun }) {
+  const { intake, market, research, feasibility } = r.prior ?? {};
+  return (
+    <details className="plan-findings">
+      <summary>Discovery findings</summary>
+      {intake && (
+        <>
+          <h3>What you said</h3>
+          <p>{r.note}</p>
+          {intake.facts.map((f, i) => (
+            <p key={i}>“{f.quote}”</p>
+          ))}
+          <h3>Proposed goal</h3>
+          <p>{intake.goal}</p>
+        </>
+      )}
+      {market && (
+        <>
+          <h3>Market hypothesis</h3>
+          <p>{market.hypothesis}</p>
+          <p>
+            {market.substitute} · {market.tradeoff}
+          </p>
+        </>
+      )}
+      {research && (
+        <>
+          <h3>User hypothesis</h3>
+          <p>{research.hypothesis}</p>
+          <h3>Suggested research</h3>
+          <p>{research.test}</p>
+        </>
+      )}
+      {feasibility && (
+        <>
+          <h3>Feasibility</h3>
+          <p>{feasibility.constraint}</p>
+        </>
+      )}
+      {r.decisions?.map((v, i) => (
+        <p key={i}>
+          <strong>
+            {v.gate} · {v.by}
+          </strong>{" "}
+          — {v.reason}
+        </p>
+      ))}
+    </details>
+  );
+}
+
+export function AppDecisions({
+  run: r,
+  model,
+  balance,
+  api,
+  refresh,
+  lost,
+  billingBlocked,
+}: {
+  run: AppRun;
+  model: string | null;
+  balance: { limit: number; spent: number; held: number; hold_id: string };
+  api: API;
+  refresh: () => Promise<void>;
+  lost: boolean;
+  billingBlocked: boolean;
+}) {
+  const fixture = r.origin === "loopback_fixture";
+  const [note, setNote] = useState(
+    fixture ? "Keep a fictional garden diary" : "",
+  );
+  const [mode, setMode] = useState("collaborative"),
+    [scope, setScope] = useState("proposal");
+  const [quote, setQuote] = useState<Quote>(),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const [edit, setEdit] = useState(""),
+    [feedback, setFeedback] = useState("");
+  const key = useRef<HTMLInputElement>(null);
+  const active = [
+    "running",
+    "awaiting_input",
+    "awaiting_approval",
+    "paused",
+  ].includes(r.state);
+  const complete = ["rehearsal_complete", "proposal_complete"].includes(
+    r.reason,
+  );
+  const paused = r.state === "paused",
+    ready = r.state === "awaiting_approval";
+  const brief = r.brief,
+    fit = r.alternative;
+  const canAsk = !!model && !billingBlocked && !balance.held && !busy && !lost;
+  const showAlt = fit && ["conflict", "unsupported"].includes(r.reason);
+  const canEdit = !busy && !lost && r.feedback?.length < 3 && r.calls < 13;
+  const [newDraft, draft] = useState(false);
+  const drafting = r.state === "idle" || (!active && newDraft && !r.in_flight);
+  useEffect(() => {
+    setEdit("");
+    setQuote(undefined);
+    setFeedback("");
+  }, [r.revision, r.run]);
+  async function send(data: object, preview = false) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<Quote>(data);
+      if (preview) setQuote(result);
+      else {
+        setQuote(undefined);
+        if (
+          !("action" in data) ||
+          (data.action !== "connect" &&
+            !(
+              "control" in data &&
+              (data.control as { op: string }).op === "reconnect"
+            ))
+        )
+          draft(false);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+      setQuote(undefined);
+    } finally {
+      try {
+        await refresh();
+      } catch {
+        setError("Refresh the page to check the current run.");
+      }
+      setBusy(false);
+    }
+  }
+  function command(op: string, args: object = {}, preview = false) {
+    const identity = ["preview", "reconnect"].includes(op)
+      ? {}
+      : { run: r.run, revision: r.revision };
+    return send(
+      {
+        action: "app_run",
+        control: { operation: crypto.randomUUID(), op, ...identity, ...args },
+      },
+      preview,
+    );
+  }
+  const decide = (choice: unknown) =>
+    command("decide", { decision: r.decision, choice });
+  function revise(args: object) {
+    void command("revise", { decision: r.edit_subject ?? r.decision, ...args });
+  }
+  const policy = policies.find((p) => p[0] === r.autonomy)?.[1];
+  return (
+    <div className="plan">
+      <header>
+        <div className="bar">
+          <div className="brand">
+            <span className="mark" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            Factorium
+          </div>
+          <span>
+            {fixture ? "Offline rehearsal" : "Anthropic · Sonnet 4.6"}
+          </span>
+          {model && (
+            <button
+              disabled={busy}
+              onClick={() => send({ action: "disconnect" })}
+            >
+              Disconnect
+            </button>
+          )}
+        </div>
+      </header>
+      <main>
+        <div className="plan-title">
+          <div>
+            <h1>
+              Plan an app<span>.</span>
+            </h1>
+            <p>
+              {fixture
+                ? "Fixed garden example · Simulated usage only. No API key needed."
+                : "Turn a fictional note into a brief and sketch. No code will be built."}
+            </p>
+          </div>
+          <div>
+            <small>{fixture ? "Simulated spend" : "Checkout spend"}</small>
+            <strong>
+              {money(balance.spent)} / {money(balance.limit)}
+            </strong>
+          </div>
+        </div>
+        {lost && (
+          <p role="alert">Connection lost. Showing the last known state.</p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {billingBlocked && (
+          <p role="alert">
+            Check the billing report in Developer Lab before starting more work.
+          </p>
+        )}
+        {!!balance.held && !r.in_flight && (
+          <div role="alert">
+            {money(balance.held)} held. Check provider activity first. This
+            permanently deducts the maximum from the local balance without
+            sending another request.{" "}
+            <button
+              disabled={busy}
+              onClick={() =>
+                send({ action: "count_maximum", hold_id: balance.hold_id })
+              }
+            >
+              Count maximum as spent
+            </button>
+          </div>
+        )}
+        {!model && (
+          <section>
+            {fixture ? (
+              <button disabled={busy} onClick={() => command("reconnect")}>
+                Reconnect rehearsal
+              </button>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const value = key.current!.value;
+                  key.current!.value = "";
+                  void send({
+                    action: "connect",
+                    key: value,
+                    model: "claude-sonnet-4-6",
+                    limit: balance.limit,
+                  });
+                }}
+              >
+                <label>
+                  Anthropic API key
+                  <input
+                    ref={key}
+                    type="password"
+                    autoComplete="off"
+                    required
+                  />
+                </label>
+                <div className="plan-line">
+                  <button disabled={busy}>Connect</button>
+                  <small>Session only. Connecting makes no paid calls.</small>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
+        {!drafting && (
+          <div className="plan-run">
+            <div className="plan-line plan-status">
+              <strong role="status">
+                {complete ? "Proposal complete" : (states[r.state] ?? r.state)}
+              </strong>
+              <span>
+                {policy} · {r.calls} calls · {money(r.spent)}
+              </span>
+              {active && (
+                <button disabled={busy} onClick={() => command("stop")}>
+                  Stop
+                </button>
+              )}
+              {active && !paused && (
+                <button disabled={busy} onClick={() => command("pause")}>
+                  Pause
+                </button>
+              )}
+              {!active && !r.in_flight && (
+                <button
+                  onClick={() => {
+                    draft(true);
+                    setMode("collaborative");
+                    setNote(r.note);
+                    setFeedback("");
+                  }}
+                >
+                  New draft
+                </button>
+              )}
+            </div>
+            <ol aria-label="Discovery progress">
+              {roles.map((id) => (
+                <li
+                  key={id}
+                  aria-current={r.role === id ? "step" : undefined}
+                  data-done={!!r.prior?.[id as keyof Evidence]}
+                >
+                  {id}
+                </li>
+              ))}
+            </ol>
+            {r.state === "running" && (
+              <p>
+                Working on {r.role}. Closing this tab leaves the run active.
+              </p>
+            )}
+            {reasons[r.reason] && <p>{reasons[r.reason]}</p>}
+            {complete && (
+              <p>
+                The proposal is ready for inspection. This session ends before
+                engineering.
+              </p>
+            )}
+            {r.feedback?.map((v, i) => (
+              <p key={i}>Your revision · {v}</p>
+            ))}
+            {showAlt && (
+              <section>
+                <h2>Consider a narrower scope</h2>
+                <p>{fit.constraint}</p>
+                <p>{fit.alternative}</p>
+                <p>What you lose · {fit.loss}</p>
+                <button disabled={busy} onClick={() => command("narrow")}>
+                  Choose this alternative
+                </button>{" "}
+                <small>Requires a fresh quote.</small>
+              </section>
+            )}
+          </div>
+        )}
+        {quote ? (
+          <section className="plan-quote">
+            <h2>
+              {quote.calls === 0
+                ? "Resume your review"
+                : "Review before sending"}
+            </h2>
+            <p>{quote.note}</p>
+            <p>
+              {policies.find((p) => p[0] === quote.autonomy)?.[1]} ·{" "}
+              {quote.calls} calls at most · {money(quote.maximum)} maximum{" "}
+              {fixture ? "(simulated)" : ""}
+            </p>
+            <p>{quote.disclosure}</p>
+            <p>{quote.endpoint}</p>
+            <p>
+              Up to {quote.seconds} seconds including feedback. Encrypted
+              history for up to {quote.retention_days} days. Stop prevents new
+              calls. No code repairs.
+            </p>
+            <p>
+              Quote expires at{" "}
+              {new Date(quote.expires * 1000).toLocaleTimeString()}.
+            </p>
+            <details>
+              <summary>Inspect first request</summary>
+              <pre>
+                {quote.body
+                  ? JSON.stringify(
+                      quote.body,
+                      (key, v) => {
+                        if (key === "content" && typeof v === "string") {
+                          try {
+                            return JSON.parse(v);
+                          } catch {
+                            return v;
+                          }
+                        }
+                        return v;
+                      },
+                      2,
+                    )
+                  : "Waiting for your decision."}
+              </pre>
+            </details>
+            {quote.shortfall > 0 && (
+              <p role="alert">
+                Short by {money(quote.shortfall)}. No work started.
+              </p>
+            )}
+            <div className="plan-line">
+              <button onClick={() => setQuote(undefined)}>Cancel</button>
+              {quote.id && (
+                <button
+                  className="primary"
+                  disabled={!canAsk}
+                  onClick={() =>
+                    command(paused ? "resume" : "start", {
+                      run: quote.run,
+                      revision: quote.revision,
+                      quote: quote.id,
+                    })
+                  }
+                >
+                  {quote.calls === 0
+                    ? "Return to review"
+                    : fixture
+                      ? "Start rehearsal"
+                      : "Approve and send"}
+                </button>
+              )}
+            </div>
+          </section>
+        ) : drafting ? (
+          <section>
+            <label>
+              Your idea
+              <textarea
+                rows={3}
+                maxLength={1500}
+                readOnly={fixture}
+                placeholder="What would you like to make?"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
+            <p>
+              {fixture
+                ? "This rehearsal always uses the same fictional example."
+                : "One collection with two to six fields. Leave out personal details and secrets."}
+            </p>
+            <div className="plan-modes">
+              {policies.map(([id, label, description]) => (
+                <button
+                  key={id}
+                  aria-pressed={mode === id}
+                  onClick={() => setMode(id)}
+                >
+                  <strong>{label}</strong>
+                  <span>{description}</span>
+                </button>
+              ))}
+            </div>
+            <div className="plan-line">
+              <select
+                aria-label="Work to approve"
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
+              >
+                <option value="proposal">Brief and sketch</option>
+                <option value="discovery">Discovery only</option>
+              </select>
+              <button
+                disabled={!canAsk || !note.trim()}
+                className="primary"
+                onClick={() =>
+                  command(
+                    "preview",
+                    {
+                      note,
+                      autonomy: mode,
+                      scope,
+                      limit: Math.min(balance.limit, 1000000),
+                    },
+                    true,
+                  )
+                }
+              >
+                Review cost
+              </button>
+            </div>
+          </section>
+        ) : (
+          paused && (
+            <div className="plan-line">
+              <button
+                className="primary"
+                disabled={!canAsk || r.in_flight}
+                onClick={() => command("requote", { scope: "proposal" }, true)}
+              >
+                Review continuation
+              </button>
+            </div>
+          )
+        )}
+        {!drafting && (
+          <div className="plan-grid">
+            <div>
+              {brief && (
+                <section>
+                  <h2>{brief.title}</h2>
+                  <p>{brief.scope}</p>
+                  {brief.assumptions.map((v, i) => (
+                    <p key={i}>Assumption · {v}</p>
+                  ))}
+                  <h3>What should work</h3>
+                  {brief.examples.map((e) => (
+                    <p key={e.id}>
+                      <strong>{e.id}</strong> · {e.action} — {e.expected}
+                    </p>
+                  ))}
+                  {r.answer &&
+                    Object.entries(r.answer).map(([k, v]) => (
+                      <p key={k}>
+                        {k} · {v}
+                      </p>
+                    ))}
+                  {r.state === "awaiting_input" && (
+                    <Questions
+                      key={r.decision}
+                      questions={brief.questions}
+                      busy={busy}
+                      submit={(a) => decide({ answer: JSON.stringify(a) })}
+                    />
+                  )}
+                  {(ready || complete) && (
+                    <>
+                      <div className="plan-line">
+                        {ready && !edit && (
+                          <button
+                            disabled={busy || lost}
+                            className="primary"
+                            onClick={() => decide("approve")}
+                          >
+                            {r.gate === "requirements"
+                              ? "Approve requirements"
+                              : r.gate === "sketch"
+                                ? "Approve design"
+                                : "Approve proposal"}
+                          </button>
+                        )}
+                        <button
+                          disabled={!edit && !canEdit}
+                          onClick={() => setEdit(edit ? "" : "scope")}
+                        >
+                          {edit ? "Cancel edit" : "Revise"}
+                        </button>
+                        {!edit && r.sketch && (
+                          <button
+                            disabled={!canEdit}
+                            onClick={() => setEdit("sketch")}
+                          >
+                            Revise sketch
+                          </button>
+                        )}
+                        {!edit && r.answer && brief.questions.length > 0 && (
+                          <button onClick={() => setEdit("answer")}>
+                            Edit answers
+                          </button>
+                        )}
+                        {ready && (
+                          <button
+                            disabled={busy}
+                            onClick={() => decide("reject")}
+                          >
+                            Reject
+                          </button>
+                        )}
+                      </div>
+                      {edit && (
+                        <p>
+                          {edit === "sketch"
+                            ? "Keep the agreed brief. Only the design is redrawn."
+                            : edit === "answer"
+                              ? "Review the changed answer and a new design."
+                              : "Replace the product brief and sketch."}{" "}
+                          Saving pauses work for a new quote.
+                        </p>
+                      )}
+                      {edit === "answer" && (
+                        <Questions
+                          questions={brief.questions}
+                          initial={r.answer}
+                          busy={busy}
+                          submit={(answers) => revise({ answers })}
+                        />
+                      )}
+                      {(edit === "sketch" || edit === "scope") && (
+                        <>
+                          <label>
+                            What should change?
+                            <textarea
+                              maxLength={320}
+                              value={feedback}
+                              onChange={(e) => setFeedback(e.target.value)}
+                            />
+                          </label>
+                          <button
+                            disabled={
+                              busy ||
+                              !feedback.trim() ||
+                              new TextEncoder().encode(feedback).length > 320
+                            }
+                            onClick={() =>
+                              revise({
+                                feedback,
+                                design_only: edit === "sketch",
+                              })
+                            }
+                          >
+                            Save revision
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+              <Findings run={r} />
+            </div>
+            {r.sketch && <Sketch key={r.revision} design={r.sketch} />}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

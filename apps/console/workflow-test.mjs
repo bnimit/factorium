@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 
 // Exercise clipboard calls without replacing the developer's clipboard.
 export async function isolateClipboard(page) {
@@ -627,4 +630,248 @@ export async function workflowBrowser(browser, url) {
     releaseStart();
     await context.close();
   }
+}
+
+// Synthetic API data exercises creator controls without a key, images or Docker.
+export async function discoveryBrowser(browser, url) {
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 860 },
+  });
+  page.setDefaultTimeout(5500);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const calls = [];
+  const question = {
+    topic: "frequency",
+    question: "How many visits per day?",
+    recommendation: "Keep every visit",
+    consequence: "Compare visits on one day.",
+    alternative: "One daily entry",
+    tradeoff: "Replace the earlier note.",
+  };
+  const brief = {
+    title: "Garden diary",
+    scope: "Capture changes in a garden.",
+    assumptions: ["One gardener."],
+    examples: [{ id: "AC1", action: "Add a visit", expected: "See it first." }],
+    questions: [question],
+  };
+  const sketch = {
+    title: "Garden diary",
+    action: "Add visit",
+    accent: "green",
+    layout: "list",
+    reason: "Compare recent visits.",
+    fields: [
+      { label: "Plant", sample: "Basil", kind: "text" },
+      { label: "Note", sample: "Leaves", kind: "text" },
+    ],
+    empty: "Start your garden.",
+    loading: "Loading visits…",
+    populated: "Recent visits",
+    error: "Could not load visits.",
+  };
+  let cursor = 0;
+  let run = { origin: "loopback_fixture", state: "idle" };
+  await page.route("**/api", async (route) => {
+    const data = route.request().postDataJSON();
+    const c = data.control;
+    if (data.action === "status")
+      return route.fulfill({
+        json: {
+          worker: "local",
+          balance: { limit: 1000000, spent: 0, held: 0 },
+          model: "claude-sonnet-4-6",
+          app_run: { ...run, cursor: ++cursor },
+        },
+      });
+    if (data.action !== "app_run") return route.fulfill({ json: { rows: [] } });
+    calls.push(c);
+    if (c.op === "preview")
+      return route.fulfill({
+        json: {
+          ...c,
+          id: "quote",
+          run: "garden",
+          revision: 0,
+          maximum: 364032,
+          real_cost: 0,
+          shortfall: 0,
+          calls: 6,
+          seconds: 600,
+          retention_days: 7,
+          endpoint: "loopback",
+          body: { model: "fixture" },
+          disclosure: "Fixed replies only.",
+        },
+      });
+    if (c.op === "start")
+      run = {
+        ...run,
+        run: "garden",
+        note: "Garden diary",
+        revision: 10,
+        decision: "question",
+        state: "awaiting_input",
+        gate: "clarification",
+        brief,
+        calls: 5,
+        spent: 16500,
+        prior: {},
+        feedback: [],
+      };
+    if (c.op === "decide")
+      run = {
+        ...run,
+        gate: "proposal",
+        revision: 11,
+        decision: "design",
+        state: "awaiting_approval",
+        answer: { frequency: "Keep every visit" },
+        sketch,
+      };
+    if (c.op === "revise")
+      run = {
+        ...run,
+        revision: 12,
+        state: "paused",
+        decision: null,
+        sketch: null,
+        reason: "revision_needs_quote",
+      };
+    if (c.op === "stop")
+      run = { ...run, state: "stopped", reason: "creator", revision: 13 };
+    return route.fulfill({ json: run });
+  });
+  const btn = (name) => page.getByRole("button", { name, exact: true });
+  try {
+    await page.goto(url);
+    await page.getByRole("heading", { name: "Plan an app" }).waitFor();
+    await btn("Review cost").click();
+    await btn("Start rehearsal").click();
+    assert.equal(calls[0].autonomy, "collaborative");
+    assert.equal(calls[1].quote, "quote");
+    await page.getByText(question.consequence, { exact: true }).waitFor();
+    await btn("Other").click();
+    await page.getByLabel("Your answer").fill("Keep two");
+    await btn("Use your recommendation").click();
+    await btn("Confirm answers").click();
+    await page.getByRole("heading", { name: "Interactive sketch" }).waitFor();
+    assert.deepEqual(JSON.parse(calls[2].choice.answer), ["Keep every visit"]);
+    assert.equal(calls[2].decision, "question");
+    for (const [label, copy] of [
+      ["Empty", sketch.empty],
+      ["Loading", sketch.loading],
+      ["Error", sketch.error],
+      ["Populated", sketch.populated],
+    ]) {
+      await btn(label).click();
+      await page.getByText(copy, { exact: true }).waitFor();
+    }
+    await page.setViewportSize({ width: 375, height: 810 });
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await btn("Revise").click();
+    await page.getByLabel("What should change?").fill("Include a date");
+    await btn("Save revision").click();
+    await btn("Review continuation").waitFor();
+    assert.equal(calls.at(-1).feedback, "Include a date");
+    assert.equal(calls.at(-1).decision, "design");
+    assert.equal(await btn("Approve proposal").count(), 0);
+    await btn("Stop").click();
+    await page.getByText("Stopped", { exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS discovery, recommendation, feedback, sketch states and stop",
+    );
+  } finally {
+    await page.close();
+  }
+}
+
+// Optional real Rust + browser journey. Use only the test launcher and its own ledger.
+export async function discoveryJourney(browser, dir) {
+  for (const mode of [
+    "collaborative",
+    "reopen",
+    "supervised",
+    "fully_autonomous",
+  ]) {
+    const proc = spawn(
+      resolve("../../target/debug/examples/developer_sandbox"),
+      ["--app-run-fixture"],
+      {
+        cwd: dir,
+        env: { PATH: process.env.PATH, HOME: process.env.HOME },
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 910 },
+    });
+    page.setDefaultTimeout(30000);
+    const btn = (name) => page.getByRole("button", { name, exact: true });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    try {
+      const [line] = await once(
+        createInterface({ input: proc.stdout }),
+        "line",
+        { signal: AbortSignal.timeout(10000) },
+      );
+      await page.goto(line.split(" ").at(-1));
+      await page.getByRole("heading", { name: "Plan an app" }).waitFor();
+      if (mode !== "collaborative") {
+        await btn("Reconnect rehearsal").click();
+        await btn("Disconnect").waitFor();
+      }
+      if (mode === "reopen") {
+        await btn("Review continuation").click();
+        await btn("Return to review").click();
+        await btn("Approve proposal").click();
+      } else {
+        if (mode !== "collaborative") {
+          await btn("New draft").click();
+          await page
+            .getByRole("button", {
+              name: mode === "supervised" ? /Supervised/ : /Fully autonomous/,
+            })
+            .click();
+        }
+        await btn("Review cost").click();
+        await btn("Start rehearsal").click();
+        if (mode === "supervised") await btn("Approve requirements").click();
+        await page
+          .getByRole("heading", { name: "Interactive sketch" })
+          .waitFor();
+        if (mode === "collaborative") {
+          await btn("Approve proposal").waitFor();
+          await page.setViewportSize({ width: 375, height: 812 });
+          assert(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          );
+          await btn("Empty").click();
+          await btn("Add visit").click();
+          await page.getByText("Recent visits", { exact: true }).waitFor();
+          assert.deepEqual(errors, []);
+          continue;
+        }
+        if (mode === "supervised") await btn("Approve design").click();
+      }
+      await page.getByText("Proposal complete", { exact: true }).waitFor();
+      await btn("Revise sketch").waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+      proc.kill("SIGTERM");
+      if (proc.exitCode === null && proc.signalCode === null)
+        await once(proc, "exit");
+    }
+  }
+  console.log("PASS offline proposal, restart, sketch and all autonomy levels");
 }

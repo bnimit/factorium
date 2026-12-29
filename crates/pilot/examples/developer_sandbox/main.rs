@@ -555,7 +555,7 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
             "Cannot read app history.",
         )
     })?;
-    if session.apps.enabled() && matches!(command, Command::Connect { .. }) {
+    if session.apps.fixture() && matches!(command, Command::Connect { .. }) {
         return Err((
             StatusCode::FORBIDDEN,
             "Local rehearsal does not accept API keys.",
@@ -692,6 +692,10 @@ async fn main() -> Result<()> {
         return history::cli(&base, args).await;
     }
     let mut session = Session::new(Ledger::open(&base)?);
+    let direct = cfg!(debug_assertions) && env::args().skip(1).eq(["--app-run"]);
+    if direct || (!fixture && !session.ledger.data.app_runs.is_empty()) {
+        session.restore_apps(direct)?;
+    }
     if revisions::Book::prune(&session.ledger.history).is_err() {
         eprintln!("Manual history unavailable. Check storage and permissions.");
     }
@@ -706,6 +710,8 @@ async fn main() -> Result<()> {
     });
     let worker = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => LOCAL.to_owned(),
+        #[cfg(debug_assertions)]
+        [_] if direct => LOCAL.to_owned(),
         #[cfg(debug_assertions)]
         [_] if fixture => {
             app_run::launch(&mut session).await?;
@@ -778,11 +784,7 @@ async fn main() -> Result<()> {
 
 fn sandbox_router(app: Arc<App>, host: String, js: String, css: String) -> Router {
     Router::new()
-        .route("/", get(|State(app): State<Arc<App>>| async move {
-            if app.session.lock().await.apps.enabled() {
-                Html("<!doctype html><html lang=en><meta charset=utf-8><title>Factorium rehearsal</title><h1>Offline app rehearsal</h1><p>API testing only. All calls and charges are simulated. No API key needed.</p></html>")
-            } else { Html(PAGE) }
-        }))
+        .route("/", get(|| async { Html(PAGE) }))
         .route(
             "/sandbox.js",
             get(|| async move { ([("content-type", "text/javascript")], js) }),

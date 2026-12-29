@@ -117,6 +117,7 @@ pub enum Block {
 
 #[derive(Clone, Debug)]
 pub enum Outcome {
+    DesignBlocked(Block),
     Brief { digest: Digest, issue: Issue },
     Artifact(Digest),
     Passed(Digest),
@@ -514,6 +515,12 @@ impl Run {
                 }
                 self.issue = issue;
                 self.artifacts.insert(work, digest);
+            }
+            (Design, Outcome::DesignBlocked(reason)) => {
+                self.issue = match reason {
+                    Block::Conflict => Issue::Conflict,
+                    Block::Unsupported => Issue::Unsupported,
+                };
             }
             (Design | Contract | Frontend | Backend | Integration, Outcome::Artifact(digest)) => {
                 self.artifacts.insert(work, digest);

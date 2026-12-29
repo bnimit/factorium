@@ -8,6 +8,7 @@ struct Fixture {
     calls: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<Value>>>,
     release: Arc<Notify>,
+    overrides: Arc<Mutex<Value>>,
     port: u16,
     server: tokio::task::JoinHandle<()>,
 }
@@ -32,18 +33,30 @@ impl Fixture {
         let wait = release.clone();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let observed = requests.clone();
+        let overrides = Arc::new(Mutex::new(json!({})));
+        let replies = overrides.clone();
         let endpoint = move |Json(body): Json<Value>| {
+            let replies = replies.clone();
             let observed = observed.clone();
             let count = count.clone();
             let wait = wait.clone();
             async move {
                 let index = count.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(body["model"], CLAUDE);
+                let input: Value =
+                    serde_json::from_str(body["messages"][0]["content"].as_str().unwrap()).unwrap();
+                let role = input["role"].as_str().unwrap();
                 observed.lock().await.push(body);
                 if index == 0 {
                     wait.notified().await;
                 }
-                app_run::fixture_response()
+                let value = replies
+                    .lock()
+                    .await
+                    .get(role)
+                    .cloned()
+                    .unwrap_or_else(|| fixture_artifact(role));
+                fixture_response(value)
             }
         };
         let router = Router::new().route("/v1/messages", post(endpoint));
@@ -55,6 +68,7 @@ impl Fixture {
             calls,
             requests,
             release,
+            overrides,
             server,
         })
     }
@@ -210,7 +224,7 @@ fn reply() -> SandboxReply {
     SandboxReply {
         request_id: Some("req_same".into()),
         http: Some(200),
-        answer: Some(json!({"summary":"Fictional result"}).to_string()),
+        answer: Some(fixture_artifact("intake").to_string()),
         usage: Some(factorium_pilot::provider::sandbox::Meter {
             input: 100,
             output: 200,
@@ -270,7 +284,7 @@ async fn app_run_cross_profile_and_concurrent_tabs() -> Result<()> {
     assert_eq!(f.calls.load(Ordering::SeqCst), 1);
     let s = f.app.session.lock().await;
     let c = s.apps.current.as_ref().unwrap();
-    assert!(c.summaries.is_empty() && c.receipts[0].late);
+    assert!(c.artifacts.is_empty() && c.receipts[0].late);
     Ok(())
 }
 
@@ -323,7 +337,12 @@ async fn app_run_segment_and_decision_fencing() -> Result<()> {
     assert!(v["decision"].is_null());
     let q = f.send(continuation(&v)).await?;
     assert_eq!(q["maximum"], 303360);
-    assert_eq!(q["body"]["system"], format!("{PROMPT} design"));
+    assert!(
+        q["body"]["system"]
+            .as_str()
+            .unwrap()
+            .contains("design agent")
+    );
     assert!(f.send(start(&q)).await.is_err());
     let q = f.send(continuation(&v)).await?;
     let ready = f.send(resume(&q)).await?;
@@ -365,7 +384,7 @@ async fn app_run_crash_boundaries_and_legacy_migration() -> Result<()> {
         f.restart().await?;
         let (_, job) = f.claim(sent).await?;
         let bytes = fs::read_to_string(f.dir.join("balance.json"))?;
-        assert!(!bytes.contains("fictional garden") && !bytes.contains(PROMPT));
+        assert!(!bytes.contains("fictional garden") && !bytes.contains("intake agent"));
         f.restart().await?;
         let v = f.status().await;
         assert_eq!(v["run"], job.run);
@@ -408,7 +427,7 @@ async fn app_run_stale_worker_and_duplicate_receipt() -> Result<()> {
     assert_eq!(s.ledger.data.spent, 3300);
     assert_eq!(s.ledger.data.held, 60672);
     let c = s.apps.current.as_ref().unwrap();
-    assert_eq!(c.summaries.len(), 1);
+    assert_eq!(c.artifacts.len(), 1);
     assert_eq!(c.reason, "unconfirmed_dispatch");
     Ok(())
 }
@@ -530,7 +549,12 @@ async fn app_run_pause_completes_active_call_and_preserves_cursor() -> Result<()
     f.send(json!({"op":"reconnect"})).await?;
     let quote = f.send(continuation(&after)).await?;
     assert_eq!(quote["calls"], 9);
-    assert_eq!(quote["body"]["system"], format!("{PROMPT} market"));
+    assert!(
+        quote["body"]["system"]
+            .as_str()
+            .unwrap()
+            .contains("market agent")
+    );
     Ok(())
 }
 
@@ -589,5 +613,366 @@ async fn app_run_rejects_disabled_profile_and_real_keys() -> Result<()> {
     f.app.session.lock().await.apps = Engine::default();
     assert!(f.preview("full").await.is_err());
     assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_discovery_handoffs() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = f.preview("full").await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let v = f.wait_for("awaiting_approval").await;
+    assert_eq!(v["brief"]["examples"][0]["id"], "AC1");
+    assert_eq!(v["sketch"]["action"], "Add visit");
+    let calls = f.requests.lock().await;
+    for (index, body) in calls.iter().enumerate() {
+        let input: Value = serde_json::from_str(body["messages"][0]["content"].as_str().unwrap())?;
+        assert_eq!(input["role"], ROLES[index]);
+        assert_eq!(input["idea"], "Keep a fictional garden diary");
+        if index > 0 {
+            assert!(input["prior"][ROLES[index - 1]].is_object());
+        }
+    }
+    Ok(())
+}
+
+fn question() -> Value {
+    json!({"topic":"frequency","question":"How often can you visit?",
+    "recommendation":"Multiple visits","consequence":"Keep every visit.",
+    "alternative":"Once a day","tradeoff":"Replace the daily visit."})
+}
+async fn scenario(mode: &str, note: &str, changes: Value) -> Result<Fixture> {
+    let f = Fixture::new().await?;
+    *f.overrides.lock().await = changes;
+    let q = f
+        .send(
+            json!({"op":"preview","scope":"proposal","limit":1000000,"autonomy":mode,"note":note}),
+        )
+        .await?;
+    assert_eq!(q["calls"], 6);
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    Ok(f)
+}
+
+#[tokio::test]
+async fn app_run_discovery_different_replies_and_explicit_rules() -> Result<()> {
+    let mut product = fixture_artifact("product");
+    product["questions"] = json!([question(), question()]);
+    let note = "Track every visit. Multiple visits per day.";
+    let f = scenario("collaborative", note, json!({"product":product})).await?;
+    let v = f.wait_for("awaiting_input").await;
+    assert_eq!(v["brief"]["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(v["calls"], 5);
+    let mut intake = fixture_artifact("intake");
+    intake["facts"] = json!([{"topic":"frequency","quote":"Multiple visits per day."}]);
+    product["scope"] = json!("Allow multiple visits per day.");
+    let g = scenario(
+        "collaborative",
+        note,
+        json!({"product":product,"intake":intake}),
+    )
+    .await?;
+    let v = g.wait_for("awaiting_approval").await;
+    assert_eq!(v["brief"]["scope"], product["scope"]);
+    assert_eq!(v["brief"]["questions"], json!([]));
+    let request = g.requests.lock().await[5].clone();
+    let input: Value = serde_json::from_str(request["messages"][0]["content"].as_str().unwrap())?;
+    assert_eq!(input["prior"]["intake"]["facts"], intake["facts"]);
+    assert_eq!(input["prior"]["product"], v["brief"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_discovery_refinement_is_quoted_and_fenced() -> Result<()> {
+    let mut product = fixture_artifact("product");
+    product["questions"] = json!([question()]);
+    let f = scenario(
+        "collaborative",
+        "Track garden visits",
+        json!({"product":product}),
+    )
+    .await?;
+    let v = f.wait_for("awaiting_input").await;
+    let mut choose = approve(&v);
+    assert!(f.send(choose.clone()).await.is_err());
+    choose["choice"] = json!({"answer":json!(["Once a day"]).to_string()});
+    f.send(choose.clone()).await?;
+    assert!(f.send(choose).await.is_err());
+    let ready = f.wait_for("awaiting_approval").await;
+    assert_eq!(ready["answer"]["frequency"], "Once a day");
+    let old = approve(&ready);
+    let mut change = command(&ready, "revise");
+    change["decision"] = ready["decision"].clone();
+    change["answers"] = json!(["Keep the last two"]);
+    let paused = f.send(change).await?;
+    assert!(paused["sketch"].is_null());
+    assert!(f.send(old.clone()).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    let mut cont = continuation(&paused);
+    cont["scope"] = json!("proposal");
+    let q = f.send(cont).await?;
+    assert_eq!(q["maximum"], 60672);
+    let input: Value = serde_json::from_str(q["body"]["messages"][0]["content"].as_str().unwrap())?;
+    assert!(input["decisions"].to_string().contains("Keep the last two"));
+    f.send(resume(&q)).await?;
+    let revised = f.wait_for("awaiting_approval").await;
+    assert_ne!(revised["decision"], ready["decision"]);
+    assert_eq!(revised["spent"], 23100);
+    assert!(f.send(old).await.is_err());
+    let mut reject = approve(&revised);
+    reject["choice"] = json!("reject");
+    assert_eq!(f.send(reject).await?["state"], "stopped");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 7);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_discovery_unsupported_essential_requires_consent() -> Result<()> {
+    let note = "An Android app for voice only notes";
+    let feasibility = json!({"fit":"unsupported","constraint":"No native audio","alternative":"A typed local diary","loss":"No voice capture or Android client"});
+    for mode in ["fully_autonomous", "supervised", "collaborative"] {
+        let f = scenario(mode, note, json!({"feasibility":feasibility})).await?;
+        let v = f.wait_for("blocked").await;
+        assert_eq!(v["calls"], 5);
+        assert_eq!(v["note"], note);
+        assert_eq!(v["reason"], "unsupported");
+        assert!(v["sketch"].is_null());
+        assert!(f.send(approve(&v)).await.is_err());
+        let paused = f.send(command(&v, "narrow")).await?;
+        assert_eq!(paused["note"], note);
+        assert!(
+            paused["feedback"][0]
+                .as_str()
+                .unwrap()
+                .contains("No voice capture")
+        );
+        assert_eq!(f.calls.load(Ordering::SeqCst), 5);
+        let mut cont = continuation(&paused);
+        cont["scope"] = json!("proposal");
+        let q = f.send(cont).await?;
+        assert_eq!(q["calls"], 6);
+        assert_eq!(f.calls.load(Ordering::SeqCst), 5);
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn app_run_discovery_automatic_and_conflicting() -> Result<()> {
+    let mut product = fixture_artifact("product");
+    product["questions"] = json!([question()]);
+    let f = scenario("fully_autonomous", "Garden", json!({"product":product})).await?;
+    let v = f.wait_for("blocked").await;
+    assert_eq!(v["answer"]["frequency"], "Multiple visits");
+    assert_eq!(v["decisions"][0]["by"], "policy");
+    assert_eq!(v["decisions"][0]["reason"], "Keep every visit.");
+    assert_eq!(v["calls"], 6);
+    product["fit"] = json!("conflict");
+    product["fallback"] =
+        json!([{"constraint":"Competing rules","alternative":"Visits only","loss":"No calendar"}]);
+    let f = scenario("fully_autonomous", "Garden", json!({"product":product})).await?;
+    let v = f.wait_for("blocked").await;
+    assert_eq!(v["reason"], "conflict");
+    assert_eq!(v["calls"], 5);
+    assert!(v["answer"].is_null());
+    Ok(())
+}
+#[tokio::test]
+async fn app_run_discovery_invalid_claim_and_wrong_acceptance_are_metered() -> Result<()> {
+    let mut product = fixture_artifact("product");
+    product["approved"] = json!(true);
+    let f = scenario("collaborative", "Garden", json!({"product":product})).await?;
+    let v = f.wait_for("failed").await;
+    assert_eq!(v["spent"], 16500);
+    assert!(v["brief"].is_null());
+    let mut sketch = fixture_artifact("design");
+    sketch["acceptance"] = json!(["AC9"]);
+    let f = scenario("supervised", "Garden", json!({"design":sketch})).await?;
+    let v = f.wait_for("awaiting_approval").await;
+    assert_eq!(v["gate"], "requirements");
+    f.send(approve(&v)).await?;
+    let v = f.wait_for("failed").await;
+    assert_eq!(v["spent"], 19800);
+    assert!(v["sketch"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_discovery_reopen_existing_sketch_is_free() -> Result<()> {
+    let mut f = scenario("collaborative", "Track visits", json!({})).await?;
+    let before = f.wait_for("awaiting_approval").await;
+    f.restart().await?;
+    let after = f.status().await;
+    f.send(json!({"op":"reconnect"})).await?;
+    let q=f.send(json!({"op":"requote","run":after["run"],"revision":after["revision"],"scope":"proposal"})).await?;
+    assert_eq!(q["calls"], 0);
+    assert_eq!(q["maximum"], 0);
+    let v = f.send(resume(&q)).await?;
+    assert_ne!(v["decision"], before["decision"]);
+    assert!(f.send(approve(&before)).await.is_err());
+    assert_eq!(v["sketch"], before["sketch"]);
+    assert_eq!(f.send(approve(&v)).await?["reason"], "rehearsal_complete");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    Ok(())
+}
+#[tokio::test]
+async fn app_run_discovery_scope_revision_retains_answer_once() -> Result<()> {
+    let mut product = fixture_artifact("product");
+    product["questions"] = json!([question()]);
+    let f = scenario("collaborative", "Keep notes", json!({"product":product})).await?;
+    let questions = f.wait_for("awaiting_input").await;
+    let mut choice = approve(&questions);
+    choice["choice"] = json!({"answer":json!(["Two visits daily"]).to_string()});
+    f.send(choice).await?;
+    let first = f.wait_for("awaiting_approval").await;
+    let mut edit = command(&first, "revise");
+    edit["decision"] = first["decision"].clone();
+    edit["feedback"] = json!("Add a date");
+    let paused = f.send(edit).await?;
+    let mut cont = continuation(&paused);
+    cont["scope"] = json!("proposal");
+    let q = f.send(cont).await?;
+    assert_eq!(q["maximum"], 121344);
+    assert!(q["body"].to_string().contains("Two visits daily"));
+    f.send(resume(&q)).await?;
+    let updated = f.wait_for("awaiting_approval").await;
+    assert_eq!(updated["calls"], 8);
+    assert!(updated["brief"]["questions"].as_array().unwrap().is_empty());
+    assert!(
+        f.requests.lock().await[7]
+            .to_string()
+            .contains("Two visits daily")
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn app_run_discovery_direct_preview_only() -> Result<()> {
+    let f = Fixture::new().await?;
+    {
+        let mut s = f.app.session.lock().await;
+        s.connection = None;
+        s.apps = Engine::default();
+        s.restore_apps(true)?;
+    }
+    assert!(f.preview("proposal").await.is_err());
+    let _ = dispatch(
+        f.app.clone(),
+        Command::Connect {
+            model: CLAUDE.into(),
+            key: "sk-ant-fake-key-for-sandbox".into(),
+            limit: 1_000_000,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(f.preview("full").await.is_err());
+    let q = f.preview("proposal").await?;
+    assert_eq!(q["endpoint"], Adapter::Anthropic.direct_endpoint());
+    assert_eq!(q["real_cost"], 364032);
+    assert!(!q.to_string().contains("fake-key"));
+    assert!(f.send(json!({"op":"reconnect"})).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_discovery_legacy_summaries_are_inspect_only() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    {
+        let mut s = f.app.session.lock().await;
+        let mut c = Checkpoint::fresh("Legacy diary".into(), 1_000_000, Autonomy::Collaborative);
+        c.started = s.apps.now();
+        c.deadline = c.started + 600;
+        c.expires = c.started + 86400;
+        c.prompt_version = "old".into();
+        c.artifacts = vec![Artifact::Legacy("Prior summary".into()); 6];
+        s.save_app(c)?;
+    }
+    f.restart().await?;
+    let v = f.status().await;
+    assert_eq!(v["reason"], "legacy_history");
+    assert!(v["prior"]["intake"].is_null() && v["sketch"].is_null() && v["brief"].is_null());
+    assert_eq!(v["note"], "Legacy diary");
+    assert!(f.send(continuation(&v)).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_discovery_retention_in_standard_launcher() -> Result<()> {
+    let f = scenario("collaborative", "Track visits", json!({})).await?;
+    f.wait_for("awaiting_approval").await;
+    let mut s = f.app.session.lock().await;
+    s.apps = Engine::default();
+    s.restore_apps(false)?;
+    assert!(!s.apps.enabled());
+    s.apps.offset += 7 * 86400;
+    s.expire_app()?;
+    assert!(s.ledger.data.app_runs.is_empty());
+    assert_eq!(s.ledger.data.spent, 19800);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_discovery_sketch_only_edits() -> Result<()> {
+    for level in ["supervised", "fully_autonomous"] {
+        let f = scenario(level, "Garden", json!({})).await?;
+        let v = if level == "supervised" {
+            let requirements = f.wait_for("awaiting_approval").await;
+            f.send(approve(&requirements)).await?;
+            f.wait_for("awaiting_approval").await
+        } else {
+            f.wait_for("blocked").await
+        };
+        let mut edit = command(&v, "revise");
+        edit["decision"] = v["edit_subject"].clone();
+        edit["feedback"] = json!("Use a list");
+        edit["design_only"] = json!(true);
+        let paused = f.send(edit).await?;
+        assert!(paused["sketch"].is_null());
+        assert_eq!(paused["brief"], v["brief"]);
+        let mut cont = continuation(&paused);
+        cont["scope"] = json!("proposal");
+        let q = f.send(cont).await?;
+        assert_eq!(q["calls"], 1);
+        f.send(resume(&q)).await?;
+        let revised = f
+            .wait_for(if level == "supervised" {
+                "awaiting_approval"
+            } else {
+                "blocked"
+            })
+            .await;
+        assert_eq!(revised["calls"], 7);
+        assert_eq!(
+            revised["decisions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| d["gate"] == "requirements")
+                .count(),
+            1
+        );
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn app_run_discovery_later_constraint_cannot_be_overruled() -> Result<()> {
+    for role in ["product", "design"] {
+        let mut reply = fixture_artifact(role);
+        let alternative =
+            json!({"constraint":"Audio unavailable","alternative":"Typed diary","loss":"No voice"});
+        reply["fit"] = json!("unsupported");
+        reply["fallback"] = json!([alternative]);
+        let f = scenario("fully_autonomous", "Journal", json!({(role):reply})).await?;
+        let v = f.wait_for("blocked").await;
+        assert_eq!(v["alternative"], alternative);
+        assert!(v["sketch"].is_null());
+        let paused = f.send(command(&v, "narrow")).await?;
+        assert_eq!(paused["state"], "paused");
+        assert_eq!(
+            f.calls.load(Ordering::SeqCst),
+            if role == "design" { 6 } else { 5 }
+        );
+    }
     Ok(())
 }

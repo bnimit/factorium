@@ -1,4 +1,9 @@
-import { isolateClipboard, workflowBrowser } from "./workflow-test.mjs";
+import {
+  discoveryBrowser,
+  discoveryJourney,
+  isolateClipboard,
+  workflowBrowser,
+} from "./workflow-test.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { revisionBrowser } from "./revision-test.mjs";
@@ -111,6 +116,7 @@ async function exercise(cloud, review = false, paused = false) {
         assert.equal(res.status(), 400);
       }
     }
+    if (!cloud && !review && !paused) await discoveryBrowser(browser, url);
     if (!cloud && !review) await workflowBrowser(browser, url);
     await page.goto(url);
     const btn = (name) => page.getByRole("button", { name, exact: true });
@@ -533,6 +539,8 @@ async function billingExercise() {
   }
 }
 try {
+  if (process.env.PERSONAL_DOCKER_TEST === "1")
+    await discoveryJourney(browser, dir);
   await exercise(false);
   await exercise(true);
   await exercise(false, true);

@@ -1,5 +1,6 @@
 //! A bounded, text-only Anthropic Messages and OpenAI Responses adapter. No tools or automatic retries.
 pub mod accounting;
+pub mod app_run;
 pub mod catalog;
 mod gateway;
 pub mod local_source;
