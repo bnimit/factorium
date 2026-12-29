@@ -18,7 +18,7 @@ Each live pilot request requires its own review. A model can propose an answer. 
 
 ## Developer Sandbox
 
-Choose [Personal app](#build-a-personal-app) for a full-stack record keeper. Start in **Manual** to work with one agent at a time, or [run with agents](#run-with-agents) to authorize a bounded local workflow. The console and Rust service run on your computer. **Approve & send** can make one paid API call. **Approve and start** can make several. This applies in debug mode too. Use fictional inputs and a dedicated key with a provider-side budget. Leave secrets, personal data and private project files out of requests.
+The local sandbox opens [Build an app](#plan-an-app). Use **Developer Lab** for Manual requests, earlier [module runs](#inspect-a-saved-workflow) and [saved personal apps](#build-a-personal-app). Remote workers support Manual only.
 
 Use a trusted checkout on your Mac with Rust 1.94, a C compiler, `protoc`, Node.js 22, npm and Python 3.10 or later. For local execution start Docker Desktop with the socket available at `/var/run/docker.sock`. From the repository root, install the console dependencies and pull the pinned worker image once. For remote execution skip the local pull and follow [Use a cloud worker](#use-a-cloud-worker).
 
@@ -30,26 +30,28 @@ docker --host unix:///var/run/docker.sock pull node@sha256:83d923b3c7447fd998cba
 
 Open the full private link printed by the launcher. Keep the link and terminal output private. The service binds to a random port on `127.0.0.1`. Anyone with access to the session can approve requests. Avoid sharing your screen during setup. Use **Disconnect** to drop the connection and **Ctrl+C** to stop the server. Closing a tab leaves the server running.
 
+For the Manual exercise, open **Developer Lab**.
+
 1. Try **Load example**, **Run locally**, then **Add glass**. The count should read **1 of 8 glasses**. This works without a key. Use **Start over** to begin with an empty workspace.
 2. Select a model, set a cumulative USD limit and enter the matching direct API key. **Connect** checks the format locally. The service keeps the key in memory until disconnect or shutdown. The first approved call checks it with the provider.
 3. Choose **Clarify** to ask the intake analyst for one question, **Build** to generate or revise a module, or **Review** to ask for a gap and a test. For example, try “Track cups of tea with add, undo and reset buttons.” Include the decisions you want carried forward in each request. Clarify sends the note, Build includes a starter or current source and Review includes the current source. Notes allow 1,500 UTF-8 bytes.
 4. Select **Review request**. Check the exact JSON, endpoint, model and maximum. Cancel for free or approve one send within five minutes. Manual execution is off by default. Selecting **Run local checks after this Build** also approves offline Docker checks of the generated result. Each new preview replaces the previous one. There are no automatic retries.
 5. Inspect **Source** before running it. The workspace displays text and up to eight buttons. Each click replays up to 32 steps from empty state in a fresh container with networking disabled. Run again to reset. Use **Swap version** to compare with the previous source. **Download source** saves the original workspace bytes even when the preview is formatted. Saved versions have a revision number and digest prefix in the filename. Reloading restores saved Build source. The preview starts fresh.
 
-The workspace runs modules up to 8,192 UTF-8 bytes. Manual proposals still limit the `next` field to 1,024 bytes and the complete request to 8,192 bytes. Use **Run with agents** for larger builds and revisions. They export `view(state)` returning a title, body and distinct button labels in `actions`, and `update(state, action)` returning the next JSON object. The initial state is `{}` and the action is a label. Treat generated code and replies as untrusted. The sandbox grants no repository, deployment or independent review approval.
+The workspace runs modules up to 8,192 UTF-8 bytes. Manual proposals still limit the `next` field to 1,024 bytes and the complete request to 8,192 bytes. Modules export `view(state)` returning a title, body and distinct button labels in `actions`, and `update(state, action)` returning the next JSON object. The initial state is `{}` and the action is a label. Treat generated code and replies as untrusted. The sandbox grants no repository, deployment or independent review approval.
 
 To review a previously downloaded module, launch `./tools/developer-sandbox --review-file /path/to/app.mjs`. The sandbox reads the file into memory and opens **Review** with the local worker. Check the source and adjust the review question. Opening a file never executes it or contacts the provider. A different launch file takes precedence over unrelated saved work. A saved revision matching the file or derived from it as the starting file or immediate parent can reopen instead. Confirm the displayed version before reviewing or sending.
 
 ### Plan an app
 
-Use **Plan an app** to turn a fictional idea into a brief, acceptance examples and an interactive sketch. Choose how far to go, from a sketch with temporary records to a verified local preview with saved records. The separate [Personal app](#build-a-personal-app) path remains available.
+Start in **Build an app**. One sentence can lead to a brief, acceptance examples, a sketch and a verified local collection. The default is Collaborative with verification and no automatic repair. Each new project gets separate storage, even if its design matches an earlier one. No repository is required.
 
 Prepare the [sandbox dependencies](#developer-sandbox) and run `./tools/local-app prepare` once. Start Docker Desktop. Use one of these commands from the repository root and open its private link.
 
 | Command | What happens |
 |---|---|
 | `./tools/developer-sandbox --app-run-fixture` | Try a fixed garden diary with fictional replies and a separate simulated balance. No key or external calls. The change exercise switches the example to a grid. |
-| `./tools/developer-sandbox --app-run` | Use your own fictional note and direct Anthropic Sonnet 4.6 key. This shares the regular sandbox balance, holds and checkout lock. Stop the ordinary launcher first. No request is sent on connection. |
+| `./tools/developer-sandbox` | Use your own fictional note and direct Anthropic Sonnet 4.6 key. The earlier `--app-run` command opens the same workspace. Connection alone sends no model request. |
 
 1. Write one sentence, for example “I want a reading journal where I can log several books a day.” Keep the note under 1,500 UTF-8 bytes. Use fictional information only.
 2. Choose your involvement. **Collaborative** is the default and asks for one combined proposal review. **Supervised** asks you to approve requirements, design and, when generating source, the build contract separately. **Fully autonomous** delegates reversible choices and records why. All three require spending approval. Unsupported scope or unresolved conflicts block progress.
@@ -60,6 +62,14 @@ Prepare the [sandbox dependencies](#developer-sandbox) and run `./tools/local-ap
 
 7. For source, check the fields, examples and operations. In Collaborative mode choose **Build this version**. In Supervised mode review the data model and test plan before **Approve build contract**. Fully autonomous can proceed through both decisions after funding.
 8. Expand **Generated files** for the project path and source digest. The source-only option stops here. Verification requires a separate choice before starting.
+
+#### Follow the work
+
+Before engineering, **Pause** and use **Change involvement** when offered. Read the effect on decisions, then review the new quote. Existing costs remain on the run.
+
+The agent map shows active steps and the idle specialists outside this workflow. Dashed links show possible dependencies. Hover or focus a step to see its state. Click or press Enter to inspect the current evidence, then **Follow current step** to return. Zoom controls and horizontal scrolling work on smaller screens.
+
+The contract, integration, local checks and final verdict are local operations. The two engineering assignments share the contract. Local client generation can overlap the backend request. **Agent turns** shows recorded replies and usage. **Version history** lists recent runs by project, including failed or stopped attempts. **Accepted apps** lists the versions you can reopen. Closing a browser tab leaves the run active.
 
 #### Try a verified version
 
@@ -82,7 +92,7 @@ The generated collection supports 2–6 required text, number or date fields and
 
 **Local files persist.** The project specification includes the scope, assumptions, answers, examples and design. It and the generated files are unencrypted under `.factorium/developer-sandbox/candidates/apps/` or `.factorium/app-run-fixture/candidates/apps/` for the offline example. Deleting run history leaves project files, records and the accepted version available. Keep this folder private.
 
-At the sandbox tariff each call reserves up to $0.060672. Discovery budgets five calls ($0.303360) and a proposal budgets six ($0.364032). A new source-only request checks coverage for ten calls ($0.606720). It can send eight ($0.485376 maximum). Two verification calls are included in the affordability check and stay unused. If starting with discovery, choose **Review cost through build** to quote the remaining work. A fresh product and design pair requires up to $0.121344. The lower of the checkout limit and $1 applies, including earlier checkout use. There are at most 13 calls in ten minutes, including time for decisions. Quotes expire after five minutes or sooner at the run deadline. A consent action alone costs nothing.
+At the sandbox tariff each call reserves up to $0.060672. Discovery budgets five calls ($0.303360) and a proposal budgets six ($0.364032). A new source-only request checks coverage for ten calls ($0.606720). It can send eight ($0.485376 maximum). Two verification calls are included in the affordability check and stay unused. If starting with discovery, choose **Review cost through verification** to quote the remaining work for a preview, or **Review cost through build** for source only. A fresh product and design pair requires up to $0.121344. The lower of the checkout limit and $1 applies, including earlier checkout use. There are at most 13 calls in ten minutes, including time for decisions. Quotes expire after five minutes or sooner at the run deadline. A consent action alone costs nothing.
 
 **Pause** lets an in-flight request finish. **Stop** prevents further calls and discards late results, which can still incur charges. Closing a tab leaves the server running. Reopen the private link to inspect progress. After a restart, reconnect and review the continuation. Returning to review an existing sketch in proposal mode requires zero new model calls. An uncertain send stays held until reconciled. Check provider activity before counting its maximum.
 
@@ -90,17 +100,9 @@ The local history keeps up to 30 encrypted runs for up to seven days from start.
 
 ### Build a personal app
 
-One person can develop and test a record keeper on one Mac. A separate reviewer and a second computer are unnecessary for this mode. Personal testing grants no product trial, publication, repository access or deployment permissions.
+For new work, choose [Build an app](#plan-an-app). Older single-request approvals cannot authorize this workflow. Start a fresh draft and check the new cost. Testing on your computer grants no publication, deployment or repository permission.
 
-1. With Docker Desktop running, run `./tools/local-app prepare` once from the repository root. This downloads pinned dependencies for the web, Rust and PostgreSQL builds. Run `./tools/developer-sandbox` with the local worker and open its private link.
-2. Select **Personal app**, choose **Anthropic · Sonnet 4.6**, keep the existing cumulative limit and connect your API key. Enter a fictional note such as “I want a reading journal with a status, page count and short review for each book.”
-3. Choose **Review app**. The sandbox checks the local build tools and shows the maximum charge and exact request. **Edit idea** cancels for free. **Approve & build** authorizes one request within five minutes and the local build. The request includes the idea and fixed design instructions. Your key authenticates the request and stays out of prompts and generated apps. Existing records, files and previous apps stay local.
-4. Claude proposes names, fields, choices, layout and colors. Factorium validates the design and generates React, Rust and SQL from local templates. Docker compiles and tests the app offline and starts an isolated PostgreSQL database. Select **Open app** and try creating a record, searching, editing and deleting it.
-5. Use **Stop app** or disconnect to end the preview. Closing the tab leaves it running. Each private preview lasts up to 15 minutes. Under **Saved apps**, **Reopen** rebuilds with Docker, restores the saved records and issues a new private link. This works without a key or another charge.
-
-**Scope.** One collection of up to 100 records, with two to six fields. The first field names a record. Other fields can hold short text, notes, dates, numbers or choices. The first choice field adds a filter and the first number adds a total. Accounts, media, external integrations and relationships between collections are outside this mode. A model can miss requirements. Check the app before relying on it.
-
-**Spending.** This path uses the lower of the checkout limit and $1 including prior sandbox spend. One Sonnet request reserves up to $0.060672 at the sandbox rates. Unresolved charges or billing conflicts pause paid builds. Unsupported or invalid designs can still consume tokens. Check **Request history** before trying again. There are no automatic paid retries. If Docker fails after a design is saved, fix Docker and use **Reopen**.
+For an existing project, open **Developer Lab**, **Saved apps**, then **Reopen**. Docker rebuilds the original project with its local records and issues a private preview link. This works without a provider connection. Select **Stop app** before returning to the builder.
 
 **Storage.** Use fictional data only. Keep private links and project folders to yourself. Identical designs share records. The design (`spec.json`), generated code (`source/`) and record snapshot (`.data/current.json`) are unencrypted under `.factorium/developer-sandbox/apps/<id>/`. PostgreSQL runs in a disposable container. Successful writes update the snapshot. Stop the app before backing up or removing its entire project folder. Reopening checks the generated files against the current templates and stops on a mismatch. Keep edits in a separate copy. Removing a project does not reset spending.
 
@@ -139,33 +141,11 @@ The checkout keeps up to 12 encrypted Manual revisions for seven days by default
 
 ### Run with agents
 
-Use a local Docker worker and connect one direct Anthropic or OpenAI model. Choose **Run with agents** in Module lab. The SSH worker supports Manual only. Try a simple note such as “I want to journal my mood and see how I’ve been feeling lately.” Factorium can choose labels, button order and test examples. **Include discovery before building** starts checked.
-
-| Step | What to look for |
-|---|---|
-| Intake | A brief, assumptions and up to three acceptance examples. An unclear or unsupported request can stop here. |
-| Market | A plausible alternative and an opportunity for the prototype. |
-| User research | A likely user need and a suggested usability test, informed by Market. |
-| Feasibility | A recommendation or a decision to stop before generating code. |
-| Frontend | Generated JavaScript that uses the brief, examples and discovery findings. |
-| Local checks | Source validation followed by isolated Docker tests. |
-| QA and code review | Separate assessments of the same revision. Problems can return to Frontend. |
-
-Discovery uses three additional model turns. Treat findings as hypotheses. These agents have no web searches, customer interviews or current market data. Select a discovery node on the agent map to read its findings. Uncheck discovery for a quick prototype that goes directly from Intake to Frontend. The preview requires room for the chosen path and both reviews.
-
-This sandbox builds a text and button module with a fixed layout and in-memory state. Backend, UX/UI design and publishing stay idle. The wider reference workflow lets Frontend and Backend start after the same engineering approval. Integration waits for both. Native apps, network access and audio recording are outside the module profile.
-
-1. Set the budget, repair count, source limit and minutes. **Correct malformed replies and shorten oversized code within the same limits** starts checked. Uncheck it to disable paid retries for response format and size. Choose **Review workflow** to check the built-in starter in local Docker and preview the grant without a provider call. Check your idea, any selected revision, model, endpoint, maximum cost and run limits. Expand **First request, templates and data scope** to inspect the request. Choose **Cancel** or press Escape to close the preview without starting a run. All selected roles use the connected model. Later requests can include generated source, examples, validation guidance, observations and findings. Their exact wording depends on earlier replies. Use Manual if you need to see each request before it leaves your computer.
-2. **Approve and start** authorizes automatic local execution and up to $1, ten minutes, three repairs and thirteen model calls. The single-use preview expires in five minutes. The first round reserves seven calls with discovery or four without it. Each complete repair round needs three calls for generation, QA and review. If code fails before Docker, Factorium skips both reviews for that revision. The preview shows the repair ceiling and, when lower, how many full repair rounds fit at maximum cost before corrections. Saved calls and lower actual charges can make more attempts possible within the original approval. Check the [spending rules](#account-for-spending) before approving.
-3. Hover over a role or focus it with the keyboard for status, task and recorded usage. Escape dismisses the preview. Click, tap or press Enter to keep its details below the map. **Follow run** resumes following the latest step. Dotted paths show the reference workflow. Solid arrows come from the current run. The agent label changes to **Correcting reply** while retrying, **Recovered** on a successful correction or **Reply rejected** when validation fails again. Hover or focus for the issue and select the role to read the details. Arrows from Local checks or Code review back to Frontend show code repairs. The intake analyst turns a product idea into a brief and up to three testable examples. It can ask a question or stop for unsupported work. When enabled, discovery runs before the frontend engineer builds a candidate. Factorium validates its JavaScript before Docker replays up to three examples twice with different clocks, comparing each state and screen. QA and code review assess the same revision independently. A failed check can trigger repair even when both reviewers pass. An actionable reviewer finding can also trigger repair after passing checks. Every replacement must pass source validation before replay and fresh reviews.
-4. **Stop run** prevents further work. A sent request may still be billed. Closing or refreshing a tab leaves the server working within the grant. Reopen the private launch link to see the latest state. If the server restarts, use its new link and check the balance and history before another approval. The server never resumes a lost run. Resolve unconfirmed charges before continuing.
-5. **Verified locally** means the checks and reviews passed for the displayed revision. It grants no acceptance, publishing or deployment authority. **Try revision** opens that source in the manual workspace and runs it locally. For a journal, try several moods and compare the display against the chosen examples and your intended behavior. If the workflow stops, inspect the reason, findings and request history. Choose **Compare revisions** or select an earlier revision as the base for a newly approved workflow.
-
-The server keeps one workflow in memory for up to 15 minutes after it ends. **Clear run**, replacement, disconnect or shutdown remove that run sooner. **Download revision** saves the selected source explicitly. Downloads and copies opened in Manual are separate from the workflow. The spending ledger keeps separate content-free request diagnostics.
+The old module workflow and single-request personal app creator now share [Build an app](#plan-an-app). New builds always start with a new quote. Earlier modules retain their original interface, evidence and history. You can still inspect them or test their source in Manual.
 
 ### Inspect a saved workflow
 
-In **Run with agents**, open **Browse runs** and **Inspect run**. You can do this after restarting the local server without reconnecting a provider. Use the diagnosis and execution timeline to find the last stage, validation rule, original line and column, suggested fix, repeated errors, timing and recorded cost. Expand the brief and discovery results or the saved tests and assessments. Select a revision to see its source. **Compare saved revisions** shows the changes from its predecessor.
+In **Developer Lab**, choose **Module history**, then open **Browse runs** and **Inspect run**. You can do this after restarting the local server without reconnecting a provider. Use the diagnosis and execution timeline to find the last stage, validation rule, original line and column, suggested fix, repeated errors, timing and recorded cost. Expand the brief and discovery results or the saved tests and assessments. Select a revision to see its source. **Compare saved revisions** shows the changes from its predecessor.
 
 **Replay offline** checks a finished revision against its saved tests using the current validator and local Docker worker. Invalid code stops before Docker. A change to the worker is flagged. Replay requires the local dependencies and pinned image. It makes no model requests, changes no balance and grants no approval. The result is separate from the original. A missing or interrupted result is never counted as a pass.
 
@@ -182,61 +162,22 @@ For authorized local diagnostics, use the [history commands and API](development
 Use the two-sheet icon beside an output to copy just that item as plain text. Hover for its name or focus it and press Enter or Space. A check mark confirms success. If the browser blocks access, use your device’s Copy command in the **Copy manually** dialog.
 
 - **Revision** shows a formatted preview when available. **Show original** reveals the generated file. Copy and download always use the original source. In **Compare revisions** each side has its own copy button.
-- **Run with agents** lets you copy the intake brief, handoffs, check results, QA and code reviews as JSON. Validation messages and the outcome copy as text. Open **Inspect rejected reply** first to copy that reply.
+- For a loaded earlier run, **Module history** lets you copy the intake brief, handoffs, check results, QA and code reviews as JSON. Validation messages and the outcome copy as text. Open **Inspect rejected reply** first to copy that reply.
 - **Manual** lets you copy the agent’s visible response, workspace source, preview result, inspected text including local edits, and individual request diagnostics. The preview icon copies the current screen. The icon by **Download source** copies the code.
 
 Copying requires no model call. A clipboard copy can survive clearing the run and may sync to other devices. Check the contents before pasting into a shared tool.
 
 ### How intake handles missing details
 
-Describe the behavior you want. You can leave the button wording and order open. Intake can choose defaults within the fixed text-and-button layout and list its choices under **Intake assumptions**. Frontend, QA and the code reviewer receive the same brief. If the core behavior is unclear, intake can ask a question. To change an assumption, stop the run and include your preference in a fresh request.
-
-Each example starts on the initial screen. **Presses** are the taps a user makes in order. Repeated taps count. **Buttons** are the distinct labels visible after those taps, in display order. They can change between screens. For a counter, one example could check that Add and Reset are visible before any taps. Another could press Add twice and check that the total is 2. A text check can stand alone when the exact buttons do not matter.
-
-Factorium reads the earlier list format and normalizes capitalization and surrounding spaces in the field and comparison names locally. It preserves label spelling, repeated taps and expected text. These formatting fixes use no extra model call. An empty or duplicate button list needs a corrected reply. Factorium never fills in a missing expectation on the agent’s behalf.
+For new builds, inspect the proposed assumptions and examples in **Build an app**. Questions appear when a choice affects the result. Earlier module runs can contain assumptions about button names and order.
 
 ### Source size and retries
 
-**Source limit** applies to the whole module, including any starting revision. Choose 1,024, 2,048, 4,096 or 8,192 bytes. The default is 8,192. The approval shows the maximum spend and selected limit. Each revision shows the accepted UTF-8 byte count. A character can use several bytes.
-
-When a complete module exceeds the limit, Factorium first tries to remove redundant spaces and tabs locally. It keeps quoted text, token boundaries and line breaks intact. It skips uncertain cases such as template literals and comments. If the result fits, the revision shows the original size too. Checks, reviews, copies and downloads use the accepted source. The formatted preview can look longer.
-
-If the module still exceeds the limit, **Handoffs** shows `candidate_size` with the submitted size, limit and required reduction. When enabled, one paid **Shorten code** retry per workflow can ask Frontend to regenerate the complete module with that guidance. This uses the original task inputs. It shares the time, call and spending limits. A single turn can have either a size retry or a format correction. A second oversized reply stops the run. Check **Size retries** separately from **Corrections** and **Repairs**.
-
-The byte limit is an upper bound. A model can run out of tokens earlier. A large brief, escaped code or review history can also exceed the request limit. Factorium stops if a request cannot fit. It never cuts the module to size. Simplify the request or start a fresh workflow with a smaller base.
+Historical modules could use up to 8,192 UTF-8 bytes of source. A size rejection in an older run applies to the module response. Full-stack builds use separate typed decisions and local templates.
 
 ### Response corrections and code repairs
 
-Factorium first trims surrounding whitespace from descriptive prose and removes exact duplicate assumptions and exclusions, keeping the first occurrence in order. It also standardizes clear code locations, such as `view()` to `view` and `app.mjs:L1` to `app.mjs:1` when the line exists. **Text cleaned locally** marks these changes. They cost nothing and work even if paid corrections are off. Distinct statements are never cut to fit. Repeated taps, button labels, expected text, observed results and finding IDs keep their exact values. Generated code has [separate size checks](#source-size-and-retries).
-
-| Agent | Descriptive limits in UTF-8 bytes |
-|---|---|
-| Intake | Intent 1,024. Up to eight distinct assumptions and eight exclusions, 320 each. |
-| Market, Research and Feasibility | Finding 1,024 and recommendation 768 per agent. |
-| Frontend | The approved source limit, up to 8,192. |
-| QA and Code review | Up to three findings per assessment. Category 96, observed 512, fix 768 and test 512. Exact expected text stays at 256. |
-
-A **response correction** asks the same agent to return valid JSON for the same task. It uses the approved inputs and a field or format instruction. If a finding measures 1,060 UTF-8 bytes after local cleanup, the instruction identifies the 1,024-byte limit and asks for a reduction of at least 36 bytes. List errors report item counts. Factorium never sends the rejected response back to the model. This can happen during intake, discovery, generation, QA or review, including during a repair. A correction consumes a paid call and time. It never creates a new revision by itself.
-
-A **code repair** asks the frontend engineer for a new revision using the previous source and the reason it failed. Set **Repairs** to zero to disable this. The correction checkbox controls format and size retries independently.
-
-For example, a ten-call workflow with discovery can spend four calls on planning, one on generation and one on a response correction. If code fails before Docker, four calls remain. Frontend can try twice if the first repair also fails before Docker, leaving two calls for QA and review. Before each send, Factorium checks the remaining calls, time and budget needed to finish verification. If any are insufficient, the run stops. No retry increases your approved limits.
-
-When **Local checks** shows **Code rejected**, select the revision to see the rule, line and column. The rejected code never runs in Docker. If a repair is available, the frontend engineer receives the exact parent source and a short excerpt around the error. Follow the repair strategy in **Handoffs** or **Run history**.
-
-- A line break inside a quoted string produces `string_line_break`. For a newline, write `\n` in JavaScript and `\\n` in the JSON source field. A plain separator also works when the layout allows it.
-- A semicolon between object properties produces `unexpected_semicolon` when the parser expects a comma. Check the final property and the closing brace too.
-- The parser reports the first error. Fixing it can reveal another issue. If a rule recurs on a changed revision, Factorium asks Frontend to simplify the affected expression. Submitting the same source again stops the loop. **Revalidated** means the replacement reached QA. Check the replay results and both assessments before relying on it.
-
-**QA and code review** assess the same revision independently. Each receives a list of valid evidence IDs. A finding can cite its matching observation, such as `AC1` for the first test, or a reported `interface` or `replay` failure. The label `inferred` identifies a deduction. An invalid location or unsupported citation is a problem with the assessment. It does not by itself mean the app failed a test.
-
-- **Final correction** allows a second paid attempt when the same eligible formatting rule fails again. QA and code review can also correct a different formatting issue on that attempt. For example, a reviewer can correct a location and then an evidence reference. Both attempts use the same revision and test results.
-- Corrections must preserve each blocker’s criterion, action sequence and exact expected result. A changed blocking decision or a missing blocker stops the run for review. Check **Handoffs** for `decision_changed` or `ambiguous_assessment`.
-- The workflow allows up to four corrections in total. An incorrect button sequence or invalid verdict cannot authorize a second correction. The separate source-size retry remains limited to one per workflow. Time, funds and the calls needed for verification may reduce these limits. Setting repairs to zero still allows corrections if selected.
-- Factorium only corrects a completed, metered reply that fails an eligible validation rule. If a formatting correction changes an explicit request for clarification, unsupported outcome, feasibility block or negative reviewer verdict, the run stops for review. It stops on unconfirmed usage, connection failure, refusal, truncation, unsafe text or a failed worker. A question, an unsupported request or a conflicting requirement needs your decision.
-- Check **Handoffs** and **Request history** for the validation code and guidance. For example, `brief_comparison` means intake must use `equals` or `contains`. `brief_buttons_empty` means the expected screen has no buttons. `brief_buttons_duplicate` identifies the two positions with the same label. Only the press sequence may contain repeats. An older `brief_labels` entry may lack those details. Older `workflow_output` and `brief_text` records cannot identify the failed field. A stopped workflow requires a fresh approval. **Not sent** means the next request exceeded the serialized context limit before any funds were reserved for that step. A smaller starting module or shorter brief can help.
-
-Under **Handoffs**, choose **Inspect rejected reply** on a failed turn to see screened text. **Hide reply** closes the viewer. Inspection is read-only and free. The sandbox keeps eligible rejected text in memory with the current run, up to 24,576 bytes for a complete frontend reply and 8,192 bytes for other replies, for at most 15 minutes after the run ends. **Clear run**, starting another run, disconnecting or shutting down removes the server copy sooner. Avoid sharing the screen while inspecting. Unsafe, unscreenable, unmetered, refused and truncated replies are unavailable. Request history keeps the rule and field when available, without the reply.
+Earlier module histories distinguish response corrections, local checks and code repairs. A correction requested a replacement for an invalid reply. A repair changed the implementation. The [verified app workflow](#try-a-verified-version) has its own spending and repair allowance. Reopening history never retries a provider call.
 
 ### Diagnose and recover a reply
 
@@ -258,7 +199,7 @@ If **Paid requests paused** appears with an amount held, look for the reason, mo
 | `timeout` | An older record lacks the stage. |
 | `transport` | The connection ended without a complete reply. |
 
-Manual requests have a 90-second total limit. In **Run with agents**, the HTTP client has 29 seconds within the 30-second call deadline so the workflow can record the reason. Both limits include connection setup.
+Manual requests have a 90-second total limit. For app workflows, the HTTP client has 29 seconds within the 30-second call deadline so the workflow can record the reason. Both limits include connection setup.
 
 Open **Request history** below **Agent response** for the latest 20 attempts. Each reservation is recorded before dispatch. A completed attempt shows the role, model, time, HTTP status and stop reason when available, failure category, and accounting outcome. An interruption can leave an unconfirmed entry. Older reservations may have no details. History survives restart in the local balance file and excludes provider identifiers, prompts, keys, source and answer text. Discarding the reply leaves that record intact. Check a provider log only if you need information the local record cannot establish, such as whether an interrupted delivery was billed.
 
@@ -270,7 +211,7 @@ Inspection and rechecking cost nothing. They make no provider call and leave the
 
 ### Account for spending
 
-The sandbox uses standard USD rates per million input and output tokens. Each call reserves up to 16,384 input tokens. The output allowance is 3,072 tokens for Frontend in **Run with agents** and 768 for other roles, Manual and Personal app. Factorium calculates the maximum using $3 and $15 for [Claude Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview), or $0.75 and $4.50 for [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Check current provider pricing before approval. Provider billing, other clients and cloud infrastructure costs are separate.
+The sandbox uses standard USD rates per million input and output tokens. Each call reserves up to 16,384 input tokens. The output allowance is 768 tokens for Manual and app workflow calls. Earlier module workflows allowed 3,072 tokens for Frontend. Factorium calculates the maximum using $3 and $15 for [Claude Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview), or $0.75 and $4.50 for [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Check current provider pricing before approval. Provider billing, other clients and cloud infrastructure costs are separate.
 
 The default limit is $1 per checkout. Disconnect and reconnect to change it up to $100. The limit, spent amount, outstanding reservation and its identifier persist in `.factorium/developer-sandbox/balance.json`. Switching models or restarting preserves the total. Only one sandbox can run in a checkout.
 

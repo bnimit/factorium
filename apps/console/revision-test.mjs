@@ -126,6 +126,7 @@ export async function revisionBrowser(browser) {
           assert.equal(readFileSync(await file.path(), "utf8"), text);
         };
         await page.goto(url);
+        if (restart) await btn("Developer Lab").click();
         if (!restart) {
           await expectSource(changed);
           await page.reload();

@@ -2,7 +2,7 @@
 
 [![Factorium build](https://github.com/bnimit/factorium/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/bnimit/factorium/actions/workflows/build.yml)
 
-Start with a rough idea, choose a first set of features and review a release plan. Try a local preview for lending, booking or task tracking. In the [local studio](docs/products.md#build-and-open-a-local-app), build a working mood journal or bill splitter from signed examples. With [Personal app](docs/ai.md#build-a-personal-app), turn one short note into a working local record keeper using your Anthropic API key. The visual workflow shows 20 roles, their handoffs and the decisions waiting for you.
+Start with a rough idea, choose a first set of features and review a release plan. Try a local preview for lending, booking or task tracking. In the [local studio](docs/products.md#build-and-open-a-local-app), build a working mood journal or bill splitter from signed examples. With [Build an app](docs/ai.md#plan-an-app), turn one short note into a working local record keeper using your Anthropic API key. The visual workflow shows 20 roles, their handoffs and the decisions waiting for you.
 
 **v0.1 · Local preview** · [Try the demo](#quick-start) · [Developer Sandbox](docs/ai.md#developer-sandbox) · [How it works](#operating-model) · [Explore the engineering pilot](docs/engineering.md)
 
@@ -17,7 +17,7 @@ Start with a rough idea, choose a first set of features and review a release pla
 ```mermaid
 flowchart TD
     A[Save an idea locally] --> P[Optional private feature list]
-    DA[Plan an app · opt-in developer session] --> DB[Choose discovery, sketch, source or verification]
+    DA[Build an app · local developer session] --> DB[Choose discovery, sketch, source or verification]
     DB --> DC[Review hypotheses and feasibility]
     DC --> DD[Resolve scope and acceptance examples]
     DD --> DE[Inspect or revise an interactive sketch]
@@ -34,11 +34,6 @@ flowchart TD
     DL -->|Host confirms both assessments| DN[Release under the selected approval policy]
     DN --> DO[Try a private preview and accept explicitly]
     DO --> DP[Reopen locally or request a change on a copy]
-    PA[Personal app in Developer Sandbox] --> PB[Describe one collection and approve one Anthropic request]
-    PB --> PC[Check the proposed fields and layout automatically]
-    PC --> PD[Generate and test React and Rust in Docker]
-    PD --> PE[Open the app with local PostgreSQL]
-    PE --> PF[Save records and reopen without a model call]
     TR[Confirm a note in Guided discovery] --> TS[Review scope, examples and sketch]
     TS --> TW[Inspect roles and approve local checks]
     TW -->|Local studio| LS[Approve the engineering plan and local build]
@@ -156,15 +151,15 @@ To try an approved change, start `./tools/local-app studio` and [build a journal
 
 ### Plan, verify and open an app
 
-[Plan an app](docs/ai.md#plan-an-app) turns a short note into a brief, acceptance examples and an interactive sketch. Try the fixed offline example or approve a direct Anthropic session. Select **Build and verify a local app** to generate a React, Rust and PostgreSQL project, run browser and database checks, and request separate QA and review assessments. After release, choose **Start preview** and **Open app**. You can accept a working version and request a change on a copy.
+With Docker running, follow [sandbox setup](docs/ai.md#developer-sandbox), run `./tools/local-app prepare` once and start `./tools/developer-sandbox`. Open the private link. In **Build an app**, try “I want a reading journal to track my books and short reviews.” Use a direct Anthropic key for your own fictional idea. The [offline rehearsal](docs/ai.md#plan-an-app) uses a fixed garden diary and no key.
 
-### Build your own record keeper
+**Collaborative** asks you to review the proposal and sketch before engineering. **Fully autonomous** proceeds within the approved scope. **Supervised** also asks for decisions on requirements, design, the build contract, repairs and release. All three require a spending decision before sending requests. Keep **Build and verify a local app** selected for a template-based React client, Rust API and PostgreSQL database.
 
-Run `./tools/local-app prepare` once with Docker Desktop running, then `./tools/developer-sandbox`. Open **Personal app**, connect Anthropic and try “I want a reading journal to track my books and short reviews.” Choose **Review app**, check the maximum and select **Approve & build**. When testing finishes, select **Open app**. [See what stays on your computer and how to reopen it](docs/ai.md#build-a-personal-app).
+Follow the handoffs in the agent map. After verification, choose **Start preview** and **Open app**. Try the app before accepting it. You can [request changes on a copy](docs/ai.md#change-an-accepted-app) and restore the prior version if neither copy has newer writes.
 
 ### Try a real agent
 
-Run `./tools/developer-sandbox` after [setting up the sandbox](docs/ai.md#developer-sandbox). Open the private link printed in your terminal. Load a water tracker without a key or approve an Anthropic or OpenAI request to build a small interactive module. You can run the module in local Docker or [send it to a dedicated cloud worker](docs/ai.md#use-a-cloud-worker). For a local Docker workflow, choose [Run with agents](docs/ai.md#run-with-agents) to approve a capped sequence of intake, market and user research, feasibility, generation, automatic checks, QA and code review. The research steps produce hypotheses without external searches or interviews. Disable discovery to go straight from intake to a prototype. Intake can choose labels and button order when you leave them open. Review those choices under **Intake assumptions**. Choose a [source limit](docs/ai.md#source-size-and-retries) up to 8 KiB and check each revision’s byte count. If the source fails validation before Docker, the map shows the rule and the handoff back to the frontend engineer. The engineer receives a short excerpt around the error and a different repair strategy if the rule fails again. Calls saved by skipping reviews of invalid code can fund additional repairs within the approved limits. Hover over an agent to see its current task. Follow handoffs, inspect screened rejected replies and compare revisions. Factorium trims descriptive text and removes duplicate assumptions locally. QA and code review receive evidence IDs for the exact revision they assess. Corrections must preserve blocking findings. Optional [response corrections](docs/ai.md#response-corrections-and-code-repairs) and code repairs share one approved limit. The handoff history distinguishes free cleanup, paid corrections and code repairs. Manual remains the default.
+Choose **Developer Lab** for Manual requests to Anthropic or OpenAI. Try a water tracker without a key or approve a small interactive module. Run the module in local Docker or [use a dedicated cloud worker](docs/ai.md#use-a-cloud-worker). **Module history** keeps earlier agent runs accessible. **Saved apps** reopens [earlier personal projects](docs/ai.md#build-a-personal-app) with their original records.
 
 Manual **Build** saves generated source locally. [Revision history](docs/ai.md#recover-and-test-a-manual-build) restores it after a restart, compares changes and keeps the last passing version visible. Add expectations before approving a change to run regression checks automatically in local Docker.
 

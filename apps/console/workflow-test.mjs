@@ -746,12 +746,23 @@ export async function discoveryBrowser(browser, url) {
   const btn = (name) => page.getByRole("button", { name, exact: true });
   try {
     await page.goto(url);
-    await page.getByRole("heading", { name: "Plan an app" }).waitFor();
+    await page.getByRole("heading", { name: "Build an app" }).waitFor();
+    assert.equal(
+      await page.getByLabel("Work to approve").inputValue(),
+      "verify",
+    );
+    await page.getByLabel("Work to approve").selectOption("proposal");
     await btn("Review cost").click();
     await btn("Start rehearsal").click();
     assert.equal(calls[0].autonomy, "collaborative");
     assert.equal(calls[1].quote, "quote");
     await page.getByText(question.consequence, { exact: true }).waitFor();
+    await btn("Go to decision").click();
+    assert(
+      await page
+        .locator("#build-decision")
+        .evaluate((e) => e === document.activeElement),
+    );
     await btn("Other").click();
     await page.getByLabel("Your answer").fill("Keep two");
     await btn("Use your recommendation").click();
@@ -783,6 +794,17 @@ export async function discoveryBrowser(browser, url) {
     assert.equal(await btn("Approve proposal").count(), 0);
     await btn("Stop").click();
     await page.getByText("Stopped", { exact: true }).waitFor();
+    run = {
+      ...run,
+      revision: 14,
+      state: "failed",
+      reason: "local_checks_failed",
+      gate: null,
+    };
+    const failed = page.locator('.build-node[data-stage="local_checks"]');
+    await failed.getByText("Error").waitFor();
+    await failed.click();
+    await page.locator(".build-proof [role=alert]").waitFor();
     assert.deepEqual(errors, []);
     console.log(
       "PASS discovery, recommendation, feedback, sketch states and stop",
@@ -824,7 +846,7 @@ export async function discoveryJourney(browser, dir) {
         { signal: AbortSignal.timeout(10000) },
       );
       await page.goto(line.split(" ").at(-1));
-      await page.getByRole("heading", { name: "Plan an app" }).waitFor();
+      await page.getByRole("heading", { name: "Build an app" }).waitFor();
       if (mode !== "collaborative") {
         await btn("Reconnect rehearsal").click();
         await btn("Disconnect").waitFor();
@@ -924,8 +946,9 @@ export async function discoveryJourney(browser, dir) {
             })
             .click();
         }
-        if (mode === "supervised")
-          await page.getByLabel("Work to approve").selectOption("build");
+        await page
+          .getByLabel("Work to approve")
+          .selectOption(mode === "supervised" ? "build" : "proposal");
         await btn("Review cost").click();
         await btn("Start rehearsal").click();
         if (mode === "supervised") await btn("Approve requirements").click();

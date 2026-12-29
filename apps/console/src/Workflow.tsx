@@ -54,6 +54,7 @@ type Quote = {
   scope: { endpoint: string; tariff: { model: string } };
 };
 type Props = {
+  historyOnly?: boolean;
   s: Snapshot;
   api: <T>(data: object) => Promise<T>;
   connected: boolean;
@@ -389,6 +390,7 @@ function RejectedReply({
   );
 }
 export function Workflow({
+  historyOnly = false,
   s,
   api,
   connected,
@@ -540,7 +542,7 @@ export function Workflow({
           {error}
         </div>
       )}
-      {(!hasRun || draft) && !active && (
+      {!historyOnly && (!hasRun || draft) && !active && (
         <section className="wf-form">
           <h2>
             {base ? "Revise version " + base.revision : "Start with an idea"}
@@ -785,9 +787,11 @@ export function Workflow({
                     .filter(Boolean)
                     .join(" · ")}
                 />
-                <button disabled={pending} onClick={() => choose()}>
-                  New idea
-                </button>
+                {!historyOnly && (
+                  <button disabled={pending} onClick={() => choose()}>
+                    New idea
+                  </button>
+                )}
                 <button
                   disabled={pending}
                   onClick={() =>
@@ -1228,12 +1232,14 @@ export function Workflow({
                 Try revision {chosen.revision}
               </button>
             )}
-            <button
-              disabled={active || lost || pending}
-              onClick={() => choose(chosen)}
-            >
-              Use revision {chosen.revision} as base
-            </button>
+            {!historyOnly && (
+              <button
+                disabled={active || lost || pending}
+                onClick={() => choose(chosen)}
+              >
+                Use revision {chosen.revision} as base
+              </button>
+            )}
             <button
               onClick={() => {
                 const url = URL.createObjectURL(

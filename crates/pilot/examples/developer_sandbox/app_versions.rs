@@ -139,7 +139,7 @@ impl Session {
             .collect()
     }
     pub(crate) fn verified_versions(&self) -> Result<Value> {
-        Ok(json!(self.versions()?.iter().map(|v|json!({"run":v.current.run,"revision":v.current.revision,"project":v.current.project,"source":v.current.source,"rollback":v.previous.is_some()})).collect::<Vec<_>>()))
+        Ok(json!(self.versions()?.iter().map(|v|json!({"run":v.current.run,"revision":v.current.revision,"project":v.current.project,"source":v.current.source,"previous":v.previous.as_ref().map(|p|&p.source),"rollback":v.previous.is_some()})).collect::<Vec<_>>()))
     }
     fn version(&self, id: &str, revision: u64) -> Result<Version> {
         self.versions()?

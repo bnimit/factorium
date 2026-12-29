@@ -1,0 +1,171 @@
+.plan main {
+  grid-template-columns: minmax(0, 1fr);
+}
+.build-board,
+.build-map {
+  min-width: 0;
+}
+.build-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 16px;
+  margin: 22px 0 26px;
+  font-size: 13px;
+  color: #535e70;
+}
+.build-numbers b {
+  display: block;
+  color: #141821;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+.build-controls {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 14px 0;
+}
+.build-controls h2 {
+  margin: 0 auto 0 0;
+}
+.build-controls strong {
+  color: #1844b3;
+  font-size: 14px;
+  margin-right: 12px;
+}
+.build-scroll {
+  overflow: auto;
+  border: 1px solid #e3e6ed;
+  border-radius: 12px;
+  background: radial-gradient(#d6dce8 0.85px, transparent 1px) 0 0/18px 18px
+    #fcfdff;
+}
+.build-track {
+  position: relative;
+  width: 992px;
+  height: 324px;
+  margin: auto;
+}
+.build-track > svg > path {
+  stroke: #bdc5d4;
+  stroke-dasharray: 4 4;
+  fill: none;
+  stroke-width: 1.5;
+}
+.build-track > svg > path.traversed {
+  stroke: #435168;
+  stroke-dasharray: none;
+}
+.build-track > svg > path[data-live="true"] {
+  stroke: #ef3d1f;
+  stroke-width: 2.5;
+  stroke-dasharray: 6 4;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .build-track > svg > path[data-live="true"] {
+    animation: app-transfer 0.8s linear infinite;
+  }
+}
+@keyframes app-transfer {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+.build-slot {
+  position: absolute;
+}
+.plan .build-node {
+  width: 152px;
+  height: 54px;
+  padding: 6px 9px;
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: #111d33;
+  background: color-mix(in srgb, var(--team) 10%, white);
+  border: 1px solid color-mix(in srgb, var(--team) 47%, white);
+  border-radius: 9px;
+  font-size: 14px;
+}
+.build-node svg {
+  width: 26px;
+  flex: none;
+  stroke: color-mix(in srgb, var(--team) 78%, #111d33);
+  stroke-width: 1.8;
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.plan .build-node small {
+  display: block;
+  font-size: 12px;
+  color: #435168;
+  font-weight: 500;
+}
+.plan .build-node[aria-pressed="true"],
+.build-node:focus-visible {
+  outline: 2px solid #19283e;
+  outline-offset: 2px;
+}
+.plan .build-node[data-state="Error"] {
+  background: #fff1f2;
+  border-color: #bf1836;
+  color: #bf1836;
+}
+.plan .build-node[data-state="Your decision"] {
+  background: #fff4ce;
+  color: #764000;
+}
+.build-caption {
+  position: absolute;
+  left: 640px;
+  top: 190px;
+  right: 32px;
+  padding: 14px;
+  background: white;
+  border-left: 3px solid #7641f4;
+}
+.plan .build-caption p {
+  margin-bottom: 0;
+}
+.build-board details,
+.build-history {
+  padding: 12px 0;
+  border-bottom: 1px solid #e3e6ed;
+}
+.build-proof pre {
+  white-space: pre-wrap;
+  max-height: 280px;
+  overflow: auto;
+}
+.idle-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 4px;
+}
+.plan .estimate {
+  font-variant-numeric: tabular-nums;
+}
+.plan-modes button[aria-pressed="true"] {
+  box-shadow: inset 0 3px #7641f4;
+}
+@media (max-width: 650px) {
+  .build-controls strong {
+    order: 2;
+    flex-basis: 100%;
+  }
+  .plan .bar {
+    gap: 7px;
+  }
+  .plan .bar > span {
+    order: 3;
+    font-size: 12px;
+  }
+}

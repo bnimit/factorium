@@ -182,6 +182,7 @@ struct Running {
     id: String,
     child: Child,
     messages: mpsc::Receiver<String>,
+    ready_at: Option<Instant>,
     stage: String,
     url: Option<String>,
 }
@@ -267,6 +268,7 @@ impl State {
             id: id.to_string(),
             child,
             messages: rx,
+            ready_at: None,
             stage: "Preparing project".into(),
             url: None,
         });
@@ -309,7 +311,7 @@ impl State {
             } else {
                 "building"
             };
-            return json!({"state":stage,"stage":r.stage,"url":r.url,"id":r.id,"projects":projects});
+            return json!({"state":stage,"seconds_left":r.ready_at.map(|t|900u64.saturating_sub(t.elapsed().as_secs())),"stage":r.stage,"url":r.url,"id":r.id,"projects":projects});
         }
         json!({"state":"idle","failure":self.failure,"projects":projects})
     }
@@ -325,6 +327,7 @@ impl State {
                         && key.len() == 64
                         && key.bytes().all(|c| c.is_ascii_hexdigit())
                     {
+                        r.ready_at = Some(Instant::now());
                         r.url = Some(msg)
                     }
                 } else if matches!(

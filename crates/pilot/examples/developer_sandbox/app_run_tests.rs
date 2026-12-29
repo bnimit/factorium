@@ -368,6 +368,8 @@ async fn app_run_segment_and_decision_fencing() -> Result<()> {
     stale["operation"] = json!(nonce());
     assert!(f.send(stale).await.is_err());
     let paused = f.send(command(&design, "pause")).await?;
+    assert_eq!(paused["can_switch"], true);
+    assert_eq!(paused["call_ceiling"], 60672);
     let mut switch = command(&paused, "switch");
     switch["autonomy"] = json!("collaborative");
     let switched = f.send(switch).await?;
@@ -1084,11 +1086,31 @@ async fn app_run_build_collections() -> Result<()> {
         sketch["populated"] = json!(title);
         sketch["layout"] = json!(if example == "stock" { "grid" } else { "list" });
         *f.overrides.lock().await = json!({"product":brief,"design":sketch});
-        let q=f.send(json!({"op":"preview","scope":"build","limit":1000000,"autonomy":"fully_autonomous","note":title})).await?;
+        let verify = example == "stock" && env::var("PERSONAL_DOCKER_TEST").as_deref() == Ok("1");
+        let scope = if verify { "verify" } else { "build" };
+        let q=f.send(json!({"op":"preview","scope":scope,"limit":1000000,"autonomy":"fully_autonomous","note":title})).await?;
         f.send(start(&q)).await?;
         f.release.notify_one();
-        let v = f.wait_for("blocked").await;
-        assert_eq!(v["reason"], "candidate_generated");
+        if verify {
+            let mut done = false;
+            for _ in 0..600 {
+                let v = f.app.session.lock().await.apps.status();
+                if v["state"] == "ready" {
+                    assert_eq!(v["calls"], 10);
+                    assert_eq!(v["calls_left"], 0);
+                    assert_eq!(v["turns"].as_array().unwrap().len(), 10);
+                    assert_eq!(v["checks"]["measurements"].as_array().unwrap().len(), 2);
+                    done = true;
+                    break;
+                }
+                ensure!(v["state"] == "running", "unexpected state {}", v["reason"]);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            ensure!(done, "stock verification timeout");
+        } else {
+            let v = f.wait_for("blocked").await;
+            assert_eq!(v["reason"], "candidate_generated");
+        }
         let spec = f
             .app
             .session

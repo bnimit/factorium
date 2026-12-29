@@ -393,6 +393,13 @@ impl Checkpoint {
             .context("brief")?
             .answers(values)
     }
+    fn can_switch(&self) -> bool {
+        self.phase == Phase::Paused
+            && self.pending.is_none()
+            && self.ticket.is_none()
+            && self.checks.repair.is_none()
+            && self.index() <= 6
+    }
     fn edit_subject(&self) -> Option<String> {
         if self.phase == Phase::AwaitingApproval
             && self.checks.repair.is_none()
@@ -547,6 +554,54 @@ impl Engine {
             .map(Checkpoint::view)
             .unwrap_or_else(|| json!({"state":"idle","origin":"loopback_fixture"}));
         view["cursor"] = json!(self.cursor);
+        view["call_ceiling"] = json!(tariff(CLAUDE).and_then(|rate| rate.maximum()).ok());
+        if let Some(c) = &self.current {
+            let now = if c.phase.closed() {
+                c.updated
+            } else {
+                self.now()
+            };
+            view["can_switch"] = json!(c.can_switch());
+            view["elapsed"] = json!(now.saturating_sub(c.started));
+            view["seconds_left"] = json!(c.deadline.saturating_sub(now));
+            view["turns"] = json!(c.receipts.iter().map(|r| json!({
+                "role": r.role,"time":r.time,"micros":r.micros,"valid":r.output.is_some() && !r.late
+            })).collect::<Vec<_>>());
+            view["local_client"] = json!(
+                c.pending
+                    .as_ref()
+                    .is_some_and(|p| p.role == "backend" && p.sent)
+                    && c.client_input().is_some()
+            );
+            view["repairs_left"] = json!(if c.phase.closed()
+                || c.checks.repair.is_some()
+                || c.policy.artifact(Work::HostVerdict).is_some()
+            {
+                0
+            } else {
+                c.repairs
+            });
+            let cap = match c.scope {
+                Scope::Build => 8,
+                _ => c.scope.calls() + 3 * usize::from(c.repairs),
+            };
+            let remaining = cap.saturating_sub(
+                c.progress()
+                    + if c.checks.repair.is_some() || c.policy.artifact(Work::HostVerdict).is_some()
+                    {
+                        3 * usize::from(c.repairs)
+                    } else {
+                        0
+                    },
+            );
+            view["calls_left"] = json!(if c.phase.closed() {
+                0
+            } else {
+                remaining
+                    .saturating_sub(usize::from(c.pending.is_some()))
+                    .min(MAX_CALLS.saturating_sub(c.calls()))
+            });
+        }
         view["lease"] = json!(self.lease);
         view["origin"] = json!(self.origin());
         view
@@ -688,7 +743,7 @@ impl Session {
         let mut history = Vec::new();
         for id in self.ledger.data.app_runs.keys() {
             let c = read(&self.ledger, id)?;
-            history.push(json!({"run":id,"revision":c.revision,"state":c.phase,"started":c.started,"spent":c.spent}));
+            history.push(json!({"run":id,"revision":c.revision,"project":c.project,"state":c.phase,"started":c.started,"spent":c.spent,"source":c.source().ok(),"reason":c.reason}));
         }
         Ok(json!(history))
     }
@@ -1152,9 +1207,8 @@ impl Session {
                 autonomy,
             } => {
                 let mut c = self.current_app(&run, revision)?;
-                ensure!(c.phase == Phase::Paused && c.pending.is_none() && c.ticket.is_none());
+                ensure!(c.can_switch());
                 c.command(operation)?;
-                ensure!(c.checks.repair.is_none() && c.index() <= 6);
                 c.apply(Event::Pause)?;
                 c.apply(Event::Switch(autonomy))?;
                 c.apply(Event::Resume)?;

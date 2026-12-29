@@ -118,8 +118,20 @@ async function exercise(cloud, review = false, paused = false) {
     }
     if (!cloud && !review && !paused) await discoveryBrowser(browser, url);
     if (!cloud && !review) await workflowBrowser(browser, url);
-    await page.goto(url);
+    await page.goto(!cloud && !review ? origin + "/?mode=agents" + hash : url);
     const btn = (name) => page.getByRole("button", { name, exact: true });
+    if (!cloud && !review) {
+      await page.getByRole("heading", { name: "Build an app" }).waitFor();
+      await page.getByText(/now share this workflow/).waitFor();
+      assert.equal(await page.getByLabel("Your idea").inputValue(), "");
+      assert.equal(
+        await page
+          .getByRole("button", { name: /Collaborative/ })
+          .getAttribute("aria-pressed"),
+        "true",
+      );
+      await btn("Developer Lab").click();
+    }
     if (paused) {
       const notice = page
         .locator(".message")
@@ -214,54 +226,31 @@ async function exercise(cloud, review = false, paused = false) {
         .first()
         .waitFor();
     }
-    assert.equal(await btn("Run with agents").count(), cloud ? 0 : 1);
-    if (!cloud)
+    assert.equal(await btn("Run with agents").count(), 0);
+    if (!cloud) {
       assert.equal(await btn("Manual").getAttribute("aria-pressed"), "true");
+      await btn("Module history").click();
+      await btn("Browse runs").waitFor();
+      assert.equal(await btn("Review workflow").count(), 0);
+      await btn("Saved apps").click();
+      assert.equal(await btn("Review app").count(), 0);
+      await btn("Manual").click();
+      for (const data of [
+        { action: "personal_preview", note: "Books" },
+        { action: "personal_approve", id: "old" },
+        { action: "workflow", control: { kind: "start", id: "old" } },
+      ]) {
+        const response = await page.request.post(origin + "/api", {
+          headers: { Origin: origin, "x-sandbox-token": hash.slice(1) },
+          data,
+        });
+        assert.equal(response.status(), 409);
+      }
+    } else assert.equal(await btn("Build an app").count(), 0);
     await page
       .getByLabel("API key", { exact: true })
       .fill("sk-ant-fictional-key-for-browser");
     await btn("Connect").click();
-    if (cloud) assert.equal(await btn("Personal app").count(), 0);
-    else {
-      await btn("Personal app").click();
-      assert(await btn("Review app").isDisabled());
-      const idea = "Track my reading list.";
-      await page.getByLabel("App idea").fill(idea);
-      const seen = [];
-      const intercept = async (route) => {
-        const data = route.request().postDataJSON();
-        if (!data.action.startsWith("personal_")) return route.continue();
-        seen.push(data);
-        if (data.action === "personal_preview")
-          return route.fulfill({
-            json: {
-              id: "single",
-              maximum: 60672,
-              endpoint: "https://api.anthropic.com/v1/messages",
-              body: { messages: [{ content: idea }] },
-            },
-          });
-        return route.fulfill({
-          json: {
-            problem: "unsupported",
-            reason: "Example outside local scope.",
-          },
-        });
-      };
-      await page.route(origin + "/api", intercept);
-      await btn("Review app").click();
-      await btn("Approve & build").waitFor();
-      assert.deepEqual(seen, [{ action: "personal_preview", note: idea }]);
-      assert.match(await page.locator(".personal").innerText(), /0.060672/);
-      await btn("Approve & build").click();
-      await page
-        .getByText("Example outside local scope.", { exact: false })
-        .waitFor();
-      assert.deepEqual(seen[1], { action: "personal_approve", id: "single" });
-      assert.equal(seen.length, 2);
-      await page.unroute(origin + "/api", intercept);
-      await btn("Manual").click();
-    }
     await page.getByLabel("Your request").fill("A tiny water tracker");
     await btn("Review request").click();
     await btn("Approve & send").waitFor();
@@ -498,6 +487,7 @@ async function billingExercise() {
     page.setDefaultTimeout(9000);
     await page.goto(url);
     const btn = (name) => page.getByRole("button", { name, exact: true });
+    await btn("Developer Lab").click();
     await page.getByText("1 pending · 0 matched · 0 conflicts").click();
     await page
       .getByLabel("API key", { exact: true })
@@ -528,6 +518,7 @@ async function billingExercise() {
       ),
     );
     await page.reload();
+    await btn("Developer Lab").click();
     await page.getByText("0 pending · 0 matched · 1 conflict").waitFor();
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);

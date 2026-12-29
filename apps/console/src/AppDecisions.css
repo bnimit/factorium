@@ -100,29 +100,6 @@
   font-weight: 400;
   line-height: 1.45;
 }
-.plan .plan-run ol {
-  display: flex;
-  flex-wrap: wrap;
-  padding: 0;
-  list-style: none;
-  gap: 5px;
-}
-.plan .plan-run li {
-  flex: 1 0 100px;
-  border-top: 5px solid #e3e6ed;
-  padding-top: 9px;
-  color: #535e70;
-  text-transform: capitalize;
-}
-.plan .plan-run li[data-done="true"] {
-  border-color: #7641f4;
-  color: #432494;
-}
-.plan .plan-run li[aria-current] {
-  border-color: #087df5;
-  color: #1844b3;
-  font-weight: 700;
-}
 .plan-grid {
   display: grid;
   align-items: start;
@@ -229,11 +206,6 @@
 .plan fieldset small {
   display: block;
   margin-bottom: 6px;
-}
-.plan .plan-run li[data-done="true"]:nth-child(4),
-.plan .plan-run li[data-done="true"]:last-child {
-  border-color: #087df5;
-  color: #1844b3;
 }
 @media (max-width: 600px) {
   .plan .plan-status > span {

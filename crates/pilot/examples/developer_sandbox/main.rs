@@ -484,7 +484,30 @@ async fn api(State(app): State<Arc<App>>, headers: HeaderMap, Json(command): Jso
 }
 
 async fn dispatch(app: Arc<App>, command: Command) -> Api {
+    // Only the isolated compatibility tests still create historical modules
+    // and one-call projects. Never promote a legacy quote into a build grant.
+    if !cfg!(test)
+        && matches!(
+            &command,
+            Command::PersonalPreview { .. }
+                | Command::PersonalApprove { .. }
+                | Command::Workflow {
+                    control: driver::Control::Preview { .. } | driver::Control::Start { .. }
+                }
+        )
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            "Creation has moved. Start a fresh draft in Build an app and review a new quote.",
+        ));
+    }
     if let Command::AppRun { control } = command {
+        if app.worker != LOCAL {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Use a local sandbox to build an app.",
+            ));
+        }
         return app_run::control(app, control).await.map(Json).map_err(|_| {
             (StatusCode::CONFLICT,
              "App action unavailable. Refresh the run, check billing, local dependencies and the current approval.")
@@ -667,10 +690,10 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         data["personal"] = session.personal.view(&session.ledger);
         if session.apps.enabled() {
             let p = &data["personal"];
-            let preview = json!({"state":p["state"],"stage":p["stage"],"id":p["id"],"url":p["url"],"failure":p["failure"]});
+            let preview = json!({"state":p["state"],"stage":p["stage"],"id":p["id"],"url":p["url"],"failure":p["failure"],"seconds_left":p["seconds_left"]});
             data["app_run"]["preview"] = preview;
         }
-        data["personal"]["can_build"] = json!(session.personal_budget().is_ok());
+        data["personal"]["can_build"] = json!(false);
     }
     data["worker"] = json!(app.worker);
     Ok(Json(data))
@@ -707,7 +730,9 @@ async fn main() -> Result<()> {
         return history::cli(&base, args).await;
     }
     let mut session = Session::new(Ledger::open(&base)?);
-    let direct = cfg!(debug_assertions) && env::args().skip(1).eq(["--app-run"]);
+    let direct = env::args().len() == 1
+        || env::args().skip(1).eq(["--app-run"])
+        || env::args().nth(1).as_deref() == Some("--review-file");
     if direct || (!fixture && !session.ledger.data.app_runs.is_empty()) {
         session.restore_apps(direct)?;
     }
@@ -725,8 +750,7 @@ async fn main() -> Result<()> {
     });
     let worker = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => LOCAL.to_owned(),
-        #[cfg(debug_assertions)]
-        [_] if direct => LOCAL.to_owned(),
+        [flag] if flag == "--app-run" => LOCAL.to_owned(),
         #[cfg(debug_assertions)]
         [_] if fixture => {
             app_run::launch(&mut session).await?;

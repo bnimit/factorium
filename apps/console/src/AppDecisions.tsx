@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import "./AppDecisions.css";
+import { BuildApp } from "./BuildApp";
 
 type Question = {
   topic: string;
@@ -62,9 +63,28 @@ type Version = {
   project: string;
   source: string;
   rollback: boolean;
+  previous?: string;
 };
 export type AppRun = {
   versions?: Version[];
+  project?: string;
+  elapsed?: number;
+  seconds_left?: number;
+  calls_left?: number;
+  call_ceiling?: number;
+  repairs_left?: number;
+  local_client?: boolean;
+  can_switch?: boolean;
+  turns?: { role: string; time: number; valid: boolean; micros?: number }[];
+  history?: {
+    run: string;
+    project: string;
+    started: number;
+    state: string;
+    reason: string;
+    source?: string;
+    spent: number;
+  }[];
   repairs?: number;
   checks?: {
     measurements: { width: number; contrast: number }[];
@@ -78,7 +98,13 @@ export type AppRun = {
     };
   };
   lease?: [string, number];
-  preview?: { state: string; url?: string; stage?: string; failure?: string };
+  preview?: {
+    seconds_left?: number;
+    state: string;
+    url?: string;
+    stage?: string;
+    failure?: string;
+  };
   scope?: string;
   engineering?: Engineering;
   origin: string;
@@ -128,14 +154,6 @@ type Quote = {
 };
 type API = <T>(data: object) => Promise<T>;
 const money = (n: number) => "$" + (n / 1e6).toFixed(6);
-const roles = [
-  "intake",
-  "market",
-  "research",
-  "feasibility",
-  "product",
-  "design",
-];
 const policies = [
   [
     "collaborative",
@@ -165,6 +183,8 @@ const states: Record<string, string> = {
   stopped: "Stopped",
 };
 const reasons: Record<string, string> = {
+  policy_changed:
+    "Involvement changed. Check the remaining work and cost before continuing.",
   local_checks_failed:
     "Local verification failed. The candidate cannot open. Check Docker and Chrome before trying again.",
   assessment_conflict:
@@ -505,6 +525,10 @@ function Findings({ run: r }: { run: AppRun }) {
 
 export function AppDecisions({
   run: r,
+  lab,
+  note: idea,
+  setNote,
+  oldEntry,
   model,
   balance,
   api,
@@ -513,6 +537,10 @@ export function AppDecisions({
   billingBlocked,
 }: {
   run: AppRun;
+  lab: () => void;
+  note: string;
+  setNote: (s: string) => void;
+  oldEntry: boolean;
   model: string | null;
   balance: { limit: number; spent: number; held: number; hold_id: string };
   api: API;
@@ -521,11 +549,9 @@ export function AppDecisions({
   billingBlocked: boolean;
 }) {
   const fixture = r.origin === "loopback_fixture";
-  const [note, setNote] = useState(
-    fixture ? "Keep a fictional garden diary" : "",
-  );
+  const note = fixture ? "Keep a fictional garden diary" : idea;
   const [mode, setMode] = useState("collaborative"),
-    [scope, setScope] = useState("proposal");
+    [scope, setScope] = useState("verify");
   const [quote, setQuote] = useState<Quote>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -533,6 +559,7 @@ export function AppDecisions({
     [feedback, setFeedback] = useState("");
   const [repairs, setRepairs] = useState(0);
   const [change, setChange] = useState("");
+  const [nextPolicy, choosePolicy] = useState("");
   const preview = r.preview;
   const launched = !!preview && preview.state !== "idle";
   const checks = r.checks;
@@ -550,13 +577,21 @@ export function AppDecisions({
     ready = r.state === "awaiting_approval";
   const brief = r.brief,
     fit = r.alternative;
-  const canAsk = !!model && !billingBlocked && !balance.held && !busy && !lost;
+  const canAsk =
+    (fixture ? !!model : model === "claude-sonnet-4-6") &&
+    !billingBlocked &&
+    !balance.held &&
+    !busy &&
+    !lost;
   const showAlt = fit && ["conflict", "unsupported"].includes(r.reason);
   const canEdit = !busy && !lost && r.feedback?.length < 3 && r.calls < 13;
-  const [newDraft, draft] = useState(false);
+  const [newDraft, draft] = useState(
+    oldEntry && !active && !launched && r.state !== "ready",
+  );
   const drafting = r.state === "idle" || (!active && newDraft && !r.in_flight);
   useEffect(() => {
     setEdit("");
+    choosePolicy("");
     setQuote(undefined);
     setFeedback("");
   }, [r.revision, r.run]);
@@ -623,6 +658,14 @@ export function AppDecisions({
           <span>
             {fixture ? "Offline rehearsal" : "Anthropic · Sonnet 4.6"}
           </span>
+          {!fixture && (
+            <button
+              disabled={busy || (active && !paused) || launched || !!quote}
+              onClick={lab}
+            >
+              Developer Lab
+            </button>
+          )}
           {model && (
             <button
               disabled={busy}
@@ -637,12 +680,12 @@ export function AppDecisions({
         <div className="plan-title">
           <div>
             <h1>
-              Plan an app<span>.</span>
+              Build an app<span>.</span>
             </h1>
             <p>
               {fixture
                 ? "Fixed garden example · Simulated usage only. No API key needed."
-                : "Start with a fictional idea. Choose a sketch or generate full-stack source."}
+                : "Describe one collection. Your team will plan, build and test a private web app on this computer."}
             </p>
           </div>
           <div>
@@ -652,6 +695,18 @@ export function AppDecisions({
             </strong>
           </div>
         </div>
+        {oldEntry && (
+          <p>
+            Personal app and Run with agents now share this workflow. Start with
+            a fresh approval. Find earlier work in Developer Lab.
+          </p>
+        )}
+        {!fixture && model && model !== "claude-sonnet-4-6" && (
+          <p role="alert">
+            Disconnect the Developer Lab provider and connect Anthropic Sonnet
+            4.6 for this build.
+          </p>
+        )}
         {lost && (
           <p role="alert">Connection lost. Showing the last known state.</p>
         )}
@@ -716,9 +771,15 @@ export function AppDecisions({
         {launched && r.lease && (
           <section className="plan-engineering">
             <h2>Private preview</h2>
+            {preview?.url && (
+              <p>
+                Expires in about {Math.ceil((preview.seconds_left ?? 0) / 60)}{" "}
+                min
+              </p>
+            )}
             <p>
               {preview?.url
-                ? "Available on this Mac for up to 15 minutes. Try the examples before accepting."
+                ? "Private to this computer. Try the examples before accepting."
                 : preview?.stage}
             </p>
             <div className="plan-line">
@@ -792,7 +853,10 @@ export function AppDecisions({
                   )}
                 </div>
                 {v.rollback && (
-                  <p>Restore is blocked if either version has newer records.</p>
+                  <p>
+                    Previous source {v.previous?.slice(0, 12)}. Restore is
+                    blocked if either version has newer records.
+                  </p>
                 )}
                 <label>
                   Request a change
@@ -838,7 +902,7 @@ export function AppDecisions({
                     : (states[r.state] ?? r.state)}
               </strong>
               <span>
-                {policy} · {r.calls} calls · {money(r.spent)}
+                {policy} · {r.brief?.title ?? "App draft"}
               </span>
               {active && (
                 <button disabled={busy} onClick={() => command("stop")}>
@@ -850,12 +914,32 @@ export function AppDecisions({
                   Pause
                 </button>
               )}
-              {!active && !r.in_flight && (
+              {r.state === "ready" && !launched && (
+                <button
+                  disabled={busy || lost}
+                  className="primary"
+                  onClick={() => command("open")}
+                >
+                  Start preview
+                </button>
+              )}
+              {brief && (ready || r.state === "awaiting_input") && (
+                <button
+                  onClick={() =>
+                    document.getElementById("build-decision")?.focus()
+                  }
+                >
+                  Go to decision
+                </button>
+              )}
+              {!active && !launched && !r.in_flight && (
                 <button
                   onClick={() => {
                     draft(true);
                     setMode("collaborative");
-                    setNote(r.note);
+                    setNote("");
+                    setScope("verify");
+                    setRepairs(0);
                     setFeedback("");
                   }}
                 >
@@ -863,50 +947,7 @@ export function AppDecisions({
                 </button>
               )}
             </div>
-            <ol aria-label="Discovery progress">
-              {(r.scope === "verify"
-                ? [
-                    ...roles,
-                    "frontend",
-                    "backend",
-                    "integration",
-                    "local_checks",
-                    "automation",
-                    "review",
-                    "host_verdict",
-                  ]
-                : r.scope === "build"
-                  ? [...roles, "frontend", "backend", "integration"]
-                  : roles
-              ).map((id) => (
-                <li
-                  key={id}
-                  aria-current={r.role === id ? "step" : undefined}
-                  data-done={
-                    !!(
-                      r.prior?.[id as keyof Evidence] ||
-                      (id === "local_checks" &&
-                        checks?.measurements.length === 2) ||
-                      (id === "automation" && checks?.assessments[0]) ||
-                      (id === "review" && checks?.assessments[1]) ||
-                      (id === "host_verdict" &&
-                        (r.state === "ready" ||
-                          r.state === "accepted" ||
-                          r.gate === "release")) ||
-                      (id === "integration"
-                        ? r.engineering?.source_digest
-                        : id === "frontend"
-                          ? r.engineering?.frontend
-                          : id === "backend"
-                            ? r.engineering?.backend
-                            : null)
-                    )
-                  }
-                >
-                  {id}
-                </li>
-              ))}
-            </ol>
+            <BuildApp key={r.run} run={r} held={balance.held} />
             {r.state === "running" && (
               <p>
                 Working on {r.role}. Closing this tab leaves the run active.
@@ -947,15 +988,6 @@ export function AppDecisions({
                     · {a.examples.map((e) => e.id + " " + e.check).join(", ")}
                   </p>
                 ))}
-                {r.state === "ready" && !launched && (
-                  <button
-                    disabled={busy || lost}
-                    className="primary"
-                    onClick={() => command("open")}
-                  >
-                    Start preview
-                  </button>
-                )}
               </section>
             )}
             {complete && (
@@ -1039,6 +1071,9 @@ export function AppDecisions({
             {quote.shortfall > 0 && (
               <p role="alert">
                 Short by {money(quote.shortfall)}. No work started.
+                {drafting &&
+                  scope !== "discovery" &&
+                  " Cancel and choose Discovery only for a smaller first step. This stops after the brief."}
               </p>
             )}
             <div className="plan-line">
@@ -1082,6 +1117,7 @@ export function AppDecisions({
                 ? "This rehearsal always uses the same fictional example."
                 : "One collection with two to six fields. Leave out personal details and secrets."}
             </p>
+            <h2>How involved do you want to be?</h2>
             <div className="plan-modes">
               {policies.map(([id, label, description]) => (
                 <button
@@ -1094,6 +1130,35 @@ export function AppDecisions({
                 </button>
               ))}
             </div>
+            {r.call_ceiling && (
+              <p className="estimate">
+                Up to{" "}
+                {money(
+                  r.call_ceiling *
+                    (scope === "verify"
+                      ? 10 + repairs * 3
+                      : scope === "build"
+                        ? 8
+                        : scope === "proposal"
+                          ? 6
+                          : 5),
+                )}
+                {fixture ? " simulated" : ""} ·{" "}
+                {money(
+                  Math.max(
+                    0,
+                    Math.min(balance.limit, 1000000) -
+                      balance.spent -
+                      balance.held,
+                  ),
+                )}{" "}
+                available · 10 minutes including decisions
+                {scope === "build" &&
+                  " · Requires " +
+                    money(10 * r.call_ceiling) +
+                    " in available funds."}
+              </p>
+            )}
             <div className="plan-line">
               <select
                 aria-label="Work to approve"
@@ -1162,6 +1227,44 @@ export function AppDecisions({
               >
                 Review continuation
               </button>
+              {r.can_switch && (
+                <details>
+                  <summary>Change involvement</summary>
+                  <p>
+                    A change may reopen decisions. Existing spending stays on
+                    this run. Review a new quote before continuing.
+                  </p>
+                  <select
+                    aria-label="New involvement"
+                    value={nextPolicy}
+                    onChange={(e) => choosePolicy(e.target.value)}
+                  >
+                    <option value="">Choose a level</option>
+                    {policies
+                      .filter(([id]) => id !== r.autonomy)
+                      .map(([id, label]) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                  </select>
+                  <p>{policies.find(([id]) => id === nextPolicy)?.[2]}</p>
+                  <button
+                    disabled={!nextPolicy || busy || lost}
+                    onClick={() => command("switch", { autonomy: nextPolicy })}
+                  >
+                    Apply and stay paused
+                  </button>
+                </details>
+              )}
+              {r.scope === "discovery" && (
+                <button
+                  disabled={!canAsk || r.in_flight}
+                  onClick={() => command("requote", { scope: "verify" }, true)}
+                >
+                  Review cost through verification
+                </button>
+              )}
               {r.scope === "discovery" && (
                 <button
                   disabled={!canAsk || r.in_flight}
@@ -1178,7 +1281,9 @@ export function AppDecisions({
             <div>
               {brief && (
                 <section>
-                  <h2>{brief.title}</h2>
+                  <h2 tabIndex={-1} id="build-decision">
+                    {brief.title}
+                  </h2>
                   <p>{brief.scope}</p>
                   {brief.assumptions.map((v, i) => (
                     <p key={i}>Assumption · {v}</p>
@@ -1315,6 +1420,24 @@ export function AppDecisions({
             </div>
             {r.sketch && <Sketch key={r.revision} design={r.sketch} />}
           </div>
+        )}
+        {!!r.history?.length && (
+          <details className="build-history">
+            <summary>
+              Version history · {r.history.length}{" "}
+              {r.history.length === 1 ? "run" : "runs"}
+            </summary>
+            {[...r.history]
+              .sort((a, b) => b.started - a.started)
+              .map((item) => (
+                <p key={item.run}>
+                  Project {item.project?.slice(0, 8)} ·{" "}
+                  {new Date(item.started * 1000).toLocaleString()} ·{" "}
+                  {states[item.state] ?? item.state} · {money(item.spent)}{" "}
+                  {item.source && <code>{item.source.slice(0, 12)}</code>}
+                </p>
+              ))}
+          </details>
         )}
       </main>
     </div>

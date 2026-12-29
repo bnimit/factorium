@@ -18,6 +18,12 @@ import { RevisionSource } from "./RevisionSource";
 import { Workflow } from "./Workflow";
 import { nameOf, projection, type Snapshot } from "./WorkflowCanvas";
 
+const oldEntry = [
+  "personal",
+  "agents",
+  "personal-app",
+  "run-with-agents",
+].includes(new URLSearchParams(location.search).get("mode") ?? "");
 const token = location.hash.slice(1) || sessionStorage.getItem("sandbox") || "";
 if (location.hash) {
   history.replaceState(null, "", "/");
@@ -753,6 +759,8 @@ function App() {
   const conflict = !!status?.billing?.conflicts;
   const role = roles[agent];
   const connected = !!status?.model;
+  const [lab, setLab] = useState(false);
+  const [idea, setIdea] = useState("");
   const [personal, setPersonal] = useState(false);
   const [agents, setAgents] = useState(false);
   const [lost, setLost] = useState(false);
@@ -764,15 +772,34 @@ function App() {
       AbortSignal.timeout(initial ? 120000 : 5000),
     );
     if (value.app_run) {
+      if (value.workflow?.active) {
+        setAgents(true);
+        setLab(true);
+        setPersonal(false);
+      }
+      if (value.personal?.projects.some((p) => p.id === value.personal?.id)) {
+        setLab(true);
+        setPersonal(true);
+        setAgents(false);
+      }
+      if (initial) {
+        setLab(
+          !!value.review_source ||
+            !!value.workflow?.active ||
+            (!!value.personal &&
+              value.personal.state !== "idle" &&
+              !value.app_run.lease),
+        );
+      }
       setStatus((previous) =>
         (previous?.app_run?.cursor ?? -1) > value.app_run!.cursor
           ? previous
           : value,
       );
       setLost(false);
-      return;
+      if (poll || value.app_run.origin === "loopback_fixture") return;
     }
-    if (value.workflow) {
+    if (value.workflow && !value.app_run) {
       const current = projection(value.workflow, snapshot.current);
       if (!current) {
         setLost(true);
@@ -794,7 +821,7 @@ function App() {
         setPersonal(false);
       }
     }
-    setStatus(value);
+    if (!value.app_run) setStatus(value);
     if (initial) {
       const history = await api<Book>({
         action: "revisions",
@@ -999,10 +1026,35 @@ function App() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  if (status?.app_run)
+  const unified = !!status?.app_run;
+  const archived = !!status?.personal?.projects.some(
+    (p) => p.id === status.personal?.id,
+  );
+  const building =
+    !!status?.app_run &&
+    (["running", "awaiting_input", "awaiting_approval"].includes(
+      status.app_run.state,
+    ) ||
+      status.app_run.in_flight);
+  if (
+    status?.app_run &&
+    !status.workflow?.active &&
+    !archived &&
+    (!lab ||
+      building ||
+      (status.app_run.lease && status.personal?.state !== "idle"))
+  )
     return (
       <AppDecisions
         run={status.app_run}
+        note={idea}
+        setNote={setIdea}
+        oldEntry={oldEntry}
+        lab={() => {
+          setLab(true);
+          setPersonal(false);
+          setAgents(false);
+        }}
         balance={status.balance}
         model={status.model}
         api={api}
@@ -1034,20 +1086,25 @@ function App() {
           </div>
           <span className="slash">/</span>Developer Sandbox
           <span className="local">Local session</span>
+          {unified && (
+            <button disabled={locked || archived} onClick={() => setLab(false)}>
+              Build an app
+            </button>
+          )}
         </div>
       </header>
       <main>
         <div className="intro">
           <div>
             <h1>
-              {personal ? "Personal app" : "Module lab"}
+              {personal ? "Saved apps" : "Developer Lab"}
               <span>.</span>
             </h1>
             <p>
               {personal
-                ? "Build and run a full-stack app on this computer."
+                ? "Open an earlier personal project with its saved records."
                 : agents
-                  ? "Follow an idea through generation, checks and independent review."
+                  ? "Inspect earlier module runs and replay their local checks."
                   : "Test a single idea with a real agent, one approved request at a time."}
             </p>
           </div>
@@ -1088,6 +1145,13 @@ function App() {
             }
           />
         )}
+        {unified && (
+          <p>
+            Run with agents and Personal app have moved to Build an app. Start a
+            new draft there with a fresh approval. Earlier projects and module
+            history stay here.
+          </p>
+        )}
         {status?.workflow && (
           <div className="actions wf-mode">
             <button
@@ -1108,7 +1172,7 @@ function App() {
                 setAgents(true);
               }}
             >
-              Run with agents
+              {unified ? "Module history" : "Run with agents"}
             </button>
             {status.personal && !remote && (
               <button
@@ -1119,7 +1183,7 @@ function App() {
                   setAgents(false);
                 }}
               >
-                Personal app
+                Saved apps
               </button>
             )}
           </div>
@@ -1600,11 +1664,9 @@ function App() {
             <PersonalApp
               app={status.personal}
               locked={locked || lost}
-              model={status.model}
               api={api}
               work={work}
               refresh={refresh}
-              usd={usd}
             />
             <RequestHistory entries={status.balance.history} />
           </>
@@ -1614,6 +1676,7 @@ function App() {
             <Workflow
               api={api}
               s={status.workflow}
+              historyOnly={unified}
               connected={connected && !conflict}
               lost={lost}
               reload={() => refresh()}

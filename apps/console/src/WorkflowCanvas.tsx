@@ -469,3 +469,218 @@ export function WorkflowCanvas({
     </>
   );
 }
+
+// Positions describe dependencies only. Live receipts and host artifacts supply all state.
+const buildSteps: [string, number, number][] = [
+  ["intake", 0, 0],
+  ["market", 1, 0],
+  ["research", 2, 0],
+  ["feasibility", 3, 0],
+  ["product", 4, 0],
+  ["design", 4, 1],
+  ["contract", 3, 1],
+  ["frontend", 2, 1],
+  ["backend", 2, 2],
+  ["integration", 1, 1],
+  ["local_checks", 0, 1],
+  ["automation", 0, 2],
+  ["review", 0, 3],
+  ["host_verdict", 1, 3],
+];
+const hostLabels: Record<string, string> = {
+  integration: "Local join",
+  contract: "Build contract",
+  local_checks: "Local checks",
+  host_verdict: "Host verdict",
+};
+const inactive = ids
+  .slice(0, 20)
+  .filter((id) => !buildSteps.some(([k]) => k === id));
+export function BuildMap({
+  focus,
+  state,
+  inspect,
+  select,
+  task,
+  repair,
+  parallel,
+}: {
+  focus: string;
+  state: (id: string) => string;
+  inspect: (id: string) => void;
+  select: (id: string) => void;
+  task: string;
+  repair?: string;
+  parallel: boolean;
+}) {
+  const [zoom, scale] = useState(100);
+  const marker = useId().replaceAll(":", "");
+  const pos = (id: string) => buildSteps.find(([key]) => key === id)!;
+  const edges = buildSteps.slice(1).flatMap(([id], i) =>
+    id === "backend"
+      ? [["contract", id]]
+      : id === "integration"
+        ? [
+            ["frontend", id],
+            ["backend", id],
+          ]
+        : [[buildSteps[i][0], id]],
+  );
+  if (repair) edges.push(["host_verdict", repair]);
+  function route(from: string, to: string) {
+    const [, a, b] = pos(from),
+      [, c, d] = pos(to);
+    const x = 96 + 200 * a,
+      y = 36 + 84 * b,
+      X = 96 + 200 * c,
+      Y = 36 + 84 * d;
+    if (from === "host_verdict")
+      return to === "backend"
+        ? "M 372 288 H496 V235"
+        : "M 372 288 H596 V162 H496 V151";
+    if (a === c) return `M` + x + " " + (y + 27) + " V" + (Y - 30);
+    const dir = Math.sign(c - a);
+    return (
+      "M" +
+      (x + 76 * dir) +
+      " " +
+      y +
+      " h" +
+      20 * dir +
+      " V" +
+      Y +
+      " H" +
+      (X - 79 * dir)
+    );
+  }
+  const render = (id: string) => {
+    const i = ids.indexOf(id),
+      team = vivid.teams.find((t) => t.roles.includes(id));
+    const label = hostLabels[id] ?? nameOf(id);
+    const status = state(id);
+    return (
+      <button
+        key={id}
+        type="button"
+        className="build-node"
+        data-stage={id}
+        data-agent={i >= 0 ? id : undefined}
+        data-state={status}
+        aria-pressed={focus === id}
+        title={label + " · " + status}
+        onPointerEnter={(e) => {
+          if (e.pointerType !== "touch") inspect(id);
+        }}
+        onPointerLeave={() => inspect("")}
+        onBlur={() => inspect("")}
+        onFocus={() => inspect(id)}
+        onClick={() => select(id)}
+        style={{ "--team": team?.color ?? "#68768f" } as React.CSSProperties}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d={i >= 0 ? icon(i) : "M3 4H21V20H3Z M7 12L10 15L17 8"} />
+        </svg>
+        <span>
+          {label}
+          <small>{status}</small>
+        </span>
+      </button>
+    );
+  };
+  return (
+    <div className="build-map">
+      <div className="build-controls">
+        <h2>Agent map</h2>
+        <strong>{task}</strong>
+        <button
+          disabled={zoom <= 70}
+          aria-label="Zoom out"
+          onClick={() => scale(zoom - 10)}
+        >
+          −
+        </button>
+        <button aria-label="Reset zoom" onClick={() => scale(100)}>
+          {zoom}%
+        </button>
+        <button
+          disabled={zoom >= 150}
+          aria-label="Zoom in"
+          onClick={() => scale(zoom + 10)}
+        >
+          +
+        </button>
+      </div>
+      <div
+        className="build-scroll"
+        role="region"
+        aria-label="App workflow"
+        tabIndex={0}
+      >
+        <div className="build-track" style={{ zoom: zoom / 100 }}>
+          <svg width="992" height="324" aria-hidden="true">
+            <defs>
+              <marker
+                id={marker}
+                markerWidth="6"
+                markerHeight="6"
+                refX="5"
+                refY="3"
+                orient="auto"
+              >
+                <path fill="#68768f" d="M0 0L6 3L0 6Z" />
+              </marker>
+            </defs>
+            {edges.map(([a, b]) => {
+              const active = [
+                "In progress",
+                "Preparing",
+                "Error",
+                "Your decision",
+                "Complete",
+              ].includes(state(b));
+              return (
+                <path
+                  key={a + b}
+                  d={route(a, b)}
+                  markerEnd={"url(#" + marker + ")"}
+                  className={active ? "traversed" : ""}
+                  data-handoff={active ? a + "/" + b : undefined}
+                  data-live={
+                    active && ["In progress", "Preparing"].includes(state(b))
+                  }
+                />
+              );
+            })}
+          </svg>
+          {buildSteps.map(([id, x, y]) => (
+            <div
+              className="build-slot"
+              key={id}
+              style={{ left: 20 + x * 200, top: 9 + y * 84 }}
+            >
+              {render(id)}
+            </div>
+          ))}
+          <div className="build-caption">
+            <strong>
+              {hostLabels[focus] ?? nameOf(focus)} · {state(focus)}
+            </strong>
+            <p>
+              {parallel
+                ? "Client generation overlaps the backend request."
+                : hostLabels[focus] || focus === "integration"
+                  ? "Local operation · no model call"
+                  : inactive.includes(focus)
+                    ? "Outside the local build team."
+                    : "Agent task · select to inspect the latest evidence."}
+            </p>
+          </div>
+        </div>
+      </div>
+      <details open>
+        <summary>{inactive.length} idle specialists</summary>
+        <div className="idle-roles">{inactive.map(render)}</div>
+      </details>
+    </div>
+  );
+}
