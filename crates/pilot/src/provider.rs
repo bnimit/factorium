@@ -6,6 +6,7 @@ mod gateway;
 pub mod local_source;
 pub mod product_turn;
 pub mod sandbox;
+pub mod specialists;
 pub mod trial;
 use catalog::Adapter;
 pub use gateway::{Provider, review_trial};
@@ -618,5 +619,35 @@ mod tests {
         let result = client.invoke("intake", "slow", &digest).await.unwrap();
         server.join().unwrap();
         assert_eq!(result.micros, 345);
+    }
+}
+
+#[cfg(test)]
+mod adaptive_contract_tests {
+    use super::specialists::*;
+    use serde_json::json;
+    #[test]
+    fn adaptive_roles() {
+        let c = json!({"examples":["AC1"],"evidence":["observed"]});
+        let mut count = 0;
+        for r in factorium_domain::catalog::CATALOG["agents"]
+            .as_array()
+            .unwrap()
+        {
+            let id = r["id"].as_str().unwrap();
+            let a = Assignment::new(id, &c).unwrap();
+            let req = request(&a, &c).unwrap();
+            assert_eq!(req["model"], "claude-sonnet-4-6");
+            let mut reply = fixture(
+                &serde_json::from_str(req["messages"][0]["content"].as_str().unwrap()).unwrap(),
+            );
+            assert!(validate(&a, &reply.to_string()).is_ok(), "{id}");
+            reply["subject"] = json!("stale");
+            assert!(validate(&a, &reply.to_string()).is_err());
+            assert!(validate(&a, "{}").is_err());
+            count += 1;
+        }
+        assert_eq!(count, 20);
+        assert!(Assignment::new("publish", &c).is_err());
     }
 }

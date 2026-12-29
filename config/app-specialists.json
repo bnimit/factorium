@@ -1,0 +1,22 @@
+{
+ "intake":"Trace constraints to the authorized note and flag ambiguity.",
+ "market":"Compare alternatives using supplied evidence. Label assumptions.",
+ "research":"Identify the strongest contrary evidence and propose a validation task.",
+ "product":"Define scope, alternatives, success and acceptance examples.",
+ "feasibility":"Check capabilities and explain any narrower alternative.",
+ "design":"Define responsive states and accessible interactions.",
+ "lead":"Check field ownership, API, rollback and dependencies. Select parallel branches or a frontend-first handoff. Block incompatible plans.",
+ "qa":"Challenge the examples, negative cases and independent test oracle.",
+ "frontend":"Map client interactions to the agreed contract.",
+ "backend":"Check field constraints, schema and migration compatibility.",
+ "integration":"Compare the client selections and storage rules to the approved contract. Block conflicts before assembly.",
+ "automation":"Match observations to each acceptance example.",
+ "review":"Independently assess the candidate and identify evidence gaps.",
+ "security":"Evaluate data boundaries and storage changes. Block missing migration evidence.",
+ "performance":"Compare measured performance with the required threshold. Block absent evidence.",
+ "uat":"Write a concrete user walkthrough for each supplied acceptance example. Leave human acceptance open.",
+ "docs":"Write concise instructions for using the app, editing, recovery and limitations. Cite only measured behavior.",
+ "marketing":"Draft private product copy using only demonstrated capabilities. Do not claim publication.",
+ "release":"Review the supplied restore rehearsal and migration evidence. Block missing proof. Never authorize deployment.",
+ "insights":"Analyze the consented observations, limitations and possible follow-up. No automatic action."
+}

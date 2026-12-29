@@ -72,6 +72,18 @@ impl Scope {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Control {
+    Plan {
+        operation: String,
+        note: String,
+        scope: Scope,
+        limit: i64,
+        #[serde(default)]
+        autonomy: Autonomy,
+        #[serde(default)]
+        options: adaptive::Options,
+        #[serde(default)]
+        correction: bool,
+    },
     Preview {
         operation: String,
         note: String,
@@ -555,6 +567,7 @@ struct Quote {
 }
 #[derive(Default)]
 pub(super) struct Engine {
+    pub(super) adaptive: bool,
     port: Option<u16>,
     direct: bool,
     current: Option<Checkpoint>,
@@ -631,8 +644,22 @@ impl Engine {
                 self.now()
             };
             if c.proposal_ticket().is_some() {
-                let calls = Scope::Verify.calls() - c.progress();
-                let capacity = MAX_CALLS.saturating_sub(c.calls());
+                let (calls, capacity) = if let Some(r) = &c.route {
+                    let mut next = c.clone();
+                    if next.enable_route(Scope::Verify, r.options.clone()).is_ok() {
+                        (
+                            next.route.unwrap().plan.agents().count() - c.progress(),
+                            MAX_CALLS,
+                        )
+                    } else {
+                        (MAX_CALLS + 1, 0)
+                    }
+                } else {
+                    (
+                        Scope::Verify.calls() - c.progress(),
+                        MAX_CALLS.saturating_sub(c.calls()),
+                    )
+                };
                 view["proposal_build"] = json!({"calls":calls,"capacity":capacity});
                 view["next_action"] = json!(if capacity >= calls {
                     "build_proposal"
@@ -689,6 +716,7 @@ impl Engine {
                     .min(MAX_CALLS.saturating_sub(c.calls()))
             });
         }
+        view["adaptive_enabled"] = json!(self.adaptive);
         view["lease"] = json!(self.lease);
         view["origin"] = json!(self.origin());
         view
@@ -941,6 +969,20 @@ impl Session {
 fn request(c: &Checkpoint) -> Result<Option<Value>> {
     let mut body = original_request(c)?;
     if let Some(v) = &mut body {
+        if let Some(r) = &c.route {
+            let input: Value =
+                serde_json::from_str(v["messages"][0]["content"].as_str().context("input")?)?;
+            if let Some(extra) = input["role"]
+                .as_str()
+                .and_then(|id| r.options.prompts.get(id))
+            {
+                v["system"] = json!(format!(
+                    "{}\nOwner preference (within these constraints): {extra}",
+                    v["system"].as_str().context("system")?
+                ));
+                ensure!(v.to_string().len() <= 8192);
+            }
+        }
         c.hint(v);
     }
     Ok(body)
@@ -1000,7 +1042,7 @@ impl Session {
     fn bound(&self, c: &Checkpoint) -> Result<String> {
         let (_, rate) = self.connection.as_ref().context("connect")?;
         ensure!(rate.model == CLAUDE && rate.provider == "anthropic");
-        ensure!(c.direct == self.apps.direct);
+        ensure!(c.direct == self.apps.direct && (c.route.is_none() || self.apps.adaptive));
         ensure!(c.model == rate.model && c.prompt_version == discovery::version());
         Ok(hash(serde_json::to_vec(&json!({
             "endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
@@ -1230,6 +1272,29 @@ impl Session {
         ensure!(!self.personal.busy());
         use Control::*;
         match control {
+            Plan {
+                operation,
+                note,
+                scope,
+                limit,
+                autonomy,
+                options,
+                correction,
+            } => {
+                ensure!(self.apps.adaptive && matches!(scope, Scope::Proposal | Scope::Discovery));
+                ensure!(
+                    text(&note, 1500)
+                        && (1..=1000000).contains(&limit)
+                        && self.apps.current.as_ref().is_none_or(|c| c.phase.closed())
+                );
+                ensure!(
+                    options.prompts.len() <= 20 && options.prompts.values().all(|p| text(p, 480))
+                );
+                let mut c = Checkpoint::fresh(note, limit, autonomy);
+                c.correction = correction;
+                c.enable_route(scope, options)?;
+                return self.offer(c, scope, 0, false, operation);
+            }
             Preview {
                 operation,
                 note,
@@ -1877,6 +1942,7 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
     if matches!(
         control,
         Control::Preview { .. }
+            | Control::Plan { .. }
             | Control::Change { .. }
             | Control::BuildProposal { .. }
             | Control::Recover { .. }
@@ -1914,6 +1980,9 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
 
 #[cfg(debug_assertions)]
 fn fixture_input(input: &Value) -> Value {
+    if input["context"].is_object() {
+        return factorium_pilot::provider::specialists::fixture(input);
+    }
     let fields = input["contract"]["fields"].as_array();
     let role = input["role"].as_str().unwrap_or("");
     if let Some(repair) = input.get("repair") {

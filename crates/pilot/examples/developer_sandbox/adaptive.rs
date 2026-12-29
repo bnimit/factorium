@@ -7,7 +7,7 @@ pub(super) const VERSION: &str = "app_run.v2";
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-pub(super) struct Options {
+pub(crate) struct Options {
     pub performance: bool,
     pub copy: bool,
     pub migration: bool,
@@ -43,7 +43,19 @@ impl Checkpoint {
             Scope::Verify => Goal::Verify,
             Scope::Full => anyhow::bail!("unsupported route"),
         };
-        let mut facts = Facts::new(&self.project, &hash(&self.note), goal);
+        let subject = hash(
+            json!([
+                self.note,
+                self.feedback,
+                self.policy.autonomy(),
+                self.prompt_version,
+                factorium_pilot::provider::specialists::version(),
+                engineering::version(),
+                app_checks::version()
+            ])
+            .to_string(),
+        );
+        let mut facts = Facts::new(&self.project, &subject, goal);
         facts.risk = if o.migration {
             Risk::Migration
         } else {

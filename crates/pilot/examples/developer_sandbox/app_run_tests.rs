@@ -1945,6 +1945,7 @@ fn adaptive_budget() {
 #[tokio::test]
 async fn adaptive_restart() -> Result<()> {
     let mut f = Fixture::new().await?;
+    f.app.session.lock().await.apps.adaptive = true;
     let mut c = Checkpoint::fresh("Garden".into(), 1000000, Autonomy::Collaborative);
     c.enable_route(Scope::Proposal, Default::default())?;
     let mut s = f.app.session.lock().await;
@@ -1963,5 +1964,35 @@ async fn adaptive_restart() -> Result<()> {
     assert_eq!(v["reason"], "unconfirmed_dispatch");
     assert_eq!(v["route"]["state"]["events"][0]["task"], "intake");
     assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+async fn planned(f: &Fixture, opts: Value) -> Result<Value> {
+    f.app.session.lock().await.apps.adaptive = true;
+    f.send(json!({"op":"plan","note":"Keep a fictional garden diary","scope":"proposal","options":opts,"limit":1000000})).await
+}
+#[tokio::test]
+async fn adaptive_clarification() -> Result<()> {
+    let f = Fixture::new().await?;
+    assert!(
+        planned(&f, json!({"prompts":{"other":"bad"}}))
+            .await
+            .is_err()
+    );
+    let q = planned(&f, json!({"prompts":{"intake":"Confirm the user goal"}})).await?;
+    assert_eq!(q["calls"], 6);
+    assert!(
+        q["body"]["system"]
+            .as_str()
+            .unwrap()
+            .contains("Confirm the user goal")
+    );
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let review = f.wait_for("awaiting_approval").await;
+    assert_eq!(review["gate"], "proposal");
+    let v = f.send(approve(&review)).await?;
+    assert_eq!(v["route"]["state"]["done"].as_object().unwrap().len(), 6);
+    assert_eq!(v["proposal_build"]["calls"], 9);
     Ok(())
 }
