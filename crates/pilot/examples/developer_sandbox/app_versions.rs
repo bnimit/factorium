@@ -272,6 +272,7 @@ impl Session {
                 limit,
                 autonomy,
                 repairs,
+                correction,
             } => {
                 ensure!(
                     !self.personal.busy()
@@ -299,6 +300,7 @@ impl Session {
                 ensure!(text(&idea, 1500));
                 let mut draft = Checkpoint::fresh(idea, limit, autonomy);
                 draft.project = parent.project.clone();
+                draft.correction = correction;
                 draft.checks.parent = Some(parent);
                 return self.offer(draft, Scope::Verify, repairs, false, operation);
             }

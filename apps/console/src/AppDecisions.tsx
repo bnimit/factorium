@@ -65,7 +65,14 @@ type Version = {
   rollback: boolean;
   previous?: string;
 };
+type Rejection = {
+  role: string;
+  issue?: { field: string; reason: string };
+  inspectable?: boolean;
+};
 export type AppRun = {
+  recoverable?: boolean;
+  corrections_left?: number;
   versions?: Version[];
   project?: string;
   elapsed?: number;
@@ -75,8 +82,10 @@ export type AppRun = {
   repairs_left?: number;
   local_client?: boolean;
   can_switch?: boolean;
-  turns?: { role: string; time: number; valid: boolean; micros?: number }[];
+  turns?: (Rejection & { time: number; valid: boolean; micros?: number })[];
   history?: {
+    revision: number;
+    rejected?: (Rejection & { turn: number })[];
     run: string;
     project: string;
     started: number;
@@ -132,6 +141,9 @@ export type AppRun = {
   deadline: number;
 };
 type Quote = {
+  recover?: boolean;
+  released_repair?: boolean;
+  correction?: boolean;
   repairs?: number;
   scope?: string;
   dispatch_calls?: number;
@@ -153,6 +165,78 @@ type Quote = {
   real_cost: number;
 };
 type API = <T>(data: object) => Promise<T>;
+
+function RejectedTurn({
+  api,
+  run,
+  revision,
+  turn,
+  entry,
+}: {
+  api: API;
+  run: string;
+  revision: number;
+  turn: number;
+  entry: Rejection;
+}) {
+  const [reply, setReply] = useState("");
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(false);
+  async function inspect() {
+    setError(false);
+    setLoading(true);
+    try {
+      const result = await api<{ reply: string }>({
+        action: "app_run",
+        control: {
+          op: "inspect_rejection",
+          operation: crypto.randomUUID(),
+          run,
+          revision,
+          turn,
+        },
+      });
+      setReply(result.reply);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    if (!reply) return;
+    const timer = setTimeout(() => setReply(""), 60000);
+    return () => clearTimeout(timer);
+  }, [reply]);
+  if (!entry.issue) return null;
+  return (
+    <div className="rejected-turn">
+      <strong>
+        Turn {turn + 1} · {entry.role} · <code>{entry.issue.field}</code>
+      </strong>
+      <p>{entry.issue.reason}</p>
+      {entry.inspectable && (
+        <button
+          disabled={loading}
+          onClick={() => (reply ? setReply("") : void inspect())}
+        >
+          {reply ? "Hide reply" : "Inspect rejected reply"}
+        </button>
+      )}
+      {error && (
+        <p role="alert">
+          Reply unavailable. Refresh to check the retained history.
+        </p>
+      )}
+      {reply && (
+        <>
+          <p>Private model output · Untrusted text · Hides after one minute</p>
+          <pre>{reply}</pre>
+        </>
+      )}
+    </div>
+  );
+}
 const money = (n: number) => "$" + (n / 1e6).toFixed(6);
 const policies = [
   [
@@ -183,6 +267,8 @@ const states: Record<string, string> = {
   stopped: "Stopped",
 };
 const reasons: Record<string, string> = {
+  correcting_reply:
+    "Using the approved response correction. The same role receives a validation hint.",
   policy_changed:
     "Involvement changed. Check the remaining work and cost before continuing.",
   local_checks_failed:
@@ -558,6 +644,17 @@ export function AppDecisions({
   const [edit, setEdit] = useState(""),
     [feedback, setFeedback] = useState("");
   const [repairs, setRepairs] = useState(0);
+  const [correction, setCorrection] = useState(false);
+  const correctionChoice = (
+    <label className="plan-line">
+      <input
+        type="checkbox"
+        checked={correction}
+        onChange={(e) => setCorrection(e.target.checked)}
+      />
+      Allow one response correction (+{money(r.call_ceiling ?? 60672)} maximum)
+    </label>
+  );
   const [change, setChange] = useState("");
   const [nextPolicy, choosePolicy] = useState("");
   const preview = r.preview;
@@ -590,6 +687,7 @@ export function AppDecisions({
   );
   const drafting = r.state === "idle" || (!active && newDraft && !r.in_flight);
   useEffect(() => {
+    setCorrection(false);
     setEdit("");
     choosePolicy("");
     setQuote(undefined);
@@ -632,7 +730,13 @@ export function AppDecisions({
     return send(
       {
         action: "app_run",
-        control: { operation: crypto.randomUUID(), op, ...identity, ...args },
+        control: {
+          operation: crypto.randomUUID(),
+          op,
+          ...identity,
+          ...(preview ? { correction } : {}),
+          ...args,
+        },
       },
       preview,
     );
@@ -870,6 +974,7 @@ export function AppDecisions({
                   Preserve field names and types. A new Collaborative run tests
                   a copy. The original stays available. No repair allowance.
                 </p>
+                {correctionChoice}
                 <button
                   disabled={!change.trim() || !canAsk}
                   onClick={() =>
@@ -939,6 +1044,7 @@ export function AppDecisions({
                     setMode("collaborative");
                     setNote("");
                     setScope("verify");
+                    setCorrection(false);
                     setRepairs(0);
                     setFeedback("");
                   }}
@@ -954,6 +1060,37 @@ export function AppDecisions({
               </p>
             )}
             {reasons[r.reason] && <p>{reasons[r.reason]}</p>}
+            {r.turns?.map(
+              (entry, i) =>
+                entry.issue && (
+                  <RejectedTurn
+                    key={r.run + "-" + r.revision + "-" + i}
+                    api={api}
+                    run={r.run}
+                    revision={r.revision}
+                    entry={entry}
+                    turn={i}
+                  />
+                ),
+            )}
+            {r.recoverable && !quote && !launched && (
+              <section>
+                <h2>Continue from {r.turns?.at(-1)?.role}</h2>
+                <p>
+                  The earlier steps stay saved. Review a new spending approval
+                  before sending again. The original spending and call limits
+                  still apply.
+                </p>
+                {correctionChoice}
+                <button
+                  className="primary"
+                  disabled={!canAsk}
+                  onClick={() => command("recover", {}, true)}
+                >
+                  Review recovery cost
+                </button>
+              </section>
+            )}
             {r.engineering && <BuildDetails work={r.engineering} />}
             {r.scope === "verify" && checks && (
               <section aria-label="Verification results">
@@ -1033,6 +1170,29 @@ export function AppDecisions({
                 calls including verification.
               </p>
             )}
+            {quote.recover && (
+              <p>
+                Recovery starts at the rejected role with a new time window from
+                this quote. Earlier usage still counts.
+              </p>
+            )}
+            {quote.released_repair && (
+              <p role="alert">
+                This recovery drops the unused code repair to stay within 13
+                calls. Verification will stop on findings.
+              </p>
+            )}
+            {quote.correction && (
+              <p>
+                Includes one optional paid response correction. The same agent
+                receives the original inputs and a format hint. A second
+                rejection stops the run.
+              </p>
+            )}
+            <p>
+              Rejected reply text is kept in encrypted local history. It is
+              never sent back for correction.
+            </p>
             <p>{quote.disclosure}</p>
             <p>{quote.endpoint}</p>
             <p>
@@ -1083,7 +1243,7 @@ export function AppDecisions({
                   className="primary"
                   disabled={!canAsk}
                   onClick={() =>
-                    command(paused ? "resume" : "start", {
+                    command(paused || quote.recover ? "resume" : "start", {
                       run: quote.run,
                       revision: quote.revision,
                       quote: quote.id,
@@ -1130,18 +1290,20 @@ export function AppDecisions({
                 </button>
               ))}
             </div>
+            {!(scope === "verify" && repairs === 1) && correctionChoice}
             {r.call_ceiling && (
               <p className="estimate">
                 Up to{" "}
                 {money(
                   r.call_ceiling *
-                    (scope === "verify"
-                      ? 10 + repairs * 3
-                      : scope === "build"
-                        ? 8
-                        : scope === "proposal"
-                          ? 6
-                          : 5),
+                    (Number(correction) +
+                      (scope === "verify"
+                        ? 10 + repairs * 3
+                        : scope === "build"
+                          ? 8
+                          : scope === "proposal"
+                            ? 6
+                            : 5)),
                 )}
                 {fixture ? " simulated" : ""} ·{" "}
                 {money(
@@ -1155,7 +1317,7 @@ export function AppDecisions({
                 available · 10 minutes including decisions
                 {scope === "build" &&
                   " · Requires " +
-                    money(10 * r.call_ceiling) +
+                    money((10 + Number(correction)) * r.call_ceiling) +
                     " in available funds."}
               </p>
             )}
@@ -1163,7 +1325,10 @@ export function AppDecisions({
               <select
                 aria-label="Work to approve"
                 value={scope}
-                onChange={(e) => setScope(e.target.value)}
+                onChange={(e) => {
+                  setScope(e.target.value);
+                  setCorrection(false);
+                }}
               >
                 <option value="verify">Build and verify a local app</option>
                 <option value="build">
@@ -1176,7 +1341,10 @@ export function AppDecisions({
                 <select
                   aria-label="Repair allowance"
                   value={repairs}
-                  onChange={(e) => setRepairs(Number(e.target.value))}
+                  onChange={(e) => {
+                    setRepairs(Number(e.target.value));
+                    setCorrection(false);
+                  }}
                 >
                   <option value={0}>Stop on findings</option>
                   <option value={1}>Allow one repair and retest</option>
@@ -1206,6 +1374,7 @@ export function AppDecisions({
         ) : (
           paused && (
             <div className="plan-line">
+              {!r.repairs && correctionChoice}
               <button
                 className="primary"
                 disabled={!canAsk || r.in_flight}
@@ -1430,12 +1599,25 @@ export function AppDecisions({
             {[...r.history]
               .sort((a, b) => b.started - a.started)
               .map((item) => (
-                <p key={item.run}>
-                  Project {item.project?.slice(0, 8)} ·{" "}
-                  {new Date(item.started * 1000).toLocaleString()} ·{" "}
-                  {states[item.state] ?? item.state} · {money(item.spent)}{" "}
-                  {item.source && <code>{item.source.slice(0, 12)}</code>}
-                </p>
+                <div key={item.run}>
+                  <p>
+                    Project {item.project?.slice(0, 8)} ·{" "}
+                    {new Date(item.started * 1000).toLocaleString()} ·{" "}
+                    {states[item.state] ?? item.state} · {money(item.spent)}{" "}
+                    {item.source && <code>{item.source.slice(0, 12)}</code>}
+                  </p>
+                  {item.run !== r.run &&
+                    item.rejected?.map((entry) => (
+                      <RejectedTurn
+                        key={entry.turn}
+                        api={api}
+                        run={item.run}
+                        revision={item.revision}
+                        turn={entry.turn}
+                        entry={entry}
+                      />
+                    ))}
+                </div>
               ))}
           </details>
         )}

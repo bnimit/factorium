@@ -70,7 +70,14 @@ async function appJourney(browser) {
       if (mode === "Collaborative")
         assert.equal(await level.getAttribute("aria-pressed"), "true");
       else await level.click();
+      const correction = page.getByRole("checkbox", {
+        name: /Allow one response correction/,
+      });
+      assert.equal(await correction.isChecked(), false);
+      if (mode === "Collaborative") await correction.check();
       await button("Review cost").click();
+      if (mode === "Collaborative")
+        await page.getByText(/11 calls at most/).waitFor();
       await button("Start rehearsal").click();
       for (const gate of gates)
         await button(gate).click({
@@ -124,7 +131,31 @@ async function appJourney(browser) {
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
-  if (process.argv[2] === "--apps") await appJourney(browser);
+  if (process.argv[2] === "--recovery") {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const quote = page.locator(".plan-quote");
+    await page.goto(readFileSync(0, "utf8").trim());
+    await page.getByText("Continue from feasibility").waitFor();
+    assert.equal(await page.locator(".rejected-turn pre").count(), 0);
+    await button("Inspect rejected reply").click();
+    await page.locator(".rejected-turn pre").waitFor();
+    assert.equal(await page.locator(".rejected-turn pre").textContent(), "{}");
+    await button("Hide reply").click();
+    await button("Review recovery cost").click();
+    await quote.getByText(/2 calls at most/).waitFor();
+    await button("Cancel").click();
+    await page
+      .getByRole("checkbox", { name: /Allow one response correction/ })
+      .check();
+    await button("Review recovery cost").click();
+    await quote.getByText(/3 calls at most/).waitFor();
+    await button("Start rehearsal").click();
+    await button("Review cost through verification").click();
+    await quote.getByText(/5 calls at most/).waitFor();
+    await button("Cancel").click();
+  } else if (process.argv[2] === "--apps") await appJourney(browser);
   else {
     const { url, note } = JSON.parse(readFileSync(0, "utf8"));
     const page = await browser.newPage();

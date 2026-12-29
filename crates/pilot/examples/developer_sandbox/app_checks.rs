@@ -202,30 +202,53 @@ impl Checkpoint {
     }
     pub(super) fn assess(&mut self, id: &str, raw: &str) -> Result<String> {
         let a: Assessment = serde_json::from_str(raw)?;
-        ensure!(id == ROLES[self.progress()] && a.candidate == self.source()?);
+        ensure!(id == ROLES[self.progress()]);
+        ensure!(
+            a.candidate == self.source()?,
+            ReplyIssue::new("candidate", "Use the supplied candidate digest.")
+        );
         let spec = self.spec()?;
         let c = &spec["contract"];
-        ensure!(json!(a.examples.iter().map(|x| &x.id).collect::<Vec<_>>()) == c["acceptance"]);
-        for x in &a.examples {
+        ensure!(
+            json!(a.examples.iter().map(|x| &x.id).collect::<Vec<_>>()) == c["acceptance"],
+            ReplyIssue::new("examples", "Give every approved example ID in order.")
+        );
+        for (i, x) in a.examples.iter().enumerate() {
+            let path = format!("examples[{i}].check");
             match x.check.as_str() {
                 "records" | "layout" | "validation" => {}
-                "unsupported" => ensure!(a.location != "pass"),
+                "unsupported" => ensure!(
+                    a.location != "pass",
+                    ReplyIssue::new(path, "A pass requires supported evidence.")
+                ),
                 "filter" | "total" => {
-                    ensure!(spec["frontend"][&x.check] != "none" || a.location == x.check)
+                    ensure!(
+                        spec["frontend"][&x.check] != "none" || a.location == x.check,
+                        ReplyIssue::new(
+                            path,
+                            "Use an available check or report the missing capability."
+                        )
+                    )
                 }
-                _ => anyhow::bail!("unknown evidence"),
+                _ => anyhow::bail!(ReplyIssue::new(path, "Use a listed evidence check.")),
             }
         }
         let loc = a.location.as_str();
         match loc {
-            "pass" | "unsupported" => ensure!(a.expected == "none"),
+            "pass" | "unsupported" => ensure!(
+                a.expected == "none",
+                ReplyIssue::new("expected", "Use none for pass or unsupported.")
+            ),
             "index" | "headline" | "filter" | "total" => {
                 let owner = if loc == "index" {
                     "backend"
                 } else {
                     "frontend"
                 };
-                ensure!(spec[owner][loc] != a.expected);
+                ensure!(
+                    spec[owner][loc] != a.expected,
+                    ReplyIssue::new("expected", "A finding must change the current choice.")
+                );
                 ensure!(
                     (a.expected == "none" && loc != "headline")
                         || c["fields"]
@@ -233,10 +256,14 @@ impl Checkpoint {
                             .unwrap()
                             .iter()
                             .any(|f| f["id"] == a.expected
-                                && (loc != "total" || f["kind"] == "number"))
+                                && (loc != "total" || f["kind"] == "number")),
+                    ReplyIssue::new("expected", "Choose a valid target for this finding.")
                 );
             }
-            _ => anyhow::bail!("unknown finding"),
+            _ => anyhow::bail!(ReplyIssue::new(
+                "location",
+                "Use a supported finding location."
+            )),
         }
         let ticket = self.ticket.take().context("no assessment")?;
         ensure!(

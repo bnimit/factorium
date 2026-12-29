@@ -179,13 +179,75 @@ pub fn request(
     ensure!(body.to_string().len() <= 8192, "context too large");
     Ok(body)
 }
-fn bounded(value: &Value) -> bool {
-    match value {
-        Value::String(s) => text(s, 240) && !s.contains(['<', '>']),
-        Value::Object(map) => map.values().all(bounded),
-        Value::Array(items) => items.len() <= 8 && items.iter().all(bounded),
-        _ => false,
+/// Safe to show in a receipt or a correction hint. Paths come from the host contract.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReplyIssue {
+    pub field: String,
+    pub reason: String,
+}
+impl ReplyIssue {
+    pub fn new(field: impl Into<String>, reason: &'static str) -> Self {
+        Self {
+            field: field.into(),
+            reason: reason.into(),
+        }
     }
+}
+impl std::fmt::Display for ReplyIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} · {}", self.field, self.reason)
+    }
+}
+impl std::error::Error for ReplyIssue {}
+
+// Only inspect typed, host-owned keys. Never copy an unknown property into a diagnostic.
+fn bounded(value: &Value, path: &str, supported: bool) -> Result<()> {
+    match value {
+        Value::String(s) => {
+            if supported && matches!(path, "alternative" | "loss") && s.is_empty() {
+                return Ok(());
+            }
+            ensure!(
+                !s.trim().is_empty(),
+                ReplyIssue::new(path, "Supply nonempty text.")
+            );
+            ensure!(
+                s.len() <= 240,
+                ReplyIssue::new(path, "Use at most 240 UTF-8 bytes.")
+            );
+            ensure!(
+                text(s, 240) && !s.contains(['<', '>']),
+                ReplyIssue::new(
+                    path,
+                    "Use plain text without markup, control characters or credentials."
+                )
+            );
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                bounded(
+                    v,
+                    &if path.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{path}.{k}")
+                    },
+                    supported,
+                )?;
+            }
+        }
+        Value::Array(items) => {
+            ensure!(
+                items.len() <= 8,
+                ReplyIssue::new(path, "Supply at most eight items.")
+            );
+            for (i, v) in items.iter().enumerate() {
+                bounded(v, &format!("{path}[{i}]"), supported)?;
+            }
+        }
+        _ => bail!(ReplyIssue::new(path, "Supply text.")),
+    }
+    Ok(())
 }
 pub fn brief(prior: &[Artifact]) -> Option<&Brief> {
     if let Some(Artifact::Product(b)) = prior.get(4) {
@@ -259,10 +321,15 @@ pub fn decode(idea: &str, prior: &[Artifact], raw: &str) -> Result<Artifact> {
     let artifact = match prior.len() {
         0 => {
             let v: Intake = serde_json::from_str(raw)?;
-            ensure!(
-                v.facts.iter().all(|f| idea.contains(&f.quote)),
-                "unattributed fact"
-            );
+            for (i, f) in v.facts.iter().enumerate() {
+                ensure!(
+                    idea.contains(&f.quote),
+                    ReplyIssue::new(
+                        format!("facts[{i}].quote"),
+                        "Quote the idea exactly or omit this fact."
+                    )
+                );
+            }
             Artifact::Intake(v)
         }
         1 => Artifact::Market(serde_json::from_str(raw)?),
@@ -271,78 +338,146 @@ pub fn decode(idea: &str, prior: &[Artifact], raw: &str) -> Result<Artifact> {
         4 => {
             let mut v: Brief = serde_json::from_str(raw)?;
             ensure!(
-                (1..=4).contains(&v.examples.len())
-                    && v.questions.len() <= 3
-                    && v.assumptions.len() <= 4
+                (1..=4).contains(&v.examples.len()),
+                ReplyIssue::new("examples", "Give one to four examples.")
+            );
+            ensure!(
+                v.questions.len() <= 3,
+                ReplyIssue::new("questions", "Ask at most three questions.")
+            );
+            ensure!(
+                v.assumptions.len() <= 4,
+                ReplyIssue::new("assumptions", "Use at most four assumptions.")
             );
             for (i, e) in v.examples.iter().enumerate() {
-                ensure!(e.id == format!("AC{}", i + 1));
+                ensure!(
+                    e.id == format!("AC{}", i + 1),
+                    ReplyIssue::new(
+                        format!("examples[{i}].id"),
+                        "Use AC1, AC2 and so on in order."
+                    )
+                );
             }
             let Some(Artifact::Intake(intake)) = prior.first() else {
                 bail!("missing intake")
             };
             let mut topics: HashSet<_> = intake.facts.iter().map(|fact| fact.topic).collect();
-            ensure!(v.fallback.len() == usize::from(v.fit != Fit::Supported));
+            ensure!(
+                v.fallback.len() == usize::from(v.fit != Fit::Supported),
+                ReplyIssue::new(
+                    "fallback",
+                    "Give no fallback when supported and exactly one otherwise."
+                )
+            );
             let mut questions = HashSet::new();
             v.questions.retain(|q| {
                 topics.insert(q.topic) && questions.insert(q.question.trim().to_lowercase())
             });
-            for q in &v.questions {
-                ensure!(text(&q.recommendation, 140) && text(&q.alternative, 140));
+            for (i, q) in v.questions.iter().enumerate() {
+                for (field, choice) in [
+                    ("recommendation", &q.recommendation),
+                    ("alternative", &q.alternative),
+                ] {
+                    ensure!(
+                        text(choice, 140),
+                        ReplyIssue::new(
+                            format!("questions[{i}].{field}"),
+                            "Use nonempty plain text within 140 UTF-8 bytes."
+                        )
+                    );
+                }
                 ensure!(
-                    q.recommendation.trim().to_lowercase() != q.alternative.trim().to_lowercase()
+                    q.recommendation.trim().to_lowercase() != q.alternative.trim().to_lowercase(),
+                    ReplyIssue::new(
+                        format!("questions[{i}].alternative"),
+                        "Give a distinct alternative."
+                    )
                 );
             }
-            v.issue(prior)?;
+            v.issue(prior).context(ReplyIssue::new(
+                "questions",
+                "Shorten the recommendations and consequences.",
+            ))?;
             Artifact::Product(v)
         }
         5 => {
             let v: Sketch = serde_json::from_str(raw)?;
-            ensure!(v.fallback.len() == usize::from(v.fit != Fit::Supported));
+            ensure!(
+                v.fallback.len() == usize::from(v.fit != Fit::Supported),
+                ReplyIssue::new(
+                    "fallback",
+                    "Give no fallback when supported and exactly one otherwise."
+                )
+            );
             let b = brief(prior).context("missing brief")?;
             ensure!(
-                (2..=6).contains(&v.fields.len())
-                    && v.acceptance.iter().eq(b.examples.iter().map(|e| &e.id))
+                (2..=6).contains(&v.fields.len()),
+                ReplyIssue::new("fields", "Give two to six fields.")
+            );
+            ensure!(
+                v.acceptance.iter().eq(b.examples.iter().map(|e| &e.id)),
+                ReplyIssue::new("acceptance", "Include all approved example IDs in order.")
             );
             let mut labels = HashSet::new();
-            for field in &v.fields {
-                ensure!(labels.insert(field.label.trim().to_lowercase()));
+            for (i, field) in v.fields.iter().enumerate() {
+                ensure!(
+                    labels.insert(field.label.trim().to_lowercase()),
+                    ReplyIssue::new(
+                        format!("fields[{i}].label"),
+                        "Give each field a unique label."
+                    )
+                );
+                let sample = format!("fields[{i}].sample");
                 match field.kind {
-                    Kind::Number => ensure!(field.sample.parse::<f64>().is_ok_and(f64::is_finite)),
-                    Kind::Date => {
-                        ensure!(
-                            field.sample.len() == 10
-                                && field.sample.bytes().enumerate().all(|(i, c)| {
-                                    if i == 4 || i == 7 {
-                                        c == b'-'
-                                    } else {
-                                        c.is_ascii_digit()
-                                    }
-                                })
-                        );
-                        let year = field.sample[..4].parse::<u32>()?;
-                        let month = field.sample[5..7].parse::<u32>()?;
-                        let day = field.sample[8..].parse::<u32>()?;
-                        let days = match month {
-                            2 if year.is_multiple_of(400)
-                                || (year.is_multiple_of(4) && !year.is_multiple_of(100)) =>
-                            {
-                                29
-                            }
-                            2 => 28,
-                            4 | 6 | 9 | 11 => 30,
-                            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-                            _ => 0,
-                        };
-                        ensure!(year > 0 && (1..=days).contains(&day))
-                    }
-                    Kind::Text => {}
+                    Kind::Number => ensure!(
+                        field.sample.parse::<f64>().is_ok_and(|x| x.abs() <= 1e12),
+                        ReplyIssue::new(sample, "Give a finite number within ±1e12.")
+                    ),
+                    Kind::Date => ensure!(
+                        valid_date(&field.sample),
+                        ReplyIssue::new(sample, "Give a real date in YYYY-MM-DD format.")
+                    ),
+                    Kind::Text => ensure!(
+                        field.sample.encode_utf16().count() <= 120,
+                        ReplyIssue::new(sample, "Use at most 120 UTF-16 units.")
+                    ),
                 }
             }
             Artifact::Design(v)
         }
         _ => bail!("unexpected role"),
     };
-    ensure!(bounded(&json!(artifact)));
+    bounded(
+        &json!(artifact),
+        "",
+        matches!(&artifact,Artifact::Feasibility(f) if f.fit==Fit::Supported),
+    )?;
     Ok(artifact)
+}
+
+fn valid_date(s: &str) -> bool {
+    if s.len() != 10
+        || !s.bytes().enumerate().all(|(i, c)| {
+            if matches!(i, 4 | 7) {
+                c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+    {
+        return false;
+    }
+    let year = s[..4].parse::<u32>().unwrap_or_default();
+    let month = s[5..7].parse::<u32>().unwrap_or_default();
+    let day = s[8..].parse::<u32>().unwrap_or_default();
+    let days = match month {
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => {
+            29
+        }
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    year > 0 && (1..=days).contains(&day)
 }

@@ -155,7 +155,7 @@ With Docker running, follow [sandbox setup](docs/ai.md#developer-sandbox), run `
 
 **Collaborative** asks you to review the proposal and sketch before engineering. **Fully autonomous** proceeds within the approved scope. **Supervised** also asks for decisions on requirements, design, the build contract, repairs and release. All three require a spending decision before sending requests. Keep **Build and verify a local app** selected for a template-based React client, Rust API and PostgreSQL database.
 
-Follow the handoffs in the agent map. After verification, choose **Start preview** and **Open app**. Try the app before accepting it. You can [request changes on a copy](docs/ai.md#change-an-accepted-app) and restore the prior version if neither copy has newer writes.
+Follow the handoffs in the agent map. If a reply fails validation, [inspect the field and review recovery costs](docs/ai.md#recover-a-rejected-reply) before continuing from the affected agent. After verification, choose **Start preview** and **Open app**. Try the app before accepting it. You can [request changes on a copy](docs/ai.md#change-an-accepted-app) and restore the prior version if neither copy has newer writes.
 
 ### Try a real agent
 

@@ -164,21 +164,51 @@ impl Engineering {
         Ok(match b {
             Branch::Front(f) => {
                 ensure!(
-                    f.binding == self.binding()
-                        && find(&f.headline).is_some()
-                        && optional(&f.filter)
+                    f.binding == self.binding(),
+                    ReplyIssue::new("binding", "Use the supplied contract binding.")
                 );
-                ensure!(f.total == "none" || find(&f.total).is_some_and(|v| v["kind"] == "number"));
+                ensure!(
+                    find(&f.headline).is_some(),
+                    ReplyIssue::new("headline", "Choose an existing field ID.")
+                );
+                ensure!(
+                    optional(&f.filter),
+                    ReplyIssue::new("filter", "Choose an existing field ID or none.")
+                );
+                ensure!(
+                    f.total == "none" || find(&f.total).is_some_and(|v| v["kind"] == "number"),
+                    ReplyIssue::new("total", "Choose a numeric field ID or none.")
+                );
                 Work::Frontend
             }
             Branch::Back(b) => {
                 ensure!(
-                    b.binding == self.binding()
-                        && optional(&b.index)
-                        && b.rules.len() == fields.len()
+                    b.binding == self.binding(),
+                    ReplyIssue::new("binding", "Use the supplied contract binding.")
                 );
-                for (r, f) in b.rules.iter().zip(fields) {
-                    ensure!(r.id == f["id"] && json!(r.kind) == f["kind"]);
+                ensure!(
+                    optional(&b.index),
+                    ReplyIssue::new("index", "Choose an existing field ID or none.")
+                );
+                ensure!(
+                    b.rules.len() == fields.len(),
+                    ReplyIssue::new("rules", "Give one rule per field in order.")
+                );
+                for (i, (r, f)) in b.rules.iter().zip(fields).enumerate() {
+                    ensure!(
+                        r.id == f["id"],
+                        ReplyIssue::new(
+                            format!("rules[{i}].id"),
+                            "Use the field ID in contract order."
+                        )
+                    );
+                    ensure!(
+                        json!(r.kind) == f["kind"],
+                        ReplyIssue::new(
+                            format!("rules[{i}].kind"),
+                            "Use the type from the matching contract field."
+                        )
+                    );
                 }
                 Work::Backend
             }
@@ -237,7 +267,11 @@ impl Checkpoint {
     }
     pub(super) fn finish_branch(&mut self, id: &str, raw: &str) -> Result<String> {
         let state = self.engineering.as_mut().context("no contract")?;
-        let branch: Branch = serde_json::from_str(raw)?;
+        let branch = match id {
+            "frontend" => Branch::Front(serde_json::from_str(raw)?),
+            "backend" => Branch::Back(serde_json::from_str(raw)?),
+            _ => anyhow::bail!("unexpected engineering role"),
+        };
         let work = state.validate(&branch)?;
         ensure!(matches!(
             (id, work),
@@ -248,11 +282,16 @@ impl Checkpoint {
             let key = f["location"].as_str().context("location")?;
             ensure!(
                 f["role"] == id && value[key] == f["expected"] && value != f["previous"],
-                "repair made no progress"
+                ReplyIssue::new(key, "Apply the requested repair exactly.")
             );
             let mut original = f["previous"].clone();
             original[key] = f["expected"].clone();
-            ensure!(original == value, "unrelated change");
+            for (field, expected) in original.as_object().context("previous choice")? {
+                ensure!(
+                    value[field] == *expected,
+                    ReplyIssue::new(field, "Preserve this unrelated choice during repair.")
+                );
+            }
         }
         let index = state
             .tickets

@@ -57,6 +57,21 @@ impl Fixture {
                     .cloned()
                     .unwrap_or_else(|| fixture_input(&input));
                 let mut value = value;
+                if replies.lock().await["invalid_once"] == role
+                    && index == ROLES.iter().position(|r| *r == role).unwrap()
+                {
+                    value = match role {
+                        "backend" => {
+                            value["rules"][0]["kind"] = json!("number");
+                            value
+                        }
+                        "automation" | "review" => {
+                            value["examples"] = json!([]);
+                            value
+                        }
+                        _ => json!({}),
+                    }
+                }
                 if role == "review" && index == 9 && replies.lock().await["repair"] == true {
                     value["location"] = json!("filter");
                     value["expected"] = json!("f1");
@@ -1389,7 +1404,18 @@ async fn app_run_repair_supervised_and_negative_paths() -> Result<()> {
             ] {
                 let mut altered = a.clone();
                 altered[key] = value;
-                assert!(state.clone().assess(role, &altered.to_string()).is_err());
+                let error = state
+                    .clone()
+                    .assess(role, &altered.to_string())
+                    .unwrap_err();
+                if key != "screenshot" {
+                    assert_eq!(
+                        error
+                            .downcast_ref::<discovery::ReplyIssue>()
+                            .map(|issue| issue.field.as_str()),
+                        Some(key)
+                    );
+                }
             }
             if defect && role == "review" {
                 a["location"] = json!("filter");
@@ -1441,5 +1467,330 @@ async fn app_run_repair_supervised_and_negative_paths() -> Result<()> {
     );
     assert!(c.source().is_err());
     assert_eq!(f.calls.load(Ordering::SeqCst), 8);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery_private_rejection_and_restart() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let mut bad = fixture_artifact("feasibility");
+    bad["fit"] = json!("private-canary");
+    *f.overrides.lock().await = json!({"feasibility":bad});
+    let q = f.preview("discovery").await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let v = f.wait_for("failed").await;
+    assert_eq!(v["turns"][3]["issue"]["field"], "fit");
+    assert_eq!(v["recoverable"], true);
+    assert!(!v.to_string().contains("private-canary"));
+    assert!(!fs::read_to_string(f.dir.join("balance.json"))?.contains("private-canary"));
+    f.restart().await?;
+    f.send(json!({"op":"reconnect"})).await?;
+    let v = f.status().await;
+    let mut inspect = command(&v, "inspect_rejection");
+    inspect["turn"] = json!(3);
+    assert!(
+        f.send(inspect).await?["reply"]
+            .as_str()
+            .unwrap()
+            .contains("private-canary")
+    );
+    *f.overrides.lock().await = json!({});
+    let q = f.send(command(&v, "recover")).await?;
+    assert_eq!(q["calls"], 2);
+    assert_eq!(q["maximum"], 121344);
+    assert!(!q.to_string().contains("private-canary"));
+    f.send(resume(&q)).await?;
+    assert!(f.send(resume(&q)).await.is_err());
+    let done = f.wait_for("paused").await;
+    assert_eq!(done["calls"], 6);
+    assert_eq!(done["spent"], 19800);
+    assert_eq!(done["turns"][4]["role"], "feasibility");
+    assert_eq!(done["turns"][5]["role"], "product");
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery_one_optional_correction() -> Result<()> {
+    let f = Fixture::new().await?;
+    let offer = json!({"op":"preview","note":"Garden","scope":"discovery","limit":1000000,"correction":true});
+    f.app.session.lock().await.ledger.limit(364031)?;
+    assert_eq!(f.send(offer.clone()).await?["shortfall"], 1);
+    f.app.session.lock().await.ledger.limit(1000000)?;
+    let q = f.send(offer).await?;
+    assert_eq!(q["maximum"], 364032);
+    *f.overrides.lock().await = json!({"market":{"tradeoff":"private-canary"}});
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let v = f.wait_for("failed").await;
+    assert_eq!(v["calls"], 3);
+    assert_eq!(v["spent"], 9900);
+    let requests = f.requests.lock().await;
+    assert_eq!(requests[1]["messages"], requests[2]["messages"]);
+    assert!(
+        requests[2]["system"]
+            .as_str()
+            .unwrap()
+            .contains("hypothesis")
+    );
+    assert!(!requests[2].to_string().contains("private-canary"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery_inactive_fallback_is_optional_text() -> Result<()> {
+    let mut prior = Vec::new();
+    for id in &ROLES[..3] {
+        prior.push(discovery::decode(
+            "Garden",
+            &prior,
+            &fixture_artifact(id).to_string(),
+        )?);
+    }
+    let mut a = fixture_artifact("feasibility");
+    a["loss"] = json!("");
+    a["alternative"] = json!("");
+    discovery::decode("Garden", &prior, &a.to_string())?;
+    a["fit"] = json!("unsupported");
+    assert!(discovery::decode("Garden", &prior, &a.to_string()).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery_handoffs() -> Result<()> {
+    for (i, id) in ROLES.iter().enumerate() {
+        if i >= 8 && env::var("PERSONAL_DOCKER_TEST").as_deref() != Ok("1") {
+            continue;
+        }
+        let f = Fixture::new().await?;
+        *f.overrides.lock().await = json!({"invalid_once":id});
+        let scope = if i < 5 {
+            "discovery"
+        } else if i < 8 {
+            "build"
+        } else {
+            "verify"
+        };
+        let q=f.send(json!({"op":"preview","note":"Garden","scope":scope,"correction":true,"autonomy":"fully_autonomous","limit":1000000})).await?;
+        f.send(start(&q)).await?;
+        f.release.notify_one();
+        let v = tokio::time::timeout(Duration::from_secs(300), async {
+            loop {
+                let v = f.status().await;
+                if v["state"] != "running" {
+                    break v;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await?;
+        assert_eq!(
+            v["state"],
+            if i < 5 {
+                "paused"
+            } else if i < 8 {
+                "blocked"
+            } else {
+                "ready"
+            },
+            "{id} {}",
+            v["reason"]
+        );
+        assert_eq!(v["turns"][i]["valid"], false);
+        assert_eq!(v["turns"][i + 1]["valid"], true);
+        assert_eq!(v["turns"][i + 1]["role"], *id);
+        assert_eq!(
+            v["calls"],
+            if i < 5 {
+                6
+            } else if i < 8 {
+                9
+            } else {
+                11
+            }
+        );
+        if i == 7 {
+            assert_eq!(v["turns"][i]["issue"]["field"], "rules[0].kind");
+        }
+        if i >= 8 {
+            assert_eq!(v["turns"][i]["issue"]["field"], "examples");
+        }
+        let requests = f.requests.lock().await;
+        assert_eq!(requests[i]["messages"], requests[i + 1]["messages"]);
+        assert_eq!(
+            requests[i]["output_config"],
+            requests[i + 1]["output_config"]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery_legacy_settled_failure() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    *f.overrides.lock().await = json!({"feasibility":{}});
+    let q = f.preview("discovery").await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    f.wait_for("failed").await;
+    {
+        let mut s = f.app.session.lock().await;
+        let mut c = s.apps.current.clone().unwrap();
+        c.receipts.last_mut().unwrap().rejection = None;
+        s.save_app(c)?;
+    }
+    f.restart().await?;
+    f.send(json!({"op":"reconnect"})).await?;
+    f.app.session.lock().await.apps.offset = 900;
+    let v = f.status().await;
+    assert_eq!(v["recoverable"], true);
+    assert_eq!(v["turns"][3]["inspectable"], false);
+    let q = f.send(command(&v, "recover")).await?;
+    assert_eq!(q["seconds"], 600);
+    assert_eq!(q["calls"], 2);
+    assert_eq!(q["recover"], true);
+    let mut recover = command(&v, "recover");
+    recover["correction"] = json!(true);
+    let fresh = f.send(recover).await?;
+    assert_eq!(fresh["maximum"], 182016);
+    assert!(f.send(resume(&q)).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 4);
+    let fresh = f.send(command(&v, "recover")).await?;
+    *f.overrides.lock().await = json!({});
+    f.send(resume(&fresh)).await?;
+    let done = f.wait_for("paused").await;
+    assert_eq!(done["run"], v["run"]);
+    assert_eq!(done["spent"], 19800);
+    let mut verify = continuation(&done);
+    verify["scope"] = json!("verify");
+    assert_eq!(f.send(verify).await?["maximum"], 303360);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery_never_retries_unsettled_or_stopped() -> Result<()> {
+    for reason in ["refusal", "timeout", "pausing", "stop", "disconnect"] {
+        let f = Fixture::new().await?;
+        let q=f.send(json!({"op":"preview","note":"Garden","scope":"discovery","limit":1000000,"correction":true})).await?;
+        let grant = q["id"].as_str().unwrap();
+        let mut s = f.app.session.lock().await;
+        s.app_command(serde_json::from_value(start(&q))?)?;
+        let job = s.reserve_app(grant)?;
+        s.mark_sent(grant, &job)?;
+        let mut r = reply();
+        r.answer = Some("{}".into());
+        match reason {
+            "refusal" => r.problem = Some("refusal"),
+            "timeout" => {
+                r.usage = None;
+                r.request_id = None;
+            }
+            "disconnect" => s.revoke_app("disconnect")?,
+            _ => {
+                let cmd = command(
+                    &s.apps.status(),
+                    if reason == "pausing" { "pause" } else { "stop" },
+                );
+                s.app_command(serde_json::from_value(cmd)?)?;
+            }
+        }
+        s.settle_app(&job, Some(r))?;
+        assert!(s.reserve_app(grant).is_err(), "{reason}");
+        let v = s.apps.status();
+        if reason != "pausing" {
+            assert_ne!(v["recoverable"], true);
+            assert!(
+                s.app_command(serde_json::from_value(command(&v, "recover"))?)
+                    .is_err()
+            );
+        }
+        assert_eq!(v["calls"], 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn app_run_recovery_unwraps_only_standalone_json() -> Result<()> {
+    let raw = fixture_artifact("intake").to_string();
+    let ticks = "`".repeat(3);
+    for value in [
+        format!("{ticks}json\n{raw}\n{ticks}"),
+        format!("\u{feff}{raw}"),
+    ] {
+        discovery::decode("Garden", &[], recovery::payload(&value))?;
+    }
+    for value in [
+        format!("Comment {raw}"),
+        format!("{raw}{raw}"),
+        r#"{"goal":"A","facts":[],"facts":[]}"#.into(),
+    ] {
+        assert!(discovery::decode("Garden", &[], recovery::payload(&value)).is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery_never_exceeds_call_cap_with_repair() -> Result<()> {
+    let f = Fixture::new().await?;
+    *f.overrides.lock().await = json!({"intake":{}});
+    let q = f
+        .send(json!({"op":"preview","note":"Garden","scope":"verify","repairs":1,"limit":1000000}))
+        .await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let v = f.wait_for("failed").await;
+    let mut req = command(&v, "recover");
+    req["correction"] = json!(true);
+    let offer = f.send(req).await?;
+    assert_eq!(offer["calls"], 11);
+    assert_eq!(offer["repairs"], 0);
+    assert_eq!(offer["recover"], true);
+    assert_eq!(offer["released_repair"], true);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery_browser() -> Result<()> {
+    if env::var_os("SANDBOX_DOCKER_TEST").is_none() {
+        return Ok(());
+    }
+    let mut f = Fixture::new().await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let host = listener.local_addr()?.to_string();
+    Arc::get_mut(&mut f.app).context("fixture in use")?.origin = format!("http://{host}");
+    *f.overrides.lock().await = json!({"invalid_once":"feasibility"});
+    let q = f.preview("discovery").await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    f.wait_for("failed").await;
+    let dir = PathBuf::from(checks::ROOT).join("apps/console");
+    let router = sandbox_router(
+        f.app.clone(),
+        host,
+        fs::read_to_string(dir.join("dist/sandbox.js"))?,
+        fs::read_to_string(dir.join("dist/sandbox.css"))?,
+    );
+    let http = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let url = format!("{}#{}", f.app.origin, f.app.token);
+    let result = tokio::task::spawn_blocking(move || -> Result<bool> {
+        let mut child = Process::new("node")
+            .current_dir(dir)
+            .args(["workflow-journey.mjs", "--recovery"])
+            .env_clear()
+            .env("PATH", env::var_os("PATH").context("PATH")?)
+            .env("HOME", env::var_os("HOME").context("HOME")?)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        writeln!(child.stdin.take().context("browser")?, "{url}")?;
+        Ok(child.wait()?.success())
+    })
+    .await??;
+    http.abort();
+    assert!(result);
+    let v = f.status().await;
+    assert_eq!(v["state"], "paused");
+    assert_eq!(v["calls"], 6);
+    assert_eq!(v["spent"], 19800);
     Ok(())
 }

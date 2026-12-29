@@ -75,6 +75,15 @@ pub struct Balance {
     pub(super) app_epoch: Option<u32>,
 }
 
+impl Balance {
+    pub(super) fn annotate_rejection(&mut self, effect: &str, guidance: String) -> Result<()> {
+        let entry = self.history.last_mut().context("missing receipt")?;
+        ensure!(entry.effect.as_deref() == Some(effect) && entry.resolution == "verified");
+        entry.guidance = Some(guidance);
+        Ok(())
+    }
+}
+
 pub struct Ledger {
     pub history: history::Store,
     pub(super) dir: PathBuf,
@@ -295,6 +304,15 @@ impl Ledger {
             *next.history.last_mut().context("reservation")? = entry;
             Ok(next)
         }
+    }
+    pub(super) fn confirmed_format_failure(&self, effect: &str) -> bool {
+        self.data.history.iter().any(|e| {
+            e.effect.as_deref() == Some(effect)
+                && e.resolution == "verified"
+                && e.problem.as_deref() == Some("app_format")
+                && e.http == Some(200)
+                && e.stop.as_deref() == Some("end_turn")
+        })
     }
     pub(super) fn app_receipt(
         &self,

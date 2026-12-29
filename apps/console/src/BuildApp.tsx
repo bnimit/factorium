@@ -130,7 +130,11 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
           {item ? "Inspect output" : "Details"}
         </summary>
         {failure === focus && (
-          <p role="alert">{(r.reason ?? r.state).replaceAll("_", " ")}</p>
+          <p role="alert">
+            {last?.issue
+              ? last.issue.field + " · " + last.issue.reason
+              : (r.reason ?? r.state).replaceAll("_", " ")}
+          </p>
         )}
         {item ? (
           <pre>{JSON.stringify(item, null, 2)}</pre>
@@ -148,6 +152,12 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
             {i + 1}. {t.role} · {new Date(t.time * 1000).toLocaleTimeString()} ·{" "}
             {t.valid ? "Reply validated" : "No usable reply"} ·{" "}
             {t.micros == null ? "Unconfirmed" : dollars(t.micros)}
+            {t.issue && (
+              <>
+                {" "}
+                · {t.issue.field} · {t.issue.reason}
+              </>
+            )}
           </p>
         ))}
       </details>

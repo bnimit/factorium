@@ -242,3 +242,19 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.plan .rejected-turn {
+  background: #fff6ec;
+  border-left: 4px solid #e86319;
+  padding: 16px 20px;
+  margin: 12px 0;
+}
+.plan .rejected-turn pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18rem;
+  overflow: auto;
+}
+.plan .plan-line input[type="checkbox"] {
+  width: auto;
+  accent-color: #7641f4;
+}

@@ -9,6 +9,10 @@ use factorium_pilot::provider::sandbox::SandboxReply;
 
 #[path = "app_checks.rs"]
 mod app_checks;
+#[path = "app_recovery.rs"]
+mod recovery;
+use discovery::ReplyIssue;
+use recovery::Rejection;
 #[path = "app_versions.rs"]
 mod app_versions;
 #[path = "engineering.rs"]
@@ -75,6 +79,8 @@ pub(super) enum Control {
         autonomy: Autonomy,
         #[serde(default)]
         repairs: u8,
+        #[serde(default)]
+        correction: bool,
     },
     Requote {
         operation: String,
@@ -83,6 +89,21 @@ pub(super) enum Control {
         scope: Scope,
         #[serde(default)]
         repairs: u8,
+        #[serde(default)]
+        correction: bool,
+    },
+    Recover {
+        operation: String,
+        run: String,
+        revision: u64,
+        #[serde(default)]
+        correction: bool,
+    },
+    InspectRejection {
+        operation: String,
+        run: String,
+        revision: u64,
+        turn: usize,
     },
     Start {
         operation: String,
@@ -165,6 +186,8 @@ pub(super) enum Control {
         autonomy: Autonomy,
         #[serde(default)]
         repairs: u8,
+        #[serde(default)]
+        correction: bool,
     },
     Rollback {
         operation: String,
@@ -223,6 +246,8 @@ struct Receipt {
     micros: Option<i64>,
     output: Option<String>,
     late: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rejection: Option<Rejection>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -244,6 +269,10 @@ struct Checkpoint {
     limit: i64,
     scope: Scope,
     repairs: u8,
+    #[serde(default)]
+    correction: bool,
+    #[serde(default)]
+    corrected: bool,
     maximum: i64,
     spent: i64,
     binding: String,
@@ -293,6 +322,8 @@ impl Checkpoint {
             limit,
             scope: Scope::Discovery,
             repairs: 0,
+            correction: false,
+            corrected: false,
             maximum: 0,
             spent: 0,
             binding: String::new(),
@@ -564,8 +595,15 @@ impl Engine {
             view["can_switch"] = json!(c.can_switch());
             view["elapsed"] = json!(now.saturating_sub(c.started));
             view["seconds_left"] = json!(c.deadline.saturating_sub(now));
+            view["recoverable"] = json!(c.recoverable());
+            view["corrections_left"] = json!(if c.phase.closed() {
+                0
+            } else {
+                c.corrections_left()
+            });
             view["turns"] = json!(c.receipts.iter().map(|r| json!({
-                "role": r.role,"time":r.time,"micros":r.micros,"valid":r.output.is_some() && !r.late
+                "role": r.role,"time":r.time,"micros":r.micros,"valid":r.output.is_some() && !r.late,
+                "issue":r.rejection.as_ref().map(|v|&v.issue),"inspectable":r.rejection.as_ref().is_some_and(|v|v.raw.is_some())
             })).collect::<Vec<_>>());
             view["local_client"] = json!(
                 c.pending
@@ -585,7 +623,7 @@ impl Engine {
                 Scope::Build => 8,
                 _ => c.scope.calls() + 3 * usize::from(c.repairs),
             };
-            let remaining = cap.saturating_sub(
+            let remaining = (cap + c.corrections_left()).saturating_sub(
                 c.progress()
                     + if c.checks.repair.is_some() || c.policy.artifact(Work::HostVerdict).is_some()
                     {
@@ -700,6 +738,23 @@ impl Session {
             {
                 c.phase(Phase::Blocked, "legacy_history");
             }
+            // Older checkpoints kept only the billing category. A confirmed effect
+            // can establish eligibility, never the missing text or exact cause.
+            if c.phase == Phase::Failed
+                && c.reason == "invalid_reply"
+                && let Some(r) = c.receipts.last_mut()
+                && r.rejection.is_none()
+                && self.ledger.confirmed_format_failure(&r.effect)
+            {
+                r.rejection = Some(Rejection {
+                    raw: None,
+                    retryable: true,
+                    issue: ReplyIssue::new(
+                        "reply",
+                        "Earlier format failure. Return all required fields and concise plain text.",
+                    ),
+                });
+            }
             self.checkpoint(c, balance)?;
         }
         self.expire_app()?;
@@ -743,7 +798,11 @@ impl Session {
         let mut history = Vec::new();
         for id in self.ledger.data.app_runs.keys() {
             let c = read(&self.ledger, id)?;
-            history.push(json!({"run":id,"revision":c.revision,"project":c.project,"state":c.phase,"started":c.started,"spent":c.spent,"source":c.source().ok(),"reason":c.reason}));
+            let rejected:Vec<_>=c.receipts.iter().enumerate().filter_map(|(turn,r)|{
+                let v=r.rejection.as_ref()?;
+                Some(json!({"turn":turn,"role":r.role,"issue":v.issue,"inspectable":v.raw.is_some()}))
+            }).collect();
+            history.push(json!({"rejected":rejected,"run":id,"revision":c.revision,"project":c.project,"state":c.phase,"started":c.started,"spent":c.spent,"source":c.source().ok(),"reason":c.reason}));
         }
         Ok(json!(history))
     }
@@ -813,6 +872,13 @@ impl Session {
 }
 
 fn request(c: &Checkpoint) -> Result<Option<Value>> {
+    let mut body = original_request(c)?;
+    if let Some(v) = &mut body {
+        c.hint(v);
+    }
+    Ok(body)
+}
+fn original_request(c: &Checkpoint) -> Result<Option<Value>> {
     if let Some(e) = &c.engineering {
         if c.index() >= 8 {
             if c.scope == Scope::Verify
@@ -873,7 +939,7 @@ impl Session {
             "endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
             "disclosure":self.apps.disclosure(c.scope),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":SCHEMA,"idea":c.note,"project":c.project,
             "run":c.id,"policy":c.policy.autonomy(),"scope":c.scope,"limit":c.limit,"repairs":c.repairs,
-            "first_request":c.first_request,"retention_days":self.ledger.history.days.min(7),
+            "first_request":c.first_request,"correction":c.correction,"retention_days":self.ledger.history.days.min(7),
             "checkout_limit":self.ledger.data.limit,"maximum":c.maximum,"calls":MAX_CALLS,"time":RUN_SECONDS,"per_call":CALL_SECONDS
         }))?))
     }
@@ -891,6 +957,7 @@ impl Session {
             .calls()
             .checked_sub(c.progress())
             .context("segment finished")?
+            + c.corrections_left()
             + if c.checks.repair.is_none() && c.policy.artifact(Work::HostVerdict).is_none() {
                 3 * usize::from(c.repairs)
             } else {
@@ -942,7 +1009,26 @@ impl Session {
             ensure!(scope == Scope::Verify && repairs == c.repairs);
         }
         c.scope = scope;
+        let recover = c.recoverable();
+        // An initial thirteen-call quote leaves no spare room for recovery.
+        // Offer a smaller allowance explicitly, never change an active grant.
+        let released_repair = recover
+            && repairs == 1
+            && c.checks.repair.is_none()
+            && c.calls() + scope.calls().saturating_sub(c.progress()) + c.corrections_left() + 3
+                > MAX_CALLS;
+        let repairs = if released_repair { 0 } else { repairs };
         c.repairs = repairs;
+        if (scope == Scope::Verify && c.progress() == 10)
+            || (scope == Scope::Proposal && c.artifacts.len() == 6)
+        {
+            c.correction = false;
+        }
+        if recover {
+            let now = self.apps.now();
+            ensure!(now >= c.updated && now < c.expires);
+            c.deadline = (now + RUN_SECONDS).min(c.expires);
+        }
         let (maximum, shortfall) = self.coverage(&c)?;
         let created = self.apps.now();
         let body = request(&c)?;
@@ -955,7 +1041,7 @@ impl Session {
             "retention_days":self.ledger.history.days.min(7),"stop_available":true,
             "disclosure":self.apps.disclosure(c.scope),"scope":scope,"repairs":repairs,"maximum":maximum,"shortfall":shortfall,
             "autonomy":c.policy.autonomy(),"note":c.note,"run":c.id,"revision":c.revision,
-            "calls":budget_calls,"dispatch_calls":dispatch_calls,"dispatch_maximum":dispatch_calls*rate,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
+            "recover":recover,"released_repair":released_repair,"correction":c.correction,"calls":budget_calls,"dispatch_calls":dispatch_calls,"dispatch_maximum":dispatch_calls*rate,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
             "expires":if resume{(created+TTL).min(c.deadline)}else{created+TTL},"real_cost":if self.apps.direct {maximum}else{0}});
         if shortfall == 0 {
             c.first_request = body.as_ref().map(|b| (c.calls(), hash(b.to_string())));
@@ -1000,7 +1086,7 @@ impl Session {
         );
         if resume {
             let old = self.current_app(&run, revision)?;
-            ensure!(old.phase == Phase::Paused && c.deadline > now);
+            ensure!((old.phase == Phase::Paused || old.recoverable()) && c.deadline > now);
         } else {
             ensure!(
                 self.apps
@@ -1048,16 +1134,13 @@ impl Session {
                 limit,
                 autonomy,
                 repairs,
+                correction,
             } => {
                 ensure!(text(&note, 1500) && (1..=1_000_000).contains(&limit));
                 ensure!(self.apps.current.as_ref().is_none_or(|c| c.phase.closed()));
-                return self.offer(
-                    Checkpoint::fresh(note, limit, autonomy),
-                    scope,
-                    repairs,
-                    false,
-                    operation,
-                );
+                let mut c = Checkpoint::fresh(note, limit, autonomy);
+                c.correction = correction;
+                return self.offer(c, scope, repairs, false, operation);
             }
             Requote {
                 operation,
@@ -1065,9 +1148,42 @@ impl Session {
                 revision,
                 scope,
                 repairs,
+                correction,
             } => {
-                let c = self.current_app(&run, revision)?;
+                let mut c = self.current_app(&run, revision)?;
                 ensure!(c.phase == Phase::Paused && c.pending.is_none());
+                c.correction = correction;
+                c.corrected = false;
+                return self.offer(c, scope, repairs, true, operation);
+            }
+            InspectRejection {
+                operation,
+                run,
+                revision,
+                turn,
+            } => {
+                ensure!(operation_id(&operation));
+                let c = read(&self.ledger, &run)?;
+                ensure!(c.revision == revision);
+                let raw = c
+                    .receipts
+                    .get(turn)
+                    .and_then(|r| r.rejection.as_ref())
+                    .and_then(|v| v.raw.as_ref())
+                    .context("no retained reply")?;
+                return Ok(json!({"reply":raw}));
+            }
+            Recover {
+                operation,
+                run,
+                revision,
+                correction,
+            } => {
+                let mut c = self.current_app(&run, revision)?;
+                ensure!(c.recoverable());
+                c.correction = correction;
+                c.corrected = false;
+                let (scope, repairs) = (c.scope, c.repairs);
                 return self.offer(c, scope, repairs, true, operation);
             }
             Start {
@@ -1275,6 +1391,7 @@ fn receipt(
         micros,
         output,
         late,
+        rejection: None,
         time,
     }
 }
@@ -1405,31 +1522,56 @@ impl Session {
             || self.ledger.billing_blocked()
             || self.report_error;
         let micros = reply.usage.as_ref().map(|m| m.micros);
-        let summary = reply
-            .answer
-            .as_deref()
-            .filter(|_| c.engineering.is_none())
-            .and_then(|raw| discovery::decode(&c.note, &c.artifacts, raw).ok());
         let mut advanced = c.clone();
-        let branch = if c.engineering.is_some() {
-            reply.answer.as_deref().and_then(|raw| {
+        let mut rejection = None;
+        let mut summary = None;
+        let mut branch = None;
+        if !late && micros.is_some() && reply.problem.is_none() {
+            let raw = reply.answer.as_deref().unwrap_or_default();
+            let payload = recovery::payload(raw);
+            let validation = if c.engineering.is_none() {
+                discovery::decode(&c.note, &c.artifacts, payload).map(|value| summary = Some(value))
+            } else {
                 (if c.index() == 8 {
-                    advanced.assess(&p.role, raw)
+                    advanced.assess(&p.role, payload)
                 } else {
-                    advanced.finish_branch(&p.role, raw)
+                    advanced.finish_branch(&p.role, payload)
                 })
-                .ok()
-            })
-        } else {
-            None
-        };
-        if reply.problem.is_none() && summary.is_none() && branch.is_none() {
-            reply.problem = Some("app_format");
+                .map(|value| branch = Some(value))
+            };
+            if let Err(error) = validation {
+                let issue = recovery::diagnose(&job.body, payload, &error);
+                reply.problem = Some("app_format");
+                rejection = Some(Rejection {
+                    issue,
+                    raw: reply.answer.take(),
+                    retryable: true,
+                });
+            }
+        } else if !late && micros.is_some() && reply.problem == Some("truncated") {
+            rejection = Some(Rejection {
+                issue: ReplyIssue::new(
+                    "reply",
+                    "Response truncated. Return shorter, complete JSON.",
+                ),
+                raw: reply.answer.take(),
+                retryable: true,
+            });
         }
-        let next = self.ledger.app_receipt(&p.effect, &p.hold, Some(&reply))?;
+        let mut next = self.ledger.app_receipt(&p.effect, &p.hold, Some(&reply))?;
+        if let Some(rejected) = &rejection {
+            next.annotate_rejection(&p.effect, rejected.issue.to_string())?;
+        }
         c.spent += micros.unwrap_or(0);
         let mut output = None;
-        if late || reply.problem.is_some() || micros.is_none() {
+        if rejection.is_some()
+            && c.corrections_left() > 0
+            && c.phase == Phase::Running
+            && c.reason != "pausing"
+        {
+            c.corrected = true;
+            c.phase(Phase::Running, "correcting_reply");
+        } else if late || reply.problem.is_some() || micros.is_none() {
             // A late or uncertain turn can never become a claimable retry.
             if !c.phase.closed() {
                 c.phase(
@@ -1508,8 +1650,9 @@ impl Session {
                 c.phase(Phase::Paused, "creator");
             }
         }
-        c.receipts
-            .push(receipt(p, micros, output, late, self.apps.now()));
+        let mut turn = receipt(p, micros, output, late, self.apps.now());
+        turn.rejection = rejection;
+        c.receipts.push(turn);
         self.checkpoint(c, next)
     }
 }
@@ -1591,6 +1734,7 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
         control,
         Control::Preview { .. }
             | Control::Change { .. }
+            | Control::Recover { .. }
             | Control::Requote { .. }
             | Control::Start { .. }
             | Control::Resume { .. }
