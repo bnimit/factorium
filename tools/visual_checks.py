@@ -52,6 +52,7 @@ def observe(job, app, seal, metrics, probes=False):
             assets={k: sha(v) for k, v in assets.items()},
             viewport=viewport,
             probes=probes,
+            tags=job["recipe"].get("tags", False),
         )
         run = subprocess.run(
             ["node", "apps/console/local-observer.mjs"],
@@ -92,6 +93,7 @@ def observe(job, app, seal, metrics, probes=False):
         if (
             len(rows) != 1
             or (journal and rows[0]["note"] != "Lunch")
+            or (job["recipe"].get("tags") and rows[0].get("tag") != "Walk")
             or (
                 not journal
                 and (rows[0]["label"] != "Lunch" or rows[0]["amount_cents"] != 1000)

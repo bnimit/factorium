@@ -3,6 +3,8 @@
 mod local_build;
 #[path = "local_plan.rs"]
 mod local_plan;
+#[path = "local_revision.rs"]
+mod local_revision;
 use super::tasks::{iteration::repair, trial_plan};
 use super::*;
 use axum::routing::post;
@@ -624,7 +626,8 @@ async fn current(
 ) -> Api<Json<Value>> {
     let (mut s, d) = access(&app, &h, &id, false).await?;
     let current = load(&mut s, &d, None).await?;
-    s.finish(json!({"current":current})).await
+    s.finish(json!({"current":local_revision::project(current)}))
+        .await
 }
 async fn view(
     State(app): State<Arc<App>>,
@@ -633,7 +636,7 @@ async fn view(
 ) -> Api<Json<Value>> {
     let (mut s, d) = access(&app, &h, &id, false).await?;
     let r = load(&mut s, &d, Some(&run)).await?;
-    s.finish(r).await
+    s.finish(local_revision::project(r)).await
 }
 async fn package(
     State(app): State<Arc<App>>,
@@ -643,6 +646,17 @@ async fn package(
     let (mut s, d) = access(&app, &h, &id, false).await?;
     let r = load(&mut s, &d, Some(&run)).await?;
     check(d["expired"] != true && d["creator"]["phase"] != "paused")?;
+    if r["local"].is_object() {
+        check(
+            local_build::enabled(&app)
+                && r["paused"] == false
+                && r["local"]["delivery"].is_string(),
+        )?;
+        let mut package = export::local_package(&r["local"]["accepted"])?;
+        check(package.info["digest"] == r["local"]["delivery"])?;
+        package.info["archive"] = json!(package.archive);
+        return s.finish(package.info).await;
+    }
     let package = export::trial_package(&app, &r)?;
     check(r["tasks"]["delivery"] == package.info["digest"])?;
     let mut out = package.info;

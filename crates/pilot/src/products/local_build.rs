@@ -211,6 +211,20 @@ pub(super) async fn worker(
             ),
     )?;
     check(b["lease"].as_u64().is_none_or(|v| v > now()))?;
+    if a.action == "seed" {
+        check(b["state"] == "verified")?;
+        return s
+            .finish(json!({"rows":local_revision::seed(&r["local"])?}))
+            .await;
+    }
+    if a.action == "checkpoint" {
+        let seq = r["seq"].as_i64().ok_or(BAD)? + 1;
+        check(seq < 98)?;
+        local_revision::checkpoint(&mut r["local"], &a.evidence, seq)?;
+        let data = r["local"]["build"]["data"].clone();
+        let _saved = append(s, r, &a.command, &fp, action).await?;
+        return Ok(Json(json!({"data":data})));
+    }
     match a.action.as_str() {
         "check" => return s.finish(json!({"active":true})).await,
         "lane" => {
@@ -239,8 +253,29 @@ pub(super) async fn worker(
             check(
                 b["state"] == "verified"
                     && b["link_digest"] == hash(url)
-                    && a.evidence == json!({"url":url,"seal":b["seal"]}),
+                    && a.evidence
+                        .as_object()
+                        .is_some_and(|o| o.len() == 3 + usize::from(b["job"]["base"].is_string()))
+                    && a.evidence["seal"] == b["seal"],
             )?;
+            let service = &a.evidence["service"];
+            check(
+                service.as_object().is_some_and(|v| v.len() == 5)
+                    && service["invalid"] == 422
+                    && service["conflict"] == json!([200, 409])
+                    && service["schema"]
+                        == if b["job"]["recipe"]["tags"] == true {
+                            2
+                        } else {
+                            1
+                        }
+                    && candidate::digest(field(service, "stored")?)
+                    && candidate::digest(field(service, "api")?),
+            )?;
+            b["service"] = service.clone();
+            local_revision::released(&mut r["local"], &a.evidence)?;
+            let b = &mut r["local"]["build"];
+            b["bound"] = json!(b["job"]["operation"] == "reopen_local");
             b["until"] = json!(deadline.min(b["lease"].as_u64().ok_or(BAD)?));
             b["state"] = json!("preview");
             b["url"] = json!(url);
@@ -256,7 +291,8 @@ pub(super) async fn worker(
         }
         _ => return Err(BAD),
     }
-    let receipt = json!({"seal":b["seal"],"state":b["state"],"qa":b["qa_digest"]});
+    let b = &r["local"]["build"];
+    let receipt = json!({"data":b["data"],"seal":b["seal"],"state":b["state"],"qa":b["qa_digest"]});
     let _saved = append(s, r, &a.command, &fp, action).await?;
     Ok(Json(receipt))
 }

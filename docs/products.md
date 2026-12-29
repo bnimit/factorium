@@ -62,7 +62,7 @@ After authorizing the offline handoff, choose **Build local app · $0**. This ex
 - **Daily reflections** saves one mood and an optional short note per day. Pick another date to add history. Select a recent day to correct it. Reload the app tab to confirm your entries.
 - **Split the bill** records up to 50 items for the approved group. The server divides whole cents and assigns any remainder in order. Reload to see the saved items and shares.
 
-The worker serves one preview at a time. Close an earlier preview before starting another. A build request expires after five minutes. A running preview lasts up to 15 minutes. **Stop build**, **Close preview**, pause, withdrawal, expiry or shutdown invalidates access. Preview records are temporary and a new build starts empty. Closing the app tab alone leaves the preview running. Press Ctrl+C in the studio terminal to end the demo.
+The worker serves one preview at a time. Close an earlier preview before starting another. A build request expires after five minutes. A running preview lasts up to 15 minutes. **Stop build**, **Close preview**, pause, withdrawal, expiry or shutdown invalidates access. A first build starts empty. Closing a preview removes its database. The studio saves accepted records separately while the rehearsal is available. Closing the app tab alone leaves the preview running. Press Ctrl+C in the studio terminal to end the demo.
 
 If a build fails, inspect **Build history** for the affected team. Check Docker and the prepared dependencies, then authorize a fresh build. Rebuilding reruns both teams’ tests. These offline examples use reviewed source templates. The studio does not generate arbitrary projects from free text, publish code or use an API key.
 
@@ -72,7 +72,28 @@ If a build fails, inspect **Build history** for the affected team. Check Docker 
 
 To see a failure, expand **Try a repair exercise** and choose **Build with a clipped button · $0**. QA stops the affected version and identifies the control, screen size and responsible team. Choose **Approve correction · $0** to restore the affected file from the signed example and repeat the complete build and verification. Reload the creator page to resume. **Build history** shows the earlier finding and file fingerprints. At most two corrections are allowed per rehearsal. A failed check without a matching correction or a disagreement with review stops the workflow. Start a new rehearsal to reconsider the scope.
 
-Open the verified app, try your own fictional examples, then choose **Accept this version** in Factorium to record your decision. The first acceptance stays on record through later builds in that handoff. Acceptance does not publish the app, keep the database after expiry or authorize an export.
+Open the verified app, try your own fictional examples, then choose **Accept this version** in Factorium to record your decision. Acceptance saves the verified version and its records in the encrypted trial history. Each subsequent successful save to the accepted app updates that snapshot. **Reopen accepted app** rebuilds it in a fresh database and repeats verification. Unaccepted changes are temporary. A closed or expired draft cannot be promoted.
+
+#### Change a journal and undo
+
+1. Create two fictional entries on different dates. Wait for the saved record count in Factorium, then choose **Accept this version**.
+2. Expand **Change this journal**. The only change offered in this example is an optional tag and a filter for recent days. Choose **Build with tags and filters · $0**. This closes the original preview and migrates a copy. The original remains available.
+3. Open the verified change. Tag one day, save it, and use the tag button to filter the list. **All days** clears the filter. Old entries have no tag. Select **Accept tagged version** in the studio to keep this version. Closing the draft instead leaves the original accepted.
+4. To undo, expand **Review recovery**, check the record counts and choose **Restore original and keep tagged copy**. Reopen the accepted app. You can switch back to the tagged copy, including later edits, from the same panel. The copies keep separate histories.
+
+If a different tab writes first, refresh the studio and review the latest counts before approving. Keep previews short. The demo allows 100 trial revisions including approvals, builds and saves. Leave room for recovery and download. The studio uses disposable storage. Restarting a preview or refreshing a tab preserves accepted records. Ending the studio demo deletes the workspace. Rehearsal access also expires after 24 hours or earlier if approval changes. Use only fictional entries.
+
+#### Download an accepted project
+
+For either example, expand **Take your project** and choose **Authorize source download**. Check the accepted version, then choose **Download project**. Accepting a different version or restoring another copy clears the download permission. The tar file contains the accepted source, migrations, tests, pinned dependencies in lockfiles, sample input and a startup guide. It omits your entries, credentials, trial evidence and local dependency caches.
+
+Check the archive with `shasum -a 256` against the displayed digest before extracting into a new folder. For a prepared Mac, point the project at the absolute path to the dependency directory containing `local-vendor` and `product-cache`. The preparation command above creates them in `.factorium`. On another machine, follow the included README to prepare a separate directory and load the three pinned Docker images.
+
+```sh
+python3 -B project.py run /path/to/dependencies
+```
+
+Use the printed private link. Stop with Ctrl+C. Unlike the studio, the downloaded project saves fictional records in a private **unencrypted** `.data` directory. With the app stopped, use `python3 -B project.py backup ../copy.json` or `python3 -B project.py restore ../copy.json`. Restore keeps the displaced copy. Protect backups and exclude them from version control and sharing. A copy of the source does not publish the app or authorize a deployment.
 
 ### Guided discovery
 

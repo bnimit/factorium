@@ -20,7 +20,7 @@ type Intent = {
   live: boolean;
 };
 type Packet = { manifest: Info; intent: Intent; archive: string };
-async function save(
+export async function save(
   archive: string,
   info: Pick<Info, "bytes" | "digest" | "tree">,
 ) {

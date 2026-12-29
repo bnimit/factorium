@@ -95,6 +95,9 @@ def release(t, job, b, status=200):
         "release",
         status=status,
         seal=b["seal"],
+        service=dict(
+            invalid=422, conflict=[200, 409], api="b" * 64, stored="a" * 64, schema=1
+        ),
         url="http://127.0.0.1:43567/#" + "f" * 64,
     )
 
@@ -164,6 +167,9 @@ def creator_release(args):
             if i == 2:
                 assert build["state"] == "blocked"
                 send(t, d, "approve_correction", 409, digest=f["digest"])
+                reopened=send(t,d,"reopen_local",digest=saved["version"])
+                assert reopened["local"]["accepted"]==saved
+                assert reopened["local"]["build"]["job"]["files"]==saved["source"]["files"]
                 break
             assert build["state"] == "repair"
             d = send(t, d, "approve_correction", digest=f["digest"])

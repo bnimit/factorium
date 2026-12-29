@@ -30,7 +30,12 @@ flowchart TD
     LR --> LA
     LQ -->|Pass| LV[Review against the approved sketch and source]
     LV -->|Pass| LP[Open the verified local app in a new tab]
-    LP --> LY[Accept the version]
+    LP --> LY[Accept the version and its records]
+    LY -->|Journal| LZ[Try tags and filters on a copy]
+    LZ --> LC
+    LZ --> LA
+    LY --> LR1[Review recovery and switch between saved versions]
+    LY --> LR2[Authorize a source-only project download]
     TW -->|Signed offline exercise| TV[Verify generated browser source]
     TV -->|Defect| TF[Review a bounded repair]
     TF --> TV
@@ -124,6 +129,8 @@ In the [product workspace](docs/products.md), an approved browser definition can
 ### Try a working local app
 
 Run `./tools/local-app prepare` once, then `./tools/local-app`. Open the private creator link and select **Start offline demo** and **Open app**. [Daylight](docs/products.md#run-the-local-journal) is a fictional mood journal with a React interface, a Rust API and PostgreSQL. It uses a fixed example and makes no AI requests. Save a check-in, stop the app and reopen it to see your records again. Use fictional data only.
+
+To try an approved change, start `./tools/local-app studio` and [build a journal](docs/products.md#build-and-open-a-local-app). Accept it, [add tags on a copy](docs/products.md#change-a-journal-and-undo), then download the tested React, Rust and PostgreSQL project without your entries. This path uses signed examples and local checks.
 
 ### Try a real agent
 

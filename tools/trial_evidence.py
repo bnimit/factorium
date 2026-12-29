@@ -395,3 +395,135 @@ def check_product_turns(draft):
             for role in ("frontend", "backend", "integration")
         }
     )
+
+
+def local_evidence(record, expected):
+    """Offline consistency only. No local record grants live trial authority."""
+    require(pin(record) == expected and record.get("profile") == "offline")
+    try:
+        _local_chain(record)
+    except (TypeError, KeyError, IndexError, AttributeError) as err:
+        raise ValueError("Incomplete local evidence") from err
+    return "offline_verified"
+
+
+def _local_chain(record):
+    import local_join
+    from visual_checks import critique
+
+    draft = record["draft"]
+    check_product_turns(draft)
+    local = draft["local"]
+    events = record["events"]
+    require([e["seq"] for e in events] == list(range(1, draft["seq"] + 1)))
+    require(all(e["origin"] == "simulated" and digest(e["decision"]) for e in events))
+    actions = iter(e["action"] for e in events)
+    require(
+        all(
+            action in actions
+            for action in (
+                "confirm_scope",
+                "approve_design",
+                "engineering_review",
+                "authorize_handoff",
+                "build_local",
+                "local_qa",
+                "local_critique",
+                "accept_local",
+                "request_tags",
+                "local_qa",
+                "local_critique",
+                "accept_tags",
+                "restore_local",
+                "restore_local",
+                "export_local",
+            )
+        )
+    )
+    parent, child = local["recovery"], local["accepted"]
+    for schema, version in enumerate((parent, child), 1):
+        proof = version["proof"]
+        job = version["source"]
+        assembly = proof["assembly"]
+        require(
+            job["product"] == draft["product"]
+            and job["run"] == draft["run"]
+            and job["contract"] == local["contract"]["digest"]
+            and job["execution"] == pin(local["execution"])
+            and job["design"] == draft["design"]["digest"]
+            and job["recipe"]["kind"] == "journal"
+            and job["recipe"].get("tags", False) == (schema == 2)
+        )
+        starter, owned = local_join.sources(job)
+        require(
+            assembly["job"] == job
+            and assembly["passed"] is True
+            and pin(assembly) == version["seal"]
+        )
+        require(
+            version["job"] == job["id"]
+            and digest(assembly["binary"])
+            and digest(assembly["assets"])
+        )
+        for role in ("frontend", "backend"):
+            require(
+                assembly["lanes"][role]
+                == dict(
+                    parent=job["id"],
+                    interface=job["interface"],
+                    files=job["files"][role],
+                    passed=True,
+                )
+            )
+        observed = proof["observation"]
+        require(
+            pin(observed) == version["qa"]
+            and observed["failure"] == "pass"
+            and observed["seal"] == version["seal"]
+            and digest(observed["environment"])
+        )
+        policy = json.loads(Path("config/local-quality.json").read_text())
+        frames = observed["frames"]
+        expected = {(w, s) for w, h in policy["viewports"] for s in policy["states"]}
+        require(
+            len(frames) == len(expected) and {(f[0], f[1]) for f in frames} == expected
+        )
+        require(all(digest(r) and digest(a) and a != r for w, s, r, a in frames))
+        require(
+            all(
+                0 < observed["metrics"][k] <= limit
+                for k, limit in policy["limits"].items()
+            )
+        )
+        verdict = proof["critique"]
+        require(
+            verdict == critique(job, observed, version)
+            and pin(verdict) == version["review"]
+            and all(v[0] is True for v in verdict["checks"].values())
+        )
+        service = proof["service"]
+        require(
+            service["schema"] == schema
+            and service["invalid"] == 422
+            and service["conflict"] == [200, 409]
+            and digest(service["api"])
+            and digest(service["stored"])
+        )
+    require(
+        child["source"]["parent"] == parent["seal"]
+        and child["source"]["operation"] == "request_tags"
+    )
+    package = record["package"]
+    tree = pin({p: sha(b) for p, b in (starter | owned).items()})
+    require(
+        package["seal"] == child["seal"]
+        and package["tree"] == tree
+        and package["digest"] == local["delivery"]
+        and digest(local["delivery"])
+    )
+    replay = record["replay"]
+    require(
+        replay["tree"] == tree
+        and digest(replay["first"])
+        and replay["first"] == replay["second"]
+    )

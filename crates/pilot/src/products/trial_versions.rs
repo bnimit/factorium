@@ -135,6 +135,18 @@ pub(super) fn local_publish(b: &mut Value, e: &Value) -> Api<()> {
                 "url": url, "remaining": remaining
             }),
     )?;
+    if job["base"].is_string() {
+        check(
+            candidate::digest(field(job, "base")?)
+                && candidate::digest(field(job, "parent")?)
+                && matches!(
+                    job["operation"].as_str(),
+                    Some("request_tags" | "reopen_local")
+                )
+                && job["files"]["backend"]["server/migrations/002.sql"].is_string()
+                    == (job["recipe"]["tags"] == true),
+        )?;
+    }
     let manifest = json!({
         "schema": "local.assembly.v1", "job": job, "lanes": b["lanes"],
         "integrated": e["files"], "binary": e["binary"], "assets": e["assets"], "passed": true

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { LocalChanges, type LocalVersion } from "./Changes";
 type Finding = {
   digest: string;
   file: string;
@@ -25,7 +26,14 @@ export type BuildRecord = {
     | "expired"
     | "failed"
     | "stopped";
-  job: { id: string; quality: { limits: Record<string, number> } };
+  bound?: boolean;
+  count?: number;
+  data?: string;
+  job: {
+    operation?: string;
+    id: string;
+    quality: { limits: Record<string, number> };
+  };
   lanes: Record<string, { passed: boolean }>;
   history: { stage: string; at: number }[];
   until: number;
@@ -95,12 +103,18 @@ const events: Record<string, string> = {
 export function LocalBuild({
   build: b,
   accepted,
+  recovery,
+  delivery,
+  path,
   available,
   digest,
   act,
 }: {
   build?: BuildRecord;
-  accepted?: { seal: string };
+  accepted?: LocalVersion;
+  recovery?: LocalVersion;
+  delivery?: string;
+  path: string;
   available: boolean;
   digest: string;
   act: (name: string, payload: object) => void;
@@ -143,8 +157,8 @@ export function LocalBuild({
           </p>
           {accepted && (
             <p role="status">
-              Accepted version · {accepted.seal.slice(0, 12)} · Preview data is
-              temporary.
+              Accepted version · {accepted.seal.slice(0, 12)} · Saved for this
+              studio session.
             </p>
           )}
           <p role="status">
@@ -271,6 +285,7 @@ export function LocalBuild({
                   Check with {b.owner}. No preview was released.
                 </p>
               )}
+              {ready && <p>{b.count} saved records</p>}
               {ready && b.url && (
                 <>
                   <a
@@ -318,15 +333,27 @@ export function LocalBuild({
               </details>
             </>
           )}
+          {accepted && b && (!active || ready) && (
+            <LocalChanges
+              accepted={accepted}
+              recovery={recovery}
+              delivery={delivery}
+              path={path}
+              build={b}
+              ready={ready}
+              act={act}
+            />
+          )}
           <small>
             Uses offline Docker containers on this computer. No model calls. Use
-            fictional entries. Stopping or expiry erases preview data.
+            fictional entries. Accepted records last only in this demo. Closing
+            a draft discards its edits.
           </small>
           {b && active ? (
             <button onClick={() => act("stop_local", { digest: b.job.id })}>
               {ready ? "Close preview" : "Stop build"}
             </button>
-          ) : state === "repair" || state === "blocked" ? null : (
+          ) : accepted || state === "repair" || state === "blocked" ? null : (
             <>
               <button
                 className="primary"

@@ -149,18 +149,35 @@ pub(super) fn action(app: &App, r: &mut Value, name: &str, p: Value) -> Api<()> 
         ("ready", "build_local" | "approve_correction") => {
             local_build::queue(app, r, &p, name == "approve_correction")?
         }
-        ("ready", "accept_local") => {
-            let b = &l["build"];
-            require_digest(&p, &b["seal"])?;
+        ("ready", "request_tags" | "reopen_local") => {
+            check(local_build::enabled(app) && l["accepted"]["version"].is_string())?;
+            require_digest(&p, &l["accepted"]["version"])?;
+            let payload = json!({"digest":l["contract"]["digest"]});
+            let state = l["build"]["state"].as_str().ok_or(BAD)?;
             check(
-                local_build::enabled(app)
-                    && b["state"] == "preview"
-                    && b["critique"]["seal"] == b["seal"]
-                    && b["qa"]["failure"] == "pass"
-                    && l["accepted"].is_null(),
+                matches!(state, "failed" | "stopped" | "expired")
+                    || (state == "preview"
+                        && name == "request_tags"
+                        && l["build"]["bound"] == true)
+                    || (matches!(state, "blocked" | "repair") && name == "reopen_local"),
             )?;
-            r["local"]["accepted"] = json!({"seal":b["seal"],"job":b["job"]["id"],
-                "qa":b["qa_digest"],"at":now()});
+            // A blocked draft cannot be promoted. A fresh build of the earlier
+            // accepted files still goes through both independent gates.
+            if matches!(state, "blocked" | "repair") {
+                r["local"]["build"]["state"] = json!("stopped");
+            }
+            local_build::stop(&mut r["local"]["build"], "stopped")?;
+            local_build::queue(app, r, &payload, false)?;
+            tasks::iteration::local_branch(&mut r["local"], name)?;
+        }
+        ("ready", "accept_local" | "accept_tags" | "restore_local" | "export_local") => {
+            check(local_build::enabled(app))?;
+            let seq = r["seq"].as_i64().ok_or(BAD)? + 1;
+            match name {
+                "restore_local" => local_revision::swap(&mut r["local"], &p, seq)?,
+                "export_local" => export::consent_local(&mut r["local"], &p)?,
+                _ => local_revision::accept(&mut r["local"], &p, seq, name == "accept_tags")?,
+            }
         }
         ("ready", "stop_local") => {
             require_digest(&p, &l["build"]["job"]["id"])?;
@@ -260,7 +277,7 @@ pub(super) fn action(app: &App, r: &mut Value, name: &str, p: Value) -> Api<()> 
             r["local"]["phase"] = json!("ready");
         }
         (_, "revise") if !matches!(phase.as_str(), "unsupported" | "clarify") => {
-            check(p == json!({}) && l["quote"]["blocked"] == false)?;
+            check(l["accepted"].is_null() && p == json!({}) && l["quote"]["blocked"] == false)?;
             let old = l.clone();
             // Retain the signed intake. Earlier answers and approvals stay in the sealed revision log.
             let mut reset = json!({});

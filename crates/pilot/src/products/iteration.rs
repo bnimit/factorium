@@ -4,6 +4,52 @@ use super::*;
 pub(in crate::pilot::products) mod repair;
 use factorium_domain::catalog::{CATALOG, GRAPH};
 
+// Branch only a clean, approved tree. The new job carries no user rows.
+pub(in crate::pilot::products) fn local_branch(l: &mut Value, operation: &str) -> Api<()> {
+    let base = &l["accepted"];
+    let old = &base["source"];
+    let mut job = l["build"]["job"].clone();
+    check(
+        job["contract"] == old["contract"]
+            && old["recipe"]["exercise"].is_null()
+            && old["catalog"] == job["catalog"]
+            && base["data"] == hash(l["records"]["accepted"].to_string()),
+    )?;
+    let mut recipe = old["recipe"].clone();
+    if operation == "request_tags" {
+        check(
+            l["recovery"].is_null()
+                && recipe["kind"] == "journal"
+                && recipe.get("tags").is_none()
+                && job["files"] == old["files"],
+        )?;
+        recipe["tags"] = json!(true);
+    }
+    let bundle = factorium_pilot::provider::local_source::render(&recipe).map_err(|_| BAD)?;
+    let mut files = old["files"].clone();
+    if recipe["tags"] == true {
+        files["backend"]["server/migrations/002.sql"] = Value::Null;
+    }
+    for paths in files.as_object_mut().ok_or(BAD)?.values_mut() {
+        for (path, digest) in paths.as_object_mut().ok_or(BAD)? {
+            *digest = json!(hash(field(&bundle["files"], path)?));
+        }
+    }
+    if operation == "reopen_local" {
+        check(files == old["files"])?;
+    }
+    job["interface"] = json!(hash(json!([job["interface"], recipe["tags"]]).to_string()));
+    job["files"] = files;
+    job["recipe"] = recipe;
+    job["operation"] = json!(operation);
+    job["base"] = base["version"].clone();
+    job["parent"] = base["seal"].clone();
+    job.as_object_mut().ok_or(BAD)?.remove("id");
+    job["id"] = json!(hash(job.to_string()));
+    l["build"]["job"] = job;
+    Ok(())
+}
+
 // All writes, including agent dispatch, hold the workspace control lock.
 pub(in crate::pilot::products) async fn event(
     s: &mut Session<'_>,

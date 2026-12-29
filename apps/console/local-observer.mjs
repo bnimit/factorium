@@ -5,7 +5,7 @@ import { chromium } from "playwright-core";
 import { build } from "esbuild";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-const { url, spec, viewport, amount, assets, probes } = JSON.parse(
+const { url, spec, viewport, amount, assets, probes, tags } = JSON.parse(
   readFileSync(0, "utf8"),
 );
 const hash = (x) => createHash("sha256").update(x).digest("hex");
@@ -456,6 +456,19 @@ try {
     });
   await page.evaluate(() => window.scrollTo(0, 0));
   await capture("long-content");
+  if (tags) {
+    await page.getByLabel("Tag (optional)").fill("Walk");
+    await page.keyboard.press("Tab");
+    await text.fill("Lunch");
+    await save.click();
+    await visible(page.getByRole("button", { name: "#Walk (1)" }));
+    await page.reload();
+    await page.getByRole("button", { name: "#Walk (1)" }).click();
+    await visible(page.getByText("Showing 1 of 1 days"));
+    await page.getByRole("button", { name: "All days (1)" }).click();
+    await inspect();
+  } else if (journal)
+    ensure((await page.getByLabel("Tag (optional)").count()) === 0);
 } catch (e) {
   failure = ["clip", "focus", "motion", "contrast", "aggregate"].includes(
     e.message,

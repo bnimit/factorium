@@ -1,3 +1,4 @@
+import type { LocalVersion } from "./Changes";
 import { LocalBuild, type BuildRecord } from "./LocalBuild";
 import { useState } from "react";
 import { LocalSketch, type LocalSubject } from "./LocalSketch";
@@ -36,10 +37,13 @@ export type LocalPlan = {
   feedback?: string;
   contract?: LocalContract;
   build?: BuildRecord;
-  accepted?: { seal: string };
+  accepted?: LocalVersion;
+  recovery?: LocalVersion;
+  delivery?: string;
 };
 export function LocalJourney({
   local: l,
+  path,
   builder,
   reviewer,
   design,
@@ -50,6 +54,7 @@ export function LocalJourney({
   expired,
 }: {
   local: LocalPlan;
+  path: string;
   builder: boolean;
   reviewer: boolean;
   design?: TrialDesign;
@@ -322,6 +327,9 @@ export function LocalJourney({
                       <LocalBuild
                         build={l.build}
                         accepted={l.accepted}
+                        path={path}
+                        recovery={l.recovery}
+                        delivery={l.delivery}
                         available={builder}
                         digest={c.digest}
                         act={act}
@@ -342,7 +350,7 @@ export function LocalJourney({
                     ))}
                   </ol>
                 </details>
-                {s && !l.quote?.blocked && (
+                {s && !l.accepted && !l.quote?.blocked && (
                   <button
                     onClick={() => {
                       if (

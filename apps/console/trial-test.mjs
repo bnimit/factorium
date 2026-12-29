@@ -251,13 +251,81 @@ try {
             fullPage: true,
           });
         }
+        await zone.getByText("2 saved records", { exact: true }).waitFor();
         await click("Accept this version");
         await zone.getByText(/Accepted version/).waitFor();
         await page.reload();
         await zone.getByText(/Accepted version/).waitFor();
         assert.equal(await zone.getByText("Accept this version").count(), 0);
+        if (stage === "build-revision-timeline") {
+          assert.equal(await app.getByLabel("Tag (optional)").count(), 0);
+          await zone.getByText("Change this journal").click();
+          await click("Build with tags and filters · $0");
+          await link.waitFor({ state: "hidden" });
+          const openVersion = async () => {
+            await link.or(zone.getByRole("alert")).waitFor({ timeout: 280000 });
+            if (!(await link.isVisible())) throw Error(await zone.innerText());
+            previewOrigin = new URL(await link.getAttribute("href")).origin;
+            const tab = context.waitForEvent("page");
+            await link.click();
+            const v = await tab;
+            v.setDefaultTimeout(12000);
+            await v
+              .locator(".day")
+              .getByText("Rainy morning", { exact: true })
+              .waitFor();
+            return v;
+          };
+          const child = await openVersion();
+          await child.getByText("Showing 2 of 2 days").waitFor();
+          await child.getByLabel("Tag (optional)").fill("Walk");
+          await child.getByRole("button", { name: "Save correction" }).click();
+          await child.getByRole("button", { name: "#Walk (1)" }).click();
+          await child.getByText("Showing 1 of 2 days").waitFor();
+          assert.equal(await child.locator(".day").count(), 1);
+          await child.getByRole("button", { name: "All days (2)" }).click();
+          await child.getByText("Showing 2 of 2 days").waitFor();
+          await child.reload();
+          await child.getByText("#Walk", { exact: true }).waitFor();
+          await child.screenshot({
+            path: ".factorium/local-checks/tag-filter.png",
+            fullPage: true,
+          });
+          await page.reload();
+          await click("Accept tagged version");
+          await zone.getByText("Review recovery").waitFor();
+          await child.getByLabel("Note (optional)").fill("After acceptance");
+          await child.getByRole("button", { name: "Save correction" }).click();
+          await child
+            .locator(".day")
+            .getByText("After acceptance", { exact: true })
+            .waitFor();
+          await page.reload();
+          await zone.getByText("Take your project").click();
+          await click("Authorize source download");
+          await zone.getByText("Download project").waitFor();
+          const download = page.waitForEvent("download");
+          await click("Download project");
+          const file = await download;
+          const raw = readFileSync(await file.path());
+          assert(
+            !raw.includes("After acceptance") &&
+              !raw.includes("Rainy morning") &&
+              raw.includes("local_runtime.py"),
+          );
+          await zone.getByText("Review recovery").click();
+          await click("Restore original and keep tagged copy");
+          await link.waitFor({ state: "hidden" });
+          await page.reload();
+          await click("Reopen accepted app");
+          const restored = await openVersion();
+          assert.equal(await restored.getByLabel("Tag (optional)").count(), 0);
+          assert.equal(await restored.locator(".day").count(), 2);
+          await restored.close();
+          await child.close();
+        }
         await click("Close preview");
-        await see("Build local app · $0");
+        await see("Reopen accepted app");
         const canRead = await app.evaluate(async (path) => {
           try {
             const res = await fetch(path, {

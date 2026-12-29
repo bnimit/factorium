@@ -582,9 +582,11 @@ def main():
     import test_local_plan
     import test_local_join
     import test_local_quality
+    import test_local_revision
 
     cases = {
         "local_slice": local_slice,
+        "local_revision": test_local_revision.local_revision,
         "local_join": test_local_join.local_join,
         "creator_release": test_local_quality.creator_release,
         "design_fidelity": test_local_quality.design_fidelity,

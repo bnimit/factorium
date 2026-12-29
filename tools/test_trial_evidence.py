@@ -482,5 +482,17 @@ class TrialEvidence(unittest.TestCase):
         self.assertIsNone(card["totals"]["per_end_to_end_micros"])
 
 
+class LocalEvidence(unittest.TestCase):
+    def test_never_promotes_rehearsal_or_partial_evidence(self):
+        import trial_evidence
+
+        self.assertTrue(
+            hasattr(trial_evidence, "local_evidence"), "No local receipt verifier"
+        )
+        for profile in ["offline", "live"]:
+            with self.assertRaises(ValueError):
+                trial_evidence.local_evidence({"profile": profile}, "f" * 64)
+
+
 if __name__ == "__main__":
     unittest.main()

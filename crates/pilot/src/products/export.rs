@@ -623,6 +623,80 @@ If offline installation fails, verify the cache and lockfile on a clean host. If
     })
 }
 
+// Recreate from the locked starter and the exact accepted recipe. Nothing
+// from the runtime, trials, product note or database is copied to the archive.
+pub(super) fn local_package(a: &Value) -> Api<Package> {
+    let job = &a["source"];
+    let recipe = &job["recipe"];
+    check(a["job"].is_string() && a["job"] == job["id"] && recipe["exercise"].is_null())?;
+    let bundle = factorium_pilot::provider::local_source::render(recipe).map_err(|_| BAD)?;
+    let contract = include_str!("../../../../fixtures/local-demo/contract.json");
+    let pins: Value = serde_json::from_str(contract).map_err(|_| BAD)?;
+    check(hash(contract) == job["starter"] && bundle["catalog"] == job["catalog"])?;
+    let mut files = browser_files();
+    files.remove("imports.mjs");
+    files.remove("ci.sh");
+    macro_rules! server {
+        ($($file:literal),*)=>{$(files.insert($file.into(),include_str!(concat!("../../../../fixtures/product-starters/local-web-v1/",$file)).into());)*}
+    }
+    server!(
+        "ci.sh",
+        "server/Cargo.toml",
+        "server/Cargo.lock",
+        "server/src/main.rs"
+    );
+    for (name, text) in &files {
+        check(pins["web"][name] == hash(text) || pins["starter"][name] == hash(text))?;
+    }
+    for (name, text) in bundle["files"].as_object().ok_or(BAD)? {
+        let source = text.as_str().ok_or(BAD)?;
+        check(
+            job["files"]
+                .as_object()
+                .ok_or(BAD)?
+                .values()
+                .filter(|v| v[name] == hash(source))
+                .count()
+                == 1
+                && files.insert(name.clone(), source.into()).is_none(),
+        )?;
+    }
+    let tree = hash(json!(digests(&files)).to_string());
+    files.insert(
+        "README.md".into(),
+        include_str!("../../../../fixtures/local-build/portable/README.md").into(),
+    );
+    files.insert(
+        "project.py".into(),
+        include_str!("../../../../fixtures/local-build/portable/project.py").into(),
+    );
+    files.insert(
+        "local_runtime.py".into(),
+        include_str!("../../../../tools/local_runtime.py").into(),
+    );
+    files.insert("LICENSE.txt".into(), LICENSE.into());
+    let seed = if recipe["kind"] == "journal" {
+        json!({"mood":"Okay","note":"A walk at lunch"})
+    } else {
+        json!({"label":"Lunch","price":"10.00"})
+    };
+    files.insert("seed.json".into(), seed.to_string());
+    let manifest = json!({"format":1,"app":recipe,"tree":tree,"files":digests(&files),"images":pins["runtime"]["toolchain"]});
+    files.insert("manifest.json".into(), manifest.to_string());
+    let bytes = archive(&files)?;
+    Ok(Package {
+        info: json!({"digest":hash(&bytes),"tree":tree,"seal":a["seal"],"bytes":bytes.len()}),
+        archive: STANDARD.encode(bytes),
+    })
+}
+
+pub(super) fn consent_local(l: &mut Value, p: &Value) -> Api<()> {
+    let a = &l["accepted"];
+    check(a["seal"].is_string() && p == &json!({"digest":a["seal"],"consent":true}))?;
+    l["delivery"] = local_package(a)?.info["digest"].clone();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::shareable;

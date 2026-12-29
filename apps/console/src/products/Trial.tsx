@@ -219,6 +219,7 @@ export function Trial({ doc, disabled }: { doc: Product; disabled: boolean }) {
           <LocalJourney
             key={d.run + d.seq}
             local={d.local}
+            path={root + "/" + d.run}
             builder={!!d.can_build_local}
             reviewer={!!d.has_reviewer}
             design={d.design}

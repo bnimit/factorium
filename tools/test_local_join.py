@@ -112,7 +112,7 @@ def local_join(args):
         run_browser(("build-timeline", "build-receipt"))
 
 
-def run_browser(stages, probes=False):
+def run_browser(stages, probes=False, after=None):
     import subprocess
     import json
     from contextlib import ExitStack
@@ -140,3 +140,5 @@ def run_browser(stages, probes=False):
                 check=True,
                 timeout=610,
             )
+        if after:
+            return after(t)

@@ -130,6 +130,11 @@ def generate(job, report):
         assets=assets,
         binary=outcomes["backend"],
         migration=tree["server/migrations/001.sql"],
+        **(
+            {"upgrade": tree["server/migrations/002.sql"]}
+            if job["recipe"].get("tags")
+            else {}
+        ),
         path=job["path"],
         table=table,
         limit=job["recipe"]["amount"],
@@ -166,7 +171,17 @@ def verify_service(runtime):
     require(send(winner) == 200 and runtime.count() == 1)
     value = json.loads(runtime.request(None)[1])
     if journal:
-        require(value == [winner | dict(revision=1)])
+        expected = winner | dict(revision=1)
+        tagged = "upgrade" in runtime.package
+        if tagged:
+            expected["tag"] = None
+        require(value == [expected])
+        probe = winner | dict(revision=1, tag="Walk")
+        # The old API must reject the new field, not silently ignore it.
+        require(send(probe) == (200 if tagged else 422))
+        require(
+            runtime.rows() == ([probe | dict(revision=2)] if tagged else [expected])
+        )
     else:
         require(
             value["items"] == [winner]
@@ -175,8 +190,16 @@ def verify_service(runtime):
     require(
         runtime.sql("SELECT has_schema_privilege('journal','public','CREATE')") == b"f"
     )
+    service = dict(
+        invalid=422,
+        conflict=sorted(results),
+        api=sha(canonical(value)),
+        stored=sha(canonical(runtime.rows())),
+        schema=2 if "upgrade" in runtime.package else 1,
+    )
     runtime.sql(f"TRUNCATE {runtime.table} RESTART IDENTITY")
     require(runtime.count() == 0)
+    return service
 
 
 def once(call, stop, evaluate, critique, probes=False):
@@ -219,7 +242,7 @@ def once(call, stop, evaluate, critique, probes=False):
             start = time.monotonic()
             app.open()
             metrics["migration_ms"] = visual_checks.elapsed(start)
-            verify_service(app.worker)
+            service = verify_service(app.worker)
             owner = "integration"
             require(current())
             package["guard"] = current
@@ -245,7 +268,33 @@ def once(call, stop, evaluate, critique, probes=False):
             if receipt["state"] != "verified":
                 return
             require(current())
-            report("release", seal=receipt["seal"], url=app.app_link)
+            restored = {}
+            if "base" in job:
+                ticket, until = app.ticket, app.until
+                rows = report("seed")["rows"]
+                app.close()
+                app.store.save(rows)
+                package["migrating"] = job["operation"] == "request_tags"
+                app.open()
+                app.ticket, app.until = ticket, until
+                restored["restored"] = sha(canonical(app.worker.rows()))
+            release = {}
+
+            def checkpoint(rows):
+                reply = report("checkpoint", before=release["data"], rows=rows)
+                release["data"] = reply["data"]
+
+            with app.lock:
+                package["checkpoint"] = checkpoint
+                release.update(
+                    report(
+                        "release",
+                        seal=receipt["seal"],
+                        url=app.app_link,
+                        service=service,
+                        **restored,
+                    )
+                )
             while not stop.wait(1) and current():
                 with app.lock:
                     app.tick()

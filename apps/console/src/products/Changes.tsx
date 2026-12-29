@@ -1,6 +1,8 @@
 import { Preview } from "./Preview";
 import { useEffect, useState } from "react";
-import type { Product, request } from "./Workspace";
+import { type Product, request } from "./Workspace";
+import { save } from "./Handoff";
+import type { BuildRecord } from "./LocalBuild";
 
 type Task = {
   role: string;
@@ -399,5 +401,148 @@ export function TrialRepair({
         <p>The repaired version passed independent checks.</p>
       )}
     </section>
+  );
+}
+
+export type LocalVersion = {
+  version: string;
+  seal: string;
+  count: number;
+  source: { recipe: { kind: string; tags?: boolean } };
+};
+
+export function LocalChanges({
+  accepted: a,
+  recovery,
+  delivery,
+  build,
+  path,
+  ready,
+  act,
+}: {
+  accepted: LocalVersion;
+  recovery?: LocalVersion;
+  delivery?: string;
+  build: BuildRecord;
+  path: string;
+  ready: boolean;
+  act: (name: string, payload: object) => void;
+}) {
+  const [error, fail] = useState("");
+  const tagged = a.source.recipe.tags;
+  async function download() {
+    try {
+      const packet = await request<{
+        archive: string;
+        bytes: number;
+        digest: string;
+        tree: string;
+        seal: string;
+      }>(path + "/package");
+      if (packet.digest !== delivery || packet.seal !== a.seal)
+        throw Error("Refresh to check the current version.");
+      await save(packet.archive, packet);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  }
+  const draft = ready && !build.bound && build.job.operation === "request_tags";
+  return (
+    <div className="local-changes">
+      {draft && (
+        <>
+          <p>
+            Try tagging a day and filtering your history. The original version
+            stays available for recovery.
+          </p>
+          <button
+            className="primary"
+            onClick={() =>
+              act("accept_tags", {
+                digest: build.seal,
+                parent: a.version,
+                data: build.data,
+              })
+            }
+          >
+            Accept tagged version
+          </button>
+        </>
+      )}
+      {!ready && (
+        <button onClick={() => act("reopen_local", { digest: a.version })}>
+          Reopen accepted app
+        </button>
+      )}
+      {!draft &&
+        !recovery &&
+        build.state !== "blocked" &&
+        build.state !== "repair" &&
+        a.source.recipe.kind === "journal" && (
+          <details>
+            <summary>Change this journal</summary>
+            <p>Let me tag days and filter by tag.</p>
+            <p>
+              This offline change adds an optional tag to each day and filter
+              buttons to recent days. It closes the current preview, migrates a
+              copy of your {a.count} records and reruns all checks. Older days
+              start without a tag.
+            </p>
+            <button onClick={() => act("request_tags", { digest: a.version })}>
+              Build with tags and filters · $0
+            </button>
+          </details>
+        )}
+      {recovery && (
+        <details>
+          <summary>Review recovery</summary>
+          <p>
+            Switch to the {tagged ? "original" : "tagged"} version with{" "}
+            {recovery.count} records. The current preview will close. Keep all{" "}
+            {a.count} current records with this version so you can switch back.
+            These copies do not merge.
+          </p>
+          <button
+            onClick={() =>
+              act("restore_local", {
+                digest: a.version,
+                restore: recovery.version,
+                keep_newer: true,
+              })
+            }
+          >
+            {tagged
+              ? "Restore original and keep tagged copy"
+              : "Restore tags and keep original copy"}
+          </button>
+        </details>
+      )}
+      {delivery ? (
+        <>
+          <p>
+            Accepted source · SHA-256 <code>{delivery}</code>
+          </p>
+          <button onClick={download}>Download project</button>
+        </>
+      ) : (
+        <details>
+          <summary>Take your project</summary>
+          <p>
+            Export the accepted {tagged ? "tagged " : ""}app, tests,
+            instructions and fictional seed. Your records stay here. You’ll need
+            Docker and prepared dependencies. Downloaded copies cannot be
+            recalled.
+          </p>
+          <button
+            onClick={() =>
+              act("export_local", { digest: a.seal, consent: true })
+            }
+          >
+            Authorize source download
+          </button>
+        </details>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
   );
 }

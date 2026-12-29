@@ -275,7 +275,10 @@ class Workspace:
         status, data = worker.request(body)
         if body is not None and status == 200:
             try:
-                self.store.save(worker.rows())
+                rows = worker.rows()
+                self.store.save(rows)
+                if checkpoint := self.package.get("checkpoint"):
+                    checkpoint(rows)
             except Exception:
                 self.close()
                 raise

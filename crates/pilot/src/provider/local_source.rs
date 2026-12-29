@@ -77,6 +77,25 @@ pub fn render(input: &Value) -> Result<Value> {
                 .replace("__TITLE__", title)
         );
     }
+    if input.get("tags").is_some() {
+        ensure!(input["tags"] == true && path == "/entries" && input.get("exercise").is_none());
+        for (id, file, raw) in [
+            source!("tags", "src/View.tsx"),
+            source!("tags", "src/api.ts"),
+            source!("tags", "src/view.test.tsx"),
+            source!("tags", "src/style.css"),
+            source!("tags", "server/src/app.rs"),
+            source!("tags", "server/tests/api.rs"),
+            source!("tags", "server/migrations/002.sql"),
+        ] {
+            ensure!(pins[id] == hash(raw));
+            rendered[file] = json!(
+                raw.replace("__COUNT__", &count.to_string())
+                    .replace("__FIRST__", first)
+                    .replace("__PATH__", path)
+            );
+        }
+    }
     // Only the signed, bounded exercises may depart from the clean source.
     // Each correction removes exactly one transformation.
     if let Some(name) = input.get("exercise") {
