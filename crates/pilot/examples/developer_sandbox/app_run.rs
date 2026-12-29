@@ -7,6 +7,8 @@ use factorium_domain::{
 use factorium_pilot::provider::app_run::{self as discovery, Artifact, Fit};
 use factorium_pilot::provider::sandbox::SandboxReply;
 
+#[path = "adaptive.rs"]
+mod adaptive;
 #[path = "app_checks.rs"]
 mod app_checks;
 #[path = "app_recovery.rs"]
@@ -262,6 +264,8 @@ struct Receipt {
 #[serde(deny_unknown_fields)]
 struct Checkpoint {
     schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route: Option<adaptive::Route>,
     model: String,
     prompt_version: String,
     id: String,
@@ -309,6 +313,7 @@ impl Checkpoint {
         let id = nonce();
         Self {
             schema: SCHEMA.into(),
+            route: None,
             model: CLAUDE.into(),
             prompt_version: discovery::version(),
             project: nonce(),
@@ -525,7 +530,7 @@ impl Checkpoint {
             })
             .map(|(name, v)| ((*name).to_string(), json!(v)))
             .collect();
-        json!({"schema":SCHEMA,
+        json!({"schema":self.schema,
             "edit_subject":self.edit_subject(),"alternative":discovery::alternative(&self.artifacts),
             "checks":self.checks,"engineering":self.engineering.as_ref().map(Engineering::view),"note":self.note, "feedback":self.feedback, "prior":prior,
             "brief":prior.get("product"), "sketch":prior.get("design"),
@@ -635,6 +640,7 @@ impl Engine {
                     "call_limit"
                 });
             }
+            view["route"] = json!(c.route);
             view["can_switch"] = json!(c.can_switch());
             view["elapsed"] = json!(now.saturating_sub(c.started));
             view["seconds_left"] = json!(c.deadline.saturating_sub(now));
@@ -696,9 +702,18 @@ fn read(ledger: &Ledger, id: &str) -> Result<Checkpoint> {
     let raw = ledger.data.app_runs.get(id).context("unknown run")?;
     let c: Checkpoint = serde_json::from_value(ledger.history.decrypt(&aad(id), raw)?)?;
     ensure!(
-        c.schema == SCHEMA
+        c.schema
+            == if c.route.is_some() {
+                adaptive::VERSION
+            } else {
+                SCHEMA
+            }
             && c.id == id
-            && c.calls() <= MAX_CALLS
+            && c.stage_calls() <= MAX_CALLS
+            && c.calls() <= 26
+            && c.route
+                .as_ref()
+                .is_none_or(|r| r.base <= c.calls() && r.base <= MAX_CALLS)
             && c.artifacts.len() <= ROLES.len()
     );
     Ok(c)
@@ -756,6 +771,15 @@ impl Session {
             let mut c = read(&self.ledger, head)?;
             let mut balance = self.ledger.data.clone();
             if let Some(p) = c.pending.take() {
+                if let Some(r) = &mut c.route {
+                    r.state.record(
+                        &p.role,
+                        if p.sent { "uncertain" } else { "cancelled" },
+                        &p.effect,
+                        self.apps.now(),
+                        0,
+                    );
+                }
                 if p.sent {
                     c.receipts
                         .push(receipt(p, None, None, true, self.apps.now()));
@@ -980,7 +1004,7 @@ impl Session {
         ensure!(c.model == rate.model && c.prompt_version == discovery::version());
         Ok(hash(serde_json::to_vec(&json!({
             "endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
-            "disclosure":self.apps.disclosure(c.scope),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":SCHEMA,"idea":c.note,"project":c.project,
+            "disclosure":self.apps.disclosure(c.scope),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":c.schema,"plan":c.route.as_ref().map(|r|(&r.plan.digest,r.base,&r.parent)),"idea":c.note,"project":c.project,
             "run":c.id,"policy":c.policy.autonomy(),"scope":c.scope,"limit":c.limit,"repairs":c.repairs,
             "first_request":c.first_request,"correction":c.correction,"retention_days":self.ledger.history.days.min(7),
             "checkout_limit":self.ledger.data.limit,"maximum":c.maximum,"calls":MAX_CALLS,"time":RUN_SECONDS,"per_call":CALL_SECONDS
@@ -995,6 +1019,12 @@ impl Session {
         ensure!(
             c.repairs <= 1 && (c.repairs == 0 || matches!(c.scope, Scope::Full | Scope::Verify))
         );
+        if c.route.is_some() {
+            let available = (c.limit - c.spent)
+                .min(self.ledger.data.limit.min(1000000) - self.ledger.data.spent)
+                .max(0);
+            return c.route_cost(rate.maximum()?, available, self.apps.now());
+        }
         let remaining = c
             .scope
             .calls()
@@ -1051,6 +1081,12 @@ impl Session {
         if resume && c.scope == Scope::Verify {
             ensure!(scope == Scope::Verify && repairs == c.repairs);
         }
+        if let Some(r) = &c.route
+            && c.scope != scope
+            && resume
+        {
+            c.enable_route(scope, r.options.clone())?;
+        }
         let proposal = c.proposal_ticket();
         let from_proposal = proposal.is_some();
         c.scope = scope;
@@ -1099,6 +1135,9 @@ impl Session {
             "autonomy":c.policy.autonomy(),"note":c.note,"run":c.id,"revision":c.revision,
             "from_proposal":from_proposal,"recover":recover,"released_repair":released_repair,"correction":c.correction,"calls":budget_calls,"dispatch_calls":dispatch_calls,"dispatch_maximum":dispatch_calls*rate,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
             "expires":if resume{(created+TTL).min(c.deadline)}else{created+TTL},"real_cost":if self.apps.direct {maximum}else{0}});
+        if let Some(r) = &c.route {
+            v["plan"] = json!(r.plan);
+        }
         if shortfall == 0 {
             c.first_request = body.as_ref().map(|b| (c.calls(), hash(b.to_string())));
             c.maximum = maximum;
@@ -1534,6 +1573,12 @@ impl Session {
             &c.ticket,
             &body,
         ))?);
+        if let Some(r) = &mut c.route {
+            ensure!(r.next().as_deref() == Some(role));
+            r.state
+                .claim(&r.plan, role, &effect, self.apps.now())
+                .map_err(|_| anyhow::anyhow!("stale task"))?;
+        }
         let next =
             self.ledger
                 .prepare_hold(rate.maximum()?, role, &rate.model, Some(effect.clone()))?;
@@ -1583,6 +1628,10 @@ impl Session {
                 && p.sent == reply.is_some()
         );
         let Some(mut reply) = reply else {
+            if let Some(r) = &mut c.route {
+                r.state
+                    .record(&p.role, "cancelled", &p.effect, self.apps.now(), 0);
+            }
             let next = self.ledger.app_receipt(&p.effect, &p.hold, None)?;
             if c.phase.active() {
                 c.phase(Phase::Paused, "before_send");
@@ -1729,6 +1778,21 @@ impl Session {
             if pause && c.phase.active() {
                 c.phase(Phase::Paused, "creator");
             }
+        }
+        if let Some(r) = &mut c.route {
+            r.state.record(
+                &p.role,
+                if late {
+                    "cancelled"
+                } else if output.is_some() {
+                    "complete"
+                } else {
+                    "invalid"
+                },
+                output.as_deref().unwrap_or(&p.effect),
+                self.apps.now(),
+                micros.unwrap_or(0),
+            );
         }
         let mut turn = receipt(p, micros, output, late, self.apps.now());
         turn.rejection = rejection;

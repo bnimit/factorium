@@ -330,3 +330,4 @@ pub fn compile(f: &Facts, proposal: Option<&Proposal>) -> Result<Plan, RouteErro
     p.digest = hash(serde_json::to_vec(&(POLICY, &*CATALOG, f, &p)).unwrap());
     Ok(p)
 }
+pub mod schedule;

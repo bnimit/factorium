@@ -724,3 +724,5 @@ See [pilot operations](operations.md#release-and-infrastructure) for the build a
 ### Local route policy
 
 The Rust domain module `adaptive` validates host-supplied local project facts and produces one inclusion decision per catalog role. A proposal can order peers within a phase. It cannot supply executable tasks, remove a required gate or grant permission. Run `cargo test --locked --offline -p factorium-domain --test adaptive` for route selection, rejection and replay checks. The synthetic pilot remains separate.
+
+`adaptive::schedule` derives ready assignments from completed dependencies. One pending provider request prevents another paid claim. Forecasts use integer microdollars and report call, time and funding deficits independently. The sandbox saves local scheduling events inside the encrypted checkpoint alongside settlement. Run `cargo test --locked --offline -p factorium-pilot --example developer_sandbox adaptive_` for the budget and restart fixtures.

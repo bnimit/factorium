@@ -63,3 +63,20 @@ fn stable_replay() {
     f.prompts.insert("lead".into(), "v2".into());
     assert_ne!(compile(&f, Some(&p)).unwrap().digest, first.digest);
 }
+#[test]
+fn concurrent_claims() {
+    use schedule::*;
+    let mut f = app(Outcome::Proposal);
+    f.risk = Risk::Local;
+    let p = compile(&f, None).unwrap();
+    let mut s = Snapshot::default();
+    s.claim(&p, "intake", "first", 10).unwrap();
+    assert!(s.claim(&p, "intake", "second", 11).is_err());
+    s.record("intake", "complete", "out", 12, 12);
+    assert_eq!(ready(&p, &s), ["feasibility", "market", "research"]);
+    assert!(s.claim(&p, "research", "first", 13).is_err());
+    s.claim(&p, "market", "second", 13).unwrap();
+    assert!(s.claim(&p, "research", "third", 13).is_err());
+    let replay = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+    assert_eq!(ready(&p, &s), ready(&p, &replay));
+}

@@ -1911,3 +1911,57 @@ async fn app_run_build_proposal_supervised_and_expired() -> Result<()> {
     assert!(f.send(command(&done, "build_proposal")).await.is_err());
     Ok(())
 }
+
+fn schedule_fixture() -> adaptive::Route {
+    let mut c = Checkpoint::fresh("Garden".into(), 1000000, Autonomy::Collaborative);
+    c.enable_route(Scope::Proposal, Default::default()).unwrap();
+    c.route.unwrap()
+}
+
+#[test]
+fn adaptive_budget() {
+    use factorium_domain::adaptive::schedule::*;
+    let r = schedule_fixture();
+    let mut rate = Rates {
+        call: 60672,
+        funds: 364032,
+        slots: 6,
+        seconds: 180,
+        extras: 0,
+    };
+    assert_eq!(forecast(&r.plan, &r.state, &rate).unwrap().maximum, 364032);
+    rate.funds -= 1;
+    assert_eq!(forecast(&r.plan, &r.state, &rate), Err(Shortfall::Funds(1)));
+    rate.funds += 1;
+    rate.slots = 5;
+    assert_eq!(forecast(&r.plan, &r.state, &rate), Err(Shortfall::Calls(1)));
+    rate.slots = 6;
+    rate.seconds = 179;
+    assert_eq!(forecast(&r.plan, &r.state, &rate), Err(Shortfall::Time(1)));
+    rate.seconds = 180;
+    rate.extras = 1;
+    assert!(forecast(&r.plan, &r.state, &rate).is_err());
+}
+#[tokio::test]
+async fn adaptive_restart() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let mut c = Checkpoint::fresh("Garden".into(), 1000000, Autonomy::Collaborative);
+    c.enable_route(Scope::Proposal, Default::default())?;
+    let mut s = f.app.session.lock().await;
+    let q = s.offer(c, Scope::Proposal, 0, false, nonce())?;
+    s.app_command(serde_json::from_value(start(&q))?)?;
+    let id = q["id"].as_str().unwrap();
+    let job = s.reserve_app(id)?;
+    assert!(s.reserve_app(id).is_err());
+    assert!(s.mark_sent("other", &job).is_err());
+    s.mark_sent(id, &job)?;
+    assert!(s.mark_sent(id, &job).is_err());
+    drop(s);
+    f.restart().await?;
+    let v = f.status().await;
+    assert_eq!(v["schema"], "app_run.v2");
+    assert_eq!(v["reason"], "unconfirmed_dispatch");
+    assert_eq!(v["route"]["state"]["events"][0]["task"], "intake");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
