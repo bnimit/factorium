@@ -19,6 +19,16 @@ Follow the [quick start](../README.md#create-a-project-locally) to install depen
 | [Product workspace](products.md) | Pilot operator only. Read or create at `/v1/products`, read `/{id}`, POST `/{id}/commands` and poll `/{id}/events?after=0` for revision changes. |
 | [Pilot](../crates/pilot/src) | Separate service for [model settings](ai.md), [issue review](operations.md#issue-review-api) and [restricted code changes](engineering.md). It has its own identities and spending controls. |
 
+### Local app decision policy
+
+The Rust [app run module](../crates/domain/src/app_run.rs) evaluates local build decisions in memory. It has no HTTP endpoint or dashboard selector. The existing [Developer Sandbox](ai.md#developer-sandbox) modes are unchanged.
+
+A new `Draft` defaults to `collaborative`. The other accepted values are `fully_autonomous` and `supervised`. Collaborative combines scope and design review. Fully autonomous can use a reversible recommendation and records the reason. Supervised waits for explicit requirements, design, architecture, repair and preview decisions. Every policy blocks conflicting or unsupported requirements, requires the same verification steps and leaves final acceptance to the creator.
+
+Use `Run::next()` to inspect the pending decision or work ticket. Apply `decide(&run, event)` to produce a replacement state, decision records and at most one work request. The host must validate authority for that specific request, persist the transition and correlate results to the ticket. A policy choice grants no permission to spend, execute or publish. Edits invalidate dependent results. Settle cancelled work before retiring its ticket. Change policies only at a paused, settled boundary.
+
+Run `cargo test --locked -p factorium-domain app_run_policy` to exercise the [decision and repair cases](../crates/domain/tests/app_run_policy.rs) without credentials or Docker.
+
 ### Configuration
 
 The [catalog](../config/agents.json) defines 20 roles and their prompts. Validate edits against the [catalog schema](../config/agents.schema.json) and keep dependencies in the [workflow](../config/visualizer-pilot.json) aligned with role IDs and review gates. The [local profile](../config/local-pilot.json) and [practice examples](../config/practices.json) use synthetic data. They cannot authorize external writes.
