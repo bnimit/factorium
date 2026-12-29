@@ -15,6 +15,8 @@ mod app_checks;
 mod app_delivery;
 #[path = "app_recovery.rs"]
 mod recovery;
+#[path = "reply_rules.rs"]
+mod reply_rules;
 use discovery::ReplyIssue;
 use recovery::Rejection;
 #[path = "app_versions.rs"]
@@ -125,6 +127,11 @@ pub(super) enum Control {
         revision: u64,
         #[serde(default)]
         correction: bool,
+    },
+    RecheckDesign {
+        operation: String,
+        run: String,
+        revision: u64,
     },
     InspectRejection {
         operation: String,
@@ -280,6 +287,8 @@ struct Pending {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
+    #[serde(default)]
+    audit: reply_rules::Audit,
     effect: String,
     role: String,
     request: String,
@@ -749,7 +758,9 @@ impl Engine {
             view["can_switch"] = json!(c.can_switch());
             view["elapsed"] = json!(now.saturating_sub(c.started));
             view["seconds_left"] = json!(c.deadline.saturating_sub(now));
-            view["recoverable"] = json!(c.recoverable());
+            let local = self.adaptive && c.rechecked_design(now).is_ok();
+            view["recoverable"] = json!(!local && c.recoverable());
+            view["can_recheck"] = json!(local);
             view["corrections_left"] = json!(if c.phase.closed() {
                 0
             } else {
@@ -757,7 +768,8 @@ impl Engine {
             });
             view["turns"] = json!(c.receipts.iter().map(|r| json!({
                 "role": r.role,"time":r.time,"micros":r.micros,"valid":r.output.is_some() && !r.late,
-                "issue":r.rejection.as_ref().map(|v|&v.issue),"inspectable":r.rejection.as_ref().is_some_and(|v|v.raw.is_some())
+                "adjustments":r.audit.adjustments,"strategy":r.audit.strategy,"repaired":r.audit.repaired,
+                "issue":r.rejection.as_ref().map(|v|&v.issue),"inspectable":r.audit.original.is_some() || r.rejection.as_ref().is_some_and(|v|v.raw.is_some())
             })).collect::<Vec<_>>());
             view["local_client"] = json!(
                 c.pending
@@ -1051,6 +1063,13 @@ impl Session {
 }
 
 fn request(c: &Checkpoint) -> Result<Option<Value>> {
+    let mut body = base_request(c)?;
+    if let Some(v) = &mut body {
+        c.prepare_reply(v)?;
+    }
+    Ok(body)
+}
+fn base_request(c: &Checkpoint) -> Result<Option<Value>> {
     let mut body = original_request(c)?;
     if let Some(v) = &mut body {
         c.attach_plan(v)?;
@@ -1068,7 +1087,6 @@ fn request(c: &Checkpoint) -> Result<Option<Value>> {
                 ensure!(v.to_string().len() <= 8192);
             }
         }
-        c.hint(v);
     }
     Ok(body)
 }
@@ -1138,7 +1156,7 @@ impl Session {
         );
         ensure!(c.model == rate.model && c.prompt_version == discovery::version());
         Ok(hash(serde_json::to_vec(&json!({
-            "endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
+            "response_policy":reply_rules::version(),"endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
             "disclosure":self.apps.terms(c),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":c.schema,"plan":c.route.as_ref().map(|r|(&r.authorized,r.base,&r.parent)),"idea":c.note,"project":c.project,
             "run":c.id,"policy":c.policy.autonomy(),"scope":c.scope,"limit":c.limit,"repairs":c.repairs,
             "first_request":c.first_request,"correction":c.correction,"retention_days":self.ledger.history.days.min(7),
@@ -1483,6 +1501,28 @@ impl Session {
                 );
                 self.apps.invalidate();
             }
+            RecheckDesign {
+                operation,
+                run,
+                revision,
+            } => {
+                ensure!(
+                    self.apps.adaptive
+                        && self.ledger.data.held == 0
+                        && !self.ledger.billing_blocked()
+                        && !self.report_error
+                        && self.apps.grant.is_none()
+                );
+                let old = self.current_app(&run, revision)?;
+                ensure!(
+                    self.apps.direct == old.direct
+                        && self.apps.now() < old.started + self.ledger.history.days.min(7) * 86400
+                );
+                let mut c = old.rechecked_design(self.apps.now())?;
+                c.command(operation)?;
+                self.apps.invalidate();
+                self.save_app(c)?;
+            }
             InspectRejection {
                 operation,
                 run,
@@ -1495,8 +1535,12 @@ impl Session {
                 let raw = c
                     .receipts
                     .get(turn)
-                    .and_then(|r| r.rejection.as_ref())
-                    .and_then(|v| v.raw.as_ref())
+                    .and_then(|r| {
+                        r.rejection
+                            .as_ref()
+                            .and_then(|v| v.raw.as_ref())
+                            .or(r.audit.original.as_ref())
+                    })
                     .context("no retained reply")?;
                 return Ok(json!({"reply":raw}));
             }
@@ -1721,6 +1765,7 @@ fn receipt(
     time: u64,
 ) -> Receipt {
     Receipt {
+        audit: Default::default(),
         effect: p.effect,
         role: p.role,
         request: p.request,
@@ -1881,41 +1926,70 @@ impl Session {
         let mut summary = None;
         let mut branch = None;
         let mut special = None;
+        let mut audit = reply_rules::Audit::default();
         if !late && micros.is_some() && reply.problem.is_none() {
             let raw = reply.answer.as_deref().unwrap_or_default();
-            let payload = recovery::payload(raw);
-            let validation = if let Some(id) = c.specialist() {
-                advanced
-                    .specialist_reply(&id, payload)
-                    .map(|block| special = Some((block, hash(payload))))
-            } else if c.engineering.is_none() {
-                discovery::decode(&c.note, &c.artifacts, payload).map(|value| summary = Some(value))
-            } else {
-                (if c.index() == 8 {
-                    advanced.assess(&p.role, payload)
-                } else {
-                    advanced.finish_branch(&p.role, payload)
-                })
-                .map(|value| branch = Some(value))
-            };
-            if let Err(error) = validation {
-                let issue = recovery::diagnose(&job.body, payload, &error);
-                reply.problem = Some("app_format");
-                rejection = Some(Rejection {
-                    issue,
-                    raw: reply.answer.take(),
-                    retryable: true,
+            let base = base_request(&c).ok().flatten();
+            let mut candidate = None;
+            let validation = c
+                .candidate_reply(&p.role, raw, &mut audit)
+                .and_then(|draft| {
+                    let encoded = draft.to_string();
+                    candidate = Some(draft);
+                    let payload = encoded.as_str();
+                    if let Some(id) = c.specialist() {
+                        advanced
+                            .specialist_reply(&id, payload)
+                            .map(|block| special = Some((block, hash(payload))))
+                    } else if c.engineering.is_none() {
+                        discovery::decode(&c.note, &c.artifacts, payload)
+                            .map(|value| summary = Some(value))
+                    } else {
+                        (if c.index() == 8 {
+                            advanced.assess(&p.role, payload)
+                        } else {
+                            advanced.finish_branch(&p.role, payload)
+                        })
+                        .map(|value| branch = Some(value))
+                    }
                 });
+            if let Err(error) = validation {
+                let encoded = candidate.as_ref().map(Value::to_string);
+                let issue = recovery::diagnose(
+                    base.as_ref().unwrap_or(&job.body),
+                    encoded.as_deref().unwrap_or(raw),
+                    &error,
+                );
+                reply.problem = Some("app_format");
+                rejection = Some(c.reject_reply(
+                    &p.role,
+                    reply.answer.take(),
+                    issue,
+                    candidate.as_ref(),
+                    base.as_ref(),
+                    &mut audit,
+                ));
             }
         } else if !late && micros.is_some() && reply.problem == Some("truncated") {
-            rejection = Some(Rejection {
-                issue: ReplyIssue::new(
-                    "reply",
-                    "Response truncated. Return shorter, complete JSON.",
-                ),
-                raw: reply.answer.take(),
-                retryable: true,
-            });
+            let issue = c
+                .receipts
+                .last()
+                .filter(|r| r.role == p.role)
+                .and_then(|r| r.rejection.as_ref())
+                .map(|r| {
+                    ReplyIssue::new(
+                        r.issue.field.clone(),
+                        "Response truncated. Return a shorter, complete replacement.",
+                    )
+                })
+                .unwrap_or_else(|| {
+                    ReplyIssue::new(
+                        "reply",
+                        "Response truncated. Return shorter, complete JSON.",
+                    )
+                });
+            rejection =
+                Some(c.reject_reply(&p.role, reply.answer.take(), issue, None, None, &mut audit));
         }
         let mut next = self.ledger.app_receipt(&p.effect, &p.hold, Some(&reply))?;
         if let Some(rejected) = &rejection {
@@ -1923,7 +1997,7 @@ impl Session {
         }
         c.spent += micros.unwrap_or(0);
         let mut output = None;
-        if rejection.is_some()
+        if rejection.as_ref().is_some_and(|r| r.retryable)
             && c.corrections_left() > 0
             && c.phase == Phase::Running
             && c.reason != "pausing"
@@ -2038,6 +2112,7 @@ impl Session {
         }
         let mut turn = receipt(p, micros, output, late, self.apps.now());
         turn.rejection = rejection;
+        turn.audit = audit;
         c.receipts.push(turn);
         self.checkpoint(c, next)
     }

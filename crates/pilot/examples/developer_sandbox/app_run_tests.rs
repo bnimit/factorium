@@ -46,16 +46,26 @@ impl Fixture {
                 let input: Value =
                     serde_json::from_str(body["messages"][0]["content"].as_str().unwrap()).unwrap();
                 let role = input["role"].as_str().unwrap();
+                let replacement =
+                    body["output_config"]["format"]["schema"]["required"] == json!(["value"]);
                 observed.lock().await.push(body);
                 if index == 0 {
                     wait.notified().await;
                 }
-                let value = replies
-                    .lock()
-                    .await
-                    .get(role)
-                    .cloned()
-                    .unwrap_or_else(|| fixture_input(&input));
+                let value = replies.lock().await.get(role).cloned().unwrap_or_else(|| {
+                    let fixture = fixture_input(&input);
+                    if !replacement {
+                        return fixture;
+                    }
+                    // Simulate the restricted wire schema, independently of
+                    // the host's pointer traversal and merge.
+                    match role {
+                        "feasibility" => json!({"value":fixture["fit"]}),
+                        "backend" => json!({"value":fixture["rules"][0]["kind"]}),
+                        "automation" | "review" => json!({"value":fixture["examples"]}),
+                        _ => fixture,
+                    }
+                });
                 let mut value = value;
                 if replies.lock().await["invalid_once"] == role
                     && index == ROLES.iter().position(|r| *r == role).unwrap()
@@ -1634,10 +1644,17 @@ async fn app_run_recovery_handoffs() -> Result<()> {
         }
         let requests = f.requests.lock().await;
         assert_eq!(requests[i]["messages"], requests[i + 1]["messages"]);
-        assert_eq!(
-            requests[i]["output_config"],
-            requests[i + 1]["output_config"]
-        );
+        if i >= 7 {
+            assert_eq!(
+                requests[i + 1]["output_config"]["format"]["schema"]["required"],
+                json!(["value"])
+            );
+        } else {
+            assert_eq!(
+                requests[i]["output_config"],
+                requests[i + 1]["output_config"]
+            );
+        }
     }
     Ok(())
 }
@@ -1814,7 +1831,8 @@ async fn app_run_recovery_browser() -> Result<()> {
 
 #[tokio::test]
 async fn app_run_build_proposal_restart_and_limits() -> Result<()> {
-    // Repeated invalid turns consume the first nine calls, leaving exactly four.
+    // Two invalid feasibility replies and one invalid product reply consume
+    // three extra calls without exhausting any single field's retry limit.
     let f = Fixture::new().await?;
     *f.overrides.lock().await = json!({"feasibility":{}});
     let q = f.preview("proposal").await?;
@@ -1823,7 +1841,10 @@ async fn app_run_build_proposal_restart_and_limits() -> Result<()> {
     for attempt in 0..3 {
         let failed = f.wait_for("failed").await;
         assert!(f.send(command(&failed, "build_proposal")).await.is_err());
-        if attempt == 2 {
+        if attempt == 1 {
+            *f.overrides.lock().await = json!({"product":{}});
+        } else if attempt == 2 {
+            assert_eq!(failed["turns"][6]["role"], "product");
             *f.overrides.lock().await = json!({});
         }
         let recovery = f.send(command(&failed, "recover")).await?;
@@ -2449,6 +2470,209 @@ async fn adaptive_policy_gates() -> Result<()> {
         }
         assert_ne!(products[0].0, products[1].0);
         assert_ne!(products[0].1, products[1].1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn validation_field_only_and_budget() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let mut bad = fixture_artifact("product");
+    bad["assumptions"] = json!(["a", "b", "c", "d", "e"]);
+    bad["title"] = json!("Private retained title");
+    *f.overrides.lock().await = json!({"product":bad});
+    let q = planned(&f, json!({})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let failed = f.wait_for("failed").await;
+    assert!(
+        f.requests.lock().await[4]["system"]
+            .as_str()
+            .unwrap()
+            .contains("at most four assumptions")
+    );
+    assert_eq!(failed["turns"][4]["strategy"], "field");
+    f.restart().await?;
+    f.app.session.lock().await.apps.adaptive = true;
+    f.send(json!({"op":"reconnect"})).await?;
+    let v = f.status().await;
+    let q = f.send(command(&v, "recover")).await?;
+    assert_eq!(q["calls"], 2);
+    assert_eq!(
+        q["body"]["output_config"]["format"]["schema"]["required"],
+        json!(["value"])
+    );
+    assert!(!q.to_string().contains("Private retained title"));
+    *f.overrides.lock().await = json!({"product":{"value":["a","b","c","d"]}});
+    f.send(resume(&q)).await?;
+    let done = f.wait_for("awaiting_approval").await;
+    assert_eq!(done["brief"]["title"], "Private retained title");
+    assert_eq!(done["calls"], 7);
+    assert_eq!(done["spent"], 23100);
+    assert_eq!(done["turns"][5]["repaired"], "assumptions");
+    Ok(())
+}
+
+#[tokio::test]
+async fn validation_display_and_repeats() -> Result<()> {
+    let f = Fixture::new().await?;
+    let mut d = fixture_artifact("design");
+    d["reason"] = json!("🍏".repeat(100));
+    let mut b = fixture_artifact("product");
+    b["assumptions"] = json!(["one", "one", "two", "three", "four"]);
+    *f.overrides.lock().await = json!({"product":b,"design":d});
+    let q = planned(&f, json!({})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let done = f.wait_for("awaiting_approval").await;
+    assert_eq!(done["calls"], 6);
+    assert_eq!(done["turns"][5]["adjustments"][0], "reason shortened");
+    assert_eq!(done["brief"]["assumptions"].as_array().unwrap().len(), 4);
+    assert!(done["sketch"]["reason"].as_str().unwrap().ends_with('…'));
+    Ok(())
+}
+
+#[tokio::test]
+async fn validation_stops_repeated_error() -> Result<()> {
+    let f = Fixture::new().await?;
+    let mut d = fixture_artifact("design");
+    d["fields"][0]["kind"] = json!("number");
+    d["fields"][0]["sample"] = json!("NaN");
+    *f.overrides.lock().await = json!({"design":d});
+    let q = planned(&f, json!({})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let mut failed = f.wait_for("failed").await;
+    for (attempt, strategy) in [(5, "field"), (6, "constrained")] {
+        assert_eq!(failed["turns"][attempt]["strategy"], strategy);
+        let q = f.send(command(&failed, "recover")).await?;
+        if attempt == 6 {
+            assert!(q["body"]["system"].as_str().unwrap().contains("Repeated"));
+        }
+        *f.overrides.lock().await = json!({"design":{"value":"NaN"}});
+        f.send(resume(&q)).await?;
+        failed = f.wait_for("failed").await;
+    }
+    assert_eq!(failed["recoverable"], false);
+    assert_eq!(failed["turns"][7]["strategy"], "stopped");
+    assert!(f.send(command(&failed, "recover")).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 8);
+    Ok(())
+}
+
+#[tokio::test]
+async fn validation_recheck_saved_design() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let mut d = fixture_artifact("design");
+    d["reason"] = json!("x".repeat(260) + "<unsafe>");
+    *f.overrides.lock().await = json!({"design":d});
+    let q = planned(&f, json!({})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let failed = f.wait_for("failed").await;
+    assert_ne!(failed["can_recheck"], true);
+    assert!(f.send(command(&failed, "recheck_design")).await.is_err());
+    // Recreate a saved rejection from the older response policy. A second
+    // attempt used the first failure's field hint.
+    {
+        let mut s = f.app.session.lock().await;
+        let mut c = s.apps.current.clone().unwrap();
+        let mut again = c.receipts.last().unwrap().clone();
+        let mut old = base_request(&c)?.unwrap();
+        old["system"] = json!(format!(
+            "{} Return a corrected reply. reason · Use at most 240 UTF-8 bytes. Follow the schema. Use the same inputs.",
+            old["system"].as_str().unwrap()
+        ));
+        again.request = hash(old.to_string());
+        again.effect = nonce();
+        again.micros = Some(0);
+        again.rejection.as_mut().unwrap().raw = Some({
+            d["reason"] = json!("é".repeat(160));
+            d.to_string()
+        });
+        c.receipts.push(again);
+        c.deadline = 1;
+        s.save_app(c)?;
+    }
+    f.restart().await?;
+    f.app.session.lock().await.apps.adaptive = true;
+    let v = f.status().await;
+    assert_eq!(v["can_recheck"], true);
+    assert_eq!(v["recoverable"], false);
+    assert!(f.send(command(&v, "recover")).await.is_err());
+    let cmd = command(&v, "recheck_design");
+    let reviewed = f.send(cmd.clone()).await?;
+    assert_eq!(reviewed["state"], "awaiting_approval");
+    assert_eq!(reviewed["gate"], "proposal");
+    assert_eq!(reviewed["spent"], v["spent"]);
+    assert_eq!(reviewed["calls"], v["calls"]);
+    assert_eq!(reviewed["turns"][6]["issue"]["field"], "reason");
+    assert!(reviewed["route"]["state"]["done"]["design"].is_string());
+    assert!(f.send(cmd).await.is_err());
+    assert!(f.app.session.lock().await.apps.grant.is_none());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    let mut edit = command(&reviewed, "revise");
+    edit["decision"] = reviewed["edit_subject"].clone();
+    edit["feedback"] = json!("Use a grid");
+    edit["design_only"] = json!(true);
+    f.send(edit).await?;
+    let s = f.app.session.lock().await;
+    let updated = request(s.apps.current.as_ref().unwrap())?.unwrap();
+    assert!(
+        !updated["system"]
+            .as_str()
+            .unwrap()
+            .contains("corrected reply")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn validation_rechecks_frozen_fields() -> Result<()> {
+    let f = Fixture::new().await?;
+    let mut bad = fixture_artifact("product");
+    bad["assumptions"] = json!(["a", "b", "c", "d", "e"]);
+    bad["examples"][0]["id"] = json!("wrong");
+    *f.overrides.lock().await = json!({"product":bad});
+    let q = planned(&f, json!({})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let stopped = f.wait_for("failed").await;
+    let q = f.send(command(&stopped, "recover")).await?;
+    assert!(
+        q["body"]["system"]
+            .as_str()
+            .unwrap()
+            .ends_with("All other fields are frozen.")
+    );
+    *f.overrides.lock().await = json!({"product":{"value":["a","b","c","d"]}});
+    f.send(resume(&q)).await?;
+    let failed = f.wait_for("failed").await;
+    assert_eq!(failed["turns"][5]["issue"]["field"], "examples[0].id");
+    assert_eq!(failed["turns"][5]["strategy"], "field");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn validation_syntax_positions_share_limit() -> Result<()> {
+    let f = Fixture::new().await?;
+    *f.overrides.lock().await = json!({"market":{}});
+    let q = planned(&f, json!({})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    f.wait_for("failed").await;
+    let mut c = f.app.session.lock().await.apps.current.clone().unwrap();
+    let body = base_request(&c)?.unwrap();
+    let mut r = c.receipts.pop().unwrap();
+    for (i, raw) in ["{", "{   ", "{\n "].iter().enumerate() {
+        let mut audit = reply_rules::Audit::default();
+        let issue = recovery::diagnose(&body, raw, &anyhow::anyhow!("parse"));
+        let rejection = c.reject_reply("market", None, issue, None, Some(&body), &mut audit);
+        assert_eq!(rejection.retryable, i < 2);
+        r.rejection = Some(rejection);
+        r.audit = audit;
+        c.receipts.push(r.clone());
     }
     Ok(())
 }

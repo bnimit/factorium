@@ -73,7 +73,9 @@ fn shape(schema: &Value, value: &Value, path: &str) -> Option<Issue> {
 }
 
 pub(super) fn diagnose(body: &Value, raw: &str, error: &anyhow::Error) -> Issue {
-    if let Some(issue) = error.downcast_ref::<Issue>() {
+    if let Some(issue) = error.downcast_ref::<Issue>()
+        && issue.field != "reply"
+    {
         return issue.clone();
     }
     match serde_json::from_str::<Value>(raw) {
@@ -107,23 +109,6 @@ impl Checkpoint {
     pub(super) fn corrections_left(&self) -> usize {
         usize::from(self.correction && !self.corrected)
     }
-
-    pub(super) fn hint(&self, body: &mut Value) {
-        if let Some(r) = self.receipts.last()
-            && let Some(rejection) = &r.rejection
-            && rejection.retryable
-            && self.matches_turn(&r.role)
-            && let Some(system) = body["system"].as_str()
-        {
-            let extra = format!(
-                " Return a corrected reply. {} Follow the schema. Use the same inputs.",
-                rejection.issue
-            );
-            if body.to_string().len() + extra.len() <= 8192 {
-                body["system"] = json!(format!("{system}{extra}"));
-            }
-        }
-    }
 }
 
 pub(super) fn admission(
@@ -156,7 +141,7 @@ fn timed_admission(
     json!({"calls_needed":calls,"calls_left":left,"short_seconds":short_seconds,"short_micros":short_micros,"allowed":calls<=left && short_seconds==0 && short_micros==0})
 }
 impl Checkpoint {
-    fn matches_turn(&self, role: &str) -> bool {
+    pub(super) fn matches_turn(&self, role: &str) -> bool {
         if let Some(task) = self.task() {
             return task == role;
         }
@@ -204,7 +189,7 @@ impl Checkpoint {
 impl Session {
     pub(crate) fn recovery_status(&self) -> Option<Value> {
         let c = self.apps.current.as_ref()?;
-        if !c.recoverable() {
+        if !c.recoverable() || (self.apps.adaptive && c.rechecked_design(self.apps.now()).is_ok()) {
             return None;
         }
         let available = (c.limit - c.spent).min(

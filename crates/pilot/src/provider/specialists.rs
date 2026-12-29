@@ -119,17 +119,22 @@ pub fn validate(a: &Assignment, raw: &str) -> Result<Artifact, ReplyIssue> {
             "Use one nonempty summary within 240 bytes.",
         ));
     }
-    if v.steps.len() != a.examples.len()
-        || v.steps.iter().zip(&a.examples).any(|(s, id)| {
-            !text(s, 240)
-                || s.split_once(' ')
-                    .is_none_or(|(key, value)| key != id || value.trim().is_empty())
-        })
-    {
+    if v.steps.len() != a.examples.len() {
         return Err(ReplyIssue::new(
             "steps",
-            "Give one short step per example, beginning with the exact ID and a space.",
+            "Give exactly one step per example in order.",
         ));
+    }
+    for (index, (s, id)) in v.steps.iter().zip(&a.examples).enumerate() {
+        if !text(s, 240)
+            || s.split_once(' ')
+                .is_none_or(|(key, value)| key != id || value.trim().is_empty())
+        {
+            return Err(ReplyIssue::new(
+                format!("steps[{index}]"),
+                "Use the matching example ID, one space and a short instruction within 240 UTF-8 bytes.",
+            ));
+        }
     }
     Ok(v)
 }

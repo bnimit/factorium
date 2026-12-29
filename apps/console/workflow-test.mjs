@@ -1072,6 +1072,7 @@ export async function adaptiveMap(browser, url) {
         time: 1,
         valid: false,
         issue: { field: "expected", reason: "No change" },
+        strategy: "field",
       },
     ],
     route: {
@@ -1187,7 +1188,39 @@ export async function adaptiveMap(browser, url) {
         ),
       );
     }
+    await page.getByText(/Only the flagged field will be requested/).waitFor();
     assert.equal(mutations, 0);
+    run.can_recheck = true;
+    run.turns = [
+      { role: "design", issue: { field: "reason", reason: "Too long" } },
+    ];
+    run.recovery.allowed = true;
+    cursor = 5;
+    await page.reload();
+    const local = page.getByRole("button", {
+      name: "Recheck saved design locally",
+    });
+    await local.waitFor();
+    assert.equal(await page.getByText("Review recovery cost").count(), 0);
+    const sent = page.waitForRequest(
+      (req) =>
+        req.url().endsWith("/api") && req.postDataJSON().action === "app_run",
+    );
+    await local.click();
+    const request = (await sent).postDataJSON();
+    assert.equal(request.control.op, "recheck_design");
+    assert.equal(request.control.revision, 12);
+    run.can_recheck = false;
+    run.recoverable = false;
+    run.state = "awaiting_approval";
+    run.turns[0].strategy = "rechecked";
+    run.turns[0].adjustments = ["reason shortened"];
+    cursor = 5;
+    await page.reload();
+    await page.getByText(/passed a local recheck/).waitFor();
+    await page.getByText(/Local formatting · reason shortened/).waitFor();
+    assert.equal(await local.count(), 0);
+    assert.equal(mutations, 1);
   } finally {
     await page.close();
   }

@@ -71,6 +71,9 @@ type Rejection = {
   role: string;
   issue?: { field: string; reason: string };
   inspectable?: boolean;
+  adjustments?: string[];
+  repaired?: string;
+  strategy?: "field" | "constrained" | "regenerate" | "stopped" | "rechecked";
 };
 type Report = { summary: string; steps: string[] };
 export type AppRun = {
@@ -85,6 +88,7 @@ export type AppRun = {
     storage: string;
     rollback: string;
   };
+  can_recheck?: boolean;
   recoverable?: boolean;
   recovery?: {
     allowed: boolean;
@@ -199,7 +203,9 @@ function RejectedTurn({
   revision,
   turn,
   entry,
+  current = false,
 }: {
+  current?: boolean;
   api: API;
   run: string;
   revision: number;
@@ -235,19 +241,65 @@ function RejectedTurn({
     const timer = setTimeout(() => setReply(""), 60000);
     return () => clearTimeout(timer);
   }, [reply]);
-  if (!entry.issue) return null;
+  if (!entry.issue && !entry.adjustments?.length && !entry.repaired)
+    return null;
   return (
     <div className="rejected-turn">
       <strong>
-        Turn {turn + 1} · {entry.role} · <code>{entry.issue.field}</code>
+        Turn {turn + 1} · {entry.role}
+        {entry.issue && (
+          <>
+            {" "}
+            · <code>{entry.issue.field}</code>
+          </>
+        )}
       </strong>
-      <p>{entry.issue.reason}</p>
+      {entry.issue && <p>{entry.issue.reason}</p>}
+      {!!entry.adjustments?.length && (
+        <p>Local formatting · {entry.adjustments.join(", ")}</p>
+      )}
+      {entry.strategy === "rechecked" && (
+        <p>The saved sketch passed a local recheck. No new charge.</p>
+      )}
+      {entry.repaired && !entry.issue && (
+        <p>
+          Corrected {entry.repaired}. The complete response passed validation.
+        </p>
+      )}
+      {current && entry.strategy === "field" && (
+        <p>
+          Only the flagged field will be requested. The other fields stay local
+          for revalidation.
+        </p>
+      )}
+      {current && entry.strategy === "regenerate" && (
+        <p>
+          A complete reply is needed. The previous response cannot be safely
+          merged.
+        </p>
+      )}
+      {current && entry.strategy === "constrained" && (
+        <p>
+          Repeated error. The next approved request will ask for the shortest
+          valid answer.
+        </p>
+      )}
+      {current && entry.strategy === "stopped" && (
+        <p>
+          Recovery stopped after three failures on this field. Inspect the reply
+          before revising the task.
+        </p>
+      )}
       {entry.inspectable && (
         <button
           disabled={loading}
           onClick={() => (reply ? setReply("") : void inspect())}
         >
-          {reply ? "Hide reply" : "Inspect rejected reply"}
+          {reply
+            ? "Hide reply"
+            : entry.issue
+              ? "Inspect rejected reply"
+              : "Inspect original reply"}
         </button>
       )}
       {error && (
@@ -896,8 +948,9 @@ export function AppDecisions({
       {quote.correction && (
         <p>
           Includes one optional paid response correction. The same agent
-          receives the original inputs and a format hint. A second rejection
-          stops the run.
+          receives the original inputs and a format hint. Where possible it
+          replaces just the flagged field. The host checks the whole response
+          again. A second rejection stops this approval.
         </p>
       )}
       <p>
@@ -1339,7 +1392,7 @@ export function AppDecisions({
                     draft(true);
                     setMode("collaborative");
                     setNote("");
-                    setScope("verify");
+                    setScope(r.adaptive_enabled ? "proposal" : "verify");
                     setCorrection(false);
                     setRepairs(0);
                     setFeedback("");
@@ -1429,37 +1482,63 @@ export function AppDecisions({
                 revised proposal.
               </p>
             )}
-            {r.turns?.map(
-              (entry, i) =>
-                entry.issue && (
-                  <RejectedTurn
-                    key={r.run + "-" + r.revision + "-" + i}
-                    api={api}
-                    run={r.run}
-                    revision={r.revision}
-                    entry={entry}
-                    turn={i}
-                  />
-                ),
-            )}
-            {r.recoverable && r.recovery && !r.recovery.allowed && (
-              <section role="status">
-                <h2>Recovery paused</h2>
+            {r.turns?.map((entry, i) => (
+              <RejectedTurn
+                current={
+                  r.state === "failed" &&
+                  !r.can_recheck &&
+                  i === (r.turns?.length ?? 0) - 1
+                }
+                key={r.run + "-" + r.revision + "-" + i}
+                api={api}
+                run={r.run}
+                revision={r.revision}
+                entry={entry}
+                turn={i}
+              />
+            ))}
+            {r.can_recheck && !quote && (
+              <section>
+                <h2>Review the saved sketch · $0</h2>
                 <p>
-                  {r.recovery.calls_needed} calls needed,{" "}
-                  {r.recovery.calls_left} left.{" "}
-                  {r.recovery.short_seconds > 0 &&
-                    `Need ${r.recovery.short_seconds} more seconds.`}{" "}
-                  {r.recovery.short_micros > 0 &&
-                    `Short by $${(r.recovery.short_micros / 1000000).toFixed(6)}.`}
+                  Factorium can shorten the explanation and check the entire
+                  sketch on this computer. The original reply stays in history.
+                  No key or model call is needed.
                 </p>
-                <p>
-                  Keep the saved source and checks for inspection. A new project
-                  requires fresh scope, design, build and verification approval.
-                </p>
+                <button
+                  className="primary"
+                  disabled={
+                    busy || lost || launched || !!balance.held || billingBlocked
+                  }
+                  onClick={() => command("recheck_design")}
+                >
+                  Recheck saved design locally
+                </button>
               </section>
             )}
-            {r.recoverable &&
+            {!r.can_recheck &&
+              r.recoverable &&
+              r.recovery &&
+              !r.recovery.allowed && (
+                <section role="status">
+                  <h2>Recovery paused</h2>
+                  <p>
+                    {r.recovery.calls_needed} calls needed,{" "}
+                    {r.recovery.calls_left} left.{" "}
+                    {r.recovery.short_seconds > 0 &&
+                      `Need ${r.recovery.short_seconds} more seconds.`}{" "}
+                    {r.recovery.short_micros > 0 &&
+                      `Short by $${(r.recovery.short_micros / 1000000).toFixed(6)}.`}
+                  </p>
+                  <p>
+                    Keep the saved source and checks for inspection. A new
+                    project requires fresh scope, design, build and verification
+                    approval.
+                  </p>
+                </section>
+              )}
+            {!r.can_recheck &&
+              r.recoverable &&
               r.recovery?.allowed !== false &&
               !quote &&
               !launched && (
