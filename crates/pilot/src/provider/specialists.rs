@@ -138,7 +138,7 @@ pub fn validate(a: &Assignment, raw: &str) -> Result<Artifact, ReplyIssue> {
     }
     Ok(v)
 }
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 pub fn fixture(input: &Value) -> Value {
     let c = &input["context"];
     let role = input["role"].as_str().unwrap_or_default();

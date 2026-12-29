@@ -82,8 +82,10 @@ impl Fixture {
                         _ => json!({}),
                     }
                 }
+                // Both routes start with f2. The same turn number can refer
+                // to an initial review or to the review after a repair.
                 if role == "review"
-                    && matches!(index, 9 | 12)
+                    && input["frontend"]["filter"] == "f2"
                     && replies.lock().await["repair"] == true
                 {
                     value["location"] = json!("filter");
@@ -1367,6 +1369,8 @@ async fn app_run_repair() -> Result<()> {
             assert_ne!(inputs[8]["candidate"], inputs[11]["candidate"]);
             assert_eq!(inputs[10]["role"], "frontend");
             assert_eq!(inputs[10]["repair"]["expected"], "f1");
+            assert_eq!(inputs[9]["frontend"]["filter"], "f2");
+            assert_eq!(inputs[12]["frontend"]["filter"], "f1");
             assert_eq!(v["engineering"]["frontend"]["filter"], "f1");
             return Ok(());
         }
