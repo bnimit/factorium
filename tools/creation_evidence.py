@@ -624,9 +624,24 @@ def verify(record, trust, active, journal, *, origin="live", reviewed=False):
         and w.available(active.parent / "STOP")
         and time.time() < scope["expires"]
     )
+    # Report only verified usage. Timing and image pricing need separate observations.
+    extra = {}
+    if trial:
+        extra["trial_scope"] = pin(trial)
+        extra["review"] = dict(
+            dispatch=False,
+            tariff=scope["tariff"],
+            turns=[
+                {
+                    key: row["response"][key]
+                    for key in ("input_tokens", "output_tokens", "micros")
+                }
+                for row in record["turns"]
+            ],
+        )
     consume(journal, ids)
     return dict(
-        **({"trial_scope": pin(trial)} if trial else {}),
+        **extra,
         origin=origin,
         assignment=scope["assignment"],
         requests=2,

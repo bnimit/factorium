@@ -530,6 +530,16 @@ def module_pair(args):
         assert proof["tree"] == result["export"]["tree"] and proof[
             "trial_scope"
         ] == pin(x.overlay)
+        review = proof.get("review")
+        assert review, "The product reviewer cannot see costs for each verified turn"
+        assert review["tariff"] == x.scope["tariff"]
+        assert review["dispatch"] is False
+        for source, measured in zip(result["turns"], review["turns"], strict=True):
+            assert measured == {
+                k: source["response"][k]
+                for k in ("input_tokens", "output_tokens", "micros")
+            }
+        assert "message_id" not in json.dumps(review)
         denied(check)
         # A stored digest or settlement substituted after dispatch must not
         # produce another authenticated preview, even with the right source.
@@ -596,7 +606,6 @@ def main():
         "design_decision": test_local_plan.design_decision,
         "trial_boundary": test_local_plan.trial_boundary,
         "journey_budget": test_local_plan.journey_budget,
-
         "readiness": readiness,
         "exact_request": exact_request,
         "release_dispatch": release_dispatch,

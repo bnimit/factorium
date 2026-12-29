@@ -86,7 +86,7 @@ The signed local apps use the current trial sequence, command UUID and subject d
 | `restore_local` | Send the accepted version as `digest`, the recovery version as `restore` and `keep_newer: true`. |
 | `export_local` | Send the accepted assembly seal as `digest` and `consent: true`. The owner can then GET `/v1/products/{id}/trials/{run}/package`. Verify the archive against `local.delivery`. |
 
-Run `python3 -B tools/trial_flow.py --case local_revision --browser --faults` to check migration, recovery and an offline rebuild with isolated dependencies. This command exercises the signed journal example and makes no provider requests.
+Run `python3 -B tools/trial_flow.py --case local_revision --browser --faults` to check migration, recovery and an offline rebuild with isolated dependencies. This command exercises the signed journal example and makes no provider requests. The package response includes a `receipt` object with schema `local.export.v1`, offline profile, accepted seal, tree, manifest and archive SHA-256 values and archive size in bytes. `receipt_digest` covers its compact, sorted UTF-8 JSON without a trailing newline. The [standalone check](products.md#check-a-studio-download-on-another-machine) checks the inventory and pins the host launcher, runtime and image versions. Review changes to the launcher or browser check before updating the verifier pins.
 
 Use the same browser and fault flags with `creator_release`, `design_fidelity` and `visual_repair` to check acceptance, approval, repair limits, visual comparisons and deliberately defective clients. Tests require local Chrome and use temporary databases. Raw screen comparisons stay in memory. The trial history records hashes and measurements.
 

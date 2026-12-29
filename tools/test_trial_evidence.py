@@ -482,7 +482,163 @@ class TrialEvidence(unittest.TestCase):
         self.assertIsNone(card["totals"]["per_end_to_end_micros"])
 
 
+class ProductForecast(unittest.TestCase):
+    def test_whole_route_budget_and_time_overruns(self):
+        pair = dict(
+            origin="loopback",
+            proof=fresh(),
+            trial_scope=fresh(),
+            micros=600,
+            requests=2,
+            review=dict(
+                dispatch=False,
+                tariff=dict(
+                    provider="openai",
+                    model="gpt-test",
+                    input_micros_per_million=3000000,
+                    output_micros_per_million=15000000,
+                ),
+                turns=[dict(input_tokens=50, output_tokens=10, micros=300)] * 2,
+            ),
+        )
+        plan = dict(
+            pair=pair["proof"],
+            tariff=pin(pair["review"]["tariff"]),
+            input_tokens=1000,
+            output_tokens=200,
+            image_micros=1000,
+            observed_ms=[1000, 1250],
+            request_seconds=30,
+            tools=dict(
+                build=[120] * 3, checks=[100] * 3, recovery=[120] * 2, cleanup=[120]
+            ),
+            ceiling_micros=161000,
+        )
+        report = cohort.forecast(pair, plan)
+        self.assertEqual(
+            (report["calls"], report["seconds"], report["maximum_micros"]),
+            (23, 1710, 161000),
+        )
+        self.assertEqual(report["over_seconds"], 0)
+        self.assertFalse(report["dispatch"])
+        self.assertEqual(report["origin"], "loopback")
+        over = cohort.forecast(
+            pair, plan | dict(ceiling_micros=160999, request_seconds=40)
+        )
+        self.assertEqual((over["over_seconds"], over["over_micros"]), (140, 1))
+        self.assertFalse(over["dispatch"])
+        self.check_forecast_cli(pair, plan)
+        for edit in [
+            dict(pair=fresh()),
+            dict(tariff=fresh()),
+            dict(input_tokens=49),
+            dict(image_micros=None),
+            dict(observed_ms=[1, 30001]),
+            dict(request_seconds=91),
+            dict(ceiling_micros=True),
+            dict(tools=plan["tools"] | dict(recovery=[121])),
+            dict(tools={}),
+        ]:
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                cohort.forecast(pair, plan | edit)
+        for edit in [
+            dict(micros=610),
+            dict(requests=1),
+            dict(trial_scope=None),
+            dict(origin="simulated"),
+        ]:
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                cohort.forecast(pair | edit, plan)
+
+    def check_forecast_cli(self, pair, plan):
+        import subprocess
+        import sys
+        from hashlib import sha256
+
+        with tempfile.TemporaryDirectory() as tmp:
+
+            def run(proposal, wrong=False):
+                cmd = [sys.executable, "-B", "tools/product_forecast.py"]
+                for name, data in (("pair", pair), ("proposal", proposal)):
+                    path = Path(tmp) / name
+                    path.write_text(json.dumps(data))
+                    digest = sha256(path.read_bytes()).hexdigest()
+                    cmd.extend(
+                        [
+                            "--" + name,
+                            str(path),
+                            "--" + name + "-sha256",
+                            fresh() if wrong else digest,
+                        ]
+                    )
+                return subprocess.run(cmd, capture_output=True, timeout=8)
+
+            ok = run(plan)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(json.loads(ok.stdout)["maximum_micros"], 161000)
+            self.assertEqual(run(plan | dict(ceiling_micros=0)).returncode, 1)
+            self.assertEqual(run(plan, wrong=True).returncode, 2)
+
+
 class LocalEvidence(unittest.TestCase):
+    def test_replay_report_binds_export_and_retained_digest(self):
+        import replay_local as replay
+
+        receipt = dict(
+            archive=fresh(),
+            tree=fresh(),
+            seal=fresh(),
+            manifest=fresh(),
+            profile="offline",
+            schema="local.export.v1",
+            bytes=4096,
+        )
+        rows = fresh()
+        report = dict(
+            schema="local.replay.v1",
+            status="offline_replayed",
+            profile="offline",
+            dispatch=False,
+            receipt=pin(receipt),
+            archive=receipt["archive"],
+            tree=receipt["tree"],
+            seal=receipt["seal"],
+            manifest=receipt["manifest"],
+            journeys=[
+                "two_days",
+                "trend",
+                "tag_filter",
+                "clear_filter",
+                "reload",
+                "backup",
+                "restore",
+                "restart",
+            ],
+            browser=replay.BROWSER,
+            first=rows,
+            second=rows,
+            backup=fresh(),
+        )
+        replay.check_report(receipt, report, pin(report))
+        with self.assertRaises(ValueError):
+            replay.check_report(receipt, report, fresh())
+        for edit in [
+            dict(first=fresh()),
+            dict(status="live"),
+            dict(dispatch=0),
+            dict(archive=fresh()),
+            dict(seal=fresh()),
+            dict(manifest=fresh()),
+            dict(browser=fresh()),
+            dict(journeys=[]),
+            dict(tree=fresh()),
+            dict(receipt=fresh()),
+            dict(extra="data"),
+            dict(backup=""),
+        ]:
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                replay.check_report(receipt, report | edit, pin(report | edit))
+
     def test_never_promotes_rehearsal_or_partial_evidence(self):
         import trial_evidence
 

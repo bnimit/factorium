@@ -95,6 +95,34 @@ python3 -B project.py run /path/to/dependencies
 
 Use the printed private link. Stop with Ctrl+C. Unlike the studio, the downloaded project saves fictional records in a private **unencrypted** `.data` directory. With the app stopped, use `python3 -B project.py backup ../copy.json` or `python3 -B project.py restore ../copy.json`. Restore keeps the displaced copy. Protect backups and exclude them from version control and sharing. A copy of the source does not publish the app or authorize a deployment.
 
+#### Check a studio download on another machine
+
+After authorizing the export, choose **Download project** and **Download receipt**. Keep both files unchanged. Give the reviewer the displayed **Receipt SHA-256** through a separate trusted channel. The receipt ties the archive and manifest to the approved source and build. It omits journal entries, launch links and billing information.
+
+For an inventory check, the reviewer needs Python 3.10+ and trusted copies of [replay_local.py](../tools/replay_local.py) and [verify_product.py](../tools/verify_product.py) side by side. Keep these tools separate from downloads. In the following examples, substitute your paths and the separately retained digest.
+
+```sh
+python3 -I -B review/replay_local.py app.tar app.receipt.json --receipt-sha256 "$RECEIPT_SHA256"
+```
+
+Look for `archive_verified`. This reads the archive without extracting or running it. A mismatch stops the check. Compare the receipt with the creator before trying again.
+
+**Optional browser replay for the tagged journal** requires an isolated workstation with Chrome, Node.js 22, Docker, the three pinned images and the [prepared dependencies](../fixtures/local-build/portable/README.md#prepare-once). Place the trusted [browser check](../apps/console/portable-test.mjs) beside the verifier and copy `apps/console/node_modules/playwright-core` from the matching locked console installation to `review/node_modules/playwright-core`. The review machine needs no studio, Factorium checkout, account or AI key.
+
+```sh
+python3 -I -B review/replay_local.py app.tar app.receipt.json --receipt-sha256 "$RECEIPT_SHA256" \
+  --replay /path/to/dependencies --report replay.json
+```
+
+Replay uses disposable files and fictional entries. It builds the app, checks the trend and tag filters, backs up the records, simulates loss, restores and verifies the same records after a restart. Use a new report path each time. Return the report and communicate the printed `report_sha256` separately. Check the report without executing the app again with the following command.
+
+```sh
+python3 -I -B review/replay_local.py app.tar app.receipt.json --receipt-sha256 "$RECEIPT_SHA256" \
+  --compare replay.json --report-sha256 "$REPORT_SHA256"
+```
+
+`offline_report_matched` confirms that the fingerprints and reported checks agree. The files are unsigned. Confirm the operator's identity, actual host separation and observed results independently. These commands grant no permission to publish or run AI.
+
 ### Guided discovery
 
 In the local demo, open a saved note and select **Confirm note and start** under **Guided discovery**. Manual mode uses local question prompts. For example, a voice journal prompts questions about recording offline, transcription, privacy and grouping. Confirming the summary cannot generate an app or approve a model request. Device features stay in planning.

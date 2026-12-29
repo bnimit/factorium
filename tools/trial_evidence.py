@@ -521,9 +521,23 @@ def _local_chain(record):
         and package["digest"] == local["delivery"]
         and digest(local["delivery"])
     )
-    replay = record["replay"]
+    from replay_local import check_report
+
+    receipt = package["receipt"]
     require(
-        replay["tree"] == tree
-        and digest(replay["first"])
-        and replay["first"] == replay["second"]
+        receipt
+        == dict(
+            schema="local.export.v1",
+            profile="offline",
+            archive=local["delivery"],
+            tree=tree,
+            seal=child["seal"],
+            bytes=package["bytes"],
+            manifest=receipt["manifest"],
+        )
+        and digest(receipt["manifest"])
+        and isinstance(receipt["bytes"], int)
+        and 1024 < receipt["bytes"] <= 400000
+        and pin(receipt) == package["receipt_digest"]
     )
+    check_report(receipt, record["replay"], record["replay_digest"])

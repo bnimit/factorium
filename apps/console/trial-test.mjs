@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const { origin, token, path, stage, engineer } = JSON.parse(
@@ -313,10 +314,19 @@ try {
               !raw.includes("Rainy morning") &&
               raw.includes("local_runtime.py"),
           );
+          const receiptDownload = page.waitForEvent("download");
+          await click("Download receipt");
+          const proof = readFileSync(await (await receiptDownload).path());
+          const digest = (bytes) =>
+            createHash("sha256").update(bytes).digest("hex");
+          assert.equal(JSON.parse(proof).archive, digest(raw));
+          assert.equal(JSON.parse(proof).profile, "offline");
+          await zone.getByText(digest(proof), { exact: true }).waitFor();
           await zone.getByText("Review recovery").click();
           await click("Restore original and keep tagged copy");
           await link.waitFor({ state: "hidden" });
           await page.reload();
+          assert.equal(await zone.getByText("Download receipt").count(), 0);
           await click("Reopen accepted app");
           const restored = await openVersion();
           assert.equal(await restored.getByLabel("Tag (optional)").count(), 0);

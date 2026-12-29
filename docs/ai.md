@@ -361,6 +361,30 @@ python3 -B tools/creation_evidence.py --module-pair --record "$PRIVATE_RECORD" \
 
 The command requires live-origin evidence and rejects local fixtures. It sends no requests. It checks both settlements, signed browser results, the reviewed export and a fresh rebuild and replay attributed to a different host. Confirm the host identities and physical separation independently. Success returns digests, request count and total cost in microdollars. It grants no release permission. Exit 2 means verification failed. Stop and reconcile with the custodian.
 
+### Estimate a full-stack exercise
+
+Retain the private output of a successful pair check. Its `review` field contains the tariff and the input tokens, output tokens and settled microdollars for each turn. Keep the original file digest separately. A reviewer can use [the forecast tool](../tools/product_forecast.py) to check a proposed budget and time limit. It performs arithmetic on supplied observations and cannot authenticate the operator, approve work, reserve funds or call a provider.
+
+From the checkout root, prepare a private JSON proposal with the following fields. Use integers for all amounts and durations. One dollar equals 1,000,000 microdollars.
+
+| Field | Value |
+|---|---|
+| `pair` | The retained result's `proof` digest |
+| `tariff` | SHA-256 of `review.tariff` as compact, key-sorted UTF-8 JSON without a final newline |
+| `input_tokens` and `output_tokens` | Conservative maxima per request for this model, covering at least both measured turns |
+| `image_micros` | Maximum additional image cost per request, explicitly zero only when applicable |
+| `observed_ms` | Independently observed provider durations for original and change in order |
+| `request_seconds` | Proposed per-request ceiling covering both observations, at most 90 |
+| `tools` | Object containing `build`, `checks`, `recovery` and `cleanup`. Each holds a nonempty list with one duration of 1–120 seconds per operation. Include migration and independent replay. |
+| `ceiling_micros` | Proposed separate spending ceiling. Use zero to see the entire funding gap. |
+
+```sh
+python3 -B tools/product_forecast.py --pair "$PAIR" --pair-sha256 "$PAIR_SHA256" \
+  --proposal "$PROPOSAL" --proposal-sha256 "$PROPOSAL_SHA256"
+```
+
+The estimate reserves 23 calls, including design refinement, a change, two corrections and repeat reviews. It prices each call at the supplied maxima. `observed_micros` covers the earlier pair separately. `over_micros` and `over_seconds` show the excess over the proposal and 30 active minutes. Exit 1 reports an overrun. Exit 2 means the inputs could not be verified. Exit 0 means only that the numbers fit. Confirm current prices, image disclosure, actual tool times and capacity separately. Additional calls or a changed model require fresh review. The estimate excludes human wait time and hosting charges.
+
 ## Score agent outcomes offline
 
 Use the [Python scorer](../tools/evaluate_agents.py) to summarize an independently reviewed evaluation. It reads two private JSON files and prints aggregate JSON. It has no provider, database or GitHub connection. It checks consistency and integrity against the digests you supply. The reviewer must check the underlying receipts, provenance and approvals independently.

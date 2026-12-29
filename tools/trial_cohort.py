@@ -538,3 +538,86 @@ def journey_slots(profile, refined, changed, repairs):
                 add(stage, "review")
     add("documentation", "docs")
     return slots
+
+
+def forecast(pair, proposal):
+    """Conservative, pre-run arithmetic only. No authority or ledger mutation."""
+    fields(
+        proposal,
+        "pair tariff input_tokens output_tokens image_micros observed_ms request_seconds tools ceiling_micros".split(),
+    )
+    require(pair["origin"] in ("live", "loopback") and digest(pair["trial_scope"]))
+    require(digest(pair["proof"]) and proposal["pair"] == pair["proof"])
+    review = pair["review"]
+    fields(review, ("tariff", "turns", "dispatch"))
+    require(review["dispatch"] is False and integer(pair["requests"], 2, 2) == 2)
+    tariff = review["tariff"]
+    fields(
+        tariff,
+        "model provider input_micros_per_million output_micros_per_million".split(),
+    )
+    require(pin(tariff) == proposal["tariff"])
+    require(
+        tariff["provider"] in custody.ENDPOINTS
+        and isinstance(tariff["model"], str)
+        and tariff["model"]
+    )
+    require((pair["origin"] == "loopback") == (tariff["model"] == "gpt-test"))
+    seconds = integer(proposal["request_seconds"], 1, 90)
+    inputs = integer(proposal["input_tokens"], 1, 2**31 - 1)
+    outputs = integer(proposal["output_tokens"], 1, 2**31 - 1)
+    measured = proposal["observed_ms"]
+    turns = review["turns"]
+    require(
+        isinstance(turns, list)
+        and isinstance(measured, list)
+        and len(turns) == len(measured) == 2
+    )
+    cost = 0
+    for turn, ms in zip(turns, measured):
+        fields(turn, ("input_tokens", "output_tokens", "micros"))
+        integer(ms, 1, seconds * 1000)
+        actual = custody.price(tariff, turn["input_tokens"], turn["output_tokens"])
+        integer(turn["micros"], actual, actual)
+        require(turn["input_tokens"] <= inputs and turn["output_tokens"] <= outputs)
+        cost += actual
+    integer(pair["micros"], cost, cost)
+    tools = proposal["tools"]
+    fields(tools, ("build", "checks", "recovery", "cleanup"))
+    require(all(isinstance(group, list) and group for group in tools.values()))
+    overhead = sum(integer(n, 1, 120) for group in tools.values() for n in group)
+    # Include design revision, change impact and both possible repair/review pairs.
+    slots = journey_slots(
+        "local-web-v1",
+        True,
+        True,
+        [("verification", "frontend"), ("retest", "backend")],
+    )
+    calls = len(slots)
+    require(calls == 23)
+    active = seconds * calls + overhead
+    per_call = (
+        inputs * tariff["input_micros_per_million"]
+        + outputs * tariff["output_micros_per_million"]
+        + 999999
+    ) // 1000000
+    maximum = integer(
+        calls * (per_call + integer(proposal["image_micros"], 0, 2**63 - 1)),
+        1,
+        2**63 - 1,
+    )
+    cap = integer(proposal["ceiling_micros"], 0, 2**63 - 1)
+    return dict(
+        schema="local.forecast.v1",
+        origin=pair["origin"],
+        dispatch=False,
+        pair=pair["proof"],
+        proposal=pin(proposal),
+        calls=calls,
+        observed_micros=cost,
+        seconds=active,
+        tool_seconds=overhead,
+        maximum_micros=maximum,
+        over_seconds=max(0, active - 1800),
+        over_micros=max(0, maximum - cap),
+    )

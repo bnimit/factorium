@@ -429,11 +429,25 @@ export function LocalChanges({
   act: (name: string, payload: object) => void;
 }) {
   const [error, fail] = useState("");
+  const [proof, setProof] = useState<{
+    archive: string;
+    seal: string;
+    digest: string;
+  }>();
   const tagged = a.source.recipe.tags;
-  async function download() {
+  async function download(receiptOnly = false) {
+    fail("");
     try {
       const packet = await request<{
         archive: string;
+        receipt: {
+          archive: string;
+          seal: string;
+          tree: string;
+          bytes: number;
+          profile: string;
+        };
+        receipt_digest: string;
         bytes: number;
         digest: string;
         tree: string;
@@ -441,7 +455,33 @@ export function LocalChanges({
       }>(path + "/package");
       if (packet.digest !== delivery || packet.seal !== a.seal)
         throw Error("Refresh to check the current version.");
-      await save(packet.archive, packet);
+      if (!receiptOnly) return await save(packet.archive, packet);
+      const receipt = packet.receipt;
+      if (
+        receipt.archive !== delivery ||
+        receipt.seal !== a.seal ||
+        receipt.tree !== packet.tree ||
+        receipt.bytes !== packet.bytes ||
+        receipt.profile !== "offline"
+      )
+        throw Error("The receipt changed. Refresh before downloading.");
+      const text = JSON.stringify(receipt);
+      const digest = Array.from(
+        new Uint8Array(
+          await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+        ),
+        (b) => b.toString(16).padStart(2, "0"),
+      ).join("");
+      if (digest !== packet.receipt_digest)
+        throw Error("The receipt could not be verified.");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(
+        new Blob([text], { type: "application/json" }),
+      );
+      link.download = "product-" + receipt.tree.slice(0, 10) + ".receipt.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+      setProof({ archive: receipt.archive, seal: receipt.seal, digest });
     } catch (e) {
       fail((e as Error).message);
     }
@@ -522,7 +562,16 @@ export function LocalChanges({
           <p>
             Accepted source · SHA-256 <code>{delivery}</code>
           </p>
-          <button onClick={download}>Download project</button>
+          <button onClick={() => download()}>Download project</button>
+          <button onClick={() => download(true)}>Download receipt</button>
+          {proof && proof.archive === delivery && proof.seal === a.seal && (
+            <p role="status">
+              Receipt SHA-256 <code>{proof.digest}</code>
+              Send this value separately so a reviewer can verify the offline
+              project. The receipt contains no journal entries or billing
+              details.
+            </p>
+          )}
         </>
       ) : (
         <details>

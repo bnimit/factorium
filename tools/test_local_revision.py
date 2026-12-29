@@ -50,6 +50,7 @@ def local_revision(args):
         assert (
             b"manifest.json" in raw and b"def main(" in raw
         ), "Missing standalone launcher"
+        check_receipt(packet, current)
         check_promotion(t, current, row)
         print(
             "PASS stale data, missing rows, restart, stale preview and unapproved export"
@@ -157,6 +158,61 @@ def recover(t):
     return d, packet, events
 
 
+def check_receipt(packet, accepted):
+    import base64
+    from trial_evidence import pin
+    from verify_product import canonical, sha
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    receipt = packet.get("receipt")
+    assert receipt, "No detached receipt for standalone verification"
+    assert receipt["profile"] == "offline" and receipt["schema"] == "local.export.v1"
+    assert receipt["seal"] == accepted["seal"]
+    assert receipt["archive"] == packet["digest"] and receipt["tree"] == packet["tree"]
+    assert packet["receipt_digest"] == pin(receipt)
+    raw = base64.b64decode(packet["archive"], validate=True)
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "app.tar").write_bytes(raw)
+        cmd = [
+            sys.executable,
+            "-I",
+            "-B",
+            str(Path("tools/replay_local.py").resolve()),
+            "app.tar",
+            "receipt.json",
+            "--receipt-sha256",
+        ]
+
+        def check(r, expected, ok=False):
+            (root / "receipt.json").write_bytes(canonical(r))
+            p = subprocess.run(
+                cmd + [expected], cwd=root, capture_output=True, timeout=5
+            )
+            assert (p.returncode == 0) == ok, p.stderr[:300]
+            if ok:
+                result = json.loads(p.stdout)
+                assert (
+                    result["status"] == "archive_verified"
+                    and result["dispatch"] is False
+                )
+            else:
+                assert not p.stdout
+
+        check(receipt, packet["receipt_digest"], True)
+        check(receipt, "f" * 64)
+        for k in ("tree", "manifest", "archive", "profile", "bytes"):
+            altered = receipt | {k: "live" if k == "profile" else "a" * 64}
+            check(altered, pin(altered))
+        broken = raw[:-1] + b"!"
+        (root / "app.tar").write_bytes(broken)
+        changed = receipt | dict(archive=sha(broken))
+        check(changed, pin(changed))
+
+
 def verify_portable(d, packet, events):
     import base64
     import copy
@@ -170,6 +226,7 @@ def verify_portable(d, packet, events):
     raw = base64.b64decode(packet["archive"], validate=True)
     assert sha(raw) == packet["digest"] == d["local"]["delivery"]
     assert b"After acceptance" not in raw and b"Rainy morning" not in raw
+    check_receipt(packet, d["local"]["accepted"])
     job = d["local"]["accepted"]["source"]
     starter, owned = local_join.sources(job)
     sources = starter | owned
@@ -196,18 +253,38 @@ def verify_portable(d, packet, events):
             p = root / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(data)
-        replay = clean_rebuild(root, deps)
+        replay = clean_rebuild(root, deps, raw, packet)
     record = dict(
         profile="offline",
         draft=d,
         events=events,
         package={k: v for k, v in packet.items() if k != "archive"},
         replay=replay,
+        replay_digest=pin(replay),
     )
     assert local_evidence(record, pin(record)) == "offline_verified"
     for key in ("profile", "replay", "package", "events"):
         bad = copy.deepcopy(record)
         bad[key] = "live" if key == "profile" else None
+        try:
+            local_evidence(bad, pin(bad))
+        except ValueError:
+            continue
+        raise AssertionError(key)
+    for key in (
+        "receipt",
+        "archive",
+        "manifest",
+        "backup",
+        "first",
+        "second",
+        "status",
+        "dispatch",
+        "profile",
+        "journeys",
+    ):
+        bad = copy.deepcopy(record)
+        bad["replay"][key] = "live" if key == "profile" else None
         try:
             local_evidence(bad, pin(bad))
         except ValueError:
@@ -226,79 +303,96 @@ def verify_portable(d, packet, events):
     print("PASS offline evidence chain, substitution and live-claim rejection")
 
 
-def clean_rebuild(root, deps):
-    import signal
+def clean_rebuild(root, deps, raw, packet):
     import os
+    import shutil
     import subprocess
     import sys
-    from trial_evidence import pin
-    from verify_product import canonical
+    from pathlib import Path
+    from verify_product import canonical, sha
 
-    cmd = [sys.executable, "-E", "-s", "-B", "project.py"]
+    temp = root.parent
     env = {"PATH": os.environ["PATH"]}
-
-    def op(*args):
-        subprocess.run(cmd + list(args), cwd=root, env=env, check=True, timeout=10)
-
-    def play(restart):
-        proc = subprocess.Popen(
-            cmd + ["run", deps], cwd=root, env=env, stdout=subprocess.PIPE
-        )
-        try:
-            import select
-
-            assert select.select([proc.stdout], [], [], 180)[
-                0
-            ], "portable build timeout"
-            url = proc.stdout.readline().decode().strip()
-            assert url.startswith("http://127.0.0.1:")
-            result = subprocess.run(
-                ["node", "apps/console/portable-test.mjs"],
-                input=canonical(dict(url=url, restart=restart)),
-                capture_output=True,
-                timeout=65,
-            )
-            if result.returncode:
-                raise AssertionError(
-                    "standalone browser failed: "
-                    + result.stderr.decode().replace(url, "private link")[:420]
-                )
-            rows = json.loads(result.stdout)
-            assert (
-                rows == json.loads((root / ".data/current.json").read_bytes())["rows"]
-            )
-            return pin(rows)
-        finally:
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGINT)
-            assert proc.wait(timeout=40) == 0
-
     for relative in ("src/style.css", "server/migrations/002.sql"):
         path = root / relative
         good = path.read_bytes()
         path.unlink()
         assert (
             subprocess.run(
-                cmd + ["run", deps], cwd=root, env=env, capture_output=True, timeout=10
+                [sys.executable, "-E", "-s", "-B", "project.py", "run", deps],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                timeout=10,
             ).returncode
             != 0
         )
         path.write_bytes(good)
-    first = play(False)
-    backup = root.parent / "copy.json"
-    op("backup", backup)
-    op("restore", backup)
-    assert list((root / ".data").glob("previous-*"))
-    second = play(True)
-    assert first == second
+    for name in (
+        "tools/replay_local.py",
+        "tools/verify_product.py",
+        "apps/console/portable-test.mjs",
+    ):
+        shutil.copyfile(name, temp / Path(name).name)
+    shutil.copytree(
+        "apps/console/node_modules/playwright-core",
+        temp / "node_modules/playwright-core",
+    )
+    (temp / "app.tar").write_bytes(raw)
+    (temp / "receipt.json").write_bytes(canonical(packet["receipt"]))
+    cmd = [
+        sys.executable,
+        "-I",
+        "-B",
+        "replay_local.py",
+        "app.tar",
+        "receipt.json",
+        "--receipt-sha256",
+        packet["receipt_digest"],
+        "--replay",
+        "deps",
+        "--report",
+        "proof.json",
+    ]
+    result = subprocess.run(cmd, cwd=temp, env=env, capture_output=True, timeout=550)
+    assert result.returncode == 0, result.stderr[:450]
+    proof = (temp / "proof.json").read_bytes()
+    assert sha(proof) == json.loads(result.stdout)["report_sha256"]
+    assert not any(
+        word in proof
+        for word in (b"127.0.0.1", b"Garden", b"River", b"After acceptance")
+    )
+    report = json.loads(proof)
+    assert report["status"] == "offline_replayed" and report["dispatch"] is False
+    compare = cmd[:-4] + ["--compare", "proof.json", "--report-sha256"]
+    matched = subprocess.run(
+        compare + [sha(proof)],
+        cwd=temp,
+        env=env,
+        capture_output=True,
+        timeout=5,
+        check=True,
+    )
+    assert json.loads(matched.stdout)["status"] == "offline_report_matched"
+    assert (
+        subprocess.run(
+            compare + ["f" * 64], cwd=temp, env=env, capture_output=True, timeout=5
+        ).returncode
+        != 0
+    )
+    assert report["receipt"] == packet["receipt_digest"]
+    assert report["first"] == report["second"] and report["backup"]
+    assert (
+        subprocess.run(
+            cmd, cwd=temp, env=env, capture_output=True, timeout=5
+        ).returncode
+        != 0
+    )
+    assert (temp / "proof.json").read_bytes() == proof
     print(
-        "PASS clean standalone rebuild, browser journeys, backup, restore and restart"
+        "PASS detached operator replay, backup, restore, restart and protected report"
     )
-    return dict(
-        tree=json.loads((root / "manifest.json").read_bytes())["tree"],
-        first=first,
-        second=second,
-    )
+    return report
 
 
 def migration_faults():

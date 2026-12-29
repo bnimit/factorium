@@ -682,10 +682,19 @@ pub(super) fn local_package(a: &Value) -> Api<Package> {
     };
     files.insert("seed.json".into(), seed.to_string());
     let manifest = json!({"format":1,"app":recipe,"tree":tree,"files":digests(&files),"images":pins["runtime"]["toolchain"]});
-    files.insert("manifest.json".into(), manifest.to_string());
+    let manifest = manifest.to_string();
+    let manifest_digest = hash(&manifest);
+    files.insert("manifest.json".into(), manifest);
     let bytes = archive(&files)?;
+    let digest = hash(&bytes);
+    // Detached and deterministic so prior archive approvals remain byte compatible.
+    let receipt = json!({
+        "schema":"local.export.v1","profile":"offline","archive":digest,"bytes":bytes.len(),
+        "manifest":manifest_digest,"tree":tree,"seal":a["seal"]
+    });
     Ok(Package {
-        info: json!({"digest":hash(&bytes),"tree":tree,"seal":a["seal"],"bytes":bytes.len()}),
+        info: json!({"digest":digest,"tree":tree,"seal":a["seal"],"bytes":bytes.len(),
+            "receipt":receipt,"receipt_digest":hash(receipt.to_string())}),
         archive: STANDARD.encode(bytes),
     })
 }
