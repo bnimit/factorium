@@ -70,7 +70,18 @@ type Rejection = {
   issue?: { field: string; reason: string };
   inspectable?: boolean;
 };
+type Report = { summary: string; steps: string[] };
 export type AppRun = {
+  adaptive_enabled?: boolean;
+  delivery?: {
+    source: string;
+    title: string;
+    guide: Report;
+    walkthrough: Report;
+    draft?: Report;
+    storage: string;
+    rollback: string;
+  };
   recoverable?: boolean;
   recovery?: {
     allowed: boolean;
@@ -265,6 +276,7 @@ const policies = [
   ],
 ];
 const states: Record<string, string> = {
+  report: "Private report ready",
   ready: "Verified · ready to try",
   accepted: "Accepted",
   running: "Working",
@@ -276,6 +288,12 @@ const states: Record<string, string> = {
   stopped: "Stopped",
 };
 const reasons: Record<string, string> = {
+  specialist_blocked:
+    "A specialist flagged a conflict. Inspect the report before changing the brief.",
+  observation_complete:
+    "Follow-up complete. Open Insights to read the findings.",
+  missing_delivery_evidence:
+    "A current guide, checklist or measurement is missing. This version cannot open.",
   correcting_reply:
     "Using the approved response correction. The same role receives a validation hint.",
   policy_changed:
@@ -664,6 +682,11 @@ export function AppDecisions({
       Allow one response correction (+{money(r.call_ceiling ?? 60672)} maximum)
     </label>
   );
+  const [observation, setObservation] = useState({
+    run: "",
+    note: "",
+    consent: false,
+  });
   const [change, setChange] = useState("");
   const [nextPolicy, choosePolicy] = useState("");
   const preview = r.preview;
@@ -747,7 +770,9 @@ export function AppDecisions({
           operation: crypto.randomUUID(),
           op,
           ...identity,
-          ...(preview && op !== "build_proposal" ? { correction } : {}),
+          ...(preview && op !== "build_proposal" && op !== "observe_version"
+            ? { correction }
+            : {}),
           ...args,
         },
       },
@@ -1125,6 +1150,64 @@ export function AppDecisions({
                     blocked if either version has newer records.
                   </p>
                 )}
+                {r.adaptive_enabled && (
+                  <details>
+                    <summary>Ask Insights for a follow-up</summary>
+                    <label>
+                      Fictional observations only
+                      <textarea
+                        maxLength={500}
+                        value={
+                          observation.run === v.run ? observation.note : ""
+                        }
+                        onChange={(e) =>
+                          setObservation({
+                            run: v.run,
+                            note: e.target.value,
+                            consent: false,
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={
+                          observation.run === v.run && observation.consent
+                        }
+                        onChange={(e) =>
+                          setObservation({
+                            ...observation,
+                            consent: e.target.checked,
+                          })
+                        }
+                      />{" "}
+                      I agree to share these observations and the version
+                      reference for one private report.
+                    </label>
+                    <button
+                      disabled={
+                        !canAsk ||
+                        observation.run !== v.run ||
+                        !observation.note.trim() ||
+                        !observation.consent
+                      }
+                      onClick={() =>
+                        command(
+                          "observe_version",
+                          {
+                            ...observation,
+                            revision: v.revision,
+                            limit: Math.min(balance.limit, 1000000),
+                          },
+                          true,
+                        )
+                      }
+                    >
+                      Review follow-up cost
+                    </button>
+                  </details>
+                )}
                 <label>
                   Request a change
                   <textarea
@@ -1324,6 +1407,40 @@ export function AppDecisions({
                   </button>
                 </section>
               )}
+            {r.delivery && (
+              <section className="plan-engineering">
+                <h2>Try {r.delivery.title}</h2>
+                <small>
+                  Checked version · {r.delivery.source.slice(0, 12)}
+                </small>
+                {(
+                  [
+                    ["Creator checklist", r.delivery.walkthrough],
+                    ["User guide", r.delivery.guide],
+                    [
+                      "Private copy draft · check before sharing",
+                      r.delivery.draft,
+                    ],
+                  ] as const
+                ).map(
+                  ([title, report]) =>
+                    report && (
+                      <div key={title}>
+                        <h3>{title}</h3>
+                        <p>{report.summary}</p>
+                        <ol>
+                          {report.steps.map((step) => (
+                            <li key={step}>{step}</li>
+                          ))}
+                        </ol>
+                      </div>
+                    ),
+                )}
+                <p>
+                  {r.delivery.storage} {r.delivery.rollback}
+                </p>
+              </section>
+            )}
             {r.engineering && <BuildDetails work={r.engineering} />}
             {r.scope === "verify" && checks && (
               <section aria-label="Verification results">

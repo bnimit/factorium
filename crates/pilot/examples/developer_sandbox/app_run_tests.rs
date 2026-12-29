@@ -2113,6 +2113,14 @@ async fn adaptive_defect() -> Result<()> {
             );
             assert_eq!(v["calls"], 19);
             assert_eq!(v["engineering"]["frontend"]["filter"], "f1");
+            assert_eq!(v["delivery"]["source"], v["engineering"]["source_digest"]);
+            let mut stale = f.app.session.lock().await.apps.current.clone().unwrap();
+            assert!(app_delivery::prepare(&stale).is_ok());
+            let r = stale.route.as_mut().unwrap();
+            r.outputs.get_mut("docs").unwrap()["subject"] = json!("stale");
+            assert!(app_delivery::prepare(&stale).is_err());
+            stale.route.as_mut().unwrap().outputs.remove("uat");
+            assert!(app_delivery::prepare(&stale).is_err());
             let events = v["route"]["state"]["events"].as_array().unwrap();
             for role in ["automation", "integration", "review", "tool.checks"] {
                 assert_eq!(
@@ -2128,4 +2136,20 @@ async fn adaptive_defect() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     anyhow::bail!("timed out")
+}
+
+#[tokio::test]
+async fn adaptive_delivery() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = through_design(&f, json!({"copy":true})).await?;
+    assert_eq!(q["calls"], 10);
+    let c = f.app.session.lock().await.apps.current.clone().unwrap();
+    assert!(app_delivery::prepare(&c).is_err());
+    let mut follow = command(&f.status().await, "observe_version");
+    follow["consent"] = json!(false);
+    follow["note"] = json!("Fictional user requested sort.");
+    follow["limit"] = json!(100000);
+    assert!(f.send(follow).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    Ok(())
 }

@@ -206,6 +206,9 @@ impl Session {
                     && c.phase == Phase::Ready
                 {
                     ensure!(c.checks.baseline.is_some());
+                    if c.route.is_some() {
+                        app_delivery::prepare(&c)?;
+                    }
                     if let Some(p) = &c.checks.parent {
                         self.ensure_parent(p)?;
                     }
@@ -242,6 +245,9 @@ impl Session {
             } => {
                 let mut c = self.current_app(&run, revision)?;
                 ensure!(c.phase == Phase::Ready && self.personal.ready(&run));
+                if c.route.is_some() {
+                    app_delivery::prepare(&c)?;
+                }
                 let (subject, d) = c.decision().context("not verified")?;
                 ensure!(subject == decision);
                 c.command(operation)?;
@@ -263,6 +269,27 @@ impl Session {
                     previous: c.checks.parent.clone(),
                 })?;
                 self.checkpoint(c, balance)?;
+            }
+            ObserveVersion {
+                operation,
+                run,
+                revision,
+                note,
+                consent,
+                limit,
+            } => {
+                ensure!(
+                    self.apps.adaptive
+                        && consent
+                        && !self.personal.busy()
+                        && self.apps.current.as_ref().is_none_or(|c| c.phase.closed())
+                );
+                ensure!(text(&note, 500) && (1..=1000000).contains(&limit));
+                let mut p = self.version(&run, revision)?.current;
+                p.rows = Store::lock(&candidate(&self.ledger.dir, &p.folder)?)?.fingerprint();
+                let mut draft = Checkpoint::fresh(note, limit, Autonomy::Collaborative);
+                draft.observe_version(p)?;
+                return self.offer(draft, Scope::Discovery, 0, false, operation);
             }
             Change {
                 operation,
@@ -302,6 +329,11 @@ impl Session {
                 draft.project = parent.project.clone();
                 draft.correction = correction;
                 draft.checks.parent = Some(parent);
+                if self.apps.adaptive {
+                    ensure!(repairs == 0);
+                    draft.enable_route(Scope::Proposal, Default::default())?;
+                    return self.offer(draft, Scope::Proposal, 0, false, operation);
+                }
                 return self.offer(draft, Scope::Verify, repairs, false, operation);
             }
             Rollback {

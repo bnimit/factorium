@@ -133,10 +133,15 @@ impl Checkpoint {
         let role = r.plan.nodes.get(&id)?.role.as_deref()?;
         (!ROLES.contains(&role)).then_some(id)
     }
-    fn packet(&self, task: &str) -> Result<(Assignment, Value)> {
+    pub(super) fn packet(&self, task: &str) -> Result<(Assignment, Value)> {
         let route = self.route.as_ref().context("route")?;
         let node = route.plan.nodes.get(task).context("task")?;
         let id = node.role.as_deref().context("role")?;
+        if id == "insights" {
+            let p = self.checks.parent.as_ref().context("accepted version")?;
+            let ctx = json!({"observations":self.note,"examples":["OBS1"],"candidate":p.source,"plan":route.plan.digest});
+            return Ok((Assignment::new(id, &ctx)?, ctx));
+        }
         let e = self.engineering.as_ref().context("contract")?.view();
         let contract = &e["contract"];
         let inputs: std::collections::BTreeMap<_, _> = node
@@ -246,5 +251,27 @@ impl Checkpoint {
                 }
             }
         }
+    }
+}
+impl Checkpoint {
+    pub(super) fn observe_version(&mut self, p: app_checks::Parent) -> Result<()> {
+        let subject = hash(json!([p, self.note, specialists::version()]).to_string());
+        self.project = p.project.clone();
+        let mut facts = Facts::new(&self.project, &subject, Goal::Observation);
+        facts.consent = true;
+        facts.accepted = true;
+        facts.risk = Risk::Local;
+        let plan = compile(&facts, None).map_err(|_| anyhow::anyhow!("follow-up"))?;
+        self.schema = VERSION.into();
+        self.route = Some(Route {
+            plan,
+            state: Snapshot::default(),
+            options: Options::default(),
+            base: 0,
+            parent: Some(p.source.clone()),
+            outputs: Default::default(),
+        });
+        self.checks.parent = Some(p);
+        Ok(())
     }
 }

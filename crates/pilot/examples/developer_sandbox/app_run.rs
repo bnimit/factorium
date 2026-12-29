@@ -11,6 +11,8 @@ use factorium_pilot::provider::sandbox::SandboxReply;
 mod adaptive;
 #[path = "app_checks.rs"]
 mod app_checks;
+#[path = "app_delivery.rs"]
+mod app_delivery;
 #[path = "app_recovery.rs"]
 mod recovery;
 use discovery::ReplyIssue;
@@ -199,6 +201,14 @@ pub(super) enum Control {
         revision: u64,
         decision: String,
     },
+    ObserveVersion {
+        operation: String,
+        run: String,
+        revision: u64,
+        note: String,
+        consent: bool,
+        limit: i64,
+    },
     Change {
         operation: String,
         run: String,
@@ -233,6 +243,7 @@ enum Phase {
     Failed,
     Ready,
     Accepted,
+    Report,
     Blocked,
 }
 impl Phase {
@@ -245,7 +256,12 @@ impl Phase {
     fn closed(self) -> bool {
         matches!(
             self,
-            Self::Stopped | Self::Failed | Self::Blocked | Self::Ready | Self::Accepted
+            Self::Report
+                | Self::Stopped
+                | Self::Failed
+                | Self::Blocked
+                | Self::Ready
+                | Self::Accepted
         )
     }
 }
@@ -391,6 +407,14 @@ impl Checkpoint {
         self.reason = reason.into();
     }
     fn next(&mut self) {
+        if self
+            .route
+            .as_ref()
+            .is_some_and(|r| r.state.done.contains_key("insights"))
+        {
+            self.phase(Phase::Report, "observation_complete");
+            return;
+        }
         if self.specialist().is_some() && self.engineering.is_some() {
             self.phase(Phase::Running, "scheduled");
             return;
@@ -406,6 +430,9 @@ impl Checkpoint {
                 self.phase(Phase::AwaitingInput, "clarification")
             }
             Next::Decision(_) => self.phase(Phase::AwaitingApproval, "decision_required"),
+            Next::Ready(_) if self.route.is_some() && app_delivery::prepare(self).is_err() => {
+                self.phase(Phase::Blocked, "missing_delivery_evidence")
+            }
             Next::Ready(_) => self.phase(Phase::Ready, "verified"),
             Next::Accepted => self.phase(Phase::Accepted, "accepted"),
             Next::Stopped => self.phase(Phase::Stopped, "declined"),
@@ -675,6 +702,9 @@ impl Engine {
                 view["role"] = json!(c.task())
             }
             view["route"] = json!(c.route);
+            if c.route.is_some() && matches!(c.phase, Phase::Ready | Phase::Accepted) {
+                view["delivery"] = json!(app_delivery::prepare(c).ok());
+            }
             view["can_switch"] = json!(c.can_switch());
             view["elapsed"] = json!(now.saturating_sub(c.started));
             view["seconds_left"] = json!(c.deadline.saturating_sub(now));
@@ -1205,6 +1235,13 @@ impl Session {
             "from_proposal":from_proposal,"recover":recover,"released_repair":released_repair,"correction":c.correction,"calls":budget_calls,"dispatch_calls":dispatch_calls,"dispatch_maximum":dispatch_calls*rate,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
             "expires":if resume{(created+TTL).min(c.deadline)}else{created+TTL},"real_cost":if self.apps.direct {maximum}else{0}});
         if let Some(r) = &c.route {
+            if r.plan.nodes.contains_key("insights") {
+                v["disclosure"] = json!(if self.apps.direct {
+                    "Send only fictional observations and the accepted version reference to Anthropic for a private follow-up report. No monitoring or changes."
+                } else {
+                    "Simulate a private follow-up on supplied observations. No monitoring or changes."
+                });
+            }
             v["plan"] = json!(r.plan);
         }
         if shortfall == 0 {
@@ -1300,6 +1337,7 @@ impl Session {
                 | Control::ClosePreview { .. }
                 | Control::Accept { .. }
                 | Control::Rollback { .. }
+                | Control::ObserveVersion { .. }
                 | Control::Change { .. }
         ) {
             return self.version_command(control);
@@ -1317,6 +1355,11 @@ impl Session {
                 correction,
             } => {
                 ensure!(self.apps.adaptive && matches!(scope, Scope::Proposal | Scope::Discovery));
+                // No baseline or restore probe exists for these routes yet.
+                ensure!(
+                    !options.performance && !options.migration,
+                    "missing measurements"
+                );
                 ensure!(
                     text(&note, 1500)
                         && (1..=1000000).contains(&limit)
@@ -1579,7 +1622,12 @@ impl Session {
                     self.apps.invalidate();
                 }
             }
-            Open { .. } | ClosePreview { .. } | Accept { .. } | Rollback { .. } | Change { .. } => {
+            Open { .. }
+            | ClosePreview { .. }
+            | Accept { .. }
+            | Rollback { .. }
+            | ObserveVersion { .. }
+            | Change { .. } => {
                 unreachable!()
             }
             Reconnect { operation } => {
@@ -2002,6 +2050,7 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
         control,
         Control::Preview { .. }
             | Control::Plan { .. }
+            | Control::ObserveVersion { .. }
             | Control::Change { .. }
             | Control::BuildProposal { .. }
             | Control::Recover { .. }
