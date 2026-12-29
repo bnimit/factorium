@@ -25,14 +25,28 @@ pub(super) fn prepare(c: &Checkpoint) -> Result<Value> {
                     && a.iter()
                         .all(|v| v["candidate"] == source && v["location"] == "pass"))
     );
-    // The current host measures contrast and width. A latency SLA or restore
-    // rehearsal requires independent observations before a claim can be made.
-    ensure!(
-        !r.options.performance && !r.options.migration,
-        "missing measurements"
-    );
-    for id in ["uat", "docs", "marketing"] {
-        if id == "marketing" && !r.options.copy {
+    if r.options.performance {
+        ensure!(
+            checks["measurements"]
+                .as_array()
+                .context("measurements")?
+                .iter()
+                .all(|m| m["startup_ms"].as_u64().is_some_and(|ms| ms <= 60000))
+        );
+    }
+    if r.options.migration {
+        ensure!(c.checks.restore_proof.as_ref() == Some(&source) && c.checks.parent.is_some());
+    }
+    for id in [
+        "uat",
+        "docs",
+        "marketing",
+        "security.review",
+        "performance.review",
+        "release",
+    ] {
+        if !r.plan.nodes.contains_key(id) {
+            ensure!(!matches!(id, "uat" | "docs"));
             continue;
         }
         let report = r.outputs.get(id).context("missing evidence")?;

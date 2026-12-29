@@ -162,6 +162,8 @@ If you stopped at **Proposal complete**, choose **Build this version** above the
 
 Follow the handoffs in the agent map. If a reply fails validation, [inspect the field and review recovery costs](docs/ai.md#recover-a-rejected-reply) before continuing from the affected agent. After verification, choose **Start preview** and **Open app**. Try the app before accepting it. You can [request changes on a copy](docs/ai.md#change-an-accepted-app) and restore the prior version if neither copy has newer writes.
 
+To try [specialist orchestration](docs/ai.md#specialist-orchestration), run `./tools/developer-sandbox --adaptive-fixture`. Inspect all 20 roles, their handoffs and local checks on the Vivid map. A standard verified build uses six proposal turns and nine additional specialist turns with simulated charges. This opt-in rehearsal uses Docker and Chrome.
+
 ### Try a real agent
 
 Choose **Developer Lab** for Manual requests to Anthropic or OpenAI. Try a water tracker without a key or approve a small interactive module. Run the module in local Docker or [use a dedicated cloud worker](docs/ai.md#use-a-cloud-worker). **Module history** keeps earlier agent runs accessible. **Saved apps** reopens [earlier personal projects](docs/ai.md#build-a-personal-app) with their original records.

@@ -82,11 +82,11 @@ impl Checkpoint {
         };
         if let Some(before) = &self.route {
             ensure!(
-                (self.proposal_ticket().is_some() && scope == Scope::Verify
+                (self.proposal_ticket().is_some() && matches!(scope, Scope::Verify | Scope::Build)
                     || self.scope == Scope::Discovery && scope == Scope::Proposal)
                     && before.parent.is_none()
             );
-            if scope == Scope::Verify {
+            if matches!(scope, Scope::Verify | Scope::Build) {
                 route.base = self.calls();
                 route.parent = Some(before.plan.digest.clone());
             }
@@ -156,6 +156,22 @@ impl Checkpoint {
         }
         if node.phase >= 11 {
             context["measurements"] = json!(self.checks)["measurements"].clone();
+        }
+        if id == "performance" {
+            context["target"] = json!(
+                "Local worker startup at most 60000 ms each. Compare initial baseline to restart on this host only. Before build define checks. After build require both host measurements."
+            );
+        }
+        if matches!(id, "security" | "release") {
+            context["boundary"] = json!(
+                "Fictional rows only. Private local copy. Match fields by label and type. No publication. Before build specify controls. After build require a reversible record mapping."
+            );
+            if node.phase >= 11 {
+                context["reversible_mapping_checked"] = json!(
+                    self.checks.restore_proof.is_some()
+                        && self.checks.restore_proof.as_ref() == Some(&self.source()?)
+                );
+            }
         }
         if id == "qa" {
             context["architecture"] = route

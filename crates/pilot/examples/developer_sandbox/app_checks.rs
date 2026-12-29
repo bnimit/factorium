@@ -11,6 +11,8 @@ use std::{
 pub(super) struct Measurement {
     width: u16,
     contrast: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    startup_ms: Option<u64>,
 }
 
 struct Scratch(PathBuf);
@@ -21,6 +23,7 @@ impl Drop for Scratch {
 }
 
 fn probe(root: &Path, spec: &Value, source: &str, restart: bool) -> Result<Measurement> {
+    let start = Instant::now();
     let mut server = personal::worker()
         .arg("run")
         // The worker starts at the compiled checkout, outside the caller’s ledger.
@@ -35,6 +38,7 @@ fn probe(root: &Path, spec: &Value, source: &str, restart: bool) -> Result<Measu
             if !line.starts_with("http://127.0.0.1:") {
                 continue;
             }
+            let elapsed = start.elapsed().as_millis() as u64;
             let mut client = Process::new("node")
                 .current_dir(checks::ROOT)
                 .arg("apps/console/personal-test.mjs")
@@ -54,7 +58,8 @@ fn probe(root: &Path, spec: &Value, source: &str, restart: bool) -> Result<Measu
             let output = client.wait_with_output()?;
             sent?;
             ensure!(output.status.success(), "browser check failed");
-            let m: Measurement = serde_json::from_slice(&output.stdout)?;
+            let mut m: Measurement = serde_json::from_slice(&output.stdout)?;
+            m.startup_ms = Some(elapsed);
             ensure!(
                 m.width == if restart { 375 } else { 1280 } && (450..=2100).contains(&m.contrast)
             );
@@ -124,6 +129,8 @@ pub(super) struct Checks {
     pub(super) parent: Option<Parent>,
     #[serde(default)]
     pub(super) baseline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) restore_proof: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -359,6 +366,7 @@ impl Checkpoint {
         self.checks.repair = Some(finding);
         self.checks.previous = std::mem::take(&mut self.checks.assessments);
         self.checks.measurements.clear();
+        self.checks.restore_proof = None;
         self.next();
         Ok(())
     }
@@ -432,7 +440,32 @@ pub(super) async fn advance(app: &Arc<App>, grant: &str) -> Result<bool> {
     ensure!(c.revision == rev);
     let ticket = c.ticket.take().context("local checks")?;
     match measured {
-        Ok(m) => {
+        Ok(mut m) => {
+            if c.route.as_ref().is_some_and(|r| r.options.performance) {
+                if !m
+                    .iter()
+                    .all(|sample| sample.startup_ms.is_some_and(|t| t <= 60000))
+                {
+                    c.apply(Event::Complete(ticket, Outcome::Failed))?;
+                    c.checks.measurements = m;
+                    c.phase(Phase::Failed, "startup_target");
+                    s.save_app(c)?;
+                    return Ok(true);
+                }
+            } else {
+                for sample in &mut m {
+                    sample.startup_ms = None;
+                }
+            }
+            if c.route.as_ref().is_some_and(|r| r.options.migration) {
+                if s.rehearse_restore(&c).is_err() {
+                    c.apply(Event::Complete(ticket, Outcome::Failed))?;
+                    c.phase(Phase::Blocked, "migration_conflict");
+                    s.save_app(c)?;
+                    return Ok(true);
+                }
+                c.checks.restore_proof = Some(c.source()?);
+            }
             c.apply(Event::Complete(
                 ticket,
                 Outcome::Passed(engineering::digest(&m)),

@@ -26,6 +26,8 @@ export type Route = {
   >;
   base: number;
   options: {
+    performance?: boolean;
+    migration?: boolean;
     repair?: boolean;
     copy?: boolean;
     prompts?: Record<string, string>;
@@ -88,14 +90,17 @@ export function localProjection(
     .filter((e) => e.state === "invalid" || e.state === "cancelled")
     .at(-1);
   const last = r.turns?.at(-1);
-  const fault =
-    r.reason === "local_checks_failed"
-      ? "tool.checks"
-      : r.reason === "specialist_blocked"
-        ? state.events.at(-1)?.task
-        : r.reason === "invalid_reply"
-          ? failed?.task
-          : undefined;
+  const fault = [
+    "local_checks_failed",
+    "startup_target",
+    "migration_conflict",
+  ].includes(r.reason)
+    ? "tool.checks"
+    : r.reason === "specialist_blocked"
+      ? state.events.at(-1)?.task
+      : r.reason === "invalid_reply"
+        ? failed?.task
+        : undefined;
   for (const id of [...roles, ...tasks.filter((t) => !roles.includes(t))]) {
     const n = plan.nodes[id],
       chosen = !!n;
@@ -139,6 +144,27 @@ export function localProjection(
       after: n?.after ?? [],
       output: outputs[id] ?? evidence[id],
     };
+  }
+  // A specialist may set criteria and later review measurements. Keep the
+  // stable visual identity and let the inspector expose both assignments.
+  for (const key of tasks.filter((k) => k.endsWith(".review"))) {
+    const id = plan.nodes[key].role;
+    if (id && nodes[id]) {
+      const first = nodes[id],
+        second = nodes[key];
+      nodes[id] = {
+        ...second,
+        status: !complete(id)
+          ? first.status
+          : second.status === "Waiting"
+            ? "Criteria set"
+            : second.status,
+        reason: first.reason + " · Criteria and measured review",
+        after: !complete(id) ? first.after : second.after,
+        events: [...(first.events ?? []), ...(second.events ?? [])],
+        output: { criteria: first.output, review: second.output },
+      };
+    }
   }
   const gate = (
     id: string,
@@ -193,7 +219,12 @@ export function localProjection(
     nodes,
     label:
       r.origin === "loopback_fixture" ? "Local · fixture" : "Local · Anthropic",
-    current: fault ?? r.role ?? state.pending ?? state.events.at(-1)?.task,
+    current: (
+      fault ??
+      r.role ??
+      state.pending ??
+      state.events.at(-1)?.task
+    )?.replace(/\.review$/, ""),
     tools: tasks.filter((t) => t.startsWith("tool.")),
     summary:
       paid.filter(complete).length +

@@ -719,8 +719,13 @@ async fn main() -> Result<()> {
     if env::args().skip(1).eq(["--compare-frames"]) {
         return display::cli();
     }
-    let fixture = cfg!(debug_assertions) && env::args().skip(1).eq(["--app-run-fixture"]);
-    let base = PathBuf::from(if fixture {
+    let adaptive_fixture = cfg!(debug_assertions) && env::args().skip(1).eq(["--adaptive-fixture"]);
+    let adaptive_direct = cfg!(debug_assertions) && env::args().skip(1).eq(["--adaptive"]);
+    let fixture =
+        adaptive_fixture || cfg!(debug_assertions) && env::args().skip(1).eq(["--app-run-fixture"]);
+    let base = PathBuf::from(if adaptive_fixture {
+        ".factorium/adaptive-fixture"
+    } else if fixture {
         ".factorium/app-run-fixture"
     } else {
         ".factorium/developer-sandbox"
@@ -731,7 +736,9 @@ async fn main() -> Result<()> {
         return history::cli(&base, args).await;
     }
     let mut session = Session::new(Ledger::open(&base)?);
-    let direct = env::args().len() == 1
+    session.apps.adaptive = adaptive_fixture || adaptive_direct;
+    let direct = adaptive_direct
+        || env::args().len() == 1
         || env::args().skip(1).eq(["--app-run"])
         || env::args().nth(1).as_deref() == Some("--review-file");
     if direct || (!fixture && !session.ledger.data.app_runs.is_empty()) {
@@ -751,7 +758,7 @@ async fn main() -> Result<()> {
     });
     let worker = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => LOCAL.to_owned(),
-        [flag] if flag == "--app-run" => LOCAL.to_owned(),
+        [flag] if flag == "--app-run" || adaptive_direct => LOCAL.to_owned(),
         #[cfg(debug_assertions)]
         [_] if fixture => {
             app_run::launch(&mut session).await?;

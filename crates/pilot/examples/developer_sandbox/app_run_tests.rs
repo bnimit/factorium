@@ -2153,3 +2153,134 @@ async fn adaptive_delivery() -> Result<()> {
     assert_eq!(f.calls.load(Ordering::SeqCst), 6);
     Ok(())
 }
+
+#[tokio::test]
+async fn adaptive_cutover() -> Result<()> {
+    let f = Fixture::new().await?;
+    assert_ne!(f.status().await["adaptive_enabled"], true);
+    let q = planned(&f, json!({})).await?;
+    f.app.session.lock().await.apps.adaptive = false;
+    assert!(f.send(start(&q)).await.is_err());
+    f.app.session.lock().await.apps.adaptive = true;
+    assert!(
+        f.send(json!({"op":"preview","limit":1000000,"scope":"proposal","note":"Garden"}))
+            .await
+            .is_err()
+    );
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+#[tokio::test]
+async fn adaptive_legacy() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    *f.overrides.lock().await = json!({"intake":{}});
+    let q = f
+        .send(json!({"op":"preview","limit":1000000,"scope":"proposal","note":"Garden"}))
+        .await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let before = f.wait_for("failed").await;
+    f.restart().await?;
+    f.app.session.lock().await.apps.adaptive = true;
+    let after = f.status().await;
+    assert!(after["route"].is_null());
+    assert_eq!(after["schema"], SCHEMA);
+    assert_eq!(after["turns"], before["turns"]);
+    assert_eq!(after["run"], before["run"]);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn adaptive_source_only() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = through_design(&f, json!({})).await?;
+    let v = f.status().await;
+    let mut op = command(&v, "build_proposal");
+    op["source_only"] = json!(true);
+    let source = f.send(op).await?;
+    assert_eq!(source["dispatch_calls"], 5);
+    assert_eq!(source["maximum"], 303360);
+    assert!(f.send(resume(&q)).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn adaptive_specialist_evidence() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = through_design(&f, json!({"performance":true,"copy":true})).await?;
+    assert_eq!(q["calls"], 12);
+    if env::var("PERSONAL_DOCKER_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    f.send(resume(&q)).await?;
+    for _ in 0..600 {
+        let v = f.status().await;
+        if v["state"] != "running" {
+            assert_eq!(v["state"], "ready", "{} after {}", v["reason"], v["calls"]);
+            assert_eq!(v["calls"], 18);
+            assert!(v["route"]["outputs"]["performance.review"]["steps"].is_array());
+            assert!(v["delivery"]["draft"]["steps"].is_array());
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    anyhow::bail!("no performance evidence")
+}
+
+#[tokio::test]
+async fn adaptive_followup() -> Result<()> {
+    let f = Fixture::new().await?;
+    let mut s = f.app.session.lock().await;
+    s.apps.adaptive = true;
+    let p = app_versions::accepted_fixture(&mut s)?;
+    drop(s);
+    let mut ask = json!({"op":"observe_version","note":"A fictional gardener needed sorting","consent":false,"run":p.run,"revision":p.revision,"limit":100000});
+    assert!(f.send(ask.clone()).await.is_err());
+    ask["consent"] = json!(true);
+    let q = f.send(ask).await?;
+    assert_eq!(q["calls"], 1);
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let report = f.wait_for("report").await;
+    assert_eq!(report["project"], p.project);
+    assert_eq!(report["turns"][0]["role"], "insights");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn adaptive_migration() -> Result<()> {
+    let f = Fixture::new().await?;
+    let mut s = f.app.session.lock().await;
+    s.apps.adaptive = true;
+    let p = app_versions::accepted_fixture(&mut s)?;
+    drop(s);
+    let q=f.send(json!({"op":"change","note":"Try a different layout","run":p.run,"revision":p.revision,"limit":1000000})).await?;
+    assert_eq!(q["calls"], 6);
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let review = f.wait_for("awaiting_approval").await;
+    let done = f.send(approve(&review)).await?;
+    let q = f.send(command(&done, "build_proposal")).await?;
+    assert_eq!(q["calls"], 12);
+    if env::var("PERSONAL_DOCKER_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    f.send(resume(&q)).await?;
+    for _ in 0..600 {
+        let v = f.status().await;
+        if v["state"] != "running" {
+            assert_eq!(v["state"], "ready", "{} after {}", v["reason"], v["calls"]);
+            assert_eq!(v["checks"]["restore_proof"], v["delivery"]["source"]);
+            for key in ["release", "security", "security.review"] {
+                assert_eq!(v["route"]["outputs"][key]["decision"], "proceed");
+            }
+            assert_eq!(v["versions"][0]["source"], p.source);
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    anyhow::bail!("no migration proof")
+}

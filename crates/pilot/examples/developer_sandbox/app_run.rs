@@ -109,6 +109,8 @@ pub(super) enum Control {
         correction: bool,
     },
     BuildProposal {
+        #[serde(default)]
+        source_only: bool,
         operation: String,
         run: String,
         revision: u64,
@@ -634,6 +636,28 @@ impl Engine {
             "loopback_fixture"
         }
     }
+    fn terms(&self, c: &Checkpoint) -> &'static str {
+        if let Some(r) = &c.route {
+            if r.plan.nodes.contains_key("insights") {
+                return if self.direct {
+                    "Send only fictional observations and the accepted version reference to Anthropic for a private follow-up report. No monitoring or changes."
+                } else {
+                    "Simulate a private follow-up on supplied observations. No monitoring or changes."
+                };
+            }
+            if c.scope == Scope::Build {
+                return if self.direct {
+                    "Send the approved fictional brief, examples, choices, contract and specialist instructions to Anthropic. Generate unencrypted local source. Stops before tests or preview. No publishing."
+                } else {
+                    "Fictional specialist replies and simulated spend. Generate local files only. No verification, preview or publishing."
+                };
+            }
+            if self.direct && c.scope == Scope::Verify {
+                return "Anthropic receives fictional project details, specialist preferences, contract choices and measured evidence for build, review and delivery. A funded repair repeats integration, checks and reviews. Docker and Chrome test template-generated code. Files and records persist unencrypted after history deletion. No publishing.";
+            }
+        }
+        self.disclosure(c.scope)
+    }
     fn disclosure(&self, scope: Scope) -> &'static str {
         if scope == Scope::Verify {
             return if self.direct {
@@ -1092,7 +1116,7 @@ impl Session {
         ensure!(c.model == rate.model && c.prompt_version == discovery::version());
         Ok(hash(serde_json::to_vec(&json!({
             "endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
-            "disclosure":self.apps.disclosure(c.scope),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":c.schema,"plan":c.route.as_ref().map(|r|(&r.plan.digest,r.base,&r.parent)),"idea":c.note,"project":c.project,
+            "disclosure":self.apps.terms(c),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":c.schema,"plan":c.route.as_ref().map(|r|(&r.plan.digest,r.base,&r.parent)),"idea":c.note,"project":c.project,
             "run":c.id,"policy":c.policy.autonomy(),"scope":c.scope,"limit":c.limit,"repairs":c.repairs,
             "first_request":c.first_request,"correction":c.correction,"retention_days":self.ledger.history.days.min(7),
             "checkout_limit":self.ledger.data.limit,"maximum":c.maximum,"calls":MAX_CALLS,"time":RUN_SECONDS,"per_call":CALL_SECONDS
@@ -1183,7 +1207,7 @@ impl Session {
         let from_proposal = proposal.is_some();
         c.scope = scope;
         if let Some(ticket) = proposal {
-            ensure!(resume && scope == Scope::Verify && repairs == 0);
+            ensure!(resume && matches!(scope, Scope::Build | Scope::Verify) && repairs == 0);
             c.correction = false;
             c.corrected = false;
             // Freeze only the quote's copy. This discloses the exact first
@@ -1226,22 +1250,20 @@ impl Session {
         let id = nonce();
         let rate = tariff(CLAUDE)?.maximum()?;
         let budget_calls = maximum / rate;
-        let dispatch_calls = budget_calls - if scope == Scope::Build { 2 } else { 0 };
+        let dispatch_calls = budget_calls
+            - if c.route.is_none() && scope == Scope::Build {
+                2
+            } else {
+                0
+            };
         let mut v = json!({"origin":self.apps.origin(),"endpoint":self.endpoint()?,"body":body,
             "provider":self.apps.origin(),"model":c.model,"prompt_version":c.prompt_version,
             "retention_days":self.ledger.history.days.min(7),"stop_available":true,
-            "disclosure":self.apps.disclosure(c.scope),"scope":scope,"repairs":repairs,"maximum":maximum,"shortfall":shortfall,
+            "disclosure":self.apps.terms(&c),"scope":scope,"repairs":repairs,"maximum":maximum,"shortfall":shortfall,
             "autonomy":c.policy.autonomy(),"note":c.note,"run":c.id,"revision":c.revision,
             "from_proposal":from_proposal,"recover":recover,"released_repair":released_repair,"correction":c.correction,"calls":budget_calls,"dispatch_calls":dispatch_calls,"dispatch_maximum":dispatch_calls*rate,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
             "expires":if resume{(created+TTL).min(c.deadline)}else{created+TTL},"real_cost":if self.apps.direct {maximum}else{0}});
         if let Some(r) = &c.route {
-            if r.plan.nodes.contains_key("insights") {
-                v["disclosure"] = json!(if self.apps.direct {
-                    "Send only fictional observations and the accepted version reference to Anthropic for a private follow-up report. No monitoring or changes."
-                } else {
-                    "Simulate a private follow-up on supplied observations. No monitoring or changes."
-                });
-            }
             v["plan"] = json!(r.plan);
         }
         if shortfall == 0 {
@@ -1290,14 +1312,14 @@ impl Session {
             ensure!(c.deadline > now && now >= old.updated);
             if let Some(ticket) = old.proposal_ticket() {
                 ensure!(
-                    c.scope == Scope::Verify
+                    (c.scope == Scope::Verify || c.scope == Scope::Build && old.route.is_some())
                         && c.repairs
                             == u8::from(old.route.as_ref().is_some_and(|r| r.options.repair))
                         && !c.correction
                 );
                 let mut expected = old;
                 if let Some(r) = &expected.route {
-                    expected.enable_route(Scope::Verify, r.options.clone())?;
+                    expected.enable_route(c.scope, r.options.clone())?;
                 }
                 expected.freeze(ticket)?;
                 ensure!(request(&expected)? == q.body);
@@ -1355,9 +1377,10 @@ impl Session {
                 correction,
             } => {
                 ensure!(self.apps.adaptive && matches!(scope, Scope::Proposal | Scope::Discovery));
-                // No baseline or restore probe exists for these routes yet.
+                // Migration requires an accepted parent selected through Change.
                 ensure!(
-                    !options.performance && !options.migration,
+                    !options.migration
+                        && !(options.repair && (options.performance || options.copy)),
                     "missing measurements"
                 );
                 ensure!(
@@ -1382,6 +1405,7 @@ impl Session {
                 repairs,
                 correction,
             } => {
+                ensure!(!self.apps.adaptive);
                 ensure!(text(&note, 1500) && (1..=1_000_000).contains(&limit));
                 ensure!(self.apps.current.as_ref().is_none_or(|c| c.phase.closed()));
                 let mut c = Checkpoint::fresh(note, limit, autonomy);
@@ -1403,13 +1427,23 @@ impl Session {
                 return self.offer(c, scope, repairs, true, operation);
             }
             BuildProposal {
+                source_only,
                 operation,
                 run,
                 revision,
             } => {
                 let c = self.current_app(&run, revision)?;
                 ensure!(c.proposal_ticket().is_some());
-                return self.offer(c, Scope::Verify, 0, true, operation);
+                let scope = if source_only {
+                    ensure!(c.route.as_ref().is_some_and(|r| !r.options.repair
+                        && !r.options.copy
+                        && !r.options.migration
+                        && !r.options.performance));
+                    Scope::Build
+                } else {
+                    Scope::Verify
+                };
+                return self.offer(c, scope, 0, true, operation);
             }
             CancelQuote { operation, quote } => {
                 ensure!(

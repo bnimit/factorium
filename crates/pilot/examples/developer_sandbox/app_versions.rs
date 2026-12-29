@@ -75,7 +75,7 @@ impl Store {
     fn fingerprint(&self) -> String {
         hash(self.rows.to_string())
     }
-    fn migrate(&self, old: &Store, folder: &str, from: &Value, to: &Value) -> Result<String> {
+    fn translate(input: &Value, from: &Value, to: &Value) -> Result<Value> {
         let fields = |v: &Value| -> Result<Vec<Value>> {
             Ok(v["contract"]["fields"]
                 .as_array()
@@ -90,7 +90,7 @@ impl Store {
             src.len() == dst.len() && src.iter().all(|f| dst.contains(f)),
             "incompatible collection"
         );
-        let mut rows = old.rows.clone();
+        let mut rows = input.clone();
         for row in rows.as_array_mut().context("rows")? {
             let cells = row["cells"].as_array().context("cells")?;
             ensure!(cells.len() == src.len());
@@ -100,6 +100,10 @@ impl Store {
                     .collect::<Vec<_>>()
             );
         }
+        Ok(rows)
+    }
+    fn migrate(&self, old: &Store, folder: &str, from: &Value, to: &Value) -> Result<String> {
+        let rows = Self::translate(&old.rows, from, to)?;
         // A replay after interruption can use only the exact migrated copy.
         if self.path.exists() {
             ensure!(self.rows == rows);
@@ -169,6 +173,26 @@ impl Session {
             Store::lock(&candidate(&self.ledger.dir, &p.folder)?)?.fingerprint() == p.rows,
             "parent changed"
         );
+        Ok(())
+    }
+    pub(super) fn rehearse_restore(&self, c: &Checkpoint) -> Result<()> {
+        let p = c.checks.parent.as_ref().context("parent")?;
+        self.ensure_parent(p)?;
+        let path = candidate(&self.ledger.dir, &p.folder)?;
+        let old = Store::lock(&path)?;
+        ensure!(old.fingerprint() == p.rows);
+        let before = spec(&path)?;
+        let after = c.spec()?;
+        let sample: Vec<_> = before["contract"]["fields"]
+            .as_array()
+            .context("fields")?
+            .iter()
+            .map(|f| f["sample"].clone())
+            .collect();
+        for rows in [&old.rows, &json!([{"cells":sample}])] {
+            let staged = Store::translate(rows, &before, &after)?;
+            ensure!(Store::translate(&staged, &after, &before)? == *rows);
+        }
         Ok(())
     }
     pub(super) fn prepare_records(&self, c: &mut Checkpoint) -> Result<()> {
@@ -331,7 +355,13 @@ impl Session {
                 draft.checks.parent = Some(parent);
                 if self.apps.adaptive {
                     ensure!(repairs == 0);
-                    draft.enable_route(Scope::Proposal, Default::default())?;
+                    draft.enable_route(
+                        Scope::Proposal,
+                        adaptive::Options {
+                            migration: true,
+                            ..Default::default()
+                        },
+                    )?;
                     return self.offer(draft, Scope::Proposal, 0, false, operation);
                 }
                 return self.offer(draft, Scope::Verify, repairs, false, operation);
@@ -456,4 +486,27 @@ mod tests {
         fs::remove_dir_all(tmp)?;
         Ok(())
     }
+}
+
+#[cfg(test)]
+pub(super) fn accepted_fixture(s: &mut Session) -> Result<Parent> {
+    let spec = json!({"contract":fixture_artifact("design")});
+    let folder = hash(spec.to_string());
+    let dir = s.ledger.dir.join("candidates/apps").join(&folder);
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("spec.json"), spec.to_string())?;
+    let current = Parent {
+        run: nonce(),
+        revision: 2,
+        source: nonce(),
+        project: nonce(),
+        folder,
+        rows: Store::lock(&dir)?.fingerprint(),
+    };
+    let balance = s.remember(Version {
+        current: current.clone(),
+        previous: None,
+    })?;
+    s.ledger.save(balance)?;
+    Ok(current)
 }

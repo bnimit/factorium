@@ -62,6 +62,19 @@ Prepare the [sandbox dependencies](#developer-sandbox) and run `./tools/local-ap
 7. For source, check the fields, examples and operations. In Collaborative mode choose **Build this version**. In Supervised mode review the data model and test plan before **Approve build contract**. Fully autonomous can proceed through both decisions after funding.
 8. Expand **Generated files** for the project path and source digest. The source-only option stops here. Verification requires a separate choice before starting.
 
+#### Specialist orchestration
+
+After setup, start `./tools/developer-sandbox --adaptive-fixture` for an isolated garden diary rehearsal. The model replies and charges are simulated. Local engineering, Docker, PostgreSQL and browser checks use real processes. The fixture rejects API keys. To test your own fictional note with Sonnet 4.6, the experimental `--adaptive` launcher uses the existing developer balance and requires an explicit connection and separate spending approvals. Keep the private launch link local.
+
+1. Leave **Collaborative** selected or choose another level. Review specialist preferences and choose **Review cost**. Discovery can stop after the brief. A proposal includes five discovery roles and a designer.
+2. Review the sketch and acceptance examples. Choose **Build this version** for a new quote. Nine more assignments cover technical and QA planning, both engineers, integration, two independent assessments, documentation and a walkthrough. **Source only** stops after assembly and cannot open a preview.
+3. Open the map to follow each handoff. Select any role to inspect evidence or see why it was excluded. Dotted reference paths show possible connections. Only local delivery is available. Follow the separate host tools for assembly, browser and database checks, and the verdict.
+4. Choose **Start preview** and try the guide against the running app before accepting. Stored projects and records remain local. A follow-up report requires separate consent, supplied observations and a new quote.
+
+At the shown $0.060672 ceiling per turn, a six-turn proposal plus nine build turns totals at most $0.910080. Each approval checks remaining money, time and calls. Additional work may exceed a fresh $1 balance. A repair reserves four extra turns. A private copy draft adds one. Local startup checks add two Performance assignments and measure worker startup and restart against 60 seconds each. These timings include the local build environment. Changes to accepted projects include Security and Release checks for compatible fields and reversible record mapping. No production restore, deployment or publication is performed.
+
+Restart without the extra flag to return to the original launcher. Existing checkpoints keep their original workflow. An unfinished specialist run needs the matching launcher and fresh authorization to resume.
+
 #### Build from an approved proposal
 
 After **Discovery only**, choose **Review cost through verification** to go directly to design and engineering. Choose **Review cost for proposal only** to fund the sketch and decide about engineering later.

@@ -118,7 +118,7 @@ export type AppRun = {
   }[];
   repairs?: number;
   checks?: {
-    measurements: { width: number; contrast: number }[];
+    measurements: { width: number; contrast: number; startup_ms?: number }[];
     previous?: Assessment[];
     assessments: Assessment[];
     repair?: {
@@ -303,6 +303,8 @@ const reasons: Record<string, string> = {
     "Using the approved response correction. The same role receives a validation hint.",
   policy_changed:
     "Involvement changed. Check the remaining work and cost before continuing.",
+  startup_target:
+    "Local startup exceeded the 60 second target. This candidate cannot open.",
   local_checks_failed:
     "Local verification failed. The candidate cannot open. Check Docker and Chrome before trying again.",
   assessment_conflict:
@@ -671,6 +673,7 @@ export function AppDecisions({
   const [mode, setMode] = useState("collaborative"),
     [scope, setScope] = useState(r.adaptive_enabled ? "proposal" : "verify");
   const [prompts, setPrompts] = useState<Record<string, string>>({});
+  const [performance, measure] = useState(false);
   const [copy, chooseCopy] = useState(false);
   const badPrompt = Object.values(prompts).some(
     (v) => !v.trim() || new TextEncoder().encode(v).length > 480,
@@ -827,7 +830,9 @@ export function AppDecisions({
     >
       <h2>
         {quote.from_proposal
-          ? "Approve engineering and verification"
+          ? quote.scope === "build"
+            ? "Approve source generation only"
+            : "Approve engineering and verification"
           : quote.calls === 0
             ? "Resume your review"
             : "Review before sending"}
@@ -835,8 +840,11 @@ export function AppDecisions({
       <p>{quote.note}</p>
       {quote.from_proposal && (
         <p>
-          {handoff} The new work window starts with this quote. Earlier spending
-          still counts.
+          {quote.scope === "build"
+            ? "Stop after assembling the source."
+            : handoff}{" "}
+          The new work window starts with this quote. Earlier spending still
+          counts.
         </p>
       )}
       <p>
@@ -857,7 +865,7 @@ export function AppDecisions({
             "Includes one repair and repeat verification if time permits."}
         </p>
       )}
-      {quote.scope === "build" && (
+      {quote.scope === "build" && !quote.plan && (
         <p>
           Required balance · {money(quote.maximum)} for {quote.calls} calls
           including verification.
@@ -1248,7 +1256,9 @@ export function AppDecisions({
                 </label>
                 <p>
                   Preserve field names and types. A new Collaborative run tests
-                  a copy. The original stays available. No repair allowance.
+                  a copy. The original stays available. No repair allowance.{" "}
+                  {r.adaptive_enabled &&
+                    "Security reviews the plan and the tested copy. Release reviews a round-trip data mapping before preview."}
                 </p>
                 {correctionChoice}
                 <button
@@ -1372,6 +1382,20 @@ export function AppDecisions({
                   >
                     Build this version
                   </button>
+                  {r.route &&
+                    !r.route.options.repair &&
+                    !r.route.options.copy &&
+                    !r.route.options.performance &&
+                    !r.route.options.migration && (
+                      <button
+                        disabled={!canAsk || !!edit}
+                        onClick={() =>
+                          command("build_proposal", { source_only: true }, true)
+                        }
+                      >
+                        Source only · no preview
+                      </button>
+                    )}
                   <small>
                     {edit
                       ? "Finish editing before building."
@@ -1494,7 +1518,10 @@ export function AppDecisions({
                     {checks.measurements.map((m) => (
                       <p key={m.width}>
                         {m.width} px · minimum contrast{" "}
-                        {(m.contrast / 100).toFixed(2)} to 1
+                        {(m.contrast / 100).toFixed(2)} to 1{" "}
+                        {m.startup_ms != null && (
+                          <>· Local startup {m.startup_ms} ms</>
+                        )}
                       </p>
                     ))}
                   </>
@@ -1582,16 +1609,30 @@ export function AppDecisions({
                 <label>
                   <input
                     type="checkbox"
+                    checked={performance}
+                    disabled={repairs === 1}
+                    onChange={(e) => measure(e.target.checked)}
+                  />{" "}
+                  Check local startup against a 60 second limit before and after
+                  restart
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
                     checked={repairs === 1}
                     onChange={(e) => setRepairs(e.target.checked ? 1 : 0)}
-                    disabled={copy}
+                    disabled={copy || performance}
                   />{" "}
                   Reserve one engineering repair and repeat verification
                 </label>
                 <p>
                   Whole project maximum ·{" "}
                   {money(
-                    (15 + Number(copy) + repairs * 4 + Number(correction)) *
+                    (15 +
+                      Number(performance) * 2 +
+                      Number(copy) +
+                      repairs * 4 +
+                      Number(correction)) *
                       (r.call_ceiling ?? 60672),
                   )}{" "}
                   before settlement. The next stage needs a fresh balance check
@@ -1680,7 +1721,14 @@ export function AppDecisions({
                       autonomy: mode,
                       scope,
                       ...(r.adaptive_enabled
-                        ? { options: { prompts, copy, repair: repairs === 1 } }
+                        ? {
+                            options: {
+                              prompts,
+                              copy,
+                              performance,
+                              repair: repairs === 1,
+                            },
+                          }
                         : { repairs: scope === "verify" ? repairs : 0 }),
                       limit: Math.min(balance.limit, 1000000),
                     },

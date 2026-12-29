@@ -8,13 +8,13 @@ import { resolve, join } from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-async function appJourney(browser, proposalOnly = false) {
+async function appJourney(browser, proposalOnly = false, adaptive = false) {
   const dir = mkdtempSync(join(tmpdir(), "factorium-journey-"));
   for (const name of ["apps", "tools", "fixtures", "config"])
     symlinkSync(resolve("../..", name), join(dir, name));
   const proc = spawn(
     resolve("../../target/debug/examples/developer_sandbox"),
-    ["--app-run-fixture"],
+    [adaptive ? "--adaptive-fixture" : "--app-run-fixture"],
     {
       cwd: dir,
       env: { PATH: process.env.PATH, HOME: process.env.HOME },
@@ -65,7 +65,7 @@ async function appJourney(browser, proposalOnly = false) {
       );
       assert.equal(
         await page.getByLabel("Work to approve").inputValue(),
-        "verify",
+        adaptive ? "proposal" : "verify",
       );
       const level = page.getByRole("button", { name: new RegExp(mode) });
       if (mode === "Collaborative")
@@ -125,7 +125,13 @@ async function appJourney(browser, proposalOnly = false) {
           });
         await proceed.press("Enter");
         const quote = page.locator(".plan-quote");
-        await quote.getByText(/4 calls at most.*0.242688/).waitFor();
+        await quote
+          .getByText(
+            adaptive
+              ? /9 calls at most.*0.546048/
+              : /4 calls at most.*0.242688/,
+          )
+          .waitFor();
         assert.ok(
           await page.evaluate(
             () => document.documentElement.scrollWidth <= innerWidth,
@@ -145,7 +151,19 @@ async function appJourney(browser, proposalOnly = false) {
         assert.deepEqual(last.brief, prior.brief);
         assert.deepEqual(
           last.turns.slice(6).map((t) => t.role),
-          ["frontend", "backend", "automation", "review"],
+          adaptive
+            ? [
+                "lead",
+                "qa",
+                "frontend",
+                "backend",
+                "integration",
+                "automation",
+                "review",
+                "docs",
+                "uat",
+              ]
+            : ["frontend", "backend", "automation", "review"],
         );
       }
       for (const gate of proposalOnly ? [] : gates)
@@ -158,7 +176,7 @@ async function appJourney(browser, proposalOnly = false) {
           path: join(process.env.SANDBOX_SCREENSHOTS, "app.png"),
           fullPage: true,
         });
-      assert.equal(last.calls, 10);
+      assert.equal(last.calls, adaptive ? 15 : 10);
       assert.equal(last.state, "ready");
       assert.equal(last.checks.assessments.length, 2);
       assert.deepEqual(
@@ -169,7 +187,15 @@ async function appJourney(browser, proposalOnly = false) {
       projects.add(last.project);
       const map = page.locator(".build-map");
       assert.equal(await map.locator("[data-agent]").count(), 20);
-      assert.equal(await map.locator("[data-handoff]").count(), 14);
+      if (adaptive) {
+        assert.equal(last.delivery.source, last.engineering.source_digest);
+        assert.equal(await map.locator("[data-tool]").count(), 3);
+        assert.equal(Object.keys(last.route.plan.roles).length, 20);
+        if (process.env.SANDBOX_SCREENSHOTS)
+          await map.screenshot({
+            path: join(process.env.SANDBOX_SCREENSHOTS, "map.png"),
+          });
+      } else assert.equal(await map.locator("[data-handoff]").count(), 14);
       await button("Zoom in").click();
       assert.equal(await button("Reset zoom").innerText(), "110%");
       await button("Reset zoom").click();
@@ -224,7 +250,9 @@ try {
     await button("Review cost through verification").click();
     await quote.getByText(/5 calls at most/).waitFor();
     await button("Cancel").click();
-  } else if (process.argv[2] === "--proposal") await appJourney(browser, true);
+  } else if (process.argv[2] === "--adaptive")
+    await appJourney(browser, true, true);
+  else if (process.argv[2] === "--proposal") await appJourney(browser, true);
   else if (process.argv[2] === "--apps") await appJourney(browser);
   else {
     const { url, note } = JSON.parse(readFileSync(0, "utf8"));
