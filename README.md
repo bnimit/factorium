@@ -17,7 +17,7 @@ Start with a rough idea, choose a first set of features and review a release pla
 ```mermaid
 flowchart TD
     A[Save an idea locally] --> P[Optional private feature list]
-    DA[Plan an app · opt-in developer session] --> DB[Choose discovery, sketch or source]
+    DA[Plan an app · opt-in developer session] --> DB[Choose discovery, sketch, source or verification]
     DB --> DC[Review hypotheses and feasibility]
     DC --> DD[Resolve scope and acceptance examples]
     DD --> DE[Inspect or revise an interactive sketch]
@@ -26,7 +26,14 @@ flowchart TD
     DF --> DH[Backend agent maps storage and validation]
     DG --> DI[Generate local full-stack source from templates]
     DH --> DI
-    DI --> DJ[Inspect files · preview unavailable]
+    DI -->|Source only| DJ[Inspect generated files]
+    DI -->|Verify| DK[Isolated Chrome and PostgreSQL checks]
+    DK -->|Pass| DL[QA and independent contract review]
+    DL -->|One approved correction| DM[Revise the affected component]
+    DM --> DI
+    DL -->|Host confirms both assessments| DN[Release under the selected approval policy]
+    DN --> DO[Try a private preview and accept explicitly]
+    DO --> DP[Reopen locally or request a change on a copy]
     PA[Personal app in Developer Sandbox] --> PB[Describe one collection and approve one Anthropic request]
     PB --> PC[Check the proposed fields and layout automatically]
     PC --> PD[Generate and test React and Rust in Docker]
@@ -147,9 +154,9 @@ Run `./tools/local-app prepare` once, then `./tools/local-app`. Open the private
 
 To try an approved change, start `./tools/local-app studio` and [build a journal](docs/products.md#build-and-open-a-local-app). Accept it, [add tags on a copy](docs/products.md#change-a-journal-and-undo), then download the tested React, Rust and PostgreSQL project without your entries. This path uses signed examples and local checks. A reviewer can [check the download and replay the tagged journal](docs/products.md#check-a-studio-download-on-another-machine) without a Factorium checkout.
 
-### Plan an app and generate source
+### Plan, verify and open an app
 
-[Plan an app](docs/ai.md#plan-an-app) turns a short note into a brief, acceptance examples and an interactive sketch. Try the fixed offline example or approve a direct Anthropic session. Select **Brief, sketch and full-stack source** for separate frontend and backend decisions and a local React, Rust and PostgreSQL project. The files are unverified. To open a working preview, use the separate Personal app flow below.
+[Plan an app](docs/ai.md#plan-an-app) turns a short note into a brief, acceptance examples and an interactive sketch. Try the fixed offline example or approve a direct Anthropic session. Select **Build and verify a local app** to generate a React, Rust and PostgreSQL project, run browser and database checks, and request separate QA and review assessments. After release, choose **Start preview** and **Open app**. You can accept a working version and request a change on a copy.
 
 ### Build your own record keeper
 

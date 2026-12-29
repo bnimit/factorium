@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-const { url, restart, example } = JSON.parse(readFileSync(0, "utf8"));
+const { url, restart, example, verify, faults } = JSON.parse(
+  readFileSync(0, "utf8"),
+);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const page = await browser.newPage({
-    viewport: { width: restart ? 375 : 1220, height: 850 },
+    viewport: { width: restart ? 375 : verify ? 1280 : 1220, height: 850 },
   });
   const origin = new URL(url).origin;
   await page.route("**/*", (r) =>
@@ -15,7 +17,10 @@ try {
   await page.goto(url);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const item = page.locator(".record");
-  if (example) {
+  if (verify) {
+    const measurements = await inspect(page, item);
+    process.stdout.write(JSON.stringify(measurements));
+  } else if (example) {
     await checkCollection(page, button, item);
   } else {
     const book = page.getByLabel("Book title");
@@ -163,4 +168,238 @@ async function checkCollection(page, button, item) {
     await item.getByText("Another").waitFor();
     assert.equal(await item.count(), 1);
   }
+}
+
+// Independent browser probes use only the approved fields and fictional examples.
+// Only bounded measurements leave this process. Never print the preview link.
+async function inspect(page, item) {
+  const { contract: c, frontend: ui } = verify;
+  const input = page.locator("form input");
+  const submit = page.locator('button[type="submit"]');
+  const saved = c.fields.map((f) => f.sample.trim());
+  const lookup = (id) => c.fields.findIndex((f) => f.id === id);
+  const headline = lookup(ui.headline);
+  const total = lookup(ui.total);
+  const filter = lookup(ui.filter);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(
+    () => !document.querySelector("fieldset")?.disabled,
+  );
+  assert.equal(await page.title(), c.title);
+  assert.equal(await submit.innerText(), c.action);
+  assert.equal(await input.count(), saved.length);
+  const layout = c.layout === "grid" ? ".cards" : ".list";
+  assert.equal(await page.locator(layout).count(), 1);
+  const accent = {
+    violet: "iris",
+    blue: "ocean",
+    orange: "ember",
+    green: "forest",
+    pink: "pink",
+  }[c.accent];
+  assert.equal(await page.locator("#app > ." + accent).count(), 1);
+  await page.keyboard.press("Tab");
+  assert(
+    await input
+      .first()
+      .evaluate(
+        (e) =>
+          e === document.activeElement &&
+          getComputedStyle(e).outlineStyle !== "none",
+      ),
+  );
+  for (const [i, f] of c.fields.entries()) {
+    assert.equal(await input.nth(i).getAttribute("aria-label"), f.label);
+    assert.equal(await input.nth(i).getAttribute("type"), f.kind);
+    assert(await input.nth(i).evaluate((e) => e.required));
+  }
+  const measure = async () => {
+    const m = await page.evaluate(() => {
+      const rgb = (s) =>
+        s
+          .match(/[\d.]+/g)
+          .slice(0, 3)
+          .map(Number);
+      const lum = (s) =>
+        rgb(s)
+          .map((x) => x / 255)
+          .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+          .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratios = [];
+      let clipped = document.documentElement.scrollWidth > innerWidth;
+      for (const e of document.querySelectorAll(
+        "h1,h2,p,label,select,input,button,strong,.record span",
+      )) {
+        const r = e.getBoundingClientRect(),
+          style = getComputedStyle(e);
+        if (!r.width || !r.height) continue;
+        if (
+          r.left < -0.5 ||
+          r.right > innerWidth + 0.5 ||
+          (style.overflowY === "hidden" &&
+            e.scrollHeight > e.clientHeight + 1) ||
+          (e.matches("button") && e.scrollWidth > e.clientWidth + 1)
+        )
+          clipped = e.tagName;
+        let bg = e;
+        while (
+          bg.parentElement &&
+          getComputedStyle(bg).backgroundColor === "rgba(0, 0, 0, 0)"
+        )
+          bg = bg.parentElement;
+        const a = lum(style.color),
+          b = lum(getComputedStyle(bg).backgroundColor);
+        ratios.push((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05));
+      }
+      return {
+        width: innerWidth,
+        clipped,
+        contrast: Math.floor(Math.min(...ratios) * 100),
+        reduced:
+          matchMedia("(prefers-reduced-motion: reduce)").matches &&
+          !document.getAnimations().length,
+      };
+    });
+    assert(!m.clipped, "clipped controls " + m.clipped);
+    assert(m.contrast >= 450, "contrast");
+    assert(m.reduced, "motion");
+    return { width: m.width, contrast: m.contrast };
+  };
+  const before = await measure();
+  if (faults && !restart) {
+    await submit.evaluate((e) => {
+      e.style.width = "2500px";
+    });
+    await assert.rejects(measure, /clipped controls/);
+    await submit.evaluate((e) => e.style.removeProperty("width"));
+  }
+  const read = () =>
+    page.evaluate(async () => {
+      const res = await fetch("/entries", {
+        headers: { Authorization: "Bearer " + sessionStorage.getItem("local") },
+      });
+      return res.json();
+    });
+  const post = (row) =>
+    page.evaluate(
+      async (row) =>
+        (
+          await fetch("/entries", {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer " + sessionStorage.getItem("local"),
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(row),
+          })
+        ).status,
+      row,
+    );
+  const assertRows = (rows) => {
+    assert.equal(rows.length, 2, "lost record");
+    for (const row of rows) assert.deepEqual(row.cells, saved);
+  };
+  if (!restart) {
+    assert.equal((await read()).length, 0);
+    assert.equal(await page.locator(".empty strong").innerText(), c.empty);
+    await page.route("**/entries", (r) => r.fulfill({ status: 503 }), {
+      times: 1,
+    });
+    await page.reload();
+    await page.getByRole("alert").waitFor();
+    await page.getByRole("alert").getByRole("button").click();
+    await page.waitForFunction(
+      () => !document.querySelector("fieldset")?.disabled,
+    );
+    if (verify.prior_sample) {
+      for (const [i, s] of verify.prior_sample.entries())
+        await input.nth(i).fill(s);
+      await submit.click();
+      await item.first().waitFor();
+      const [parentRow] = await read();
+      assert.deepEqual(parentRow.cells, verify.prior_sample);
+      assert.equal(await post({ ...parentRow, cells: null }), 200);
+      await page.reload();
+      await page.waitForFunction(
+        () => !document.querySelector("fieldset")?.disabled,
+      );
+    }
+    for (let n = 1; n <= 2; n++) {
+      for (const [i, s] of saved.entries()) await input.nth(i).fill(s);
+      await submit.focus();
+      await page.keyboard.press("Enter");
+      await item.nth(n - 1).waitFor();
+    }
+    await item.first().click();
+    assert(await input.first().evaluate((e) => e === document.activeElement));
+    await submit.click();
+    await page.waitForFunction(
+      () =>
+        !document.querySelector("fieldset").disabled &&
+        !document.querySelector('.record[aria-pressed="true"]'),
+    );
+    const rows = await read();
+    assertRows(rows);
+    assert.equal(rows[0].revision, 2);
+    assert.equal(await post({ ...rows[0], revision: 1 }), 409);
+    for (const [i, f] of c.fields.entries()) {
+      for (const invalid of [
+        "",
+        { number: "NaN", date: "2025-02-29", text: "x".repeat(121) }[f.kind],
+      ]) {
+        const cells = saved.slice();
+        cells[i] = invalid;
+        const verifyInvalid = async () =>
+          assert.equal(
+            await post({ ...rows[0], cells }),
+            422,
+            "server validation",
+          );
+        if (faults && i === 0 && invalid === "") {
+          await page.route("**/entries", (r) => r.fulfill({ status: 200 }), {
+            times: 1,
+          });
+          await assert.rejects(verifyInvalid, /server validation/);
+        }
+        await verifyInvalid();
+      }
+    }
+  }
+  if (faults && restart) assert.throws(() => assertRows([]), /lost record/);
+  assertRows(await read());
+  assert.equal(await item.count(), 2);
+  assert.equal(
+    await item.first().locator("strong").textContent(),
+    saved[headline],
+  );
+  if (filter >= 0) {
+    const selector = page.locator("section select");
+    assert.equal(
+      await selector.getAttribute("aria-label"),
+      "Filter by " + c.fields[filter].label,
+    );
+    await selector.selectOption(saved[filter]);
+    assert.equal(await item.count(), 2);
+  }
+  if (total >= 0)
+    assert.equal(
+      await page.locator(".summary b").textContent(),
+      new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(
+        2 * Number(saved[total]),
+      ),
+    );
+  const after = await measure();
+  if (restart) {
+    await item.first().click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Confirm delete", exact: true })
+      .click();
+    await page.getByText("Deleted.", { exact: true }).waitFor();
+    assert.equal((await read()).length, 1);
+  }
+  return {
+    width: before.width,
+    contrast: Math.min(before.contrast, after.contrast),
+  };
 }

@@ -243,7 +243,7 @@ def save_source(root, files, *, exact):
         staged.rename(source)
 
 
-def launch(root):
+def launch(root, expected=None):
     print("Checking Docker", flush=True)
     files = check()
     spec = (root / "spec.json").read_bytes()
@@ -251,6 +251,9 @@ def launch(root):
     design = json.loads(spec)
     print("Generating files", flush=True)
     files = collection(files, design) if "contract" in design else render(files, design)
+    if expected is not None:
+        require("contract" in design and fingerprint(files) == expected)
+        require((root / "source").is_dir())
     save_source(root, files, exact="contract" in design)
     os.chdir(root)
     project.DATA.mkdir(mode=0o700, exist_ok=True)
@@ -267,6 +270,19 @@ def launch(root):
         try:
             print("Starting PostgreSQL", flush=True)
             worker.start(rows)
+            if expected is not None:
+                require(worker.rows() == rows)
+                # Inspect PostgreSQL independently of the HTTP implementation.
+                require(
+                    len(rows) <= 100
+                    and all(
+                        len(r["cells"]) == len(design["contract"]["fields"])
+                        and r["revision"] > 0
+                        for r in rows
+                    )
+                )
+                count = worker.sql("SELECT count(*) FROM entries")
+                require(int(count) == len(rows))
             project.serve(worker, root.name)
         finally:
             signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -292,11 +308,11 @@ if __name__ == "__main__":
         require(root.parent.name == "apps" and root.name.startswith(".stage-"))
         assemble(root, sys.argv[3])
     else:
-        require(len(sys.argv) == 3 and sys.argv[1] == "run")
+        require(len(sys.argv) in (3, 4) and sys.argv[1] == "run")
         root = Path(sys.argv[2]).resolve()
         require(root.parent.name == "apps" and root.is_dir())
         threading.Thread(target=watch_parent, daemon=True).start()
         try:
-            launch(root)
+            launch(root, sys.argv[3] if len(sys.argv) == 4 else None)
         except KeyboardInterrupt:
             pass

@@ -7,7 +7,7 @@ pub(super) fn version() -> String {
     hash(format!("{}{}", PROMPTS, personal::generator_version()))
 }
 
-fn digest(v: &impl Serialize) -> policy::Digest {
+pub(super) fn digest(v: &impl Serialize) -> policy::Digest {
     ring::digest::digest(
         &ring::digest::SHA256,
         &serde_json::to_vec(v).expect("serializable artifact"),
@@ -55,6 +55,14 @@ pub(super) struct Engineering {
 }
 
 impl Engineering {
+    pub(super) fn invalidate(&mut self, id: &str) {
+        if id == "frontend" {
+            self.frontend = None
+        } else {
+            self.backend = None
+        }
+        self.source_digest = None;
+    }
     fn freeze(c: &Checkpoint, t: &Ticket) -> Result<Self> {
         let brief = discovery::brief(&c.artifacts).context("brief")?;
         let Some(Artifact::Design(d)) = c.artifacts.last() else {
@@ -79,7 +87,7 @@ impl Engineering {
             .transpose()?;
         let contract = json!({
             "answers":answers,"assumptions":brief.assumptions,"acceptance":d.acceptance,
-            "schema":"collection.v1","migration":"001","run":c.id,"project":c.project,
+            "previous_source":c.checks.parent.as_ref().map(|p|&p.source),"schema":"collection.v1","migration":"001","run":c.id,"project":c.project,
             "revision":t.revision,"parent":hash(t.subject),"generator":version(),
             "operations":["create","read","update","delete","search","filter","total"],
             "api":{"path":"/entries","get":"list","post":"day, revision, cells in field order or null to delete","stale":409,"invalid":422},
@@ -184,7 +192,8 @@ impl Engineering {
 impl Checkpoint {
     pub(super) fn client_input(&self) -> Option<Value> {
         let e = self.engineering.as_ref()?;
-        (self.index() == 7).then(|| json!({"contract":e.contract,"frontend":e.frontend}))
+        (self.index() == 7 && e.frontend.is_some())
+            .then(|| json!({"contract":e.contract,"frontend":e.frontend}))
     }
     pub(super) fn index(&self) -> usize {
         self.artifacts.len()
@@ -212,6 +221,9 @@ impl Checkpoint {
             .is_empty()
         {
             for work in [Work::Frontend, Work::Backend] {
+                if self.policy.artifact(work).is_some() {
+                    continue;
+                }
                 let Next::Work(t) = self.policy.next() else {
                     anyhow::bail!("architecture approval required")
                 };
@@ -231,6 +243,17 @@ impl Checkpoint {
             (id, work),
             ("frontend", Work::Frontend) | ("backend", Work::Backend)
         ));
+        if let Some(f) = &self.checks.repair {
+            let value = json!(branch);
+            let key = f["location"].as_str().context("location")?;
+            ensure!(
+                f["role"] == id && value[key] == f["expected"] && value != f["previous"],
+                "repair made no progress"
+            );
+            let mut original = f["previous"].clone();
+            original[key] = f["expected"].clone();
+            ensure!(original == value, "unrelated change");
+        }
         let index = state
             .tickets
             .iter()
@@ -289,10 +312,10 @@ pub(super) async fn integrate(app: &App, grant: &str, client: Option<String>) ->
     let (root, spec, revision) = {
         let mut s = app.session.lock().await;
         let mut c = s.check_grant(grant)?;
-        if c.index() != 8 {
+        if c.index() != 8 || c.policy.artifact(Work::Integration).is_some() {
             return Ok(false);
         }
-        ensure!(c.scope == Scope::Build && c.pending.is_none());
+        ensure!(matches!(c.scope, Scope::Build | Scope::Verify) && c.pending.is_none());
         if c.ticket.is_none() {
             let Next::Work(t) = c.policy.next() else {
                 anyhow::bail!("incomplete")
@@ -325,7 +348,11 @@ pub(super) async fn integrate(app: &App, grant: &str, client: Option<String>) ->
         .as_mut()
         .context("missing engineering")?
         .source_digest = Some(staged.digest.clone());
-    c.phase(Phase::Blocked, "candidate_generated");
+    if c.scope == Scope::Verify {
+        c.next()
+    } else {
+        c.phase(Phase::Blocked, "candidate_generated");
+    }
     staged.commit()?;
     s.save_app(c)?;
     Ok(true)

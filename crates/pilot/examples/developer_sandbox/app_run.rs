@@ -7,6 +7,10 @@ use factorium_domain::{
 use factorium_pilot::provider::app_run::{self as discovery, Artifact, Fit};
 use factorium_pilot::provider::sandbox::SandboxReply;
 
+#[path = "app_checks.rs"]
+mod app_checks;
+#[path = "app_versions.rs"]
+mod app_versions;
 #[path = "engineering.rs"]
 mod engineering;
 use engineering::Engineering;
@@ -44,6 +48,7 @@ pub(super) enum Scope {
     Discovery,
     Proposal,
     Build,
+    Verify,
     Full,
 }
 impl Scope {
@@ -134,6 +139,38 @@ pub(super) enum Control {
         run: String,
         revision: u64,
     },
+    Open {
+        operation: String,
+        run: String,
+        revision: u64,
+    },
+    ClosePreview {
+        operation: String,
+        run: String,
+        revision: u64,
+    },
+    Accept {
+        operation: String,
+        run: String,
+        revision: u64,
+        decision: String,
+    },
+    Change {
+        operation: String,
+        run: String,
+        revision: u64,
+        note: String,
+        limit: i64,
+        #[serde(default)]
+        autonomy: Autonomy,
+        #[serde(default)]
+        repairs: u8,
+    },
+    Rollback {
+        operation: String,
+        run: String,
+        revision: u64,
+    },
     Reconnect {
         operation: String,
     },
@@ -148,6 +185,8 @@ enum Phase {
     Paused,
     Stopped,
     Failed,
+    Ready,
+    Accepted,
     Blocked,
 }
 impl Phase {
@@ -158,7 +197,10 @@ impl Phase {
         )
     }
     fn closed(self) -> bool {
-        matches!(self, Self::Stopped | Self::Failed | Self::Blocked)
+        matches!(
+            self,
+            Self::Stopped | Self::Failed | Self::Blocked | Self::Ready | Self::Accepted
+        )
     }
 }
 
@@ -214,6 +256,8 @@ struct Checkpoint {
     #[serde(default)]
     engineering: Option<Engineering>,
     #[serde(default)]
+    checks: app_checks::Checks,
+    #[serde(default)]
     feedback: Vec<String>,
     #[serde(default)]
     previous_answer: Option<String>,
@@ -258,6 +302,7 @@ impl Checkpoint {
             receipts: vec![],
             artifacts: vec![],
             engineering: None,
+            checks: Default::default(),
             feedback: vec![],
             previous_answer: None,
             direct: false,
@@ -300,16 +345,23 @@ impl Checkpoint {
                 self.phase(Phase::AwaitingInput, "clarification")
             }
             Next::Decision(_) => self.phase(Phase::AwaitingApproval, "decision_required"),
+            Next::Ready(_) => self.phase(Phase::Ready, "verified"),
+            Next::Accepted => self.phase(Phase::Accepted, "accepted"),
             Next::Stopped => self.phase(Phase::Stopped, "declined"),
 
-            Next::Work(t) if self.scope == Scope::Build && t.work == Work::Contract => {
+            Next::Work(t)
+                if matches!(self.scope, Scope::Build | Scope::Verify)
+                    && t.work == Work::Contract =>
+            {
                 if self.freeze(t).is_ok() {
                     self.next()
                 } else {
                     self.phase(Phase::Failed, "contract_conflict")
                 }
             }
-            _ if self.scope == Scope::Build && self.artifacts.len() == 6 => {
+            _ if matches!(self.scope, Scope::Build | Scope::Verify)
+                && self.artifacts.len() == 6 =>
+            {
                 self.phase(Phase::Running, "scheduled")
             }
             _ if self.artifacts.len() >= 6 => self.phase(
@@ -324,7 +376,7 @@ impl Checkpoint {
         }
     }
     fn decision(&self) -> Option<(String, policy::Decision)> {
-        if let Next::Decision(d) = self.policy.next() {
+        if let Next::Decision(d) | Next::Ready(d) = self.policy.next() {
             Some((
                 hash(serde_json::to_vec(&(&self.id, self.revision, &d)).ok()?),
                 d,
@@ -342,7 +394,10 @@ impl Checkpoint {
             .answers(values)
     }
     fn edit_subject(&self) -> Option<String> {
-        if self.phase == Phase::AwaitingApproval {
+        if self.phase == Phase::AwaitingApproval
+            && self.checks.repair.is_none()
+            && self.index() <= 6
+        {
             return self.decision().map(|d| d.0);
         }
         if self.phase == Phase::Blocked
@@ -359,16 +414,25 @@ impl Checkpoint {
         None
     }
     fn view(&self) -> Value {
-        let decision = self
-            .decision()
-            .filter(|_| matches!(self.phase, Phase::AwaitingApproval | Phase::AwaitingInput));
+        let decision = self.decision().filter(|_| {
+            matches!(
+                self.phase,
+                Phase::AwaitingApproval | Phase::AwaitingInput | Phase::Ready
+            )
+        });
         let role = self.pending.as_ref().map(|p| p.role.as_str()).or_else(|| {
             (self.phase == Phase::Running)
                 .then(|| {
-                    if self.index() == 8 {
+                    if self.progress() == 10 {
+                        Some("host_verdict")
+                    } else if self.index() == 8 && self.policy.artifact(Work::Integration).is_none()
+                    {
                         Some("integration")
+                    } else if self.index() == 8 && self.policy.artifact(Work::LocalChecks).is_none()
+                    {
+                        Some("local_checks")
                     } else {
-                        ROLES.get(self.index()).copied()
+                        ROLES.get(self.dispatch_index()).copied()
                     }
                 })
                 .flatten()
@@ -392,7 +456,7 @@ impl Checkpoint {
             .collect();
         json!({"schema":SCHEMA,
             "edit_subject":self.edit_subject(),"alternative":discovery::alternative(&self.artifacts),
-            "engineering":self.engineering.as_ref().map(Engineering::view),"note":self.note, "feedback":self.feedback, "prior":prior,
+            "checks":self.checks,"engineering":self.engineering.as_ref().map(Engineering::view),"note":self.note, "feedback":self.feedback, "prior":prior,
             "brief":prior.get("product"), "sketch":prior.get("design"),
             "answer":self.policy.answer().or(self.previous_answer.as_deref()).and_then(|a|serde_json::from_str::<Value>(a).ok()),
             "decisions":self.decisions.iter().map(|r|json!({"gate":r.decision.gate,"by":r.by,"reason":r.reason})).collect::<Vec<_>>(),"run":self.id,"project":self.project,"revision":self.revision,
@@ -421,6 +485,7 @@ pub(super) struct Engine {
     quote: Option<Quote>,
     grant: Option<String>,
     issued: std::collections::HashSet<String>,
+    lease: Option<(String, u64)>,
     cursor: u64,
     epoch: Option<(u64, Instant)>,
     #[cfg(test)]
@@ -450,6 +515,13 @@ impl Engine {
         }
     }
     fn disclosure(&self, scope: Scope) -> &'static str {
+        if scope == Scope::Verify {
+            return if self.direct {
+                "Anthropic receives your fictional idea, answers, edits, prior role outputs, contract, engineering choices and measured evidence for QA and review. Repair, if funded, repeats checks and both assessments. Local Docker and Chrome run template-generated code. Unencrypted files and records persist after history deletion. No publishing."
+            } else {
+                "Loopback replies and simulated spend. Real local Docker, Chrome and PostgreSQL tests with fictional records. Local project files and records persist unencrypted. No publishing."
+            };
+        }
         if scope == Scope::Build {
             return if self.direct {
                 "Anthropic receives your fictional idea, prior outputs, answers and edits. Frontend and backend receive the approved collection contract. The affordability check includes two verification calls that stay unused. Local templates generate unencrypted project files, including the brief, examples and answers. They persist after history deletion. No preview or publishing."
@@ -475,6 +547,7 @@ impl Engine {
             .map(Checkpoint::view)
             .unwrap_or_else(|| json!({"state":"idle","origin":"loopback_fixture"}));
         view["cursor"] = json!(self.cursor);
+        view["lease"] = json!(self.lease);
         view["origin"] = json!(self.origin());
         view
     }
@@ -687,9 +760,27 @@ impl Session {
 fn request(c: &Checkpoint) -> Result<Option<Value>> {
     if let Some(e) = &c.engineering {
         if c.index() >= 8 {
+            if c.scope == Scope::Verify
+                && c.progress() < 10
+                && c.policy.artifact(Work::LocalChecks).is_some()
+            {
+                return Ok(Some(c.assessment_body()?));
+            }
             return Ok(None);
         }
-        return Ok(Some(e.body(ROLES[c.index()])?));
+        let mut body = e.body(ROLES[c.dispatch_index()])?;
+        if let Some(finding) = &c.checks.repair {
+            let mut input: Value =
+                serde_json::from_str(body["messages"][0]["content"].as_str().context("body")?)?;
+            input["repair"] = finding.clone();
+            body["messages"][0]["content"] = json!(input.to_string());
+            body["system"] = json!(format!(
+                "{} Correct only the named location in repair.previous to repair.expected. Preserve every other property.",
+                body["system"].as_str().context("prompt")?
+            ));
+            ensure!(body.to_string().len() <= 8192);
+        }
+        return Ok(Some(body));
     }
     // A requirements approval cannot change the design input. Disclose it now.
     if c.artifacts.len() >= 6
@@ -725,7 +816,7 @@ impl Session {
         ensure!(c.model == rate.model && c.prompt_version == discovery::version());
         Ok(hash(serde_json::to_vec(&json!({
             "endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
-            "disclosure":self.apps.disclosure(c.scope),"roles":ROLES,"engineering":engineering::version(),"profile":SCHEMA,"idea":c.note,"project":c.project,
+            "disclosure":self.apps.disclosure(c.scope),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":SCHEMA,"idea":c.note,"project":c.project,
             "run":c.id,"policy":c.policy.autonomy(),"scope":c.scope,"limit":c.limit,"repairs":c.repairs,
             "first_request":c.first_request,"retention_days":self.ledger.history.days.min(7),
             "checkout_limit":self.ledger.data.limit,"maximum":c.maximum,"calls":MAX_CALLS,"time":RUN_SECONDS,"per_call":CALL_SECONDS
@@ -737,15 +828,22 @@ impl Session {
             rate.model == CLAUDE && self.ledger.data.held == 0 && !self.ledger.billing_blocked()
         );
         ensure!(!self.report_error && !self.workflow.busy() && self.ledger.history.days > 0);
-        ensure!(c.repairs <= 1 && (c.repairs == 0 || c.scope == Scope::Full));
+        ensure!(
+            c.repairs <= 1 && (c.repairs == 0 || matches!(c.scope, Scope::Full | Scope::Verify))
+        );
         let remaining = c
             .scope
             .calls()
-            .checked_sub(c.index())
+            .checked_sub(c.progress())
             .context("segment finished")?
-            + 3 * usize::from(c.repairs);
+            + if c.checks.repair.is_none() && c.policy.artifact(Work::HostVerdict).is_none() {
+                3 * usize::from(c.repairs)
+            } else {
+                0
+            };
         // A restored, completed sketch can still need a human decision.
-        let review_only = c.scope == Scope::Proposal && c.artifacts.len() == 6;
+        let review_only = (c.scope == Scope::Proposal && c.artifacts.len() == 6)
+            || (c.scope == Scope::Verify && c.progress() == 10);
         ensure!((remaining > 0 || review_only) && c.calls() + remaining <= MAX_CALLS);
         if c.started != 0 {
             ensure!(
@@ -783,7 +881,10 @@ impl Session {
             c.direct = self.apps.direct;
         }
         if let Some(e) = &c.engineering {
-            ensure!(scope == Scope::Build && e.current());
+            ensure!(scope == c.scope && e.current());
+        }
+        if resume && c.scope == Scope::Verify {
+            ensure!(scope == Scope::Verify && repairs == c.repairs);
         }
         c.scope = scope;
         c.repairs = repairs;
@@ -856,6 +957,9 @@ impl Session {
             c.deadline = now + RUN_SECONDS;
             c.expires = now + self.ledger.history.days.min(7) * 86400;
         }
+        if let Some(parent) = &c.checks.parent {
+            self.ensure_parent(parent)?;
+        }
         c.command(q.operation)?;
         c.command(operation)?;
         c.next();
@@ -867,7 +971,19 @@ impl Session {
     fn app_command(&mut self, control: Control) -> Result<Value> {
         self.sync_billing();
         self.expire_app()?;
-        ensure!(self.apps.enabled() && !self.workflow.busy() && !self.personal.busy());
+        ensure!(self.apps.enabled() && !self.workflow.busy());
+        self.personal.poll();
+        if matches!(
+            &control,
+            Control::Open { .. }
+                | Control::ClosePreview { .. }
+                | Control::Accept { .. }
+                | Control::Rollback { .. }
+                | Control::Change { .. }
+        ) {
+            return self.version_command(control);
+        }
+        ensure!(!self.personal.busy());
         use Control::*;
         match control {
             Preview {
@@ -932,6 +1048,7 @@ impl Session {
                     }
                     other => other,
                 };
+                ensure!(d.gate != policy::Gate::Acceptance);
                 c.apply(Event::Respond(d, choice))?;
                 c.next();
                 self.save_app(c)?;
@@ -1037,6 +1154,7 @@ impl Session {
                 let mut c = self.current_app(&run, revision)?;
                 ensure!(c.phase == Phase::Paused && c.pending.is_none() && c.ticket.is_none());
                 c.command(operation)?;
+                ensure!(c.checks.repair.is_none() && c.index() <= 6);
                 c.apply(Event::Pause)?;
                 c.apply(Event::Switch(autonomy))?;
                 c.apply(Event::Resume)?;
@@ -1068,6 +1186,9 @@ impl Session {
                     self.apps.current = None;
                     self.apps.invalidate();
                 }
+            }
+            Open { .. } | ClosePreview { .. } | Accept { .. } | Rollback { .. } | Change { .. } => {
+                unreachable!()
             }
             Reconnect { operation } => {
                 ensure!(operation_id(&operation) && !self.apps.busy());
@@ -1121,11 +1242,13 @@ impl Session {
         let mut c = self.check_grant(grant)?;
         let (needed, shortfall) = self.coverage(&c)?;
         ensure!(shortfall == 0 && needed <= c.maximum && c.pending.is_none());
-        let index = c.index();
+        let index = c.dispatch_index();
         let work = match index {
             0..=4 => Work::Discovery,
             5 => Work::Design,
-            6 | 7 if c.scope == Scope::Build => {
+            8 if c.scope == Scope::Verify => Work::Automation,
+            9 if c.scope == Scope::Verify => Work::Review,
+            6 | 7 if matches!(c.scope, Scope::Build | Scope::Verify) => {
                 c.fork()?;
                 let work = if index == 6 {
                     Work::Frontend
@@ -1235,10 +1358,14 @@ impl Session {
             .and_then(|raw| discovery::decode(&c.note, &c.artifacts, raw).ok());
         let mut advanced = c.clone();
         let branch = if c.engineering.is_some() {
-            reply
-                .answer
-                .as_deref()
-                .and_then(|raw| advanced.finish_branch(&p.role, raw).ok())
+            reply.answer.as_deref().and_then(|raw| {
+                (if c.index() == 8 {
+                    advanced.assess(&p.role, raw)
+                } else {
+                    advanced.finish_branch(&p.role, raw)
+                })
+                .ok()
+            })
         } else {
             None
         };
@@ -1263,6 +1390,7 @@ impl Session {
                 );
             }
         } else if let Some(digest) = branch {
+            c.checks = advanced.checks;
             c.engineering = advanced.engineering;
             c.policy = advanced.policy;
             c.ticket = None;
@@ -1342,8 +1470,13 @@ async fn drive(app: Arc<App>, grant: String) -> Result<()> {
     let mut client = None;
     loop {
         preflight().await?;
-        if engineering::integrate(&app, &grant, client.take()).await? {
-            return Ok(());
+        if engineering::integrate(&app, &grant, client.take()).await?
+            || app_checks::advance(&app, &grant).await?
+        {
+            if !app.session.lock().await.apps.running() {
+                return Ok(());
+            }
+            continue;
         }
         let job = app.session.lock().await.reserve_app(&grant)?;
         tokio::task::yield_now().await;
@@ -1403,6 +1536,7 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
     if matches!(
         control,
         Control::Preview { .. }
+            | Control::Change { .. }
             | Control::Requote { .. }
             | Control::Start { .. }
             | Control::Resume { .. }
@@ -1422,7 +1556,9 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
     {
         let owner = app.clone();
         tokio::spawn(async move {
-            if drive(owner.clone(), grant.clone()).await.is_err() {
+            if let Err(_problem) = drive(owner.clone(), grant.clone()).await {
+                #[cfg(test)]
+                eprintln!("app run test stopped: {_problem}");
                 let mut s = owner.session.lock().await;
                 if s.apps.grant.as_ref() == Some(&grant) {
                     let _ = s.revoke_app("preflight_or_storage");
@@ -1437,12 +1573,29 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
 fn fixture_input(input: &Value) -> Value {
     let fields = input["contract"]["fields"].as_array();
     let role = input["role"].as_str().unwrap_or("");
+    if let Some(repair) = input.get("repair") {
+        let mut corrected = repair["previous"].clone();
+        corrected[repair["location"].as_str().unwrap()] = repair["expected"].clone();
+        return corrected;
+    }
     match role {
+        "automation" | "review" => {
+            json!({"candidate":input["candidate"],"examples":input["examples"].as_array().unwrap().iter().map(|x|json!({"id":x["id"],"check":"records"})).collect::<Vec<_>>(),"location":"pass","expected":"none"})
+        }
         "frontend" => {
             json!({"binding":input["binding"],"headline":"f1","filter":"f2","total":fields.and_then(|fs|fs.iter().find(|f|f["kind"]=="number")).map_or(json!("none"),|f|f["id"].clone())})
         }
         "backend" => {
             json!({"binding":input["binding"],"index":"f2","rules":fields.into_iter().flatten().map(|f|json!({"id":f["id"],"kind":f["kind"]})).collect::<Vec<_>>()})
+        }
+        "design"
+            if input["idea"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Current app ")) =>
+        {
+            let mut value = fixture_artifact(role);
+            value["layout"] = json!("grid");
+            value
         }
         _ => fixture_artifact(role),
     }

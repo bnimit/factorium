@@ -797,6 +797,7 @@ export async function discoveryJourney(browser, dir) {
   for (const mode of [
     "collaborative",
     "reopen",
+    "verified",
     "supervised",
     "fully_autonomous",
   ]) {
@@ -827,6 +828,88 @@ export async function discoveryJourney(browser, dir) {
       if (mode !== "collaborative") {
         await btn("Reconnect rehearsal").click();
         await btn("Disconnect").waitFor();
+      }
+      if (mode === "verified") {
+        let lastStep;
+        page.on("response", async (response) => {
+          if (response.request().resourceType() !== "fetch") return;
+          const run = (await response.json().catch(() => null))?.app_run;
+          if (!run) return;
+          const step = [run.state, run.gate, run.reason, run.calls].join(" ");
+          if (step !== lastStep) console.log("Fixture", step);
+          lastStep = step;
+        });
+        await btn("New draft").click();
+        await page.getByRole("button", { name: /Supervised/ }).click();
+        await page.getByLabel("Work to approve").selectOption("verify");
+        await btn("Review cost").click();
+        await btn("Start rehearsal").click();
+        await btn("Approve requirements").click();
+        await btn("Approve design").click();
+        await btn("Approve build contract").click();
+        await btn("Release to preview").waitFor({ timeout: 250000 });
+        assert.equal(await btn("Start preview").count(), 0);
+        await page.getByText("Local checks passed").waitFor();
+        await btn("Release to preview").click();
+        await btn("Start preview").click();
+        const link = page.getByRole("link", { name: /Open app/ });
+        await link.waitFor({ timeout: 160000 });
+        const app = await browser.newPage();
+        try {
+          await app.goto(await link.getAttribute("href"));
+          assert.equal(await app.locator(".record").count(), 0);
+          await app.getByLabel("Plant", { exact: true }).fill("Primrose");
+          await app
+            .getByLabel("Observation", { exact: true })
+            .fill("Yellow flowers");
+          await app.getByRole("button", { name: "Add visit" }).click();
+          await app.locator(".record").waitFor();
+          await btn("Accept this version").click();
+          await page.getByText("Accepted", { exact: true }).waitFor();
+          await btn("Close preview").click();
+          await page
+            .locator("summary")
+            .filter({ hasText: /Project / })
+            .first()
+            .click();
+          await page
+            .getByLabel("Request a change")
+            .fill("Keep the garden diary and change the layout to a grid.");
+          await btn("Review change cost").click();
+          await btn("Start rehearsal").click();
+          await btn("Build this version").click();
+          await btn("Start preview").waitFor({ timeout: 250000 });
+          await btn("Start preview").click();
+          await link.waitFor({ timeout: 160000 });
+          await app.goto(await link.getAttribute("href"));
+          await app.locator(".cards .record").getByText("Primrose").waitFor();
+          await btn("Accept this version").click();
+          await page.getByText("Accepted", { exact: true }).waitFor();
+          await btn("Close preview").click();
+          await page
+            .locator("summary")
+            .filter({ hasText: /Project / })
+            .first()
+            .click();
+          await btn("Restore previous version").click();
+          await page.getByText(/Previous version restored/).waitFor();
+          await btn("Disconnect").click();
+          const project = page
+            .locator("summary")
+            .filter({ hasText: /Project / })
+            .first();
+          if (!(await btn("Reopen app").isVisible())) await project.click();
+          await btn("Reopen app").click();
+          await link.waitFor({ timeout: 160000 });
+          await app.goto(await link.getAttribute("href"));
+          await app.locator(".list .record").getByText("Primrose").waitFor();
+          await btn("Close preview").click();
+          await page.getByText("Accepted apps", { exact: true }).waitFor();
+        } finally {
+          await app.close();
+        }
+        assert.deepEqual(errors, []);
+        continue;
       }
       if (mode === "reopen") {
         await btn("Review continuation").click();

@@ -237,9 +237,19 @@ impl State {
     pub(super) fn open(&mut self, ledger: &Ledger, id: &str) -> Result<Value> {
         ensure!(self.running.is_none());
         let (dir, _) = project(ledger, id)?;
+        self.launch(id, dir, None)
+    }
+    pub(super) fn ready(&self, id: &str) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|r| r.id == id && r.url.is_some() && r.child.stdin.is_some())
+    }
+    pub(super) fn launch(&mut self, id: &str, dir: PathBuf, source: Option<&str>) -> Result<Value> {
+        ensure!(!self.busy());
         let mut child = worker()
             .arg("run")
             .arg(dir.canonicalize()?)
+            .args(source)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -440,6 +450,7 @@ macro_rules! inputs {
     ($($path:literal),+) => { &[$(($path,include_bytes!(concat!("../../../../",$path)).as_slice())),+] };
 }
 const INPUTS: &[(&str, &[u8])] = inputs!(
+    "apps/console/personal-test.mjs",
     "tools/personal_build.py",
     "tools/local_runtime.py",
     "fixtures/local-build/portable/project.py",
@@ -501,7 +512,7 @@ impl Drop for Staged {
 }
 // After a crash between the directory rename and the ledger write, reuse
 // only a byte-identical tree. Never replace an existing project or follow links.
-fn identical(expected: &std::path::Path, actual: &std::path::Path) -> Result<()> {
+pub(super) fn identical(expected: &std::path::Path, actual: &std::path::Path) -> Result<()> {
     ensure!(!expected.is_symlink() && !actual.is_symlink());
     if expected.is_dir() {
         ensure!(

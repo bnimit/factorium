@@ -42,30 +42,47 @@ To review a previously downloaded module, launch `./tools/developer-sandbox --re
 
 ### Plan an app
 
-Use **Plan an app** to turn a fictional idea into a brief, acceptance examples and an interactive sketch. You can also request full-stack source. Sketch records are temporary. For a local app you can open and use, choose [Personal app](#build-a-personal-app) separately.
+Use **Plan an app** to turn a fictional idea into a brief, acceptance examples and an interactive sketch. Choose how far to go, from a sketch with temporary records to a verified local preview with saved records. The separate [Personal app](#build-a-personal-app) path remains available.
 
 Prepare the [sandbox dependencies](#developer-sandbox) and run `./tools/local-app prepare` once. Start Docker Desktop. Use one of these commands from the repository root and open its private link.
 
 | Command | What happens |
 |---|---|
-| `./tools/developer-sandbox --app-run-fixture` | Try a fixed garden diary with fictional replies and a separate simulated balance. No key or external calls. Changes exercise the controls with the same example. |
+| `./tools/developer-sandbox --app-run-fixture` | Try a fixed garden diary with fictional replies and a separate simulated balance. No key or external calls. The change exercise switches the example to a grid. |
 | `./tools/developer-sandbox --app-run` | Use your own fictional note and direct Anthropic Sonnet 4.6 key. This shares the regular sandbox balance, holds and checkout lock. Stop the ordinary launcher first. No request is sent on connection. |
 
 1. Write one sentence, for example “I want a reading journal where I can log several books a day.” Keep the note under 1,500 UTF-8 bytes. Use fictional information only.
 2. Choose your involvement. **Collaborative** is the default and asks for one combined proposal review. **Supervised** asks you to approve requirements, design and, when generating source, the build contract separately. **Fully autonomous** delegates reversible choices and records why. All three require spending approval. Unsupported scope or unresolved conflicts block progress.
-3. Choose **Discovery only** for a brief, **Brief and sketch** to include design, or **Brief, sketch and full-stack source** to generate files. Select **Review cost** and inspect the recipient, first request and maximum. The direct session can send your idea, prior role outputs, feedback and answers to Anthropic. **Approve and send** authorizes that sequence. Funding and design approval are separate.
+3. Choose **Discovery only** for a brief, **Brief and sketch** to include design, **Brief, sketch and full-stack source** for files only, or **Build and verify a local app** to try the result. For verification, choose whether to fund one repair and retest. Select **Review cost** and inspect the recipient, first request and maximum. The direct session can send your idea, prior role outputs, feedback and answers to Anthropic. **Approve and send** authorizes that sequence. Funding and design approval are separate.
 4. Follow intake, market, user research, feasibility and product. Open **Discovery findings** to inspect the evidence. The market and user research outputs are hypotheses and proposed tests. The agents do not browse the web or interview anyone. If the proposed scope leaves something out, check what you lose before choosing an alternative. A new quote is required.
 5. Answer consequential questions together. Pick a displayed recommendation, another option or **Other**. The designer receives the agreed inputs and acceptance examples. Try **Empty**, **Populated**, **Loading** and **Error**. Interactions use temporary sample data.
 6. **Revise** changes the brief and replaces the sketch. **Revise sketch** keeps the brief and requests only a new design. **Edit answers** changes a decision and invalidates the affected design. Review a new quote before continuing. The original deadline, spending and call count remain in force.
 
 7. For source, check the fields, examples and operations. In Collaborative mode choose **Build this version**. In Supervised mode review the data model and test plan before **Approve build contract**. Fully autonomous can proceed through both decisions after funding.
-8. Under **Source generated**, expand **Generated files** for the project path and source digest. A generated project still needs verification. This flow does not launch the server, publish a project or run independent QA.
+8. Expand **Generated files** for the project path and source digest. The source-only option stops here. Verification requires a separate choice before starting.
 
-The collection supports 2–6 required text, number or date fields and up to 100 records. The frontend agent selects a headline and optional filter and numeric total. The backend agent maps field rules and selects an optional lookup index. Both work from the same contract. Requests are sent one at a time, with local client generation during the backend request. Factorium combines validated choices with React, CSS, Rust and PostgreSQL templates. A mismatched reply stops generation.
+#### Try a verified version
 
-**Local files persist.** The project specification includes the scope, assumptions, answers, examples and design. It and the generated files are unencrypted under `.factorium/developer-sandbox/candidates/apps/` or `.factorium/app-run-fixture/candidates/apps/` for the offline example. Deleting history leaves the project intact. Keep this folder private.
+Factorium builds a disposable copy and uses Chrome at 1280 and 375 pixels to check keyboard focus, layout, contrast, reduced motion, API recovery and record updates. It checks server validation, stale writes and saved records across a PostgreSQL restart. Only fictional samples enter the tests. QA and the contract reviewer independently assess the same version using the approved examples, field choices and measured results. They receive no saved rows, screenshots or private links. These bounded checks do not establish accessibility compliance or production readiness.
 
-At the sandbox tariff each call reserves up to $0.060672. Discovery budgets five calls ($0.303360) and a proposal budgets six ($0.364032). A new source request checks coverage for ten calls ($0.606720). It can send eight ($0.485376 maximum). Two verification calls are included in the affordability check and stay unused. If starting with discovery, choose **Review cost through build** to quote the remaining work. A fresh product and design pair requires up to $0.121344. The lower of the checkout limit and $1 applies, including earlier checkout use. There are at most 13 calls in ten minutes, including time for decisions. Quotes expire after five minutes or sooner at the run deadline. A consent action alone costs nothing.
+- **Stop on findings** funds ten calls at up to $0.606720 in total. **Allow one repair and retest** funds up to thirteen calls at $0.788736. These amounts use the configured sandbox rates. Earlier checkout spending counts against the same limit.
+- A specific finding can change the record headline, filter, total or database lookup index. The responsible agent gets the expected and observed choices. A changed candidate repeats the local checks and both assessments. Conflicting findings, unsupported changes, failed local checks or a failed repair stop delivery.
+- In Supervised mode choose **Approve repair** when needed. Review the exact source digest and both assessments before **Release to preview**. Rejecting release ends the run. The other modes can release after successful verification.
+- Select **Start preview**, then **Open app** when the server is ready. Try the examples before choosing **Accept this version**. A private preview lasts up to 15 minutes. **Close preview** or disconnect to stop it. Closing a browser tab alone leaves the worker running.
+
+#### Change an accepted app
+
+Under **Accepted apps**, expand the project and choose **Reopen app** without a model call. Close the preview before starting a change. **Request a change** and **Review change cost** prepare a separate Collaborative run with a new quote and no repair allowance. The current title, scope and field definitions accompany your request. The checkout spending limit still applies.
+
+Keep field names and types unchanged. The new version can reorder fields and uses a copy of the records. The earlier version remains accepted until you explicitly accept the replacement. **Restore previous version** switches back one version while both stores still match the migration snapshot. Writes during preview also count. If either copy has newer data, restoration stops and keeps both copies.
+
+#### Storage and limits
+
+The generated collection supports 2–6 required text, number or date fields and up to 100 records. The frontend agent selects a headline and optional filter and numeric total. The backend agent maps field rules and selects an optional lookup index. Both work from the same contract. Requests are sent one at a time, with local client generation during the backend request. Factorium combines validated choices with React, CSS, Rust and PostgreSQL templates. A mismatched reply stops generation.
+
+**Local files persist.** The project specification includes the scope, assumptions, answers, examples and design. It and the generated files are unencrypted under `.factorium/developer-sandbox/candidates/apps/` or `.factorium/app-run-fixture/candidates/apps/` for the offline example. Deleting run history leaves project files, records and the accepted version available. Keep this folder private.
+
+At the sandbox tariff each call reserves up to $0.060672. Discovery budgets five calls ($0.303360) and a proposal budgets six ($0.364032). A new source-only request checks coverage for ten calls ($0.606720). It can send eight ($0.485376 maximum). Two verification calls are included in the affordability check and stay unused. If starting with discovery, choose **Review cost through build** to quote the remaining work. A fresh product and design pair requires up to $0.121344. The lower of the checkout limit and $1 applies, including earlier checkout use. There are at most 13 calls in ten minutes, including time for decisions. Quotes expire after five minutes or sooner at the run deadline. A consent action alone costs nothing.
 
 **Pause** lets an in-flight request finish. **Stop** prevents further calls and discards late results, which can still incur charges. Closing a tab leaves the server running. Reopen the private link to inspect progress. After a restart, reconnect and review the continuation. Returning to review an existing sketch in proposal mode requires zero new model calls. An uncertain send stays held until reconciled. Check provider activity before counting its maximum.
 

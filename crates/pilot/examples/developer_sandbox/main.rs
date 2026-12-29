@@ -202,6 +202,10 @@ impl Session {
         let mut public_balance = json!(balance);
         public_balance.as_object_mut().unwrap().remove("billing");
         public_balance.as_object_mut().unwrap().remove("app_runs");
+        public_balance
+            .as_object_mut()
+            .unwrap()
+            .remove("app_versions");
         public_balance.as_object_mut().unwrap().remove("app_head");
         public_balance.as_object_mut().unwrap().remove("app_epoch");
         json!({
@@ -647,6 +651,12 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         data["workflow"] = session.workflow.observe(&session.ledger);
         if session.apps.enabled() {
             data["app_run"] = session.apps.status();
+            data["app_run"]["versions"] = session.verified_versions().map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Cannot read accepted versions.",
+                )
+            })?;
             data["app_run"]["history"] = session.app_history().map_err(|_| {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -655,6 +665,11 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
             })?;
         }
         data["personal"] = session.personal.view(&session.ledger);
+        if session.apps.enabled() {
+            let p = &data["personal"];
+            let preview = json!({"state":p["state"],"stage":p["stage"],"id":p["id"],"url":p["url"],"failure":p["failure"]});
+            data["app_run"]["preview"] = preview;
+        }
         data["personal"]["can_build"] = json!(session.personal_budget().is_ok());
     }
     data["worker"] = json!(app.worker);

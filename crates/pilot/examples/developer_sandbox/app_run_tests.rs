@@ -56,6 +56,11 @@ impl Fixture {
                     .get(role)
                     .cloned()
                     .unwrap_or_else(|| fixture_input(&input));
+                let mut value = value;
+                if role == "review" && index == 9 && replies.lock().await["repair"] == true {
+                    value["location"] = json!("filter");
+                    value["expected"] = json!("f1");
+                }
                 fixture_response(value)
             }
         };
@@ -1262,5 +1267,157 @@ async fn app_run_build_supervised_gate_and_restart() -> Result<()> {
     );
     assert_eq!(result["calls"], 8);
     assert_eq!(result["reason"], "candidate_generated");
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_repair() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q=f.send(json!({"op":"preview","note":"Keep a garden diary","scope":"verify","limit":1000000,"repairs":1,"autonomy":"fully_autonomous"})).await?;
+    assert_eq!(q["dispatch_calls"], 13);
+    if env::var("PERSONAL_DOCKER_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    *f.overrides.lock().await = json!({"repair":true});
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    for _ in 0..1100 {
+        let v = f.status().await;
+        if v["state"] != "running" {
+            assert_eq!(
+                v["state"], "ready",
+                "stopped with {} after {} calls",
+                v["reason"], v["calls"]
+            );
+            assert_eq!(v["calls"], 13);
+            let requests = f.requests.lock().await;
+            let inputs = requests
+                .iter()
+                .map(|r| {
+                    serde_json::from_str::<Value>(r["messages"][0]["content"].as_str().unwrap())
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(inputs[8]["candidate"], inputs[9]["candidate"]);
+            assert_eq!(inputs[11]["candidate"], inputs[12]["candidate"]);
+            assert_ne!(inputs[8]["candidate"], inputs[11]["candidate"]);
+            assert_eq!(inputs[10]["role"], "frontend");
+            assert_eq!(inputs[10]["repair"]["expected"], "f1");
+            assert_eq!(v["engineering"]["frontend"]["filter"], "f1");
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    ensure!(false, "verification timed out");
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_repair_supervised_and_negative_paths() -> Result<()> {
+    let f = Fixture::new().await?;
+    let mut q = f
+        .send(json!({"op":"preview","scope":"verify","limit":788735,"repairs":1,"note":"Garden"}))
+        .await?;
+    assert_eq!(q["shortfall"], 1);
+    assert!(q["id"].is_null());
+    q=f.send(json!({"op":"preview","scope":"build","limit":1000000,"autonomy":"supervised","note":"Garden"})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    for gate in ["requirements", "sketch", "architecture"] {
+        let v = f.wait_for("awaiting_approval").await;
+        assert_eq!(v["gate"], gate);
+        f.send(approve(&v)).await?;
+    }
+    let original = f.wait_for("blocked").await;
+    assert!(f.send(command(&original, "open")).await.is_err());
+    let mut c = f.app.session.lock().await.apps.current.clone().unwrap();
+    // Drive the policy with test observations. The integrated Docker test obtains
+    // its observations through the real worker and browser.
+    c.scope = Scope::Verify;
+    c.repairs = 1;
+    let claim = |c: &mut Checkpoint| -> Result<Ticket> {
+        let Next::Work(t) = c.policy.next() else {
+            anyhow::bail!("missing task")
+        };
+        c.apply(Event::Claim(t.clone(), policy::Authority::Personal))?;
+        Ok(t)
+    };
+    let local = claim(&mut c)?;
+    let mut bad = c.clone();
+    bad.apply(Event::Complete(local.clone(), Outcome::Failed))?;
+    assert!(matches!(bad.policy.next(), Next::Failed));
+    assert!(bad.assessment_body().is_err());
+    c.ticket = None;
+    c.apply(Event::Complete(local, Outcome::Passed([7; 32])))?;
+    let mut stub = json!(c.checks);
+    stub["measurements"] = json!([{"width":1280,"contrast":550},{"width":375,"contrast":520}]);
+    c.checks = serde_json::from_value(stub)?;
+    let mut pass = c.clone();
+    for (state, defect) in [(&mut c, true), (&mut pass, false)] {
+        for role in ["automation", "review"] {
+            claim(state)?;
+            let body = state.assessment_body()?;
+            let input: Value =
+                serde_json::from_str(body["messages"][0]["content"].as_str().unwrap())?;
+            let mut a = fixture_input(&input);
+            for (key, value) in [
+                ("candidate", json!("old")),
+                ("examples", json!([])),
+                ("screenshot", json!("unsupported")),
+            ] {
+                let mut altered = a.clone();
+                altered[key] = value;
+                assert!(state.clone().assess(role, &altered.to_string()).is_err());
+            }
+            if defect && role == "review" {
+                a["location"] = json!("filter");
+                a["expected"] = json!("f1");
+            }
+            state.assess(role, &a.to_string())?;
+        }
+    }
+    let Next::Work(host) = pass.policy.next() else {
+        unreachable!()
+    };
+    pass.verdict(host)?;
+    let (_, release) = pass.decision().unwrap();
+    assert_eq!(release.gate, policy::Gate::Release);
+    // A restart at the release decision must not reserve a repair that can no longer run.
+    assert_eq!(f.app.session.lock().await.coverage(&pass)?, (0, 0));
+    pass.apply(Event::Respond(release.clone(), Choice::Reject))?;
+    pass.next();
+    assert_eq!(pass.phase, Phase::Stopped);
+    let Next::Work(host) = c.policy.next() else {
+        unreachable!()
+    };
+    let mut exhausted = c.clone();
+    exhausted.repairs = 0;
+    exhausted.verdict(host.clone())?;
+    assert_eq!(exhausted.reason, "repair_unfunded");
+    c.verdict(host.clone())?;
+    let (_, repair) = c.decision().unwrap();
+    assert_eq!(repair.gate, policy::Gate::Repair);
+    assert!(
+        c.clone()
+            .apply(Event::Respond(release, Choice::Approve))
+            .is_err()
+    );
+    let mut denied = c.clone();
+    denied.apply(Event::Respond(repair.clone(), Choice::Reject))?;
+    assert_eq!(denied.policy.next(), Next::Stopped);
+    c.apply(Event::Respond(repair, Choice::Approve))?;
+    c.fork()?;
+    assert!(c.branch_ticket(Work::Backend).is_err());
+    let body = request(&c)?.unwrap();
+    let input: Value = serde_json::from_str(body["messages"][0]["content"].as_str().unwrap())?;
+    let prior = input["repair"]["previous"].to_string();
+    assert!(c.finish_branch("frontend", &prior).is_err());
+    c.finish_branch("frontend", &fixture_input(&input).to_string())?;
+    assert_ne!(
+        c.spec()?["frontend"]["filter"],
+        original["engineering"]["frontend"]["filter"]
+    );
+    assert!(c.source().is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 8);
     Ok(())
 }

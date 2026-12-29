@@ -50,7 +50,35 @@ type Engineering = {
   source_digest?: string;
   folder?: string;
 };
+type Assessment = {
+  candidate: string;
+  location: string;
+  expected: string;
+  examples: { id: string; check: string }[];
+};
+type Version = {
+  run: string;
+  revision: number;
+  project: string;
+  source: string;
+  rollback: boolean;
+};
 export type AppRun = {
+  versions?: Version[];
+  repairs?: number;
+  checks?: {
+    measurements: { width: number; contrast: number }[];
+    assessments: Assessment[];
+    repair?: {
+      role: string;
+      location: string;
+      expected: string;
+      observed: string;
+      reproduce: string;
+    };
+  };
+  lease?: [string, number];
+  preview?: { state: string; url?: string; stage?: string; failure?: string };
   scope?: string;
   engineering?: Engineering;
   origin: string;
@@ -78,6 +106,7 @@ export type AppRun = {
   deadline: number;
 };
 type Quote = {
+  repairs?: number;
   scope?: string;
   dispatch_calls?: number;
   dispatch_maximum?: number;
@@ -125,6 +154,8 @@ const policies = [
   ],
 ];
 const states: Record<string, string> = {
+  ready: "Verified · ready to try",
+  accepted: "Accepted",
   running: "Working",
   awaiting_input: "Your input",
   awaiting_approval: "Ready for review",
@@ -134,6 +165,17 @@ const states: Record<string, string> = {
   stopped: "Stopped",
 };
 const reasons: Record<string, string> = {
+  local_checks_failed:
+    "Local verification failed. The candidate cannot open. Check Docker and Chrome before trying again.",
+  assessment_conflict:
+    "The assessments conflict or a requirement could not be verified. Revisit the scope.",
+  repair_unfunded:
+    "A correction is needed. No repair was approved, so this version stopped.",
+  repeat_defect:
+    "The replacement still has a finding. The repair allowance is exhausted.",
+  migration_conflict:
+    "The saved records or field definitions changed. Your accepted app is intact.",
+  rolled_back: "Previous version restored. Both copies remain on disk.",
   candidate_generated:
     "Generated source is available locally. Verification is pending and preview is unavailable.",
   contract_conflict:
@@ -489,6 +531,11 @@ export function AppDecisions({
     [error, setError] = useState("");
   const [edit, setEdit] = useState(""),
     [feedback, setFeedback] = useState("");
+  const [repairs, setRepairs] = useState(0);
+  const [change, setChange] = useState("");
+  const preview = r.preview;
+  const launched = !!preview && preview.state !== "idle";
+  const checks = r.checks;
   const key = useRef<HTMLInputElement>(null);
   const active = [
     "running",
@@ -666,6 +713,120 @@ export function AppDecisions({
             )}
           </section>
         )}
+        {launched && r.lease && (
+          <section className="plan-engineering">
+            <h2>Private preview</h2>
+            <p>
+              {preview?.url
+                ? "Available on this Mac for up to 15 minutes. Try the examples before accepting."
+                : preview?.stage}
+            </p>
+            <div className="plan-line">
+              {preview?.url && (
+                <a
+                  className="preview-launch"
+                  href={preview.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open app ↗
+                </a>
+              )}
+              {preview?.url && r.state === "ready" && r.lease[0] === r.run && (
+                <button
+                  disabled={busy || lost}
+                  onClick={() => command("accept", { decision: r.decision })}
+                >
+                  Accept this version
+                </button>
+              )}
+              <button
+                disabled={busy || preview?.state === "stopping"}
+                onClick={() =>
+                  command("close_preview", {
+                    run: r.lease?.[0],
+                    revision: r.lease?.[1],
+                  })
+                }
+              >
+                Close preview
+              </button>
+            </div>
+          </section>
+        )}
+        {preview?.failure && !launched && (
+          <p role="alert">
+            Preview stopped during {preview.failure}. Check local dependencies
+            and project files.
+          </p>
+        )}
+        {!active && !launched && !quote && !!r.versions?.length && (
+          <section>
+            <h2>Accepted apps</h2>
+            {r.versions.map((v) => (
+              <details key={v.run}>
+                <summary>
+                  Project {v.project.slice(0, 8)} · {v.source.slice(0, 12)}
+                </summary>
+                <div className="plan-line">
+                  <button
+                    disabled={busy || lost}
+                    onClick={() =>
+                      command("open", { run: v.run, revision: v.revision })
+                    }
+                  >
+                    Reopen app
+                  </button>
+                  {v.rollback && (
+                    <button
+                      disabled={busy || lost}
+                      onClick={() =>
+                        command("rollback", {
+                          run: v.run,
+                          revision: v.revision,
+                        })
+                      }
+                    >
+                      Restore previous version
+                    </button>
+                  )}
+                </div>
+                {v.rollback && (
+                  <p>Restore is blocked if either version has newer records.</p>
+                )}
+                <label>
+                  Request a change
+                  <textarea
+                    value={change}
+                    onChange={(e) => setChange(e.target.value)}
+                    maxLength={500}
+                  />
+                </label>
+                <p>
+                  Preserve field names and types. A new Collaborative run tests
+                  a copy. The original stays available. No repair allowance.
+                </p>
+                <button
+                  disabled={!change.trim() || !canAsk}
+                  onClick={() =>
+                    command(
+                      "change",
+                      {
+                        run: v.run,
+                        revision: v.revision,
+                        note: change,
+                        limit: Math.min(balance.limit, 1000000),
+                      },
+                      true,
+                    )
+                  }
+                >
+                  Review change cost
+                </button>
+              </details>
+            ))}
+          </section>
+        )}
         {!drafting && (
           <div className="plan-run">
             <div className="plan-line plan-status">
@@ -703,9 +864,20 @@ export function AppDecisions({
               )}
             </div>
             <ol aria-label="Discovery progress">
-              {(r.scope === "build"
-                ? [...roles, "frontend", "backend", "integration"]
-                : roles
+              {(r.scope === "verify"
+                ? [
+                    ...roles,
+                    "frontend",
+                    "backend",
+                    "integration",
+                    "local_checks",
+                    "automation",
+                    "review",
+                    "host_verdict",
+                  ]
+                : r.scope === "build"
+                  ? [...roles, "frontend", "backend", "integration"]
+                  : roles
               ).map((id) => (
                 <li
                   key={id}
@@ -713,6 +885,14 @@ export function AppDecisions({
                   data-done={
                     !!(
                       r.prior?.[id as keyof Evidence] ||
+                      (id === "local_checks" &&
+                        checks?.measurements.length === 2) ||
+                      (id === "automation" && checks?.assessments[0]) ||
+                      (id === "review" && checks?.assessments[1]) ||
+                      (id === "host_verdict" &&
+                        (r.state === "ready" ||
+                          r.state === "accepted" ||
+                          r.gate === "release")) ||
                       (id === "integration"
                         ? r.engineering?.source_digest
                         : id === "frontend"
@@ -734,6 +914,50 @@ export function AppDecisions({
             )}
             {reasons[r.reason] && <p>{reasons[r.reason]}</p>}
             {r.engineering && <BuildDetails work={r.engineering} />}
+            {r.scope === "verify" && checks && (
+              <section aria-label="Verification results">
+                {checks.repair && (
+                  <p>
+                    Repair · {checks.repair.role} · {checks.repair.location}{" "}
+                    from {checks.repair.observed} to {checks.repair.expected}.{" "}
+                    {checks.repair.reproduce}.
+                  </p>
+                )}
+                {checks.measurements.length > 0 && (
+                  <>
+                    <h2>Local checks passed</h2>
+                    <p>
+                      Keyboard, layout, reduced motion, API validation, error
+                      recovery and records after restart.
+                    </p>
+                    {checks.measurements.map((m) => (
+                      <p key={m.width}>
+                        {m.width} px · minimum contrast{" "}
+                        {(m.contrast / 100).toFixed(2)} to 1
+                      </p>
+                    ))}
+                  </>
+                )}
+                {checks.assessments.map((a, i) => (
+                  <p key={i}>
+                    <b>{i ? "Contract review" : "QA"}</b> ·{" "}
+                    {a.location === "pass"
+                      ? "Passed"
+                      : a.location + " · " + a.expected}{" "}
+                    · {a.examples.map((e) => e.id + " " + e.check).join(", ")}
+                  </p>
+                ))}
+                {r.state === "ready" && !launched && (
+                  <button
+                    disabled={busy || lost}
+                    className="primary"
+                    onClick={() => command("open")}
+                  >
+                    Start preview
+                  </button>
+                )}
+              </section>
+            )}
             {complete && (
               <p>
                 The proposal is ready for inspection. This session ends before
@@ -782,7 +1006,10 @@ export function AppDecisions({
             <p>
               Up to {quote.seconds} seconds including feedback. Encrypted
               history for up to {quote.retention_days} days. Stop prevents new
-              calls. No code repairs.
+              calls.{" "}
+              {quote.repairs
+                ? "One repair and fresh assessments included."
+                : "No repairs."}
             </p>
             <p>
               Quote expires at{" "}
@@ -873,14 +1100,25 @@ export function AppDecisions({
                 value={scope}
                 onChange={(e) => setScope(e.target.value)}
               >
+                <option value="verify">Build and verify a local app</option>
                 <option value="build">
                   Brief, sketch and full-stack source
                 </option>
                 <option value="proposal">Brief and sketch</option>
                 <option value="discovery">Discovery only</option>
               </select>
+              {scope === "verify" && (
+                <select
+                  aria-label="Repair allowance"
+                  value={repairs}
+                  onChange={(e) => setRepairs(Number(e.target.value))}
+                >
+                  <option value={0}>Stop on findings</option>
+                  <option value={1}>Allow one repair and retest</option>
+                </select>
+              )}
               <button
-                disabled={!canAsk || !note.trim()}
+                disabled={!canAsk || !note.trim() || launched}
                 className="primary"
                 onClick={() =>
                   command(
@@ -889,6 +1127,7 @@ export function AppDecisions({
                       note,
                       autonomy: mode,
                       scope,
+                      repairs: scope === "verify" ? repairs : 0,
                       limit: Math.min(balance.limit, 1000000),
                     },
                     true,
@@ -908,7 +1147,15 @@ export function AppDecisions({
                 onClick={() =>
                   command(
                     "requote",
-                    { scope: r.scope === "build" ? "build" : "proposal" },
+                    {
+                      scope:
+                        r.scope === "verify"
+                          ? "verify"
+                          : r.scope === "build"
+                            ? "build"
+                            : "proposal",
+                      repairs: r.repairs ?? 0,
+                    },
                     true,
                   )
                 }
@@ -965,35 +1212,46 @@ export function AppDecisions({
                             className="primary"
                             onClick={() => decide("approve")}
                           >
-                            {r.gate === "requirements"
-                              ? "Approve requirements"
-                              : r.gate === "sketch"
-                                ? "Approve design"
-                                : r.gate === "architecture"
-                                  ? "Approve build contract"
-                                  : r.scope === "build"
-                                    ? "Build this version"
-                                    : "Approve proposal"}
+                            {r.gate === "repair"
+                              ? "Approve repair"
+                              : r.gate === "release"
+                                ? "Release to preview"
+                                : r.gate === "requirements"
+                                  ? "Approve requirements"
+                                  : r.gate === "sketch"
+                                    ? "Approve design"
+                                    : r.gate === "architecture"
+                                      ? "Approve build contract"
+                                      : r.scope === "build" ||
+                                          r.scope === "verify"
+                                        ? "Build this version"
+                                        : "Approve proposal"}
                           </button>
                         )}
-                        <button
-                          disabled={!edit && !canEdit}
-                          onClick={() => setEdit(edit ? "" : "scope")}
-                        >
-                          {edit ? "Cancel edit" : "Revise"}
-                        </button>
-                        {!edit && r.sketch && (
-                          <button
-                            disabled={!canEdit}
-                            onClick={() => setEdit("sketch")}
-                          >
-                            Revise sketch
-                          </button>
-                        )}
-                        {!edit && r.answer && brief.questions.length > 0 && (
-                          <button onClick={() => setEdit("answer")}>
-                            Edit answers
-                          </button>
+                        {r.gate !== "repair" && r.gate !== "release" && (
+                          <>
+                            <button
+                              disabled={!edit && !canEdit}
+                              onClick={() => setEdit(edit ? "" : "scope")}
+                            >
+                              {edit ? "Cancel edit" : "Revise"}
+                            </button>
+                            {!edit && r.sketch && (
+                              <button
+                                disabled={!canEdit}
+                                onClick={() => setEdit("sketch")}
+                              >
+                                Revise sketch
+                              </button>
+                            )}
+                            {!edit &&
+                              r.answer &&
+                              brief.questions.length > 0 && (
+                                <button onClick={() => setEdit("answer")}>
+                                  Edit answers
+                                </button>
+                              )}
+                          </>
                         )}
                         {ready && (
                           <button

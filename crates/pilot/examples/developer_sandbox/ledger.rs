@@ -67,6 +67,8 @@ pub struct Balance {
     // Legacy balances migrate lazily. The ciphertext and charge share one rename.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(super) app_runs: std::collections::BTreeMap<String, Vec<u8>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) app_versions: std::collections::BTreeMap<String, Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) app_head: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,6 +115,7 @@ impl Ledger {
                 history: vec![],
                 billing: vec![],
                 app_runs: Default::default(),
+                app_versions: Default::default(),
                 app_head: None,
                 app_epoch: None,
             },
