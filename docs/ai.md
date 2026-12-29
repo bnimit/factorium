@@ -18,7 +18,7 @@ Each live pilot request requires its own review. A model can propose an answer. 
 
 ## Developer Sandbox
 
-Start in **Manual** to work with one agent at a time, or [run with agents](#run-with-agents) to authorize a bounded local workflow. The console and Rust service run on your computer. **Approve & send** can make one paid API call. **Approve and start** can make several. This applies in debug mode too. Use fictional inputs and a dedicated key with a provider-side budget. Leave secrets, personal data and private project files out of requests.
+Choose [Personal app](#build-a-personal-app) for a full-stack record keeper. Start in **Manual** to work with one agent at a time, or [run with agents](#run-with-agents) to authorize a bounded local workflow. The console and Rust service run on your computer. **Approve & send** can make one paid API call. **Approve and start** can make several. This applies in debug mode too. Use fictional inputs and a dedicated key with a provider-side budget. Leave secrets, personal data and private project files out of requests.
 
 Use a trusted checkout on your Mac with Rust 1.94, a C compiler, `protoc`, Node.js 22, npm and Python 3.10 or later. For local execution start Docker Desktop with the socket available at `/var/run/docker.sock`. From the repository root, install the console dependencies and pull the pinned worker image once. For remote execution skip the local pull and follow [Use a cloud worker](#use-a-cloud-worker).
 
@@ -39,6 +39,22 @@ Open the full private link printed by the launcher. Keep the link and terminal o
 The workspace runs modules up to 8,192 UTF-8 bytes. Manual proposals still limit the `next` field to 1,024 bytes and the complete request to 8,192 bytes. Use **Run with agents** for larger builds and revisions. They export `view(state)` returning a title, body and distinct button labels in `actions`, and `update(state, action)` returning the next JSON object. The initial state is `{}` and the action is a label. Treat generated code and replies as untrusted. The sandbox grants no repository, deployment or independent review approval.
 
 To review a previously downloaded module, launch `./tools/developer-sandbox --review-file /path/to/app.mjs`. The sandbox reads the file into memory and opens **Review** with the local worker. Check the source and adjust the review question. Opening a file never executes it or contacts the provider. A different launch file takes precedence over unrelated saved work. A saved revision matching the file or derived from it as the starting file or immediate parent can reopen instead. Confirm the displayed version before reviewing or sending.
+
+### Build a personal app
+
+One person can develop and test a record keeper on one Mac. A separate reviewer and a second computer are unnecessary for this mode. Personal testing grants no product trial, publication, repository access or deployment permissions.
+
+1. With Docker Desktop running, run `./tools/local-app prepare` once from the repository root. This downloads pinned dependencies for the web, Rust and PostgreSQL builds. Run `./tools/developer-sandbox` with the local worker and open its private link.
+2. Select **Personal app**, choose **Anthropic · Sonnet 4.6**, keep the existing cumulative limit and connect your API key. Enter a fictional note such as “I want a reading journal with a status, page count and short review for each book.”
+3. Choose **Review app**. The sandbox checks the local build tools and shows the maximum charge and exact request. **Edit idea** cancels for free. **Approve & build** authorizes one request within five minutes and the local build. The request includes the idea and fixed design instructions. Your key authenticates the request and stays out of prompts and generated apps. Existing records, files and previous apps stay local.
+4. Claude proposes names, fields, choices, layout and colors. Factorium validates the design and generates React, Rust and SQL from local templates. Docker compiles and tests the app offline and starts an isolated PostgreSQL database. Select **Open app** and try creating a record, searching, editing and deleting it.
+5. Use **Stop app** or disconnect to end the preview. Closing the tab leaves it running. Each private preview lasts up to 15 minutes. Under **Saved apps**, **Reopen** rebuilds with Docker, restores the saved records and issues a new private link. This works without a key or another charge.
+
+**Scope.** One collection of up to 100 records, with two to six fields. The first field names a record. Other fields can hold short text, notes, dates, numbers or choices. The first choice field adds a filter and the first number adds a total. Accounts, media, external integrations and relationships between collections are outside this mode. A model can miss requirements. Check the app before relying on it.
+
+**Spending.** This path uses the lower of the checkout limit and $1 including prior sandbox spend. One Sonnet request reserves up to $0.060672 at the sandbox rates. Unresolved charges or billing conflicts pause paid builds. Unsupported or invalid designs can still consume tokens. Check **Request history** before trying again. There are no automatic paid retries. If Docker fails after a design is saved, fix Docker and use **Reopen**.
+
+**Storage.** Use fictional data only. Keep private links and project folders to yourself. Identical designs share records. The design (`spec.json`), generated code (`source/`) and record snapshot (`.data/current.json`) are unencrypted under `.factorium/developer-sandbox/apps/<id>/`. PostgreSQL runs in a disposable container. Successful writes update the snapshot. Stop the app before backing up or removing its entire project folder. Reopening checks the generated files against the current templates and stops on a mismatch. Keep edits in a separate copy. Removing a project does not reset spending.
 
 ### Recover and test a Manual Build
 
@@ -206,7 +222,7 @@ Inspection and rechecking cost nothing. They make no provider call and leave the
 
 ### Account for spending
 
-The sandbox uses standard USD rates per million input and output tokens. Each call reserves up to 16,384 input tokens. The output allowance is 3,072 tokens for Frontend in **Run with agents** and 768 for other roles and Manual. Factorium calculates the maximum using $3 and $15 for [Claude Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview), or $0.75 and $4.50 for [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Check current provider pricing before approval. Provider billing, other clients and cloud infrastructure costs are separate.
+The sandbox uses standard USD rates per million input and output tokens. Each call reserves up to 16,384 input tokens. The output allowance is 3,072 tokens for Frontend in **Run with agents** and 768 for other roles, Manual and Personal app. Factorium calculates the maximum using $3 and $15 for [Claude Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview), or $0.75 and $4.50 for [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Check current provider pricing before approval. Provider billing, other clients and cloud infrastructure costs are separate.
 
 The default limit is $1 per checkout. Disconnect and reconnect to change it up to $100. The limit, spent amount, outstanding reservation and its identifier persist in `.factorium/developer-sandbox/balance.json`. Switching models or restarting preserves the total. Only one sandbox can run in a checkout.
 

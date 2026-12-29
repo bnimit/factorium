@@ -68,7 +68,7 @@ pub struct Balance {
 
 pub struct Ledger {
     pub history: history::Store,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     _lock: CheckoutLock,
     pub data: Balance,
 }

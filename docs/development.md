@@ -225,6 +225,10 @@ SANDBOX_DOCKER_TEST=1 python3 -B tools/test_sandbox_worker.py
 npm --prefix apps/console run test:sandbox
 ```
 
+For the [personal app](ai.md#build-a-personal-app) integration check, run `./tools/local-app prepare` once. Run `PERSONAL_DOCKER_TEST=1 cargo test --locked -p factorium-pilot --example developer_sandbox personal_app_one`. A loopback provider supplies a fictional design. The test drives Chrome, Docker and PostgreSQL through creation, changes, stale writes, stop, reopen and deletion. It needs no API key.
+
+The authenticated local sandbox accepts `personal_preview` with `note`, then `personal_approve` with the returned `id`, or `cancel`. Use `status.personal` for build progress and saved projects. Treat its temporary URL as private. Use the project ID with `personal_stop` or `personal_open`. The latter builds locally from a validated design. These commands are unavailable on remote workers.
+
 The sandbox transport tests use loopback sockets to stall or reject TLS, delay HTTP headers and interrupt a response after HTTP 200. The stalled handshake exercises the full 15-second connection allowance. The standard pilot keeps its five-second setup limit. The browser check opens a temporary ledger with a held request and older timeout records.
 
 Each manual sandbox request expects a single structured JSON response. Test each direct adapter with local fixtures for metered invalid output and unconfirmed charges. The browser test exercises explicit reply inspection, offline editing, source loading and one-time accounting for older reservations in a temporary checkout. Keep the streaming pilot and its independent review rules separate.

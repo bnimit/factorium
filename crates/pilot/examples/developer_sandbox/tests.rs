@@ -1387,3 +1387,110 @@ async fn manual_checks_bound_to_one_approval_and_local_worker() -> Result<()> {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn personal_app_one_approval_builds_and_reopens_without_another_call() -> Result<()> {
+    if env::var("PERSONAL_DOCKER_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    let dir = folder();
+    let mut session = Session::new(Ledger::open(&dir)?);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let rate = tariff(CLAUDE)?;
+    session.connection = Some((
+        Arc::new(Provider::loopback(
+            rate.clone(),
+            listener.local_addr()?.port(),
+        )?),
+        rate.clone(),
+    ));
+    let app = Arc::new(App {
+        worker: LOCAL.into(),
+        session: Mutex::new(session),
+        origin: String::new(),
+        token: nonce(),
+    });
+    let preview = json!({"action":"personal_preview","note":"I want a reading log for books and their status."});
+    let cmd =
+        |v: Value| serde_json::from_value::<Command>(v).expect("personal app action unavailable");
+    let q = dispatch(app.clone(), cmd(preview)).await.unwrap().0;
+    assert_eq!(q["maximum"], 60672);
+    let approve = json!({"action":"personal_approve","id":q["id"]});
+    assert!(
+        dispatch(app.clone(), cmd(json!({"action":"approve","id":q["id"]})))
+            .await
+            .is_err()
+    );
+    let handler = move |Json(body): Json<Value>| async move {
+        assert_eq!(body, q["body"]);
+        let spec = json!({"supported":true,"title":"Paper Trail","description":"Keep your reading list in one place.","item":"Book","collection":"Library","accent":"iris","layout":"list","fields":[
+          {"label":"Book title","kind":"text","required":true,"options":[]},
+          {"label":"Status","kind":"choice","required":true,"options":["Reading","Finished"]},
+          {"label":"Pages","kind":"number","required":false,"options":[]}
+        ]});
+        Json(
+            json!({"type":"message","id":"msg_sample","model":CLAUDE,"role":"assistant","stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":200},"content":[{"type":"text","text":spec.to_string()}]}),
+        )
+    };
+    let server = Router::new().route("/v1/messages", post(handler));
+    let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let built = dispatch(app.clone(), cmd(approve.clone())).await.unwrap().0;
+    handle.abort();
+    assert!(dispatch(app.clone(), cmd(approve)).await.is_err());
+    let id = built["id"].as_str().context("no project")?.to_string();
+    for restart in [false, true] {
+        if restart {
+            let _ = dispatch(app.clone(), cmd(json!({"action":"personal_open","id":id})))
+                .await
+                .unwrap();
+        }
+        for _ in 0..315 {
+            let status = dispatch(app.clone(), Command::Status).await.unwrap().0;
+            assert_eq!(status["balance"]["spent"], 3300);
+            assert_eq!(status["balance"]["held"], 0);
+            let state = &status["personal"];
+            if state["state"] == "ready" {
+                let mut child = Process::new("node")
+                    .current_dir(checks::ROOT)
+                    .arg("apps/console/personal-test.mjs")
+                    .stdin(Stdio::piped())
+                    .spawn()?;
+                child.stdin.take().unwrap().write_all(
+                    json!({"url":state["url"],"restart":restart})
+                        .to_string()
+                        .as_bytes(),
+                )?;
+                ensure!(child.wait()?.success());
+                break;
+            }
+            ensure!(
+                state["state"] == "building",
+                "build stopped: {}",
+                state["stage"]
+            );
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(
+            dispatch(app.clone(), Command::Status).await.unwrap().0["personal"]["state"],
+            "ready"
+        );
+        let _ = dispatch(app.clone(), cmd(json!({"action":"personal_stop","id":id})))
+            .await
+            .unwrap();
+        for _ in 0..40 {
+            if dispatch(app.clone(), Command::Status).await.unwrap().0["personal"]["state"]
+                == "idle"
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let result = dispatch(app.clone(), Command::Status).await.unwrap().0;
+        assert_eq!(result["personal"]["state"], "idle");
+        assert!(result["personal"]["failure"].is_null());
+    }
+    drop(app);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

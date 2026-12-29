@@ -68,6 +68,8 @@ jobs:
               docker pull postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
               cargo +1.94.0 vendor --locked --versioned-dirs --manifest-path fixtures/product-starters/local-web-v1/server/Cargo.toml .factorium/local-vendor >/dev/null
               cargo +1.94.0 build --locked -p factorium-pilot --example local_web
+              npm --prefix apps/console run build:sandbox
+              PERSONAL_DOCKER_TEST=1 cargo +1.94.0 test --locked -p factorium-pilot --example developer_sandbox personal_app_one
               python3 -B tools/trial_flow.py --case creator_release --browser --faults
               python3 -B tools/trial_flow.py --case design_fidelity --browser --faults
               python3 -B tools/trial_flow.py --case visual_repair --browser --faults

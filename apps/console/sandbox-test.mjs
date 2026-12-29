@@ -215,6 +215,47 @@ async function exercise(cloud, review = false, paused = false) {
       .getByLabel("API key", { exact: true })
       .fill("sk-ant-fictional-key-for-browser");
     await btn("Connect").click();
+    if (cloud) assert.equal(await btn("Personal app").count(), 0);
+    else {
+      await btn("Personal app").click();
+      assert(await btn("Review app").isDisabled());
+      const idea = "Track my reading list.";
+      await page.getByLabel("App idea").fill(idea);
+      const seen = [];
+      const intercept = async (route) => {
+        const data = route.request().postDataJSON();
+        if (!data.action.startsWith("personal_")) return route.continue();
+        seen.push(data);
+        if (data.action === "personal_preview")
+          return route.fulfill({
+            json: {
+              id: "single",
+              maximum: 60672,
+              endpoint: "https://api.anthropic.com/v1/messages",
+              body: { messages: [{ content: idea }] },
+            },
+          });
+        return route.fulfill({
+          json: {
+            problem: "unsupported",
+            reason: "Example outside local scope.",
+          },
+        });
+      };
+      await page.route(origin + "/api", intercept);
+      await btn("Review app").click();
+      await btn("Approve & build").waitFor();
+      assert.deepEqual(seen, [{ action: "personal_preview", note: idea }]);
+      assert.match(await page.locator(".personal").innerText(), /0.060672/);
+      await btn("Approve & build").click();
+      await page
+        .getByText("Example outside local scope.", { exact: false })
+        .waitFor();
+      assert.deepEqual(seen[1], { action: "personal_approve", id: "single" });
+      assert.equal(seen.length, 2);
+      await page.unroute(origin + "/api", intercept);
+      await btn("Manual").click();
+    }
     await page.getByLabel("Your request").fill("A tiny water tracker");
     await btn("Review request").click();
     await btn("Approve & send").waitFor();

@@ -2,7 +2,7 @@
 
 [![Factorium build](https://github.com/bnimit/factorium/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/bnimit/factorium/actions/workflows/build.yml)
 
-Start with a rough idea, choose a first set of features and review a release plan. Try a local preview for lending, booking or task tracking. In the [local studio](docs/products.md#build-and-open-a-local-app), build a working mood journal or bill splitter from signed examples. The visual workflow shows 20 roles, their handoffs and the decisions waiting for you.
+Start with a rough idea, choose a first set of features and review a release plan. Try a local preview for lending, booking or task tracking. In the [local studio](docs/products.md#build-and-open-a-local-app), build a working mood journal or bill splitter from signed examples. With [Personal app](docs/ai.md#build-a-personal-app), turn one short note into a working local record keeper using your Anthropic API key. The visual workflow shows 20 roles, their handoffs and the decisions waiting for you.
 
 **v0.1 · Local preview** · [Try the demo](#quick-start) · [Developer Sandbox](docs/ai.md#developer-sandbox) · [How it works](#operating-model) · [Explore the engineering pilot](docs/engineering.md)
 
@@ -17,6 +17,11 @@ Start with a rough idea, choose a first set of features and review a release pla
 ```mermaid
 flowchart TD
     A[Save an idea locally] --> P[Optional private feature list]
+    PA[Personal app in Developer Sandbox] --> PB[Describe one collection and approve one Anthropic request]
+    PB --> PC[Check the proposed fields and layout automatically]
+    PC --> PD[Generate and test React and Rust in Docker]
+    PD --> PE[Open the app with local PostgreSQL]
+    PE --> PF[Save records and reopen without a model call]
     TR[Confirm a note in Guided discovery] --> TS[Review scope, examples and sketch]
     TS --> TW[Inspect roles and approve local checks]
     TW -->|Local studio| LS[Approve the engineering plan and local build]
@@ -131,6 +136,10 @@ In the [product workspace](docs/products.md), an approved browser definition can
 Run `./tools/local-app prepare` once, then `./tools/local-app`. Open the private creator link and select **Start offline demo** and **Open app**. [Daylight](docs/products.md#run-the-local-journal) is a fictional mood journal with a React interface, a Rust API and PostgreSQL. It uses a fixed example and makes no AI requests. Save a check-in, stop the app and reopen it to see your records again. Use fictional data only.
 
 To try an approved change, start `./tools/local-app studio` and [build a journal](docs/products.md#build-and-open-a-local-app). Accept it, [add tags on a copy](docs/products.md#change-a-journal-and-undo), then download the tested React, Rust and PostgreSQL project without your entries. This path uses signed examples and local checks. A reviewer can [check the download and replay the tagged journal](docs/products.md#check-a-studio-download-on-another-machine) without a Factorium checkout.
+
+### Build your own record keeper
+
+Run `./tools/local-app prepare` once with Docker Desktop running, then `./tools/developer-sandbox`. Open **Personal app**, connect Anthropic and try “I want a reading journal to track my books and short reviews.” Choose **Review app**, check the maximum and select **Approve & build**. When testing finishes, select **Open app**. [See what stays on your computer and how to reopen it](docs/ai.md#build-a-personal-app).
 
 ### Try a real agent
 

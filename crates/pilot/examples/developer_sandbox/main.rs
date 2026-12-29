@@ -4,6 +4,7 @@ mod display;
 mod driver;
 mod history;
 mod ledger;
+mod personal;
 mod recovery;
 mod revisions;
 use recovery::Attempt;
@@ -65,6 +66,18 @@ fn tariff(model: &str) -> Result<Tariff> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    PersonalPreview {
+        note: String,
+    },
+    PersonalApprove {
+        id: String,
+    },
+    PersonalOpen {
+        id: String,
+    },
+    PersonalStop {
+        id: String,
+    },
     PreviewBuild {
         note: String,
         source: String,
@@ -139,6 +152,7 @@ struct Quote {
 }
 struct Session {
     ledger: Ledger,
+    personal: personal::State,
     connection: Option<(Arc<Provider>, Tariff)>,
     generation: String,
     workflow: driver::Driver,
@@ -150,6 +164,7 @@ struct Session {
 impl Session {
     fn new(ledger: Ledger) -> Self {
         Self {
+            personal: personal::State::default(),
             ledger,
             connection: None,
             generation: nonce(),
@@ -276,6 +291,10 @@ impl Session {
     }
     async fn act(&mut self, command: Command) -> Result<Value> {
         match command {
+            Command::PersonalPreview { note } => return self.personal_preview(note).await,
+            Command::PersonalApprove { id } => return self.personal_approve(&id).await,
+            Command::PersonalOpen { id } => return self.personal.open(&self.ledger, &id),
+            Command::PersonalStop { id } => return self.personal.stop(&id),
             Command::Status => {
                 let mut status = self.status();
                 status["review_source"] = json!(self.review_source);
@@ -302,6 +321,7 @@ impl Session {
                 self.pending = None;
             }
             Command::Disconnect => {
+                self.personal.stop_current();
                 self.workflow.reset("disconnected");
                 self.generation = nonce();
                 self.pending = None;
@@ -324,6 +344,7 @@ impl Session {
                 }
             }
             Command::Approve { id } => {
+                ensure!(self.pending.as_ref().is_none_or(|q| q.role != "product"));
                 let mut quote = self.claim(&id)?;
                 let plan = quote.plan.take();
                 self.last = None;
@@ -495,6 +516,17 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
     {
         return Err((StatusCode::FORBIDDEN, "Checks require local Docker."));
     }
+    if app.worker != LOCAL
+        && matches!(
+            command,
+            Command::PersonalPreview { .. }
+                | Command::PersonalApprove { .. }
+                | Command::PersonalOpen { .. }
+                | Command::PersonalStop { .. }
+        )
+    {
+        return Err((StatusCode::FORBIDDEN, "Personal apps require local Docker."));
+    }
     session.workflow.expire();
     if !matches!(
         &command,
@@ -533,6 +565,15 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
     }
     let observing = matches!(&command, Command::Status);
     let error = match &command {
+        Command::PersonalPreview { .. } => {
+            "Check Anthropic, the available budget and Docker Desktop. Run ./tools/local-app prepare once before building."
+        }
+        Command::PersonalApprove { .. } => {
+            "Build stopped. Check request history and the saved apps before trying again. An expired approval cannot be reused."
+        }
+        Command::PersonalOpen { .. } | Command::PersonalStop { .. } => {
+            "Refresh the sandbox. Stop any running app before reopening a saved one."
+        }
         Command::Connect { .. } => {
             "Check the key format and provider. Keep the existing limit while a charge is unresolved."
         }
@@ -561,6 +602,8 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
     if observing && app.worker == LOCAL {
         let session = &mut *session;
         data["workflow"] = session.workflow.observe(&session.ledger);
+        data["personal"] = session.personal.view(&session.ledger);
+        data["personal"]["can_build"] = json!(session.personal_budget().is_ok());
     }
     data["worker"] = json!(app.worker);
     Ok(Json(data))
@@ -646,6 +689,7 @@ async fn main() -> Result<()> {
             tokio::time::sleep(Duration::from_secs(5)).await;
             let mut session = background.session.lock().await;
             session.sync_billing();
+            session.personal.poll();
             if pruned.elapsed() >= Duration::from_secs(300) {
                 if revisions::Book::prune(&session.ledger.history).is_err() {
                     eprintln!("Could not expire manual history.");

@@ -701,3 +701,62 @@ dialog ol {
     monospace;
   overflow-wrap: anywhere;
 }
+.personal {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+  margin: 20px 0;
+  overflow-wrap: anywhere;
+}
+.personal p,
+.personal li,
+.personal details,
+.personal article,
+.personal .actions {
+  margin-top: 14px;
+  line-height: 1.55;
+}
+.personal article {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.personal .actions {
+  flex-wrap: wrap;
+}
+.personal .actions span {
+  color: var(--quiet);
+  font-size: 14px;
+}
+.personal summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-weight: 600;
+}
+.personal details {
+  margin-bottom: 16px;
+}
+.personal pre {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.personal a {
+  padding: 12px 19px;
+  border-radius: 7px;
+  background: var(--blue);
+  color: white;
+  font-weight: 600;
+  text-decoration: none;
+}
+.personal-review > p {
+  padding: 16px;
+  border-left: 3px solid #2458e5;
+  background: #f2f6ff;
+  white-space: pre-wrap;
+}
+@media (max-width: 760px) {
+  .personal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

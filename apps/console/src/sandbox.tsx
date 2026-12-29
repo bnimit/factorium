@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./sandbox.css";
+import { PersonalApp, type PersonalStatus } from "./PersonalApp";
 import { transportIssues } from "./sandboxTransport";
 import { CopyOutput } from "./CopyOutput";
 import {
@@ -73,6 +74,7 @@ type HistoryItem = {
   output?: number;
 };
 type Status = {
+  personal?: PersonalStatus;
   billing?: Billing;
   report_error?: boolean;
   workflow?: Snapshot;
@@ -141,6 +143,8 @@ async function api<T>(data: object, signal?: AbortSignal): Promise<T> {
   return r.json();
 }
 const explanation: Record<string, string> = {
+  unsupported: "The idea needs features outside a personal app.",
+  personal_format: "The app design was invalid.",
   workflow_json: "The reply could not be parsed as JSON.",
   workflow_shape:
     "The reply contained missing, extra or incorrectly typed fields.",
@@ -573,9 +577,11 @@ function RequestHistory({ entries }: { entries: HistoryItem[] }) {
           <div className="output-heading">
             <strong>
               {roles.find((r) => r[0] === entry.role)?.[2] ||
-                (entry.role === "legacy"
-                  ? "Previous session"
-                  : nameOf(entry.role))}{" "}
+                (entry.role === "product"
+                  ? "Personal app"
+                  : entry.role === "legacy"
+                    ? "Previous session"
+                    : nameOf(entry.role))}{" "}
               · {methods[entry.resolution]} {usd(entry.micros)}
             </strong>
             <CopyOutput
@@ -745,6 +751,7 @@ function App() {
   const conflict = !!status?.billing?.conflicts;
   const role = roles[agent];
   const connected = !!status?.model;
+  const [personal, setPersonal] = useState(false);
   const [agents, setAgents] = useState(false);
   const [lost, setLost] = useState(false);
   const snapshot = useRef<Snapshot | undefined>(undefined);
@@ -764,7 +771,17 @@ function App() {
       snapshot.current = current;
       value.workflow = current;
       setLost(false);
-      if ((initial && current.run) || current.active) setAgents(true);
+      if (
+        initial &&
+        value.personal &&
+        value.personal.state !== "idle" &&
+        !current.active
+      )
+        setPersonal(true);
+      else if ((initial && current.run) || current.active) {
+        setAgents(true);
+        setPersonal(false);
+      }
     }
     setStatus(value);
     if (initial) {
@@ -999,12 +1016,15 @@ function App() {
         <div className="intro">
           <div>
             <h1>
-              Module lab<span>.</span>
+              {personal ? "Personal app" : "Module lab"}
+              <span>.</span>
             </h1>
             <p>
-              {agents
-                ? "Follow an idea through generation, checks and independent review."
-                : "Test a single idea with a real agent, one approved request at a time."}
+              {personal
+                ? "Build and run a full-stack app on this computer."
+                : agents
+                  ? "Follow an idea through generation, checks and independent review."
+                  : "Test a single idea with a real agent, one approved request at a time."}
             </p>
           </div>
           <div className="budget">
@@ -1048,18 +1068,36 @@ function App() {
           <div className="actions wf-mode">
             <button
               disabled={locked}
-              aria-pressed={!agents}
-              onClick={() => setAgents(false)}
+              aria-pressed={!agents && !personal}
+              onClick={() => {
+                setPersonal(false);
+                setAgents(false);
+              }}
             >
               Manual
             </button>
             <button
               disabled={locked}
               aria-pressed={agents}
-              onClick={() => setAgents(true)}
+              onClick={() => {
+                setPersonal(false);
+                setAgents(true);
+              }}
             >
               Run with agents
             </button>
+            {status.personal && !remote && (
+              <button
+                disabled={locked}
+                aria-pressed={personal}
+                onClick={() => {
+                  setPersonal(true);
+                  setAgents(false);
+                }}
+              >
+                Personal app
+              </button>
+            )}
           </div>
         )}
         {lost && (
@@ -1123,7 +1161,7 @@ function App() {
             )}
           </div>
         )}
-        <div className={agents ? "wf-connection" : "columns"}>
+        <div className={agents || personal ? "wf-connection" : "columns"}>
           <div className="controls">
             <section>
               <h2>
@@ -1220,7 +1258,7 @@ function App() {
                 </form>
               )}
             </section>
-            {!agents && (
+            {!agents && !personal && (
               <section>
                 <h2>
                   <small>02</small>Agent task
@@ -1310,7 +1348,7 @@ function App() {
               </section>
             )}
           </div>
-          {!agents && (
+          {!agents && !personal && (
             <div className="output">
               <section className="stage">
                 <div className="inline">
@@ -1533,6 +1571,20 @@ function App() {
             </div>
           )}
         </div>
+        {personal && status?.personal && !remote && (
+          <>
+            <PersonalApp
+              app={status.personal}
+              locked={locked || lost}
+              model={status.model}
+              api={api}
+              work={work}
+              refresh={refresh}
+              usd={usd}
+            />
+            <RequestHistory entries={status.balance.history} />
+          </>
+        )}
         {agents && status?.workflow && (
           <>
             <Workflow
@@ -1559,7 +1611,8 @@ function App() {
         )}
         <footer>
           Developer testing only · No publishing or production approvals.
-          Download any source you want to keep before reloading.
+          {!personal &&
+            "Download any source you want to keep before reloading."}
         </footer>
       </main>
       <dialog
