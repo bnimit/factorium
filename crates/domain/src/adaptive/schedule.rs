@@ -77,6 +77,18 @@ pub struct Quote {
     pub seconds: u64,
 }
 pub fn forecast(p: &Plan, s: &Snapshot, r: &Rates) -> Result<Quote, Shortfall> {
+    forecast_stage(p, s, r, 30, false)
+}
+pub fn forecast_stage(
+    p: &Plan,
+    s: &Snapshot,
+    r: &Rates,
+    call_seconds: u64,
+    repeat_checks: bool,
+) -> Result<Quote, Shortfall> {
+    if !matches!(call_seconds, 25 | 30) {
+        return Err(Shortfall::Invalid);
+    }
     let work = p
         .nodes
         .iter()
@@ -91,7 +103,8 @@ pub fn forecast(p: &Plan, s: &Snapshot, r: &Rates) -> Result<Quote, Shortfall> {
     }
     // Include the isolated worker and two browser probes in addition to transport.
     let probes = p.nodes.contains_key("tool.checks") && !s.done.contains_key("tool.checks");
-    let seconds = calls as u64 * 30 + if probes { 120 } else { 0 };
+    let seconds =
+        calls as u64 * call_seconds + 120 * (u64::from(probes) + u64::from(repeat_checks));
     if seconds > r.seconds {
         return Err(Shortfall::Time(seconds - r.seconds));
     }

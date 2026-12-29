@@ -12,8 +12,44 @@ type Transition = {
   state: string;
   reference: string;
   micros: number;
+  waitSeconds?: number;
+  serviceSeconds?: number;
 };
+
+// Count only measured intervals. A dependency may have finished in an
+// earlier grant, so waiting includes creator decisions and time offline.
+function timedEvents({ plan, state }: Route) {
+  const claimed = new Map<string, number>();
+  const finished = new Map<string, number>();
+  return state.events.map((e) => {
+    const task = e.task;
+    if (e.state === "claimed") {
+      claimed.set(task, e.at);
+      const deps = plan.nodes[task]?.after ?? [];
+      const since = Math.max(
+        ...deps.map((k) => finished.get(k) ?? NaN),
+        finished.get(task) ?? -Infinity,
+      );
+      return Number.isFinite(since) && e.at >= since
+        ? { ...e, waitSeconds: e.at - since }
+        : e;
+    }
+    if (e.state === "superseded") {
+      finished.set(task, e.at);
+      return e;
+    }
+    if (!["complete", "invalid", "cancelled"].includes(e.state)) return e;
+    const start = claimed.get(task);
+    claimed.delete(task);
+    finished.set(task, e.at);
+    return start !== undefined && e.at >= start
+      ? { ...e, serviceSeconds: e.at - start }
+      : e;
+  });
+}
 export type Route = {
+  authorized?: string;
+  admission?: { gate: string; version: string; data_class: string };
   plan: Plan;
   state: {
     events: Transition[];
@@ -43,6 +79,8 @@ export type Point = {
 };
 export type Projection = {
   nodes: Record<string, Point>;
+  // The drawing includes reference paths that are absent from a local run.
+  dependencies?: Record<string, string[]>;
   label: string;
   current?: string;
   summary: string;
@@ -84,6 +122,7 @@ export function localProjection(
   const { plan, state, outputs } = route,
     nodes: Record<string, Point> = {};
   const tasks = Object.keys(plan.nodes);
+  const timeline = timedEvents(route);
   const complete = (id: string) => !!state.done[id];
   const stopped = ["failed", "blocked", "stopped"].includes(r.state);
   const failed = state.events
@@ -104,7 +143,7 @@ export function localProjection(
   for (const id of [...roles, ...tasks.filter((t) => !roles.includes(t))]) {
     const n = plan.nodes[id],
       chosen = !!n;
-    const events = state.events.filter((e) => e.task === id);
+    const events = timeline.filter((e) => e.task === id);
     const running = r.state === "running" && r.role === id;
     const status =
       id === fault
@@ -161,7 +200,7 @@ export function localProjection(
             : second.status,
         reason: first.reason + " · Criteria and measured review",
         after: !complete(id) ? first.after : second.after,
-        events: [...(first.events ?? []), ...(second.events ?? [])],
+        events: timeline.filter((e) => e.task === id || e.task === key),
         output: { criteria: first.output, review: second.output },
       };
     }
@@ -208,6 +247,18 @@ export function localProjection(
       after: [],
     };
   const paid = tasks.filter((id) => plan.nodes[id].role);
+  // Collapse only the separate host tool rail. The inspector retains the
+  // original prerequisites. Never infer a transfer from two active endpoints.
+  const incoming = (id: string, visited = new Set<string>()): string[] => {
+    if (visited.has(id)) return [];
+    visited.add(id);
+    return (nodes[id]?.after ?? []).flatMap((key) => {
+      if (key.startsWith("tool.")) return incoming(key, visited);
+      if (key === "gate.build") return ["G2"];
+      if (id === "design" && key === "product") return ["G1"];
+      return [key.replace(/\.review$/, "")];
+    });
+  };
   const owner = r.checks?.repair?.role;
   const source =
     r.checks?.previous?.[0]?.location === "pass"
@@ -217,6 +268,7 @@ export function localProjection(
         : undefined;
   return {
     nodes,
+    dependencies: Object.fromEntries(ids.map((id) => [id, incoming(id)])),
     label:
       r.origin === "loopback_fixture" ? "Local · fixture" : "Local · Anthropic",
     current: (

@@ -488,7 +488,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 pub(super) fn accepted_fixture(s: &mut Session) -> Result<Parent> {
     let spec = json!({"contract":fixture_artifact("design")});
     let folder = hash(spec.to_string());

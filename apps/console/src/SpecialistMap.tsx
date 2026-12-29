@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState, useId } from "react";
 import { ids, labels, icon, gates, geometry } from "./geometry";
 import vivid from "../../../design/vivid.json";
 import type { Projection } from "./AdaptiveRun";
+import { CopyOutput } from "./CopyOutput";
 import "./SpecialistMap.css";
 
 const tools: Record<string, string> = {
@@ -15,6 +16,37 @@ const name = (id: string) =>
   labels[ids.indexOf(id)] ??
   gates[ids.indexOf(id) - 20]?.[0] ??
   id;
+function Evidence({ value, owner }: { value: unknown; owner: string }) {
+  const raw = JSON.stringify(value, null, 2);
+  const report = value as { summary?: unknown; steps?: unknown };
+  const summary = typeof report.summary === "string" && report.summary;
+  return (
+    <section>
+      <b>Evidence</b>
+      <CopyOutput label={owner + " evidence"} text={raw} />
+      {summary ? (
+        <>
+          <p>{summary}</p>
+          {Array.isArray(report.steps) && (
+            <ol>
+              {report.steps.map(
+                (step, i) =>
+                  typeof step === "string" && <li key={i}>{step}</li>,
+              )}
+            </ol>
+          )}
+          <details>
+            <summary>Full record</summary>
+            <pre>{raw}</pre>
+          </details>
+        </>
+      ) : (
+        <pre>{raw}</pre>
+      )}
+    </section>
+  );
+}
+
 export function SpecialistMap({ view }: { view: Projection }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [size, resize] = useState(1000),
@@ -55,6 +87,13 @@ export function SpecialistMap({ view }: { view: Projection }) {
     onClick: () => pin(id),
   });
   const history = entry.events ?? [];
+  const claims = history.filter((e) => e.state === "claimed").length;
+  const duration = (key: "serviceSeconds" | "waitSeconds") =>
+    history.some((e) => e[key] != null)
+      ? history.reduce((s, e) => s + (e[key] ?? 0), 0)
+      : null;
+  const service = duration("serviceSeconds"),
+    wait = duration("waitSeconds");
   return (
     <div
       className="build-map specialist-map"
@@ -165,18 +204,23 @@ export function SpecialistMap({ view }: { view: Projection }) {
               {lines.map(({ from, to, d, related }, i) => {
                 const a = nodes[from],
                   b = nodes[to],
-                  link = a.selected && b.selected;
+                  link =
+                    a.selected &&
+                    b.selected &&
+                    (!view.dependencies ||
+                      view.dependencies[to]?.includes(from));
                 const passing =
                   link &&
                   live(to) &&
-                  ["Complete", "Approved"].includes(a.status) &&
-                  (b.after.includes(from) ||
-                    from === "G2" ||
-                    from === "G1" ||
-                    (from === "integration" && to !== "docs") ||
-                    to === "uat");
+                  ["Complete", "Approved"].includes(a.status);
                 const done =
-                  link && ["Complete", "Approved"].includes(a.status);
+                  link &&
+                  ["Complete", "Approved"].includes(a.status) &&
+                  (!view.dependencies ||
+                    ["Complete", "Approved", "Criteria set"].includes(
+                      b.status,
+                    ) ||
+                    b.events?.some((e) => e.state === "claimed"));
                 return (
                   <path
                     key={i}
@@ -317,10 +361,12 @@ export function SpecialistMap({ view }: { view: Projection }) {
         </p>
         {history.length > 0 && (
           <small>
-            {history.filter((e) => e.state === "claimed").length} claims · $
+            {claims} {claims === 1 ? "claim" : "claims"} · $
             {(history.reduce((n, e) => n + e.micros, 0) / 1e6).toFixed(6)} ·
             Last event{" "}
             {new Date(history.at(-1)!.at * 1000).toLocaleTimeString()}
+            {service != null && " · " + service + "s in service"}
+            {wait != null && " · " + wait + "s waiting (includes approvals)"}
           </small>
         )}
         {pinned && (
@@ -353,7 +399,7 @@ export function SpecialistMap({ view }: { view: Projection }) {
           </div>
         )}
         {pinned && entry.output != null && (
-          <pre>{JSON.stringify(entry.output, null, 2)}</pre>
+          <Evidence key={chosen} value={entry.output} owner={name(chosen)} />
         )}
       </div>
     </div>

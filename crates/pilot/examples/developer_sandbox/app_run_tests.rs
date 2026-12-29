@@ -1051,17 +1051,23 @@ fn exercise(root: &std::path::Path, example: &str, restart: bool) -> Result<()> 
         for line in BufReader::new(worker.stdout.take().unwrap()).lines() {
             let url = line?;
             if url.starts_with("http://127.0.0.1:") {
-                let mut chrome = Process::new("node")
-                    .current_dir(checks::ROOT)
-                    .arg("apps/console/personal-test.mjs")
-                    .stdin(Stdio::piped())
-                    .spawn()?;
-                chrome.stdin.take().unwrap().write_all(
-                    json!({"url":url,"example":example,"restart":restart})
-                        .to_string()
-                        .as_bytes(),
-                )?;
-                ensure!(chrome.wait()?.success(), "browser checks failed");
+                let mut scripts = vec!["apps/console/personal-test.mjs"];
+                if !restart {
+                    scripts.push("apps/console/collection-test.mjs");
+                }
+                for script in scripts {
+                    let mut chrome = Process::new("node")
+                        .current_dir(checks::ROOT)
+                        .arg(script)
+                        .stdin(Stdio::piped())
+                        .spawn()?;
+                    chrome.stdin.take().unwrap().write_all(
+                        json!({"url":url,"example":example,"restart":restart})
+                            .to_string()
+                            .as_bytes(),
+                    )?;
+                    ensure!(chrome.wait()?.success(), "browser checks failed");
+                }
                 return Ok(());
             }
         }
@@ -1072,9 +1078,8 @@ fn exercise(root: &std::path::Path, example: &str, restart: bool) -> Result<()> 
     result
 }
 
-#[tokio::test]
-async fn app_run_build_collections() -> Result<()> {
-    for (example, title, action, fields) in [
+fn collections() -> [(&'static str, &'static str, &'static str, Value); 2] {
+    [
         (
             "books",
             "Reading log",
@@ -1087,23 +1092,32 @@ async fn app_run_build_collections() -> Result<()> {
             "Add item",
             json!([{"label":"Item","kind":"text","sample":"Linen"},{"label":"Category","kind":"text","sample":"Cloth"},{"label":"Stock","kind":"number","sample":"13"}]),
         ),
-    ] {
+    ]
+}
+
+fn collection_reply(example: &str, title: &str, action: &str, fields: Value) -> Value {
+    let mut sketch = fixture_artifact("design");
+    let mut brief = fixture_artifact("product");
+    brief["title"] = json!(title);
+    brief["scope"] = json!(if example == "stock" {
+        "Filter stock by category and see stock totals"
+    } else {
+        "Track reading status and date started"
+    });
+    brief["examples"] = json!([{"id":"AC1","action":action,"expected":brief["scope"]}]);
+    sketch["title"] = json!(title);
+    sketch["action"] = json!(action);
+    sketch["fields"] = fields;
+    sketch["populated"] = json!(title);
+    sketch["layout"] = json!(if example == "stock" { "grid" } else { "list" });
+    json!({"product":brief,"design":sketch})
+}
+
+#[tokio::test]
+async fn app_run_build_collections() -> Result<()> {
+    for (example, title, action, fields) in collections() {
         let f = Fixture::new().await?;
-        let mut sketch = fixture_artifact("design");
-        let mut brief = fixture_artifact("product");
-        brief["title"] = json!(title);
-        brief["scope"] = json!(if example == "stock" {
-            "Filter stock by category and see stock totals"
-        } else {
-            "Track reading status and date started"
-        });
-        brief["examples"] = json!([{"id":"AC1","action":action,"expected":brief["scope"]}]);
-        sketch["title"] = json!(title);
-        sketch["action"] = json!(action);
-        sketch["fields"] = fields;
-        sketch["populated"] = json!(title);
-        sketch["layout"] = json!(if example == "stock" { "grid" } else { "list" });
-        *f.overrides.lock().await = json!({"product":brief,"design":sketch});
+        *f.overrides.lock().await = collection_reply(example, title, action, fields);
         let verify = example == "stock" && env::var("PERSONAL_DOCKER_TEST").as_deref() == Ok("1");
         let scope = if verify { "verify" } else { "build" };
         let q=f.send(json!({"op":"preview","scope":scope,"limit":1000000,"autonomy":"fully_autonomous","note":title})).await?;
@@ -2283,4 +2297,158 @@ async fn adaptive_migration() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     anyhow::bail!("no migration proof")
+}
+
+#[tokio::test]
+async fn adaptive_preferences_stay_private_and_pinned() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = planned(&f, json!({"prompts":{"qa":"Check field boundaries"}})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let v = f.wait_for("awaiting_approval").await;
+    assert!(!v.to_string().contains("Check field boundaries"));
+    let done = f.send(approve(&v)).await?;
+    let mut s = f.app.session.lock().await;
+    s.apps
+        .current
+        .as_mut()
+        .unwrap()
+        .route
+        .as_mut()
+        .unwrap()
+        .options
+        .prompts
+        .insert("qa".into(), "Changed since approval".into());
+    drop(s);
+    assert!(f.send(command(&done, "build_proposal")).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn adaptive_risk_and_repeat_reserve() -> Result<()> {
+    let f = Fixture::new().await?;
+    for data_class in ["unknown", "restricted"] {
+        assert!(planned(&f, json!({"data_class":data_class})).await.is_err());
+    }
+    let q = through_design(&f, json!({"repair":true})).await?;
+    assert_eq!(q["call_seconds"], 25);
+    assert_eq!(q["required_seconds"], 565);
+    let s = f.app.session.lock().await;
+    let mut c = s.apps.quote.as_ref().unwrap().run.clone();
+    c.deadline = s.apps.now() + 564;
+    assert!(s.coverage(&c).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn adaptive_lead_order_and_authority() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = through_design(&f, json!({})).await?;
+    let input: Value = serde_json::from_str(q["body"]["messages"][0]["content"].as_str().unwrap())?;
+    let mut lead = fixture_input(&input);
+    lead["decision"] = json!("frontend_first");
+    *f.overrides.lock().await = json!({"lead":lead,"integration":{}});
+    f.send(resume(&q)).await?;
+    let v = f.wait_for("failed").await;
+    assert_eq!(
+        v["route"]["plan"]["nodes"]["backend"]["after"],
+        json!(["frontend", "gate.build"])
+    );
+    assert_eq!(v["route"]["authorized"], q["plan"]["digest"]);
+    assert_eq!(v["turns"][10]["role"], "integration");
+    assert_ne!(v["route"]["plan"]["digest"], q["plan"]["digest"]);
+    let mut c = f.app.session.lock().await.apps.current.clone().unwrap();
+    c.phase(Phase::Paused, "creator");
+    assert!(!c.can_switch());
+    Ok(())
+}
+
+#[tokio::test]
+async fn adaptive_policy_gates() -> Result<()> {
+    for mode in ["supervised", "collaborative", "fully_autonomous"] {
+        let mut products = Vec::new();
+        for (example, title, action, fields) in collections() {
+            let f = Fixture::new().await?;
+            let note = if example == "stock" {
+                "Help me track supplies in a storeroom"
+            } else {
+                "I want a reading journal"
+            };
+            let mut answers = collection_reply(example, title, action, fields);
+            answers["intake"] = json!({"goal":note,"facts":[]});
+            answers["market"] = json!({"substitute":"A spreadsheet","tradeoff":"Hard to browse on a phone","hypothesis":"Fast entry could save time."});
+            answers["research"] = json!({"hypothesis":"People revisit recent records","test":"Ask a reader to locate an older record."});
+            answers["product"]["assumptions"] = json!(["Only one person uses the collection."]);
+            let sketch = &mut answers["design"];
+            sketch["empty"] = json!("Your collection starts here");
+            sketch["error"] = json!("Could not load records. Try again.");
+            sketch["loading"] = json!("Loading records");
+            sketch["reason"] = json!("Group related fields and show recent records.");
+            *f.overrides.lock().await = answers;
+            f.app.session.lock().await.apps.adaptive = true;
+            let q=f.send(json!({"op":"plan","scope":"proposal","note":note,"autonomy":mode,"limit":1000000})).await?;
+            f.send(start(&q)).await?;
+            f.release.notify_one();
+            if mode == "supervised" {
+                for gate in ["requirements", "sketch"] {
+                    let v = f.wait_for("awaiting_approval").await;
+                    assert_eq!(v["gate"], gate);
+                    f.send(approve(&v)).await?;
+                }
+            }
+            if mode == "collaborative" {
+                let v = f.wait_for("awaiting_approval").await;
+                assert_eq!(v["gate"], "proposal");
+                f.send(approve(&v)).await?;
+            }
+            let ready = f.wait_for("blocked").await;
+            let mut op = command(&ready, "build_proposal");
+            op["source_only"] = json!(true);
+            let source = f.send(op).await?;
+            f.send(resume(&source)).await?;
+            if mode == "supervised" {
+                let v = f.wait_for("awaiting_approval").await;
+                assert_eq!(v["gate"], "architecture");
+                assert!(v["edit_subject"].is_null());
+                assert_eq!(f.calls.load(Ordering::SeqCst), 8);
+                f.send(approve(&v)).await?;
+            }
+            let v = f.wait_for("blocked").await;
+            assert_eq!(v["reason"], "candidate_generated");
+            assert_eq!(v["calls"], 11);
+            assert!(v["delivery"].is_null());
+            assert!(v["engineering"]["source_digest"].is_string());
+            let root = f
+                .dir
+                .join("candidates/apps")
+                .join(v["engineering"]["folder"].as_str().context("folder")?);
+            let sql = fs::read_to_string(root.join("source/server/migrations/001.sql"))?;
+            assert!(sql.contains(if example == "stock" {
+                "f3_number"
+            } else {
+                "f3_date"
+            }));
+            assert_eq!(
+                v["engineering"]["backend"]["rules"][2]["kind"],
+                if example == "stock" { "number" } else { "date" }
+            );
+            assert_eq!(
+                v["engineering"]["frontend"]["total"],
+                if example == "stock" { "f3" } else { "none" }
+            );
+            products.push((
+                q["plan"]["digest"].clone(),
+                v["engineering"]["source_digest"].clone(),
+            ));
+            if mode == "collaborative" && env::var("PERSONAL_DOCKER_TEST").as_deref() == Ok("1") {
+                for restart in [false, true] {
+                    exercise(&root, example, restart)?;
+                }
+            }
+        }
+        assert_ne!(products[0].0, products[1].0);
+        assert_ne!(products[0].1, products[1].1);
+    }
+    Ok(())
 }

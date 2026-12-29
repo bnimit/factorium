@@ -153,6 +153,9 @@ impl Plan {
         Ok(())
     }
 }
+pub fn policy_version() -> String {
+    crate::catalog::hash(POLICY)
+}
 pub fn compile(f: &Facts, proposal: Option<&Proposal>) -> Result<Plan, RouteError> {
     use Outcome::*;
     if !matches!(f.risk, Risk::Local | Risk::Migration)

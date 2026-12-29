@@ -488,6 +488,7 @@ impl Checkpoint {
             && self.pending.is_none()
             && self.ticket.is_none()
             && self.checks.repair.is_none()
+            && self.route.as_ref().is_none_or(|r| r.parent.is_none())
             && self.index() <= 6
     }
     // A completed proposal has passed its design gate, but has no authority
@@ -517,6 +518,7 @@ impl Checkpoint {
     fn edit_subject(&self) -> Option<String> {
         if self.phase == Phase::AwaitingApproval
             && self.checks.repair.is_none()
+            && self.route.as_ref().is_none_or(|r| r.parent.is_none())
             && self.index() <= 6
         {
             return self.decision().map(|d| d.0);
@@ -726,6 +728,21 @@ impl Engine {
                 view["role"] = json!(c.task())
             }
             view["route"] = json!(c.route);
+            if let Some(route) = &c.route {
+                view["route"]
+                    .as_object_mut()
+                    .expect("serialized route")
+                    .remove("facts");
+                view["route"]["options"]["prompts"] = json!(
+                    route
+                        .options
+                        .prompts
+                        .iter()
+                        .map(|(id, v)| (id, hash(v)))
+                        .collect::<std::collections::BTreeMap<_, _>>()
+                );
+                view["route"]["admission"] = json!({"gate":"G0","data_class":"fictional local","direct":c.direct,"version":route.version});
+            }
             if c.route.is_some() && matches!(c.phase, Phase::Ready | Phase::Accepted) {
                 view["delivery"] = json!(app_delivery::prepare(c).ok());
             }
@@ -894,6 +911,7 @@ impl Session {
                 c.phase(Phase::Stopped, "deadline");
             }
             if c.artifacts.iter().any(|v| matches!(v, Artifact::Legacy(_)))
+                || c.route.as_ref().is_some_and(|r| !r.current())
                 || c.prompt_version != discovery::version()
                 || c.engineering.as_ref().is_some_and(|e| !e.current())
             {
@@ -1112,14 +1130,19 @@ impl Session {
     fn bound(&self, c: &Checkpoint) -> Result<String> {
         let (_, rate) = self.connection.as_ref().context("connect")?;
         ensure!(rate.model == CLAUDE && rate.provider == "anthropic");
-        ensure!(c.direct == self.apps.direct && (c.route.is_none() || self.apps.adaptive));
+        ensure!(
+            c.direct == self.apps.direct
+                && c.route
+                    .as_ref()
+                    .is_none_or(|r| self.apps.adaptive && r.current())
+        );
         ensure!(c.model == rate.model && c.prompt_version == discovery::version());
         Ok(hash(serde_json::to_vec(&json!({
             "endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
-            "disclosure":self.apps.terms(c),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":c.schema,"plan":c.route.as_ref().map(|r|(&r.plan.digest,r.base,&r.parent)),"idea":c.note,"project":c.project,
+            "disclosure":self.apps.terms(c),"roles":ROLES,"assessment":app_checks::version(),"parent":c.checks.parent,"engineering":engineering::version(),"profile":c.schema,"plan":c.route.as_ref().map(|r|(&r.authorized,r.base,&r.parent)),"idea":c.note,"project":c.project,
             "run":c.id,"policy":c.policy.autonomy(),"scope":c.scope,"limit":c.limit,"repairs":c.repairs,
             "first_request":c.first_request,"correction":c.correction,"retention_days":self.ledger.history.days.min(7),
-            "checkout_limit":self.ledger.data.limit,"maximum":c.maximum,"calls":MAX_CALLS,"time":RUN_SECONDS,"per_call":CALL_SECONDS
+            "checkout_limit":self.ledger.data.limit,"maximum":c.maximum,"calls":MAX_CALLS,"time":RUN_SECONDS,"per_call":c.call_seconds()
         }))?))
     }
     fn coverage(&self, c: &Checkpoint) -> Result<(i64, i64)> {
@@ -1265,6 +1288,8 @@ impl Session {
             "expires":if resume{(created+TTL).min(c.deadline)}else{created+TTL},"real_cost":if self.apps.direct {maximum}else{0}});
         if let Some(r) = &c.route {
             v["plan"] = json!(r.plan);
+            v["call_seconds"] = json!(c.call_seconds());
+            v["required_seconds"] = json!(c.call_seconds() * budget_calls as u64 + c.probes());
         }
         if shortfall == 0 {
             c.first_request = body.as_ref().map(|b| (c.calls(), hash(b.to_string())));
@@ -1377,6 +1402,12 @@ impl Session {
                 correction,
             } => {
                 ensure!(self.apps.adaptive && matches!(scope, Scope::Proposal | Scope::Discovery));
+                use factorium_domain::adaptive::Risk;
+                ensure!(
+                    options.data_class == Some(Risk::Local)
+                        || (!self.apps.direct && options.data_class.is_none()),
+                    "confirm fictional local scope"
+                );
                 // Migration requires an accepted parent selected through Change.
                 ensure!(
                     !options.migration
@@ -1675,6 +1706,7 @@ impl Session {
 }
 
 struct Dispatch {
+    seconds: u64,
     run: String,
     effect: String,
     hold: String,
@@ -1780,6 +1812,7 @@ impl Session {
             sent: false,
         });
         let job = Dispatch {
+            seconds: c.call_seconds(),
             run: c.id.clone(),
             effect,
             hold,
@@ -1793,7 +1826,10 @@ impl Session {
     // settlement is an uncertain charge, even if transport never returned.
     fn mark_sent(&mut self, grant: &str, job: &Dispatch) -> Result<()> {
         let mut c = self.check_grant(grant)?;
-        ensure!(c.deadline.saturating_sub(self.apps.now()) >= CALL_SECONDS);
+        ensure!(
+            c.deadline.saturating_sub(self.apps.now()) >= job.seconds
+                && c.call_seconds() == job.seconds
+        );
         let p = c.pending.as_mut().context("no hold")?;
         ensure!(
             !p.sent
@@ -2044,7 +2080,7 @@ async fn drive(app: Arc<App>, grant: String) -> Result<()> {
             // As in the module driver, start transport under the same stop fence.
             // Release the session lock before awaiting any network progress.
             let future = tokio::time::timeout(
-                Duration::from_secs(CALL_SECONDS),
+                Duration::from_secs(job.seconds),
                 job.provider.sandbox_turn(job.body.clone()),
             );
             tokio::pin!(future);

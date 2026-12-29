@@ -133,8 +133,25 @@ pub(super) fn admission(
     rate: i64,
     available: i64,
 ) -> Value {
+    timed_admission(
+        calls,
+        used,
+        seconds,
+        rate,
+        available,
+        CALL_SECONDS * calls as u64,
+    )
+}
+fn timed_admission(
+    calls: usize,
+    used: usize,
+    seconds: u64,
+    rate: i64,
+    available: i64,
+    required: u64,
+) -> Value {
     let left = MAX_CALLS.saturating_sub(used);
-    let short_seconds = (CALL_SECONDS * calls as u64).saturating_sub(seconds);
+    let short_seconds = required.saturating_sub(seconds);
     let short_micros = (rate * calls as i64 - available.max(0)).max(0);
     json!({"calls_needed":calls,"calls_left":left,"short_seconds":short_seconds,"short_micros":short_micros,"allowed":calls<=left && short_seconds==0 && short_micros==0})
 }
@@ -174,12 +191,13 @@ impl Checkpoint {
         })
     }
     pub(super) fn probes(&self) -> u64 {
+        let repeat = 120 * u64::from(self.route.is_some() && self.repair_calls() > 0);
         if self.route.as_ref().is_some_and(|r| {
             r.plan.nodes.contains_key("tool.checks") && !r.state.done.contains_key("tool.checks")
         }) {
-            120
+            120 + repeat
         } else {
-            0
+            repeat
         }
     }
 }
@@ -198,12 +216,13 @@ impl Session {
                 .min(c.started + self.ledger.history.days.min(7) * 86400)
                 .saturating_sub(now),
         );
-        let mut status = admission(
+        let mut status = timed_admission(
             c.obligations(),
             c.stage_calls(),
-            seconds.saturating_sub(c.probes()),
+            seconds,
             tariff(CLAUDE).ok()?.maximum().ok()?,
             available,
+            c.probes() + c.call_seconds() * c.obligations() as u64,
         );
         if self.ledger.billing_blocked() || (c.route.is_some() && !self.apps.adaptive) {
             status["allowed"] = json!(false)

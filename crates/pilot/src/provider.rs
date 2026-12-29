@@ -642,6 +642,10 @@ mod adaptive_contract_tests {
                 &serde_json::from_str(req["messages"][0]["content"].as_str().unwrap()).unwrap(),
             );
             assert!(validate(&a, &reply.to_string()).is_ok(), "{id}");
+            let mut invented = reply.clone();
+            invented["evidence"] = json!(["fake"]);
+            assert!(validate(&a, &invented.to_string()).is_err());
+            assert!(reply["evidence"].is_array());
             reply["subject"] = json!("stale");
             assert!(validate(&a, &reply.to_string()).is_err());
             assert!(validate(&a, "{}").is_err());

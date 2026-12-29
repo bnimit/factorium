@@ -164,6 +164,8 @@ export type AppRun = {
   deadline: number;
 };
 type Quote = {
+  required_seconds?: number;
+  call_seconds?: number;
   plan?: Plan;
   from_proposal?: boolean;
   recover?: boolean;
@@ -674,6 +676,7 @@ export function AppDecisions({
     [scope, setScope] = useState(r.adaptive_enabled ? "proposal" : "verify");
   const [prompts, setPrompts] = useState<Record<string, string>>({});
   const [performance, measure] = useState(false);
+  const [confirmed, confirmLocal] = useState("");
   const [copy, chooseCopy] = useState(false);
   const badPrompt = Object.values(prompts).some(
     (v) => !v.trim() || new TextEncoder().encode(v).length > 480,
@@ -853,6 +856,13 @@ export function AppDecisions({
         {money(quote.dispatch_maximum ?? quote.maximum)} maximum{" "}
         {fixture ? "(simulated)" : ""}
       </p>
+      {quote.required_seconds != null && (
+        <p>
+          {quote.required_seconds} seconds reserved for work ·{" "}
+          {quote.call_seconds} seconds per call. Local verification reserves two
+          minutes per pass.
+        </p>
+      )}
       {quote.plan && (
         <p>
           Plan {quote.plan.digest.slice(0, 10)} ·{" "}
@@ -1413,6 +1423,12 @@ export function AppDecisions({
               </p>
             )}
             {reasons[r.reason] && <p>{reasons[r.reason]}</p>}
+            {r.route && r.gate === "architecture" && (
+              <p>
+                The approved design is frozen. Reject this build to start a
+                revised proposal.
+              </p>
+            )}
             {r.turns?.map(
               (entry, i) =>
                 entry.issue && (
@@ -1638,6 +1654,19 @@ export function AppDecisions({
                   before settlement. The next stage needs a fresh balance check
                   and approval. Unused reservations stay unspent.
                 </p>
+                {!fixture && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!note && confirmed === note}
+                      onChange={(e) =>
+                        confirmLocal(e.target.checked ? note : "")
+                      }
+                    />{" "}
+                    I confirm this is a fictional local collection with no
+                    secrets or sensitive data.
+                  </label>
+                )}
                 <PromptEditor values={prompts} set={setPrompts} />
                 {badPrompt && (
                   <p role="alert">
@@ -1711,7 +1740,13 @@ export function AppDecisions({
                 </select>
               )}
               <button
-                disabled={!canAsk || !note.trim() || launched || badPrompt}
+                disabled={
+                  !canAsk ||
+                  !note.trim() ||
+                  launched ||
+                  badPrompt ||
+                  (r.adaptive_enabled && !fixture && confirmed !== note)
+                }
                 className="primary"
                 onClick={() =>
                   command(
@@ -1726,6 +1761,10 @@ export function AppDecisions({
                               prompts,
                               copy,
                               performance,
+                              data_class:
+                                fixture || confirmed === note
+                                  ? "local"
+                                  : "unknown",
                               repair: repairs === 1,
                             },
                           }
@@ -1883,6 +1922,7 @@ export function AppDecisions({
                           </button>
                         )}
                         {!quote &&
+                          (!r.route || !!r.edit_subject) &&
                           r.gate !== "repair" &&
                           r.gate !== "release" && (
                             <>

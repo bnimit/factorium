@@ -8,6 +8,7 @@ pub(super) const VERSION: &str = "app_run.v2";
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Options {
+    pub data_class: Option<Risk>,
     pub repair: bool,
     pub performance: bool,
     pub copy: bool,
@@ -17,13 +18,44 @@ pub(crate) struct Options {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Route {
     pub plan: Plan,
+    #[serde(default)]
+    pub authorized: String,
+    #[serde(default)]
+    facts: Option<Facts>,
+    #[serde(default)]
+    pub version: String,
     pub state: Snapshot,
     pub options: Options,
     pub base: usize,
     pub parent: Option<String>,
     pub outputs: std::collections::BTreeMap<String, Value>,
 }
+fn revision(o: &Options) -> String {
+    hash(
+        json!([
+            factorium_domain::adaptive::policy_version(),
+            specialists::version(),
+            discovery::version(),
+            engineering::version(),
+            app_checks::version(),
+            o
+        ])
+        .to_string(),
+    )
+}
 impl Route {
+    pub fn current(&self) -> bool {
+        let Some(f) = &self.facts else { return false };
+        let refinement = self
+            .outputs
+            .get("lead")
+            .filter(|v| v["decision"] == "frontend_first")
+            .map(|_| factorium_domain::adaptive::Proposal::order("frontend", "backend"));
+        self.version == revision(&self.options)
+            && compile(f, None).is_ok_and(|p| p.digest == self.authorized)
+            && compile(f, refinement.as_ref()).is_ok_and(|p| p == self.plan)
+    }
+
     pub fn next(&self) -> Option<String> {
         schedule::ready(&self.plan, &self.state)
             .into_iter()
@@ -73,6 +105,9 @@ impl Checkpoint {
             .collect();
         let plan = compile(&facts, None).map_err(|_| anyhow::anyhow!("route admission"))?;
         let mut route = Route {
+            version: revision(&o),
+            authorized: plan.digest.clone(),
+            facts: Some(facts),
             plan,
             state: Snapshot::default(),
             options: o,
@@ -81,6 +116,7 @@ impl Checkpoint {
             outputs: Default::default(),
         };
         if let Some(before) = &self.route {
+            ensure!(before.current());
             ensure!(
                 (self.proposal_ticket().is_some() && matches!(scope, Scope::Verify | Scope::Build)
                     || self.scope == Scope::Discovery && scope == Scope::Proposal)
@@ -95,6 +131,13 @@ impl Checkpoint {
         self.schema = VERSION.into();
         self.route = Some(route);
         Ok(())
+    }
+    pub(super) fn call_seconds(&self) -> u64 {
+        if self.route.is_some() && self.repairs == 1 {
+            25
+        } else {
+            CALL_SECONDS
+        }
     }
     pub(super) fn stage_calls(&self) -> usize {
         self.calls()
@@ -114,8 +157,14 @@ impl Checkpoint {
             extras: self.corrections_left() + self.repair_calls(),
             funds: i64::MAX,
         };
-        let quote = schedule::forecast(&r.plan, &r.state, &rates)
-            .map_err(|e| anyhow::anyhow!("route blocked {e:?}"))?;
+        let quote = schedule::forecast_stage(
+            &r.plan,
+            &r.state,
+            &rates,
+            self.call_seconds(),
+            self.repair_calls() > 0,
+        )
+        .map_err(|e| anyhow::anyhow!("route blocked {e:?}"))?;
         ensure!(self.calls() + quote.calls <= 26);
         Ok((quote.maximum, (quote.maximum - available).max(0)))
     }
@@ -192,6 +241,19 @@ impl Checkpoint {
         let block = report.decision == Decision::Block;
         let route = self.route.as_mut().context("route")?;
         ensure!(route.state.pending.as_deref() == Some(task));
+        if report.decision == Decision::FrontendFirst {
+            ensure!(task == "lead");
+            let order = factorium_domain::adaptive::Proposal::order("frontend", "backend");
+            let refined =
+                compile(route.facts.as_ref().context("facts")?, Some(&order)).map_err(|_| {
+                    ReplyIssue::new("decision", "Use only an approved branch ordering.")
+                })?;
+            ensure!(
+                refined.roles == route.plan.roles
+                    && refined.nodes.keys().eq(route.plan.nodes.keys())
+            );
+            route.plan = refined;
+        }
         route.outputs.insert(task.into(), json!(report));
         Ok(block)
     }
@@ -244,6 +306,7 @@ impl Checkpoint {
 impl Checkpoint {
     pub(super) fn revise_route(&mut self, now: u64) -> Result<()> {
         if let Some(old) = self.route.take() {
+            ensure!(old.current());
             ensure!(old.parent.is_none());
             self.enable_route(self.scope, old.options)?;
             let r = self.route.as_mut().context("plan")?;
@@ -280,6 +343,9 @@ impl Checkpoint {
         let plan = compile(&facts, None).map_err(|_| anyhow::anyhow!("follow-up"))?;
         self.schema = VERSION.into();
         self.route = Some(Route {
+            version: revision(&Options::default()),
+            authorized: plan.digest.clone(),
+            facts: Some(facts),
             plan,
             state: Snapshot::default(),
             options: Options::default(),

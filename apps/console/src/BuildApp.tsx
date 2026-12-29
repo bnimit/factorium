@@ -157,6 +157,21 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
               ? " · Local rendering overlaps the service request"
               : ""}
           </strong>
+          {r.route.admission && (
+            <details>
+              <summary>G0 · Local admission and plan</summary>
+              <p>
+                {r.route.admission.data_class} · revision{" "}
+                {r.route.admission.version.slice(0, 12)}
+              </p>
+              <p>
+                Approved plan {r.route.authorized?.slice(0, 12)} · current{" "}
+                {r.route.plan.digest.slice(0, 12)}.{" "}
+                {r.route.outputs.lead?.decision === "frontend_first" &&
+                  "The lead ordered frontend before backend. Scope, price and reviewers are unchanged."}
+              </p>
+            </details>
+          )}
           <SpecialistMap view={localProjection(r, r.route, evidence)} />
         </>
       ) : (

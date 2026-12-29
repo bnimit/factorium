@@ -1077,24 +1077,48 @@ export async function adaptiveMap(browser, url) {
     route: {
       base: 0,
       options: {},
-      outputs: {},
+      outputs: {
+        lead: {
+          summary: "Use a local collection",
+          steps: ["AC1 Save a record"],
+          decision: "proceed",
+        },
+      },
       plan: {
         digest: "abc",
         roles: {
+          lead: { selected: true, reason: "Plan" },
+          integration: { selected: true, reason: "Separate assignment" },
           automation: { selected: true, reason: "Candidate review" },
           review: { selected: true, reason: "Independent review" },
         },
         nodes: {
-          automation: { role: "automation", after: [], phase: 11 },
+          lead: { role: "lead", after: [], phase: 8 },
+          integration: { role: "integration", after: ["lead"], phase: 9 },
+          automation: { role: "automation", after: ["lead"], phase: 11 },
           review: { role: "review", after: [], phase: 11 },
         },
       },
       state: {
-        done: {},
+        done: { lead: "plan", integration: "independent" },
         events: [
           {
-            task: "automation",
+            task: "lead",
             at: 1,
+            state: "complete",
+            reference: "plan",
+            micros: 0,
+          },
+          {
+            task: "automation",
+            at: 4,
+            state: "claimed",
+            reference: "qa1",
+            micros: 0,
+          },
+          {
+            task: "automation",
+            at: 12,
             state: "invalid",
             reference: "failed",
             micros: 8000,
@@ -1129,6 +1153,18 @@ export async function adaptiveMap(browser, url) {
     assert.equal(await map.locator('[data-agent="integration"]').count(), 1);
     await page.getByText(/2 calls needed, 1 left/).waitFor();
     assert.equal(await page.getByText("Review recovery cost").count(), 0);
+    await map.locator('[data-agent="automation"]').press("Enter");
+    assert.equal(
+      await map
+        .locator('[data-handoff="integration-automation"]')
+        .getAttribute("class"),
+      "sm-out",
+    );
+    assert.match(await map.locator(".sm-proof").innerText(), /8s in service/);
+    assert.match(await map.locator(".sm-proof").innerText(), /3s waiting/);
+    await map.locator('[data-agent="lead"]').press("Enter");
+    await map.getByText("AC1 Save a record", { exact: true }).waitFor();
+    await map.getByRole("button", { name: /Copy .* evidence/ }).waitFor();
     await map.locator('[data-agent="automation"]').press("Enter");
     await map
       .getByText(/No change/)
