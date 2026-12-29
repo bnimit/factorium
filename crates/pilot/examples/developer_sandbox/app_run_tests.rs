@@ -1,0 +1,593 @@
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::Notify;
+
+struct Fixture {
+    dir: PathBuf,
+    app: Arc<App>,
+    calls: Arc<AtomicUsize>,
+    requests: Arc<Mutex<Vec<Value>>>,
+    release: Arc<Notify>,
+    port: u16,
+    server: tokio::task::JoinHandle<()>,
+}
+fn setup(dir: &std::path::Path, port: u16) -> Result<Arc<App>> {
+    let mut s = Session::new(Ledger::open(dir)?);
+    s.enable_app_fixture(port)?;
+    Ok(Arc::new(App {
+        session: Mutex::new(s),
+        token: nonce(),
+        worker: LOCAL.into(),
+        origin: String::new(),
+    }))
+}
+impl Fixture {
+    async fn new() -> Result<Self> {
+        let dir = env::temp_dir().join(nonce());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(Notify::new());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let count = calls.clone();
+        let wait = release.clone();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let observed = requests.clone();
+        let endpoint = move |Json(body): Json<Value>| {
+            let observed = observed.clone();
+            let count = count.clone();
+            let wait = wait.clone();
+            async move {
+                let index = count.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(body["model"], CLAUDE);
+                observed.lock().await.push(body);
+                if index == 0 {
+                    wait.notified().await;
+                }
+                app_run::fixture_response()
+            }
+        };
+        let router = Router::new().route("/v1/messages", post(endpoint));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Ok(Self {
+            app: setup(&dir, port)?,
+            dir,
+            port,
+            calls,
+            requests,
+            release,
+            server,
+        })
+    }
+    async fn restart(&mut self) -> Result<()> {
+        for _ in 0..100 {
+            if Arc::strong_count(&self.app) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let old = Arc::get_mut(&mut self.app).context("worker still active")?;
+        let temp = env::temp_dir().join(nonce());
+        old.session = Mutex::new(Session::new(Ledger::open(&temp)?));
+        self.app = setup(&self.dir, self.port)?;
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+    async fn send(&self, mut control: Value) -> Result<Value> {
+        if control.get("operation").is_none() {
+            control["operation"] = json!(nonce());
+        }
+        let command = serde_json::from_value(json!({"action":"app_run","control":control}))?;
+        dispatch(self.app.clone(), command)
+            .await
+            .map(|r| r.0)
+            .map_err(|(_status, e)| anyhow::anyhow!(e))
+    }
+    async fn status(&self) -> Value {
+        dispatch(self.app.clone(), Command::Status).await.unwrap().0["app_run"].clone()
+    }
+    async fn wait_for(&self, state: &str) -> Value {
+        for _ in 0..350 {
+            let v = self.status().await;
+            if v["state"] == state {
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("wanted {state}, saw {}", self.status().await["state"])
+    }
+    async fn preview(&self, scope: &str) -> Result<Value> {
+        self.send(json!({"op":"preview","note":"Keep a fictional garden diary","scope":scope,"limit":1000000})).await
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+fn start(q: &Value) -> Value {
+    json!({"op":"start","quote":q["id"],"run":q["run"],"revision":q["revision"],"operation":nonce()})
+}
+
+#[tokio::test]
+async fn app_run_admission() -> Result<()> {
+    let f = Fixture::new().await?;
+    f.app.session.lock().await.ledger.limit(606719)?;
+    let denied = f.preview("full").await?;
+    assert_eq!(denied["shortfall"], 1);
+    assert!(denied["id"].is_null());
+    let q = f.preview("discovery").await?;
+    assert_eq!(q["maximum"], 303360);
+    assert_eq!(q["autonomy"], "collaborative");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    assert!(
+        dispatch(
+            f.app.clone(),
+            Command::Approve {
+                id: q["id"].as_str().unwrap().into()
+            }
+        )
+        .await
+        .is_err()
+    );
+    let q = f.preview("discovery").await?;
+    let s = start(&q);
+    f.send(s.clone()).await?;
+    assert!(f.send(s).await.is_err());
+    f.release.notify_one();
+    let result = f.wait_for("paused").await;
+    assert_eq!(result["reason"], "segment_complete");
+    assert_eq!(result["calls"], 5);
+    assert_eq!(result["spent"], 16500);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_recovery() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let q = f.preview("full").await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let before = f.wait_for("awaiting_approval").await;
+    assert_eq!(before["calls"], 6);
+    f.restart().await?;
+    let after = f.status().await;
+    assert_eq!(after["state"], "paused");
+    assert_eq!(after["run"], before["run"]);
+    assert_eq!(after["calls"], 6);
+    assert!(after["cursor"].as_u64() > before["cursor"].as_u64());
+    assert_eq!(after["deadline"], before["deadline"]);
+    assert!(f.send(start(&q)).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    Ok(())
+}
+
+impl Fixture {
+    async fn claim(&self, sent: bool) -> Result<(String, Dispatch)> {
+        let q = self.preview("full").await?;
+        let grant = q["id"].as_str().unwrap().to_owned();
+        let mut s = self.app.session.lock().await;
+        s.app_command(serde_json::from_value(start(&q))?)?;
+        let job = s.reserve_app(&grant)?;
+        if sent {
+            s.mark_sent(&grant, &job)?;
+        }
+        Ok((grant, job))
+    }
+    async fn pending(&self, target: bool) -> Result<Value> {
+        for _ in 0..300 {
+            let v = self.status().await;
+            if v["in_flight"] == target && self.calls.load(Ordering::SeqCst) > 0 {
+                return Ok(v);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        anyhow::bail!("unexpected dispatch count or hold")
+    }
+}
+
+fn command(v: &Value, op: &str) -> Value {
+    json!({"op":op,"run":v["run"],"revision":v["revision"],"operation":nonce()})
+}
+fn approve(v: &Value) -> Value {
+    let mut a = command(v, "decide");
+    a["decision"] = v["decision"].clone();
+    a["choice"] = json!("approve");
+    a
+}
+fn continuation(v: &Value) -> Value {
+    let mut a = command(v, "requote");
+    a["scope"] = json!("full");
+    a
+}
+fn resume(q: &Value) -> Value {
+    let mut a = start(q);
+    a["op"] = json!("resume");
+    a
+}
+fn reply() -> SandboxReply {
+    SandboxReply {
+        request_id: Some("req_same".into()),
+        http: Some(200),
+        answer: Some(json!({"summary":"Fictional result"}).to_string()),
+        usage: Some(factorium_pilot::provider::sandbox::Meter {
+            input: 100,
+            output: 200,
+            micros: 3300,
+        }),
+        ..Default::default()
+    }
+}
+#[tokio::test]
+async fn app_run_cross_profile_and_concurrent_tabs() -> Result<()> {
+    let f = Fixture::new().await?;
+    let legacy = || Command::Preview {
+        role: "intake".into(),
+        note: "Grow flowers".into(),
+        source: String::new(),
+    };
+    let old = dispatch(f.app.clone(), legacy()).await.unwrap().0;
+    let q = f.preview("full").await?;
+    assert!(
+        dispatch(
+            f.app.clone(),
+            Command::Approve {
+                id: old["id"].as_str().unwrap().into()
+            }
+        )
+        .await
+        .is_err()
+    );
+    let mut incompatible = start(&q);
+    incompatible["quote"] = old["id"].clone();
+    assert!(f.send(incompatible).await.is_err());
+    let q = f.preview("full").await?;
+    let _ = dispatch(f.app.clone(), legacy()).await.unwrap();
+    assert!(f.send(start(&q)).await.is_err());
+    let q = f.preview("full").await?;
+    let (a, b) = tokio::join!(f.send(start(&q)), f.send(start(&q)));
+    assert_ne!(a.is_ok(), b.is_ok());
+    f.pending(true).await?;
+    assert!(dispatch(f.app.clone(), legacy()).await.is_err());
+    assert!(
+        dispatch(
+            f.app.clone(),
+            Command::PersonalPreview {
+                note: "Other".into()
+            }
+        )
+        .await
+        .is_err()
+    );
+    let stop = command(&q, "stop");
+    f.send(stop.clone()).await?;
+    assert!(f.send(stop).await.is_err());
+    f.release.notify_one();
+    let ended = f.pending(false).await?;
+    assert_eq!(ended["state"], "stopped");
+    assert_eq!(ended["spent"], 3300);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    let s = f.app.session.lock().await;
+    let c = s.apps.current.as_ref().unwrap();
+    assert!(c.summaries.is_empty() && c.receipts[0].late);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_expiry_key_rotation_and_binding() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = f.preview("full").await?;
+    f.app.session.lock().await.apps.offset = 300;
+    assert!(f.send(start(&q)).await.is_err());
+    let q = f.preview("full").await?;
+    f.send(json!({"op":"reconnect"})).await?;
+    assert!(f.send(start(&q)).await.is_err());
+    let q = f.preview("full").await?;
+    f.app
+        .session
+        .lock()
+        .await
+        .apps
+        .quote
+        .as_mut()
+        .unwrap()
+        .run
+        .note
+        .push('!');
+    assert!(f.send(start(&q)).await.is_err());
+    assert!(f.send(json!({"op":"preview","note":"Tiny app","limit":1000000,"scope":"full","skip_review":true})).await.is_err());
+    let mut q = f.preview("full").await?;
+    f.app.session.lock().await.ledger.limit(606719)?;
+    assert!(f.send(start(&q)).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    q = f.preview("discovery").await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let stopped = f.wait_for("paused").await;
+    let quote = f.send(continuation(&stopped)).await?;
+    f.app.session.lock().await.apps.offset += 601;
+    assert!(f.send(resume(&quote)).await.is_err());
+    assert_eq!(f.status().await["reason"], "deadline");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_segment_and_decision_fencing() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q=f.send(json!({"op":"preview","note":"Fictional diary","scope":"discovery","limit":404659,"autonomy":"supervised"})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let v = f.wait_for("paused").await;
+    assert!(v["decision"].is_null());
+    let q = f.send(continuation(&v)).await?;
+    assert_eq!(q["maximum"], 303360);
+    assert_eq!(q["body"]["system"], format!("{PROMPT} design"));
+    assert!(f.send(start(&q)).await.is_err());
+    let q = f.send(continuation(&v)).await?;
+    let ready = f.send(resume(&q)).await?;
+    assert_eq!(ready["deadline"], v["deadline"]);
+    assert_eq!(ready["gate"], "requirements");
+    assert_eq!(ready["spent"], 16500);
+    let mut wrong = approve(&ready);
+    wrong["decision"] = json!(nonce());
+    assert!(f.send(wrong).await.is_err());
+    let decision = approve(&ready);
+    f.send(decision.clone()).await?;
+    assert!(f.send(decision.clone()).await.is_err());
+    let design = f.wait_for("awaiting_approval").await;
+    assert_eq!(design["gate"], "sketch");
+    assert_eq!(f.requests.lock().await[5], q["body"]);
+    let mut stale = decision;
+    stale["revision"] = design["revision"].clone();
+    stale["operation"] = json!(nonce());
+    assert!(f.send(stale).await.is_err());
+    let paused = f.send(command(&design, "pause")).await?;
+    let mut switch = command(&paused, "switch");
+    switch["autonomy"] = json!("collaborative");
+    let switched = f.send(switch).await?;
+    let q = f.send(continuation(&switched)).await?;
+    let combined = f.send(resume(&q)).await?;
+    assert_eq!(combined["gate"], "proposal");
+    let done = f.send(approve(&combined)).await?;
+    assert_eq!(done["reason"], "rehearsal_complete");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_crash_boundaries_and_legacy_migration() -> Result<()> {
+    for sent in [false, true] {
+        let mut f = Fixture::new().await?;
+        f.app.session.lock().await.ledger.limit(900000)?;
+        assert!(!fs::read_to_string(f.dir.join("balance.json"))?.contains("app_runs"));
+        f.restart().await?;
+        let (_, job) = f.claim(sent).await?;
+        let bytes = fs::read_to_string(f.dir.join("balance.json"))?;
+        assert!(!bytes.contains("fictional garden") && !bytes.contains(PROMPT));
+        f.restart().await?;
+        let v = f.status().await;
+        assert_eq!(v["run"], job.run);
+        assert_eq!(v["calls"], usize::from(sent));
+        assert_eq!(v["state"], if sent { "failed" } else { "paused" });
+        assert_eq!(
+            f.app.session.lock().await.ledger.data.held,
+            if sent { 60672 } else { 0 }
+        );
+        assert!(f.send(continuation(&v)).await.is_err());
+        f.send(json!({"op":"reconnect"})).await?;
+        if sent {
+            assert!(f.send(continuation(&v)).await.is_err());
+            assert!(f.preview("full").await.is_err());
+            assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+        } else {
+            let q = f.send(continuation(&v)).await?;
+            f.send(resume(&q)).await?;
+            f.release.notify_one();
+            f.wait_for("awaiting_approval").await;
+            assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_stale_worker_and_duplicate_receipt() -> Result<()> {
+    let f = Fixture::new().await?;
+    let (grant, old) = f.claim(true).await?;
+    let mut s = f.app.session.lock().await;
+    s.settle_app(&old, Some(reply()))?;
+    let new = s.reserve_app(&grant)?;
+    s.mark_sent(&grant, &new)?;
+    assert!(s.mark_sent(&grant, &new).is_err());
+    assert!(s.settle_app(&old, Some(reply())).is_err());
+    assert_eq!(s.ledger.data.hold_id, new.hold);
+    s.settle_app(&new, Some(reply()))?;
+    assert!(s.reserve_app(&grant).is_err());
+    assert_eq!(s.ledger.data.spent, 3300);
+    assert_eq!(s.ledger.data.held, 60672);
+    let c = s.apps.current.as_ref().unwrap();
+    assert_eq!(c.summaries.len(), 1);
+    assert_eq!(c.reason, "unconfirmed_dispatch");
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_new_billing_conflict_blocks_next_send() -> Result<()> {
+    let f = Fixture::new().await?;
+    let (grant, job) = f.claim(true).await?;
+    let mut s = f.app.session.lock().await;
+    s.settle_app(&job, Some(reply()))?;
+    let time = s.status()["balance"]["history"][0]["time"].clone();
+    fs::write(
+        f.dir.join("billing-report.json"),
+        json!([{"request_id":"req_same","time":time,"model":CLAUDE,"input":100,"output":201}])
+            .to_string(),
+    )?;
+    assert!(s.reserve_app(&grant).is_err());
+    assert_eq!(s.apps.current.as_ref().unwrap().reason, "billing_conflict");
+    assert!(s.ledger.billing_blocked());
+    assert_eq!(s.ledger.data.held, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_disconnect_retention_and_deletion() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let q = f.preview("full").await?;
+    f.send(start(&q)).await?;
+    f.pending(true).await?;
+    let _ = dispatch(f.app.clone(), Command::Disconnect).await.unwrap();
+    assert!(f.send(json!({"op":"reconnect"})).await.is_err());
+    f.release.notify_one();
+    let v = f.pending(false).await?;
+    assert_eq!(v["reason"], "late_result");
+    f.send(json!({"op":"reconnect"})).await?;
+    let q2 = f.preview("full").await?;
+    assert_ne!(q2["run"], q["run"]);
+    f.send(start(&q2)).await?;
+    let current = f.wait_for("awaiting_approval").await;
+    assert_ne!(current["project"], v["project"]);
+    f.send(command(&v, "delete")).await?;
+    f.restart().await?;
+    let restored = f.status().await;
+    assert_eq!(restored["run"], q2["run"]);
+    assert_eq!(restored["history"].as_array().unwrap().len(), 1);
+    f.app.session.lock().await.apps.offset = 7 * 86400;
+    assert_eq!(f.status().await["state"], "idle");
+    let s = f.app.session.lock().await;
+    assert!(s.ledger.data.app_runs.is_empty());
+    assert_eq!(s.ledger.data.spent, 23100);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_restart_rejects_clock_rollback() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    f.app.session.lock().await.apps.offset = 500;
+    let (_, job) = f.claim(false).await?;
+    f.restart().await?;
+    let v = f.status().await;
+    assert_eq!(v["run"], job.run);
+    assert_eq!(v["reason"], "deadline");
+    assert_eq!(f.app.session.lock().await.ledger.data.held, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_maximum_and_checkpoint_settle_together() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let (_, job) = f.claim(true).await?;
+    f.restart().await?;
+    let count = || Command::CountMaximum {
+        hold_id: job.hold.clone(),
+    };
+    let _ = dispatch(f.app.clone(), count()).await.unwrap();
+    assert!(dispatch(f.app.clone(), count()).await.is_err());
+    f.restart().await?;
+    let v = f.status().await;
+    assert_eq!(v["spent"], 60672);
+    assert_eq!(v["history"][0]["spent"], 60672);
+    let s = f.app.session.lock().await;
+    assert_eq!(s.ledger.data.spent, 60672);
+    assert_eq!(s.ledger.data.held, 0);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_stop_before_dispatch_refunds_only_unsent_intent() -> Result<()> {
+    let f = Fixture::new().await?;
+    let (grant, job) = f.claim(false).await?;
+    let v = f.status().await;
+    f.send(command(&v, "stop")).await?;
+    let mut s = f.app.session.lock().await;
+    assert!(s.mark_sent(&grant, &job).is_err());
+    s.settle_app(&job, None)?;
+    assert_eq!(s.ledger.data.held, 0);
+    assert_eq!(s.ledger.data.spent, 0);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_pause_completes_active_call_and_preserves_cursor() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let q = f.preview("full").await?;
+    f.send(start(&q)).await?;
+    let pending = f.pending(true).await?;
+    f.send(command(&pending, "pause")).await?;
+    f.release.notify_one();
+    let v = f.pending(false).await?;
+    assert_eq!(v["state"], "paused");
+    assert_eq!(v["spent"], 3300);
+    assert_eq!(v["calls"], 1);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    f.restart().await?;
+    let after = f.status().await;
+    assert!(after["cursor"].as_u64() > v["cursor"].as_u64());
+    f.send(json!({"op":"reconnect"})).await?;
+    let quote = f.send(continuation(&after)).await?;
+    assert_eq!(quote["calls"], 9);
+    assert_eq!(quote["body"]["system"], format!("{PROMPT} market"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_autonomous_rehearsal_is_terminal() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q=f.send(json!({"op":"preview","note":"Fictional diary","scope":"full","repairs":1,"limit":1000000,"autonomy":"fully_autonomous"})).await?;
+    assert_eq!(q["maximum"], 788736);
+    assert_eq!(q["calls"], 13);
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let v = f.wait_for("blocked").await;
+    assert_eq!(v["reason"], "rehearsal_complete");
+    assert!(v["role"].is_null());
+    assert_eq!(v["next_action"], "inspect");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_retention_limit_and_corrupt_checkpoint() -> Result<()> {
+    let f = Fixture::new().await?;
+    let mut s = f.app.session.lock().await;
+    s.ledger.history.days = 1;
+    for i in 0..=KEEP {
+        let mut c = Checkpoint::fresh("Fictional diary".into(), 1_000_000, Autonomy::Collaborative);
+        c.started = s.apps.now();
+        c.deadline = c.started + 600;
+        c.expires = c.started + 7 * 86400;
+        c.phase(Phase::Stopped, "creator");
+        s.save_app(c)?;
+        s.apps.offset = i as u64 + 1;
+    }
+    assert_eq!(s.ledger.data.app_runs.len(), KEEP);
+    let head = s.ledger.data.app_head.clone().unwrap();
+    let sealed = s.ledger.data.app_runs.get_mut(&head).unwrap();
+    sealed[0] ^= 1;
+    assert!(read(&s.ledger, &head).is_err());
+    s.ledger.data.app_runs.get_mut(&head).unwrap()[0] ^= 1;
+    s.apps.offset += 86400;
+    s.expire_app()?;
+    assert!(s.ledger.data.app_runs.is_empty());
+    assert!(s.apps.current.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_rejects_disabled_profile_and_real_keys() -> Result<()> {
+    let f = Fixture::new().await?;
+    let connect = Command::Connect {
+        model: CLAUDE.into(),
+        key: "sk-ant-fake-key-for-sandbox".into(),
+        limit: 1_000_000,
+    };
+    assert!(dispatch(f.app.clone(), connect).await.is_err());
+    f.app.session.lock().await.apps = Engine::default();
+    assert!(f.preview("full").await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}

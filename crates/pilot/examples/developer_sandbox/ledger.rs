@@ -64,6 +64,13 @@ pub struct Balance {
     history: Vec<Entry>,
     #[serde(default)]
     billing: Vec<billing::Check>,
+    // Legacy balances migrate lazily. The ciphertext and charge share one rename.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) app_runs: std::collections::BTreeMap<String, Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) app_head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) app_epoch: Option<u32>,
 }
 
 pub struct Ledger {
@@ -105,6 +112,9 @@ impl Ledger {
                 reported: 0,
                 history: vec![],
                 billing: vec![],
+                app_runs: Default::default(),
+                app_head: None,
+                app_epoch: None,
             },
             Err(e) => return Err(e.into()),
         };
@@ -154,7 +164,7 @@ impl Ledger {
         }
         Ok(ledger)
     }
-    fn save(&mut self, next: Balance) -> Result<()> {
+    pub(super) fn save(&mut self, next: Balance) -> Result<()> {
         let path = self.dir.join(format!(".{}.tmp", nonce()));
         let mut file = File::options()
             .create_new(true)
@@ -199,6 +209,15 @@ impl Ledger {
         Ok(self.data.hold_id.clone())
     }
     fn reserve(&mut self, max: i64, role: &str, model: &str, effect: Option<String>) -> Result<()> {
+        self.save(self.prepare_hold(max, role, model, effect)?)
+    }
+    pub(super) fn prepare_hold(
+        &self,
+        max: i64,
+        role: &str,
+        model: &str,
+        effect: Option<String>,
+    ) -> Result<Balance> {
         ensure!(
             !self.billing_blocked()
                 && self.data.held == 0
@@ -213,7 +232,7 @@ impl Ledger {
             effect,
             ..Entry::pending(role, model, max)?
         });
-        self.save(Balance {
+        Ok(Balance {
             history,
             current_format: true,
             held: max,
@@ -252,6 +271,13 @@ impl Ledger {
         self.record_result(reply, None)
     }
     fn record_result(&mut self, reply: &SandboxReply, issue: Option<&OutputProblem>) -> Result<()> {
+        self.save(self.prepare_reply(reply, issue)?)
+    }
+    fn prepare_reply(
+        &self,
+        reply: &SandboxReply,
+        issue: Option<&OutputProblem>,
+    ) -> Result<Balance> {
         let mut entry = self.pending()?;
         entry.guidance = issue.map(|problem| problem.guidance().to_owned());
         entry.http = reply.http;
@@ -260,11 +286,24 @@ impl Ledger {
         if let Some(meter) = &reply.usage {
             entry.input = Some(meter.input);
             entry.output = Some(meter.output);
-            self.settle(entry, meter.micros, "verified", reply.request_id.as_deref())
+            self.settlement(entry, meter.micros, "verified", reply.request_id.as_deref())
         } else {
             let mut next = self.data.clone();
             *next.history.last_mut().context("reservation")? = entry;
-            self.save(next)
+            Ok(next)
+        }
+    }
+    pub(super) fn app_receipt(
+        &self,
+        effect: &str,
+        hold: &str,
+        reply: Option<&SandboxReply>,
+    ) -> Result<Balance> {
+        let entry = self.pending()?;
+        ensure!(hold == self.data.hold_id && entry.effect.as_deref() == Some(effect));
+        match reply {
+            Some(r) => self.prepare_reply(r, None),
+            None => self.settlement(entry, 0, "unsent", None),
         }
     }
     // A delayed completion must never touch a later reservation.
@@ -286,19 +325,24 @@ impl Ledger {
         }
         Ok(true)
     }
+    pub(super) fn app_maximum(&self, effect: &str) -> Result<Balance> {
+        let entry = self.pending()?;
+        ensure!(entry.effect.as_deref() == Some(effect));
+        self.settlement(entry, self.data.held, "maximum", None)
+    }
     pub fn count_maximum(&mut self) -> Result<()> {
         self.finish(self.pending()?, self.data.held, "maximum")
     }
     fn finish(&mut self, entry: Entry, amount: i64, method: &str) -> Result<()> {
-        self.settle(entry, amount, method, None)
+        self.save(self.settlement(entry, amount, method, None)?)
     }
-    fn settle(
-        &mut self,
+    fn settlement(
+        &self,
         mut entry: Entry,
         amount: i64,
         method: &str,
         request_id: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<Balance> {
         ensure!(self.data.held > 0 && (0..=self.data.held).contains(&amount));
         entry.micros = amount;
         entry.resolution = method.into();
@@ -314,6 +358,6 @@ impl Ledger {
         next.spent += amount;
         next.held = 0;
         next.hold_id.clear();
-        self.save(next)
+        Ok(next)
     }
 }

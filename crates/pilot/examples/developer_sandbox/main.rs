@@ -1,4 +1,5 @@
 //! Standalone localhost developer console. No pilot, session or release grants.
+mod app_run;
 pub mod checks;
 mod display;
 mod driver;
@@ -66,6 +67,9 @@ fn tariff(model: &str) -> Result<Tariff> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    AppRun {
+        control: app_run::Control,
+    },
     PersonalPreview {
         note: String,
     },
@@ -152,6 +156,7 @@ struct Quote {
 }
 struct Session {
     ledger: Ledger,
+    apps: app_run::Engine,
     personal: personal::State,
     connection: Option<(Arc<Provider>, Tariff)>,
     generation: String,
@@ -164,6 +169,7 @@ struct Session {
 impl Session {
     fn new(ledger: Ledger) -> Self {
         Self {
+            apps: app_run::Engine::default(),
             personal: personal::State::default(),
             ledger,
             connection: None,
@@ -180,6 +186,7 @@ impl Session {
         if self.ledger.billing_blocked() {
             self.pending = None;
             self.workflow.invalidate_preview();
+            self.apps.invalidate();
         }
     }
     fn status(&self) -> Value {
@@ -194,6 +201,9 @@ impl Session {
         };
         let mut public_balance = json!(balance);
         public_balance.as_object_mut().unwrap().remove("billing");
+        public_balance.as_object_mut().unwrap().remove("app_runs");
+        public_balance.as_object_mut().unwrap().remove("app_head");
+        public_balance.as_object_mut().unwrap().remove("app_epoch");
         json!({
             "billing":self.ledger.billing_view(),
             "report_error":self.report_error,
@@ -387,9 +397,12 @@ impl Session {
             }
             Command::CountMaximum { hold_id } => {
                 ensure!(self.ledger.data.hold_id == hold_id);
-                self.ledger.count_maximum()?;
+                self.resolve_maximum()?;
             }
-            Command::History { .. } | Command::Run { .. } | Command::Workflow { .. } => {
+            Command::AppRun { .. }
+            | Command::History { .. }
+            | Command::Run { .. }
+            | Command::Workflow { .. } => {
                 anyhow::bail!("dispatch only")
             }
         }
@@ -467,6 +480,12 @@ async fn api(State(app): State<Arc<App>>, headers: HeaderMap, Json(command): Jso
 }
 
 async fn dispatch(app: Arc<App>, command: Command) -> Api {
+    if let Command::AppRun { control } = command {
+        return app_run::control(app, control).await.map(Json).map_err(|_| {
+            (StatusCode::CONFLICT,
+             "App action unavailable. Refresh the run, check billing, local dependencies and the current approval.")
+        });
+    }
     if let Command::History { query } = command {
         return history::api(&app, query).await.map(Json).map_err(|_| {
             (
@@ -527,6 +546,29 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
     {
         return Err((StatusCode::FORBIDDEN, "Personal apps require local Docker."));
     }
+    if session.apps.enabled() {
+        session.sync_billing();
+    }
+    session.expire_app().map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Cannot read app history.",
+        )
+    })?;
+    if session.apps.enabled() && matches!(command, Command::Connect { .. }) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Local rehearsal does not accept API keys.",
+        ));
+    }
+    if matches!(command, Command::Disconnect) {
+        session.revoke_app("disconnect").map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "App checkpoint unavailable.",
+            )
+        })?;
+    }
     session.workflow.expire();
     if !matches!(
         &command,
@@ -536,10 +578,11 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
                 query: revisions::Action::List
             }
     ) {
-        if session.workflow.busy() {
+        if session.workflow.busy() || session.apps.busy() {
             return Err((StatusCode::CONFLICT, "Stop the workflow first."));
         }
         session.workflow.invalidate_preview();
+        session.apps.invalidate();
     }
     if let Command::Run {
         worker,
@@ -602,6 +645,15 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
     if observing && app.worker == LOCAL {
         let session = &mut *session;
         data["workflow"] = session.workflow.observe(&session.ledger);
+        if session.apps.enabled() {
+            data["app_run"] = session.apps.status();
+            data["app_run"]["history"] = session.app_history().map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Cannot read app history.",
+                )
+            })?;
+        }
         data["personal"] = session.personal.view(&session.ledger);
         data["personal"]["can_build"] = json!(session.personal_budget().is_ok());
     }
@@ -628,7 +680,12 @@ async fn main() -> Result<()> {
     if env::args().skip(1).eq(["--compare-frames"]) {
         return display::cli();
     }
-    let base = PathBuf::from(".factorium/developer-sandbox");
+    let fixture = cfg!(debug_assertions) && env::args().skip(1).eq(["--app-run-fixture"]);
+    let base = PathBuf::from(if fixture {
+        ".factorium/app-run-fixture"
+    } else {
+        ".factorium/developer-sandbox"
+    });
     if let [flag, args @ ..] = env::args().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--history"
     {
@@ -649,6 +706,14 @@ async fn main() -> Result<()> {
     });
     let worker = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => LOCAL.to_owned(),
+        #[cfg(debug_assertions)]
+        [_] if fixture => {
+            app_run::launch(&mut session).await?;
+            eprintln!(
+                "Offline app admission fixture. Simulated usage only. Do not enter API keys."
+            );
+            LOCAL.to_owned()
+        }
         [flag, host] if flag == "--cloud" && worker_allowed(host) => host.clone(),
         [flag, path] if flag == "--review-file" => {
             let file = fs::File::open(path)?;
@@ -690,6 +755,9 @@ async fn main() -> Result<()> {
             let mut session = background.session.lock().await;
             session.sync_billing();
             session.personal.poll();
+            if session.expire_app().is_err() {
+                eprintln!("Could not expire app checkpoints.");
+            }
             if pruned.elapsed() >= Duration::from_secs(300) {
                 if revisions::Book::prune(&session.ledger.history).is_err() {
                     eprintln!("Could not expire manual history.");
@@ -710,7 +778,11 @@ async fn main() -> Result<()> {
 
 fn sandbox_router(app: Arc<App>, host: String, js: String, css: String) -> Router {
     Router::new()
-        .route("/", get(|| async { Html(PAGE) }))
+        .route("/", get(|State(app): State<Arc<App>>| async move {
+            if app.session.lock().await.apps.enabled() {
+                Html("<!doctype html><html lang=en><meta charset=utf-8><title>Factorium rehearsal</title><h1>Offline app rehearsal</h1><p>API testing only. All calls and charges are simulated. No API key needed.</p></html>")
+            } else { Html(PAGE) }
+        }))
         .route(
             "/sandbox.js",
             get(|| async move { ([("content-type", "text/javascript")], js) }),

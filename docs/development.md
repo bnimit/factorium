@@ -21,13 +21,45 @@ Follow the [quick start](../README.md#create-a-project-locally) to install depen
 
 ### Local app decision policy
 
-The Rust [app run module](../crates/domain/src/app_run.rs) evaluates local build decisions in memory. It has no HTTP endpoint or dashboard selector. The existing [Developer Sandbox](ai.md#developer-sandbox) modes are unchanged.
+The Rust [app run module](../crates/domain/src/app_run.rs) evaluates local build decisions in memory. The offline rehearsal below exposes this policy through a local API. The existing [Developer Sandbox](ai.md#developer-sandbox) modes are unchanged.
 
 A new `Draft` defaults to `collaborative`. The other accepted values are `fully_autonomous` and `supervised`. Collaborative combines scope and design review. Fully autonomous can use a reversible recommendation and records the reason. Supervised waits for explicit requirements, design, architecture, repair and preview decisions. Every policy blocks conflicting or unsupported requirements, requires the same verification steps and leaves final acceptance to the creator.
 
 Use `Run::next()` to inspect the pending decision or work ticket. Apply `decide(&run, event)` to produce a replacement state, decision records and at most one work request. The host must validate authority for that specific request, persist the transition and correlate results to the ticket. A policy choice grants no permission to spend, execute or publish. Edits invalidate dependent results. Settle cancelled work before retiring its ticket. Change policies only at a paused, settled boundary.
 
 Run `cargo test --locked -p factorium-domain app_run_policy` to exercise the [decision and repair cases](../crates/domain/tests/app_run_policy.rs) without credentials or Docker.
+
+### Offline app admission rehearsal
+
+Use the debug sandbox to test approval, pausing and recovery with fictional data. A loopback server returns fixed summaries. The rehearsal accepts no API key, charges no real money and stops before engineering. Its private page identifies the API-only session. The normal sandbox dashboard and its balance stay separate.
+
+Run the [sandbox checks](#local-checks) first to prepare the console bundle, local build dependencies and Docker images. Then run the following commands from the repository root.
+
+```sh
+cargo test --locked --offline -p factorium-pilot --example developer_sandbox app_run_
+cargo run --locked --offline -p factorium-pilot --example developer_sandbox -- --app-run-fixture
+```
+
+Use the printed loopback origin for `POST /api` and the `Origin` header. Send the private launch fragment without the `#` as `x-sandbox-token`, with `Content-Type: application/json`. Keep the link and header private. Send `{"action":"status"}` to read `app_run`. To request a quote, send a fresh operation ID and an example like this one.
+
+```json
+{
+  "action": "app_run",
+  "control": {
+    "op": "preview",
+    "operation": "garden-1",
+    "note": "Keep a fictional garden diary.",
+    "scope": "discovery",
+    "limit": 1000000
+  }
+}
+```
+
+- Review `body`, `endpoint`, `disclosure`, `calls`, `maximum` and `shortfall`. Amounts are simulated microdollars. `discovery` budgets five calls. `full` checks coverage for ten, with three extra calls if `repairs` is 1. The fixture exercises at most six calls. A shortfall prevents approval. A new preview supersedes the previous quote.
+- Replace `control` with `{"op":"start","operation":"garden-2","run":"<run>","revision":0,"quote":"<id>"}` using the returned values within five minutes. Each mutation needs a new operation ID. Include the current `run` and `revision` after starting, except for `reconnect`. Use `status.app_run` for the current revision, next action, spending and history.
+- For `decide`, include the current `decision` and `choice` of `approve` or `reject`. Use `pause` to finish the current request or `stop` to prevent further work and discard any late result. A stop may use an older revision of the same run. An already sent request still counts.
+- At a settled checkpoint between groups, `switch` can change `autonomy`. To continue a paused run use `requote` with `scope`, then `resume` with the new quote. The original ten-minute deadline includes waiting. After restarting, use `{"op":"reconnect","operation":"garden-3"}` before requesting a new quote. An uncertain dispatch stays held and is never retried automatically. To count the simulated maximum once, send `{"action":"count_maximum","hold_id":"<balance.hold_id>"}`.
+- The fixture stores encrypted checkpoints in `.factorium/app-run-fixture` alongside local accounting metadata. It keeps up to 30 runs for seven days or the shorter `FACTORIUM_HISTORY_DAYS` setting. Zero disables admission. Use `delete` with the saved run and revision after work stops. Deleting a checkpoint leaves charges and holds intact.
 
 ### Configuration
 

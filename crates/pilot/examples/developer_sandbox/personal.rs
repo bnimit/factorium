@@ -97,7 +97,7 @@ fn worker() -> Process {
         .stderr(Stdio::null());
     p
 }
-async fn preflight() -> Result<()> {
+pub(super) async fn preflight() -> Result<()> {
     ensure!(
         tokio::task::spawn_blocking(|| worker().arg("check").stdout(Stdio::null()).status())
             .await??
@@ -261,6 +261,9 @@ impl State {
             url: None,
         });
         Ok(json!({"id":id}))
+    }
+    pub(super) fn busy(&self) -> bool {
+        self.running.is_some()
     }
     pub(super) fn stop_current(&mut self) {
         if let Some(run) = &mut self.running {

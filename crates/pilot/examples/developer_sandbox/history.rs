@@ -108,6 +108,10 @@ impl Store {
         self.seal(&path, id, v)
     }
     fn seal(&self, path: &Path, id: &str, v: &Value) -> Result<()> {
+        atomic(&self.dir, path, &self.encrypt(id, v)?)
+    }
+    pub(super) fn encrypt(&self, id: &str, v: &Value) -> Result<Vec<u8>> {
+        protected(&self.dir, true)?;
         let iv = random::<12>();
         let mut data = Zeroizing::new(serde_json::to_vec(v)?);
         ensure!(data.len() + 28 <= MAX as usize);
@@ -120,7 +124,7 @@ impl Store {
             .map_err(|_| anyhow::anyhow!("Cannot seal history"))?;
         let mut sealed = iv.to_vec();
         sealed.extend_from_slice(&data);
-        atomic(&self.dir, path, &sealed)
+        Ok(sealed)
     }
     fn read(&self, id: &str) -> Result<Value> {
         let path = self.path(id)?;
@@ -130,7 +134,11 @@ impl Store {
     }
     fn unseal(&self, path: &Path, id: &str) -> Result<Value> {
         protected(path, false)?;
-        let mut data = Zeroizing::new(fs::read(path)?);
+        self.decrypt(id, &fs::read(path)?)
+    }
+    pub(super) fn decrypt(&self, id: &str, bytes: &[u8]) -> Result<Value> {
+        ensure!(bytes.len() <= MAX as usize);
+        let mut data = Zeroizing::new(bytes.to_vec());
         ensure!(data.len() >= 28);
         let (iv, cipher) = data.split_at_mut(12);
         let bytes = self
@@ -452,13 +460,13 @@ pub async fn api(app: &App, action: Action) -> Result<Value> {
         Action::Show { run } => store.get(&run),
         Action::Delete { run } => {
             let _guard = store.replay_lock.try_lock()?;
-            ensure!(!s.workflow.busy());
+            ensure!(!s.workflow.busy() && !s.apps.busy());
             store.delete(&run)?;
             s.workflow.forget(&run)?;
             Ok(json!({"deleted":true}))
         }
         Action::Replay { run, revision } => {
-            ensure!(!s.workflow.busy());
+            ensure!(!s.workflow.busy() && !s.apps.busy());
             let v = store.get(&run)?;
             let _guard = store.replay_lock.try_lock()?;
             drop(s);

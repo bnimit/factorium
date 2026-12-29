@@ -855,6 +855,10 @@ pub(super) async fn control(
 ) -> Result<Value> {
     let mut s = app.session.lock().await;
     s.workflow.expire();
+    if !matches!(cmd, Control::Snapshot) {
+        ensure!(!s.apps.busy());
+        s.apps.invalidate();
+    }
     match cmd {
         Control::Preview {
             discovery,

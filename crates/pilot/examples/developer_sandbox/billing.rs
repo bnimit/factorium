@@ -71,6 +71,14 @@ impl Check {
 }
 
 impl Ledger {
+    pub(crate) fn new_receipt(&self, id: &str) -> Result<bool> {
+        let key = fingerprint(id)?;
+        Ok(!self
+            .data
+            .billing
+            .iter()
+            .any(|c| c.fingerprint.as_ref() == Some(&key)))
+    }
     pub fn billing_blocked(&self) -> bool {
         self.data.billing.iter().any(|c| c.state == State::Conflict)
     }
