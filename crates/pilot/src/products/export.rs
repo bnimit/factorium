@@ -623,8 +623,15 @@ If offline installation fails, verify the cache and lockfile on a clean host. If
     })
 }
 
+// The local renderer and its export templates are available only in developer builds.
+#[cfg(not(debug_assertions))]
+pub(super) fn local_package(_: &Value) -> Api<Package> {
+    Err(BAD)
+}
+
 // Recreate from the locked starter and the exact accepted recipe. Nothing
 // from the runtime, trials, product note or database is copied to the archive.
+#[cfg(debug_assertions)]
 pub(super) fn local_package(a: &Value) -> Api<Package> {
     let job = &a["source"];
     let recipe = &job["recipe"];
