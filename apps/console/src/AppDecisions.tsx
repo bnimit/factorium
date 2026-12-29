@@ -79,6 +79,7 @@ export type AppRun = {
   seconds_left?: number;
   calls_left?: number;
   call_ceiling?: number;
+  proposal_build?: { calls: number; capacity: number };
   repairs_left?: number;
   local_client?: boolean;
   can_switch?: boolean;
@@ -141,6 +142,7 @@ export type AppRun = {
   deadline: number;
 };
 type Quote = {
+  from_proposal?: boolean;
   recover?: boolean;
   released_repair?: boolean;
   correction?: boolean;
@@ -683,7 +685,11 @@ export function AppDecisions({
   const showAlt = fit && ["conflict", "unsupported"].includes(r.reason);
   const canEdit = !busy && !lost && r.feedback?.length < 3 && r.calls < 13;
   const [newDraft, draft] = useState(
-    oldEntry && !active && !launched && r.state !== "ready",
+    oldEntry &&
+      !r.proposal_build &&
+      !active &&
+      !launched &&
+      r.state !== "ready",
   );
   const drafting = r.state === "idle" || (!active && newDraft && !r.in_flight);
   useEffect(() => {
@@ -724,7 +730,7 @@ export function AppDecisions({
     }
   }
   function command(op: string, args: object = {}, preview = false) {
-    const identity = ["preview", "reconnect"].includes(op)
+    const identity = ["preview", "reconnect", "cancel_quote"].includes(op)
       ? {}
       : { run: r.run, revision: r.revision };
     return send(
@@ -734,7 +740,7 @@ export function AppDecisions({
           operation: crypto.randomUUID(),
           op,
           ...identity,
-          ...(preview ? { correction } : {}),
+          ...(preview && op !== "build_proposal" ? { correction } : {}),
           ...args,
         },
       },
@@ -747,6 +753,156 @@ export function AppDecisions({
     void command("revise", { decision: r.edit_subject ?? r.decision, ...args });
   }
   const policy = policies.find((p) => p[0] === r.autonomy)?.[1];
+  const proposal = r.proposal_build;
+  const nextStep = useRef<HTMLElement>(null);
+  const continuing = !!proposal && !drafting && !quote;
+  useEffect(() => {
+    if (model && (continuing || quote?.from_proposal))
+      nextStep.current?.focus();
+  }, [model, continuing, quote?.from_proposal]);
+  const handoff = (
+    <>
+      Keep the approved brief and sketch. Frontend and backend build the app,
+      then QA and code review check it.{" "}
+      {r.autonomy === "supervised"
+        ? "You’ll approve the contract before coding."
+        : "You’ll try the app before accepting it."}
+    </>
+  );
+  const quotePanel = quote && (
+    <section
+      className="plan-quote"
+      ref={quote.from_proposal ? nextStep : undefined}
+      tabIndex={-1}
+    >
+      <h2>
+        {quote.from_proposal
+          ? "Approve engineering and verification"
+          : quote.calls === 0
+            ? "Resume your review"
+            : "Review before sending"}
+      </h2>
+      <p>{quote.note}</p>
+      {quote.from_proposal && (
+        <p>
+          {handoff} The new work window starts with this quote. Earlier spending
+          still counts.
+        </p>
+      )}
+      <p>
+        {policies.find((p) => p[0] === quote.autonomy)?.[1]} ·{" "}
+        {quote.dispatch_calls ?? quote.calls} calls at most ·{" "}
+        {money(quote.dispatch_maximum ?? quote.maximum)} maximum{" "}
+        {fixture ? "(simulated)" : ""}
+      </p>
+      {quote.scope === "build" && (
+        <p>
+          Required balance · {money(quote.maximum)} for {quote.calls} calls
+          including verification.
+        </p>
+      )}
+      {quote.recover && (
+        <p>
+          Recovery starts at the rejected role with a new time window from this
+          quote. Earlier usage still counts.
+        </p>
+      )}
+      {quote.released_repair && (
+        <p role="alert">
+          This recovery drops the unused code repair to stay within 13 calls.
+          Verification will stop on findings.
+        </p>
+      )}
+      {quote.correction && (
+        <p>
+          Includes one optional paid response correction. The same agent
+          receives the original inputs and a format hint. A second rejection
+          stops the run.
+        </p>
+      )}
+      <p>
+        Rejected reply text is kept in encrypted local history. It is never sent
+        back for correction.
+      </p>
+      <p>{quote.disclosure}</p>
+      <p>{quote.endpoint}</p>
+      <p>
+        Up to {quote.seconds} seconds including feedback. Encrypted history for
+        up to {quote.retention_days} days. Stop prevents new calls.{" "}
+        {quote.repairs
+          ? "One repair and fresh assessments included."
+          : "No repairs."}
+      </p>
+      <p>
+        Quote expires at {new Date(quote.expires * 1000).toLocaleTimeString()}.
+      </p>
+      <details>
+        <summary>Inspect first request</summary>
+        <pre>
+          {quote.body
+            ? JSON.stringify(
+                quote.body,
+                (key, v) => {
+                  if (key === "content" && typeof v === "string") {
+                    try {
+                      return JSON.parse(v);
+                    } catch {
+                      return v;
+                    }
+                  }
+                  return v;
+                },
+                2,
+              )
+            : "Waiting for your decision."}
+        </pre>
+      </details>
+      {quote.shortfall > 0 && (
+        <p role="alert">
+          Short by {money(quote.shortfall)}. No work started.
+          {drafting &&
+            scope !== "discovery" &&
+            " Cancel and choose Discovery only for a smaller first step. This stops after the brief."}
+        </p>
+      )}
+      <div className="plan-line">
+        <button
+          disabled={busy}
+          onClick={() =>
+            quote.from_proposal && quote.id
+              ? command("cancel_quote", { quote: quote.id })
+              : setQuote(undefined)
+          }
+        >
+          Cancel
+        </button>
+        {quote.id && (
+          <button
+            className="primary"
+            disabled={!canAsk}
+            onClick={() =>
+              command(
+                paused || quote.recover || quote.from_proposal
+                  ? "resume"
+                  : "start",
+                {
+                  run: quote.run,
+                  revision: quote.revision,
+                  quote: quote.id,
+                },
+              )
+            }
+          >
+            {quote.calls === 0
+              ? "Return to review"
+              : fixture
+                ? "Start rehearsal"
+                : "Approve and send"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
   return (
     <div className="plan">
       <header>
@@ -1037,7 +1193,7 @@ export function AppDecisions({
                   Go to decision
                 </button>
               )}
-              {!active && !launched && !r.in_flight && (
+              {!active && !launched && !r.in_flight && !quote && (
                 <button
                   onClick={() => {
                     draft(true);
@@ -1053,6 +1209,56 @@ export function AppDecisions({
                 </button>
               )}
             </div>
+            {quote?.from_proposal && quotePanel}
+            {continuing && (
+              <section
+                className="plan-next"
+                aria-label="Next step"
+                ref={nextStep}
+                tabIndex={-1}
+              >
+                <div>
+                  <h2>Next step · Build and verify</h2>
+                  <p>{handoff}</p>
+                  {proposal.capacity < proposal.calls ? (
+                    <strong>
+                      This run has {proposal.capacity} calls left. Building
+                      needs {proposal.calls}. The 13-call limit still applies.
+                    </strong>
+                  ) : (
+                    <strong>
+                      {proposal.calls} calls
+                      {r.call_ceiling && (
+                        <>
+                          {" "}
+                          · {money(proposal.calls * r.call_ceiling)} maximum
+                          {fixture && " (simulated)"}
+                        </>
+                      )}{" "}
+                      · No repairs or corrections
+                    </strong>
+                  )}
+                </div>
+                <div>
+                  <button
+                    className="primary"
+                    disabled={
+                      !canAsk || !!edit || proposal.capacity < proposal.calls
+                    }
+                    onClick={() => command("build_proposal", {}, true)}
+                  >
+                    Build this version
+                  </button>
+                  <small>
+                    {edit
+                      ? "Finish editing before building."
+                      : !model
+                        ? "Connect above to review the cost."
+                        : "Review the cost before sending."}
+                  </small>
+                </div>
+              </section>
+            )}
             <BuildApp key={r.run} run={r} held={balance.held} />
             {r.state === "running" && (
               <p>
@@ -1127,12 +1333,6 @@ export function AppDecisions({
                 ))}
               </section>
             )}
-            {complete && (
-              <p>
-                The proposal is ready for inspection. This session ends before
-                engineering.
-              </p>
-            )}
             {r.feedback?.map((v, i) => (
               <p key={i}>Your revision · {v}</p>
             ))}
@@ -1151,114 +1351,9 @@ export function AppDecisions({
           </div>
         )}
         {quote ? (
-          <section className="plan-quote">
-            <h2>
-              {quote.calls === 0
-                ? "Resume your review"
-                : "Review before sending"}
-            </h2>
-            <p>{quote.note}</p>
-            <p>
-              {policies.find((p) => p[0] === quote.autonomy)?.[1]} ·{" "}
-              {quote.dispatch_calls ?? quote.calls} calls at most ·{" "}
-              {money(quote.dispatch_maximum ?? quote.maximum)} maximum{" "}
-              {fixture ? "(simulated)" : ""}
-            </p>
-            {quote.scope === "build" && (
-              <p>
-                Required balance · {money(quote.maximum)} for {quote.calls}{" "}
-                calls including verification.
-              </p>
-            )}
-            {quote.recover && (
-              <p>
-                Recovery starts at the rejected role with a new time window from
-                this quote. Earlier usage still counts.
-              </p>
-            )}
-            {quote.released_repair && (
-              <p role="alert">
-                This recovery drops the unused code repair to stay within 13
-                calls. Verification will stop on findings.
-              </p>
-            )}
-            {quote.correction && (
-              <p>
-                Includes one optional paid response correction. The same agent
-                receives the original inputs and a format hint. A second
-                rejection stops the run.
-              </p>
-            )}
-            <p>
-              Rejected reply text is kept in encrypted local history. It is
-              never sent back for correction.
-            </p>
-            <p>{quote.disclosure}</p>
-            <p>{quote.endpoint}</p>
-            <p>
-              Up to {quote.seconds} seconds including feedback. Encrypted
-              history for up to {quote.retention_days} days. Stop prevents new
-              calls.{" "}
-              {quote.repairs
-                ? "One repair and fresh assessments included."
-                : "No repairs."}
-            </p>
-            <p>
-              Quote expires at{" "}
-              {new Date(quote.expires * 1000).toLocaleTimeString()}.
-            </p>
-            <details>
-              <summary>Inspect first request</summary>
-              <pre>
-                {quote.body
-                  ? JSON.stringify(
-                      quote.body,
-                      (key, v) => {
-                        if (key === "content" && typeof v === "string") {
-                          try {
-                            return JSON.parse(v);
-                          } catch {
-                            return v;
-                          }
-                        }
-                        return v;
-                      },
-                      2,
-                    )
-                  : "Waiting for your decision."}
-              </pre>
-            </details>
-            {quote.shortfall > 0 && (
-              <p role="alert">
-                Short by {money(quote.shortfall)}. No work started.
-                {drafting &&
-                  scope !== "discovery" &&
-                  " Cancel and choose Discovery only for a smaller first step. This stops after the brief."}
-              </p>
-            )}
-            <div className="plan-line">
-              <button onClick={() => setQuote(undefined)}>Cancel</button>
-              {quote.id && (
-                <button
-                  className="primary"
-                  disabled={!canAsk}
-                  onClick={() =>
-                    command(paused || quote.recover ? "resume" : "start", {
-                      run: quote.run,
-                      revision: quote.revision,
-                      quote: quote.id,
-                    })
-                  }
-                >
-                  {quote.calls === 0
-                    ? "Return to review"
-                    : fixture
-                      ? "Start rehearsal"
-                      : "Approve and send"}
-                </button>
-              )}
-            </div>
-          </section>
+          quote.from_proposal ? null : (
+            quotePanel
+          )
         ) : drafting ? (
           <section>
             <label>
@@ -1394,7 +1489,9 @@ export function AppDecisions({
                   )
                 }
               >
-                Review continuation
+                {r.scope === "discovery"
+                  ? "Review cost for proposal only"
+                  : "Review continuation"}
               </button>
               {r.can_switch && (
                 <details>
@@ -1479,6 +1576,15 @@ export function AppDecisions({
                   )}
                   {(ready || complete) && (
                     <>
+                      {ready &&
+                        r.scope === "proposal" &&
+                        r.gate === "proposal" && (
+                          <p>
+                            Approving saves this proposal. Choose Build this
+                            version next to review engineering and verification
+                            costs.
+                          </p>
+                        )}
                       <div className="plan-line">
                         {ready && !edit && (
                           <button
@@ -1502,31 +1608,33 @@ export function AppDecisions({
                                         : "Approve proposal"}
                           </button>
                         )}
-                        {r.gate !== "repair" && r.gate !== "release" && (
-                          <>
-                            <button
-                              disabled={!edit && !canEdit}
-                              onClick={() => setEdit(edit ? "" : "scope")}
-                            >
-                              {edit ? "Cancel edit" : "Revise"}
-                            </button>
-                            {!edit && r.sketch && (
+                        {!quote &&
+                          r.gate !== "repair" &&
+                          r.gate !== "release" && (
+                            <>
                               <button
-                                disabled={!canEdit}
-                                onClick={() => setEdit("sketch")}
+                                disabled={!edit && !canEdit}
+                                onClick={() => setEdit(edit ? "" : "scope")}
                               >
-                                Revise sketch
+                                {edit ? "Cancel edit" : "Revise"}
                               </button>
-                            )}
-                            {!edit &&
-                              r.answer &&
-                              brief.questions.length > 0 && (
-                                <button onClick={() => setEdit("answer")}>
-                                  Edit answers
+                              {!edit && r.sketch && (
+                                <button
+                                  disabled={!canEdit}
+                                  onClick={() => setEdit("sketch")}
+                                >
+                                  Revise sketch
                                 </button>
                               )}
-                          </>
-                        )}
+                              {!edit &&
+                                r.answer &&
+                                brief.questions.length > 0 && (
+                                  <button onClick={() => setEdit("answer")}>
+                                    Edit answers
+                                  </button>
+                                )}
+                            </>
+                          )}
                         {ready && (
                           <button
                             disabled={busy}

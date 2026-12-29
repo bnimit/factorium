@@ -92,6 +92,15 @@ pub(super) enum Control {
         #[serde(default)]
         correction: bool,
     },
+    BuildProposal {
+        operation: String,
+        run: String,
+        revision: u64,
+    },
+    CancelQuote {
+        operation: String,
+        quote: String,
+    },
     Recover {
         operation: String,
         run: String,
@@ -431,6 +440,30 @@ impl Checkpoint {
             && self.checks.repair.is_none()
             && self.index() <= 6
     }
+    // A completed proposal has passed its design gate, but has no authority
+    // to build. Only the unchanged policy subject can enter contract creation.
+    fn proposal_ticket(&self) -> Option<Ticket> {
+        if self.scope != Scope::Proposal
+            || self.phase != Phase::Blocked
+            || self.reason
+                != if self.direct {
+                    "proposal_complete"
+                } else {
+                    "rehearsal_complete"
+                }
+            || self.pending.is_some()
+            || self.ticket.is_some()
+            || self.engineering.is_some()
+            || self.artifacts.len() != discovery::ROLES.len()
+            || self.policy.artifact(Work::Design) != Some(engineering::digest(&self.artifacts))
+        {
+            return None;
+        }
+        match self.policy.next() {
+            Next::Work(t) if t.work == Work::Contract => Some(t),
+            _ => None,
+        }
+    }
     fn edit_subject(&self) -> Option<String> {
         if self.phase == Phase::AwaitingApproval
             && self.checks.repair.is_none()
@@ -592,6 +625,16 @@ impl Engine {
             } else {
                 self.now()
             };
+            if c.proposal_ticket().is_some() {
+                let calls = Scope::Verify.calls() - c.progress();
+                let capacity = MAX_CALLS.saturating_sub(c.calls());
+                view["proposal_build"] = json!({"calls":calls,"capacity":capacity});
+                view["next_action"] = json!(if capacity >= calls {
+                    "build_proposal"
+                } else {
+                    "call_limit"
+                });
+            }
             view["can_switch"] = json!(c.can_switch());
             view["elapsed"] = json!(now.saturating_sub(c.started));
             view["seconds_left"] = json!(c.deadline.saturating_sub(now));
@@ -1008,7 +1051,17 @@ impl Session {
         if resume && c.scope == Scope::Verify {
             ensure!(scope == Scope::Verify && repairs == c.repairs);
         }
+        let proposal = c.proposal_ticket();
+        let from_proposal = proposal.is_some();
         c.scope = scope;
+        if let Some(ticket) = proposal {
+            ensure!(resume && scope == Scope::Verify && repairs == 0);
+            c.correction = false;
+            c.corrected = false;
+            // Freeze only the quote's copy. This discloses the exact first
+            // request without changing the saved run or spending a call.
+            c.freeze(ticket)?;
+        }
         let recover = c.recoverable();
         // An initial thirteen-call quote leaves no spare room for recovery.
         // Offer a smaller allowance explicitly, never change an active grant.
@@ -1024,10 +1077,13 @@ impl Session {
         {
             c.correction = false;
         }
-        if recover {
+        if recover || from_proposal {
             let now = self.apps.now();
             ensure!(now >= c.updated && now < c.expires);
-            c.deadline = (now + RUN_SECONDS).min(c.expires);
+            let retention = c
+                .expires
+                .min(c.started + self.ledger.history.days.min(7) * 86400);
+            c.deadline = (now + RUN_SECONDS).min(retention);
         }
         let (maximum, shortfall) = self.coverage(&c)?;
         let created = self.apps.now();
@@ -1041,7 +1097,7 @@ impl Session {
             "retention_days":self.ledger.history.days.min(7),"stop_available":true,
             "disclosure":self.apps.disclosure(c.scope),"scope":scope,"repairs":repairs,"maximum":maximum,"shortfall":shortfall,
             "autonomy":c.policy.autonomy(),"note":c.note,"run":c.id,"revision":c.revision,
-            "recover":recover,"released_repair":released_repair,"correction":c.correction,"calls":budget_calls,"dispatch_calls":dispatch_calls,"dispatch_maximum":dispatch_calls*rate,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
+            "from_proposal":from_proposal,"recover":recover,"released_repair":released_repair,"correction":c.correction,"calls":budget_calls,"dispatch_calls":dispatch_calls,"dispatch_maximum":dispatch_calls*rate,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
             "expires":if resume{(created+TTL).min(c.deadline)}else{created+TTL},"real_cost":if self.apps.direct {maximum}else{0}});
         if shortfall == 0 {
             c.first_request = body.as_ref().map(|b| (c.calls(), hash(b.to_string())));
@@ -1086,7 +1142,15 @@ impl Session {
         );
         if resume {
             let old = self.current_app(&run, revision)?;
-            ensure!((old.phase == Phase::Paused || old.recoverable()) && c.deadline > now);
+            ensure!(c.deadline > now && now >= old.updated);
+            if let Some(ticket) = old.proposal_ticket() {
+                ensure!(c.scope == Scope::Verify && c.repairs == 0 && !c.correction);
+                let mut expected = old;
+                expected.freeze(ticket)?;
+                ensure!(request(&expected)? == q.body);
+            } else {
+                ensure!(old.phase == Phase::Paused || old.recoverable());
+            }
         } else {
             ensure!(
                 self.apps
@@ -1155,6 +1219,22 @@ impl Session {
                 c.correction = correction;
                 c.corrected = false;
                 return self.offer(c, scope, repairs, true, operation);
+            }
+            BuildProposal {
+                operation,
+                run,
+                revision,
+            } => {
+                let c = self.current_app(&run, revision)?;
+                ensure!(c.proposal_ticket().is_some());
+                return self.offer(c, Scope::Verify, 0, true, operation);
+            }
+            CancelQuote { operation, quote } => {
+                ensure!(
+                    operation_id(&operation)
+                        && self.apps.quote.as_ref().is_some_and(|q| q.id == quote)
+                );
+                self.apps.invalidate();
             }
             InspectRejection {
                 operation,
@@ -1734,6 +1814,7 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
         control,
         Control::Preview { .. }
             | Control::Change { .. }
+            | Control::BuildProposal { .. }
             | Control::Recover { .. }
             | Control::Requote { .. }
             | Control::Start { .. }

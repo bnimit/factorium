@@ -1794,3 +1794,120 @@ async fn app_run_recovery_browser() -> Result<()> {
     assert_eq!(v["spent"], 19800);
     Ok(())
 }
+
+#[tokio::test]
+async fn app_run_build_proposal_restart_and_limits() -> Result<()> {
+    // Repeated invalid turns consume the first nine calls, leaving exactly four.
+    let f = Fixture::new().await?;
+    *f.overrides.lock().await = json!({"feasibility":{}});
+    let q = f.preview("proposal").await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    for attempt in 0..3 {
+        let failed = f.wait_for("failed").await;
+        assert!(f.send(command(&failed, "build_proposal")).await.is_err());
+        if attempt == 2 {
+            *f.overrides.lock().await = json!({});
+        }
+        let recovery = f.send(command(&failed, "recover")).await?;
+        f.send(resume(&recovery)).await?;
+    }
+    let mut f = f;
+    let review = f.wait_for("awaiting_approval").await;
+    assert!(f.send(command(&review, "build_proposal")).await.is_err());
+    let before = f.send(approve(&review)).await?;
+    assert_eq!(before["calls"], 9);
+    f.restart().await?;
+    f.app.session.lock().await.apps.offset = 900;
+    let done = f.status().await;
+    assert!(f.send(command(&before, "build_proposal")).await.is_err());
+    assert!(f.send(command(&done, "build_proposal")).await.is_err());
+    f.send(json!({"op":"reconnect"})).await?;
+    assert_eq!(done["proposal_build"], json!({"calls":4,"capacity":4}));
+    assert_eq!(done["next_action"], "build_proposal");
+    let mut direct = f.app.session.lock().await.apps.current.clone().unwrap();
+    direct.direct = true;
+    direct.reason = "proposal_complete".into();
+    assert!(direct.proposal_ticket().is_some());
+    direct.artifacts.swap(0, 1);
+    assert!(direct.proposal_ticket().is_none());
+    let cancelled = f.send(command(&done, "build_proposal")).await?;
+    f.send(json!({"op":"cancel_quote","quote":cancelled["id"]}))
+        .await?;
+    assert!(f.send(resume(&cancelled)).await.is_err());
+    let mut stale = command(&done, "build_proposal");
+    stale["revision"] = json!(0);
+    assert!(f.send(stale).await.is_err());
+    let offer = command(&done, "build_proposal");
+    let q = f.send(offer.clone()).await?;
+    assert_eq!(q["scope"], "verify");
+    assert_eq!(q["from_proposal"], true);
+    assert_eq!(q["calls"], 4);
+    assert_eq!(q["maximum"], 242688);
+    assert_eq!(q["seconds"], 600);
+    assert_eq!(q["repairs"], 0);
+    assert_eq!(q["correction"], false);
+    let input: Value = serde_json::from_str(q["body"]["messages"][0]["content"].as_str().unwrap())?;
+    assert_eq!(input["role"], "frontend");
+    assert_eq!(input["contract"]["examples"], before["brief"]["examples"]);
+    assert_eq!(input["contract"]["project"], before["project"]);
+    assert_eq!(f.status().await["revision"], done["revision"]);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 9);
+    assert!(f.send(start(&q)).await.is_err());
+    let stale = f.send(command(&done, "build_proposal")).await?;
+    f.send(json!({"op":"reconnect"})).await?;
+    assert!(f.send(resume(&stale)).await.is_err());
+    let stale = f.send(command(&done, "build_proposal")).await?;
+    f.app.session.lock().await.apps.offset += 301;
+    assert!(f.send(resume(&stale)).await.is_err());
+    f.app.session.lock().await.ledger.limit(242687 + 9 * 3300)?;
+    let denied = f.send(command(&done, "build_proposal")).await?;
+    assert_eq!(denied["shortfall"], 1);
+    assert!(denied["id"].is_null());
+    assert_eq!(f.status().await["sketch"], before["sketch"]);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 9);
+    let mut s = f.app.session.lock().await;
+    s.ledger.limit(1_000_000)?;
+    let q = s.app_command(serde_json::from_value(command(&done, "build_proposal"))?)?;
+    s.app_command(serde_json::from_value(resume(&q))?)?;
+    let c = s.apps.current.as_ref().unwrap();
+    assert_eq!(c.expires, before["expires"].as_u64().unwrap());
+    assert_eq!(c.calls(), 9);
+    assert_eq!(c.spent, 9 * 3300);
+    assert_eq!(c.phase, Phase::Running);
+    assert!(s.app_command(serde_json::from_value(resume(&q))?).is_err());
+    let job = s.reserve_app(q["id"].as_str().unwrap())?;
+    assert_eq!(q["body"], job.body);
+    s.settle_app(&job, None)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_build_proposal_supervised_and_expired() -> Result<()> {
+    let f = scenario("supervised", "Garden diary", json!({})).await?;
+    for gate in ["requirements", "sketch"] {
+        let v = f.wait_for("awaiting_approval").await;
+        assert_eq!(v["gate"], gate);
+        f.send(approve(&v)).await?;
+    }
+    let done = f.wait_for("blocked").await;
+    let first = f.send(command(&done, "build_proposal")).await?;
+    let second = f.send(command(&done, "build_proposal")).await?;
+    assert_ne!(first["id"], second["id"]);
+    let review = f.send(resume(&second)).await?;
+    assert_eq!(review["gate"], "architecture");
+    assert_eq!(review["run"], done["run"]);
+    assert_eq!(review["calls"], 6);
+    assert_eq!(review["brief"], done["brief"]);
+    assert_eq!(review["sketch"], done["sketch"]);
+    assert!(f.send(resume(&first)).await.is_err());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    let f = scenario("fully_autonomous", "Garden diary", json!({})).await?;
+    let done = f.wait_for("blocked").await;
+    let q = f.send(command(&done, "build_proposal")).await?;
+    assert_eq!(q["calls"], 4);
+    f.app.session.lock().await.apps.offset = 8 * 86400;
+    assert!(f.send(resume(&q)).await.is_err());
+    assert!(f.send(command(&done, "build_proposal")).await.is_err());
+    Ok(())
+}

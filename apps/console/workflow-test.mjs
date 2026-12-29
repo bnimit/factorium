@@ -671,6 +671,7 @@ export async function discoveryBrowser(browser, url) {
     populated: "Recent visits",
     error: "Could not load visits.",
   };
+  let model = "claude-sonnet-4-6";
   let cursor = 0;
   let run = { origin: "loopback_fixture", state: "idle" };
   await page.route("**/api", async (route) => {
@@ -681,12 +682,26 @@ export async function discoveryBrowser(browser, url) {
         json: {
           worker: "local",
           balance: { limit: 1000000, spent: 0, held: 0 },
-          model: "claude-sonnet-4-6",
+          model,
           app_run: { ...run, cursor: ++cursor },
         },
       });
     if (data.action !== "app_run") return route.fulfill({ json: { rows: [] } });
     calls.push(c);
+    if (c.op === "build_proposal")
+      return route.fulfill({
+        json: {
+          ...c,
+          from_proposal: true,
+          scope: "verify",
+          calls: 4,
+          maximum: 242688,
+          shortfall: 1,
+          seconds: 600,
+          retention_days: 7,
+          expires: Math.floor(Date.now() / 1000) + 300,
+        },
+      });
     if (c.op === "preview")
       return route.fulfill({
         json: {
@@ -805,9 +820,39 @@ export async function discoveryBrowser(browser, url) {
     await failed.getByText("Error").waitFor();
     await failed.click();
     await page.locator(".build-proof [role=alert]").waitFor();
+    model = null;
+    run = {
+      ...run,
+      origin: "anthropic",
+      revision: 15,
+      state: "blocked",
+      scope: "proposal",
+      reason: "proposal_complete",
+      sketch,
+      calls: 9,
+      call_ceiling: 60672,
+      proposal_build: { calls: 4, capacity: 4 },
+    };
+    const build = btn("Build this version");
+    await page.getByText("Connect above to review the cost.").waitFor();
+    assert(await build.isDisabled());
+    model = "claude-sonnet-4-6";
+    await build.click();
+    await page.getByText(/Short by .*0.000001/).waitFor();
+    assert.equal(await btn("Approve and send").count(), 0);
+    assert.equal(calls.at(-1).op, "build_proposal");
+    await btn("Cancel").click();
+    run = {
+      ...run,
+      revision: 16,
+      calls: 10,
+      proposal_build: { calls: 4, capacity: 3 },
+    };
+    await page.getByText(/13-call limit/).waitFor();
+    assert(await build.isDisabled());
     assert.deepEqual(errors, []);
     console.log(
-      "PASS discovery, recommendation, feedback, sketch states and stop",
+      "PASS discovery, sketch edits, stop and proposal funding limits",
     );
   } finally {
     await page.close();

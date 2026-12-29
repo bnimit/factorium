@@ -8,7 +8,7 @@ import { resolve, join } from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-async function appJourney(browser) {
+async function appJourney(browser, proposalOnly = false) {
   const dir = mkdtempSync(join(tmpdir(), "factorium-journey-"));
   for (const name of ["apps", "tools", "fixtures", "config"])
     symlinkSync(resolve("../..", name), join(dir, name));
@@ -57,6 +57,7 @@ async function appJourney(browser) {
         ],
       ],
     ]) {
+      if (proposalOnly && mode !== "Collaborative") continue;
       if (projects.size) await button("New draft").click();
       assert.equal(
         await page.getByLabel("Your idea").inputValue(),
@@ -74,12 +75,80 @@ async function appJourney(browser) {
         name: /Allow one response correction/,
       });
       assert.equal(await correction.isChecked(), false);
-      if (mode === "Collaborative") await correction.check();
+      if (proposalOnly)
+        await page.getByLabel("Work to approve").selectOption("proposal");
+      else if (mode === "Collaborative") await correction.check();
       await button("Review cost").click();
-      if (mode === "Collaborative")
+      if (!proposalOnly && mode === "Collaborative")
         await page.getByText(/11 calls at most/).waitFor();
       await button("Start rehearsal").click();
-      for (const gate of gates)
+      if (proposalOnly) {
+        await button("Approve proposal").click();
+        await page
+          .getByText("Proposal complete", { exact: true })
+          .first()
+          .waitFor();
+        const prior = last;
+        assert.equal(prior.calls, 6);
+        await page.reload();
+        const proceed = button("Build this version");
+        await proceed.waitFor();
+        await page.getByText("Needs approval", { exact: true }).waitFor();
+        assert.equal(
+          await page.getByText(/0 left|ends before engineering/).count(),
+          0,
+        );
+        const next = page.getByRole("region", { name: "Next step" });
+        assert.equal(
+          await next
+            .getByRole("button", { name: "Build this version" })
+            .count(),
+          1,
+        );
+        assert.ok(
+          (await proceed.boundingBox()).y <
+            (await page.locator(".build-map").boundingBox()).y,
+        );
+        if (process.env.SANDBOX_SCREENSHOTS)
+          await page.screenshot({
+            path: join(process.env.SANDBOX_SCREENSHOTS, "proposal.png"),
+          });
+        await page.setViewportSize({ width: 375, height: 812 });
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+        if (process.env.SANDBOX_SCREENSHOTS)
+          await page.screenshot({
+            path: join(process.env.SANDBOX_SCREENSHOTS, "proposal-phone.png"),
+          });
+        await proceed.press("Enter");
+        const quote = page.locator(".plan-quote");
+        await quote.getByText(/4 calls at most.*0.242688/).waitFor();
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+        await button("Cancel").click();
+        await proceed.waitFor();
+        assert.equal(last.calls, 6);
+        assert.equal(last.revision, prior.revision);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await proceed.click();
+        await button("Start rehearsal").click();
+        await button("Start preview").waitFor({ timeout: 290000 });
+        assert.equal(last.run, prior.run);
+        assert.equal(last.project, prior.project);
+        assert.deepEqual(last.sketch, prior.sketch);
+        assert.deepEqual(last.brief, prior.brief);
+        assert.deepEqual(
+          last.turns.slice(6).map((t) => t.role),
+          ["frontend", "backend", "automation", "review"],
+        );
+      }
+      for (const gate of proposalOnly ? [] : gates)
         await button(gate).click({
           timeout: gate === "Release to preview" ? 290000 : 26000,
         });
@@ -155,7 +224,8 @@ try {
     await button("Review cost through verification").click();
     await quote.getByText(/5 calls at most/).waitFor();
     await button("Cancel").click();
-  } else if (process.argv[2] === "--apps") await appJourney(browser);
+  } else if (process.argv[2] === "--proposal") await appJourney(browser, true);
+  else if (process.argv[2] === "--apps") await appJourney(browser);
   else {
     const { url, note } = JSON.parse(readFileSync(0, "utf8"));
     const page = await browser.newPage();

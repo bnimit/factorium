@@ -258,3 +258,30 @@
   width: auto;
   accent-color: #7641f4;
 }
+.plan .plan-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 24px;
+  background: #f5f2ff;
+  border-left: 5px solid #7641f4;
+}
+.plan-next strong {
+  font-variant-numeric: tabular-nums;
+  color: #432494;
+}
+.plan-next > div:last-child {
+  display: grid;
+  flex: none;
+  gap: 8px;
+}
+.plan-next small {
+  text-align: center;
+}
+@media (max-width: 760px) {
+  .plan .plan-next {
+    display: grid;
+    padding: 18px;
+  }
+}

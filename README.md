@@ -22,6 +22,9 @@ flowchart TD
     DC --> DD[Resolve scope and acceptance examples]
     DD --> DE[Inspect or revise an interactive sketch]
     DE -->|Source requested| DF[Freeze fields, operations and test examples]
+    DE -->|Proposal only| DQ[Save approved proposal]
+    DQ -->|Build this version| DR[Review remaining cost]
+    DR -->|Approve and send| DF
     DF --> DG[Frontend agent chooses display and summaries]
     DF --> DH[Backend agent maps storage and validation]
     DG --> DI[Generate local full-stack source from templates]
@@ -154,6 +157,8 @@ To try an approved change, start `./tools/local-app studio` and [build a journal
 With Docker running, follow [sandbox setup](docs/ai.md#developer-sandbox), run `./tools/local-app prepare` once and start `./tools/developer-sandbox`. Open the private link. In **Build an app**, try “I want a reading journal to track my books and short reviews.” Use a direct Anthropic key for your own fictional idea. The [offline rehearsal](docs/ai.md#plan-an-app) uses a fixed garden diary and no key.
 
 **Collaborative** asks you to review the proposal and sketch before engineering. **Fully autonomous** proceeds within the approved scope. **Supervised** also asks for decisions on requirements, design, the build contract, repairs and release. All three require a spending decision before sending requests. Keep **Build and verify a local app** selected for a template-based React client, Rust API and PostgreSQL database.
+
+If you stopped at **Proposal complete**, choose **Build this version** above the agent map. Review the [four remaining calls](docs/ai.md#build-from-an-approved-proposal) before you approve. Your brief and sketch carry over.
 
 Follow the handoffs in the agent map. If a reply fails validation, [inspect the field and review recovery costs](docs/ai.md#recover-a-rejected-reply) before continuing from the affected agent. After verification, choose **Start preview** and **Open app**. Try the app before accepting it. You can [request changes on a copy](docs/ai.md#change-an-accepted-app) and restore the prior version if neither copy has newer writes.
 

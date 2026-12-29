@@ -64,8 +64,13 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
     "blocked",
     "ready",
   ].includes(r.state);
-  const task =
-    r.state === "ready"
+  const atLimit =
+    r.proposal_build && r.proposal_build.capacity < r.proposal_build.calls;
+  const task = r.proposal_build
+    ? atLimit
+      ? "Call limit reached"
+      : "Review engineering cost"
+    : r.state === "ready"
       ? r.preview?.url
         ? "Try the app before accepting"
         : r.preview?.state === "building"
@@ -105,7 +110,15 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
         <span>
           Model calls
           <b>
-            {r.calls} used · {r.calls_left ?? 0} left
+            {r.proposal_build ? (
+              <>
+                {r.calls} of {r.calls + r.proposal_build.capacity} used
+              </>
+            ) : (
+              <>
+                {r.calls} used · {r.calls_left ?? 0} left
+              </>
+            )}
           </b>
         </span>
         <span>
@@ -115,7 +128,15 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
           Elapsed<b>{time(r.elapsed)}</b>
         </span>
         <span>
-          Run time left<b>{terminal ? "Closed" : time(r.seconds_left)}</b>
+          {r.proposal_build ? (
+            <>
+              Engineering<b>{atLimit ? "Call limit" : "Needs approval"}</b>
+            </>
+          ) : (
+            <>
+              Run time left<b>{terminal ? "Closed" : time(r.seconds_left)}</b>
+            </>
+          )}
         </span>
       </div>
       <BuildMap

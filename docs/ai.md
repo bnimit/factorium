@@ -59,9 +59,18 @@ Prepare the [sandbox dependencies](#developer-sandbox) and run `./tools/local-ap
 4. Follow intake, market, user research, feasibility and product. Open **Discovery findings** to inspect the evidence. The market and user research outputs are hypotheses and proposed tests. The agents do not browse the web or interview anyone. If the proposed scope leaves something out, check what you lose before choosing an alternative. A new quote is required.
 5. Answer consequential questions together. Pick a displayed recommendation, another option or **Other**. The designer receives the agreed inputs and acceptance examples. Try **Empty**, **Populated**, **Loading** and **Error**. Interactions use temporary sample data.
 6. **Revise** changes the brief and replaces the sketch. **Revise sketch** keeps the brief and requests only a new design. **Edit answers** changes a decision and invalidates the affected design. Review a new quote before continuing. The original deadline, spending and call count remain in force.
-
 7. For source, check the fields, examples and operations. In Collaborative mode choose **Build this version**. In Supervised mode review the data model and test plan before **Approve build contract**. Fully autonomous can proceed through both decisions after funding.
 8. Expand **Generated files** for the project path and source digest. The source-only option stops here. Verification requires a separate choice before starting.
+
+#### Build from an approved proposal
+
+After **Discovery only**, choose **Review cost through verification** to go directly to design and engineering. Choose **Review cost for proposal only** to fund the sketch and decide about engineering later.
+
+1. When the current run shows **Proposal complete**, reconnect if necessary and choose **Build this version** above the agent map. This opens a quote. Your approved brief, answers, examples and sketch stay in the same project. Discovery and design do not run again.
+2. Review the first request and the cost for frontend, backend, QA and independent review. At the current sandbox rate the maximum is $0.242688 for four calls, with no repair or response correction. Earlier calls count toward the 13-call cap. A shortfall prevents approval. **Cancel** leaves the proposal available.
+3. Choose **Approve and send** to proceed. In Supervised mode, approve the build contract before coding and release after verification. If the checks pass, choose **Start preview**, then **Open app**. Acceptance remains your decision.
+
+This option applies to the current retained proposal. Starting another draft replaces the current run. If you originally funded engineering, the design decision uses the existing approval.
 
 #### Follow the work
 
@@ -103,7 +112,7 @@ The generated collection supports 2–6 required text, number or date fields and
 
 **Local files persist.** The project specification includes the scope, assumptions, answers, examples and design. It and the generated files are unencrypted under `.factorium/developer-sandbox/candidates/apps/` or `.factorium/app-run-fixture/candidates/apps/` for the offline example. Deleting run history leaves project files, records and the accepted version available. Keep this folder private.
 
-At the sandbox tariff each call reserves up to $0.060672. The following amounts exclude optional response correction. Discovery budgets five calls ($0.303360) and a proposal budgets six ($0.364032). A new source-only request checks coverage for ten calls ($0.606720). It can send eight ($0.485376 maximum). Two verification calls are included in the affordability check and stay unused. If starting with discovery, choose **Review cost through verification** to quote the remaining work for a preview, or **Review cost through build** for source only. A fresh product and design pair requires up to $0.121344. The lower of the checkout limit and $1 applies, including earlier checkout use. The run allows 13 calls total. The initial ten minutes include time for decisions. Only an approved recovery of a rejected reply can renew that window. Quotes expire after five minutes or sooner at the run deadline. A consent action alone costs nothing.
+At the sandbox tariff each call reserves up to $0.060672. The following amounts exclude optional response correction. Discovery budgets five calls ($0.303360) and a proposal budgets six ($0.364032). A new source-only request checks coverage for ten calls ($0.606720). It can send eight ($0.485376 maximum). Two verification calls are included in the affordability check and stay unused. If starting with discovery, choose **Review cost through verification** to quote the remaining work for a preview, or **Review cost through build** for source only. A fresh product and design pair requires up to $0.121344. The lower of the checkout limit and $1 applies, including earlier checkout use. The run allows 13 calls total. The initial ten minutes include time for decisions. Recovering a rejected reply or building from an approved proposal gets a fresh window of up to ten minutes from the new quote, bounded by the original history expiry. Quotes expire after five minutes or sooner at the run deadline. A consent action alone costs nothing.
 
 **Pause** lets an in-flight request finish. **Stop** prevents further calls and discards late results, which can still incur charges. Closing a tab leaves the server running. Reopen the private link to inspect progress. After a restart, reconnect and review the continuation. Returning to review an existing sketch in proposal mode requires zero new model calls. An uncertain send stays held until reconciled. Check provider activity before counting its maximum.
 
