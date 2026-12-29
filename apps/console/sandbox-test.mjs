@@ -1,4 +1,5 @@
 import {
+  adaptiveMap,
   discoveryBrowser,
   discoveryJourney,
   isolateClipboard,
@@ -116,6 +117,7 @@ async function exercise(cloud, review = false, paused = false) {
         assert.equal(res.status(), 400);
       }
     }
+    if (!cloud && !review && !paused) await adaptiveMap(browser, url);
     if (!cloud && !review && !paused) await discoveryBrowser(browser, url);
     if (!cloud && !review) await workflowBrowser(browser, url);
     await page.goto(!cloud && !review ? origin + "/?mode=agents" + hash : url);

@@ -1,3 +1,4 @@
+import { platformProjection } from "./AdaptiveRun";
 import { FactoryReview } from "./factory-review";
 import { Factory } from "./factory";
 import { Cases } from "./cases";
@@ -203,8 +204,17 @@ function Console() {
     gate(id)?.[0] ??
     "Authorized issue";
   const frame = replay.checkpoints[step];
-  const states: Record<string, string> = view
-    ? Object.fromEntries(ids.map((id) => [id, observed(id, view)]))
+  const platform = view
+    ? platformProjection(
+        ids,
+        Object.fromEntries(ids.map((id) => [id, observed(id, view)])),
+        Object.fromEntries(
+          (view.reports ?? []).map((r) => [r.role, r.summary]),
+        ),
+      )
+    : null;
+  const states: Record<string, string> = platform
+    ? Object.fromEntries(ids.map((id) => [id, platform.nodes[id].status]))
     : { ...frame.agents, ...frame.checkpoints };
   const transfers = view
     ? ids
@@ -300,7 +310,7 @@ function Console() {
         ? view.receipt?.id
         : undefined) ??
       view.plan?.omitted[selected] ??
-      view.reports?.find((r) => r.role === selected)?.summary ??
+      (platform?.nodes[selected]?.output as string | undefined) ??
       view.discovery?.find((report) => report.role === selected)?.summary ??
       view.patches?.find((p) => p.role === selected)?.check ??
       (!view.brief && selected === "G3"

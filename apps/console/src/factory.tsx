@@ -1,3 +1,5 @@
+import { SpecialistMap } from "./SpecialistMap";
+import { platformProjection } from "./AdaptiveRun";
 import { useEffect, useState } from "react";
 import { github } from "./github-api";
 import checklist from "../../../config/onboarding.json";
@@ -1165,6 +1167,10 @@ export function Intake({
           </a>
         )}
       </aside>
+      <details style={{ gridColumn: "1 / -1", minWidth: 0 }}>
+        <summary>Inspect specialist plan</summary>
+        <SpecialistMap view={platformProjection(roles)} />
+      </details>
     </div>
   );
 }

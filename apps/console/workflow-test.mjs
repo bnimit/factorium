@@ -1042,3 +1042,117 @@ export async function discoveryJourney(browser, dir) {
   }
   console.log("PASS offline proposal, restart, sketch and all autonomy levels");
 }
+
+export async function adaptiveMap(browser, url) {
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 920 },
+    reducedMotion: "reduce",
+  });
+  page.setDefaultTimeout(5000);
+  let mutations = 0,
+    cursor = 5;
+  const run = {
+    origin: "loopback_fixture",
+    adaptive_enabled: true,
+    run: "example",
+    state: "failed",
+    reason: "invalid_reply",
+    revision: 12,
+    calls: 12,
+    spent: 8000,
+    scope: "verify",
+    autonomy: "collaborative",
+    feedback: [],
+    note: "Garden",
+    recoverable: true,
+    recovery: { calls_left: 1, calls_needed: 2, allowed: false },
+    turns: [
+      {
+        role: "automation",
+        time: 1,
+        valid: false,
+        issue: { field: "expected", reason: "No change" },
+      },
+    ],
+    route: {
+      base: 0,
+      options: {},
+      outputs: {},
+      plan: {
+        digest: "abc",
+        roles: {
+          automation: { selected: true, reason: "Candidate review" },
+          review: { selected: true, reason: "Independent review" },
+        },
+        nodes: {
+          automation: { role: "automation", after: [], phase: 11 },
+          review: { role: "review", after: [], phase: 11 },
+        },
+      },
+      state: {
+        done: {},
+        events: [
+          {
+            task: "automation",
+            at: 1,
+            state: "invalid",
+            reference: "failed",
+            micros: 8000,
+          },
+        ],
+      },
+    },
+  };
+  await page.route("**/api", (route) => {
+    const data = route.request().postDataJSON();
+    if (data.action !== "status") {
+      mutations++;
+      return route.fulfill({ json: {} });
+    }
+    return route.fulfill({
+      json: {
+        worker: "local",
+        balance: { limit: 1000000, spent: 8000, held: 0 },
+        model: "claude-sonnet-4-6",
+        app_run:
+          cursor++ === 5
+            ? { ...run, cursor: 5 }
+            : { ...run, state: "running", cursor: 3 },
+      },
+    });
+  });
+  try {
+    await page.goto(url);
+    const map = page.locator(".specialist-map");
+    await map.waitFor();
+    assert.equal(await map.locator("[data-agent]").count(), 20);
+    assert.equal(await map.locator('[data-agent="integration"]').count(), 1);
+    await page.getByText(/2 calls needed, 1 left/).waitFor();
+    assert.equal(await page.getByText("Review recovery cost").count(), 0);
+    await map.locator('[data-agent="automation"]').press("Enter");
+    await map
+      .getByText(/No change/)
+      .first()
+      .waitFor();
+    await map.locator('[data-agent="review"]').hover();
+    assert.match(
+      await map.locator('[data-agent="automation"]').innerText(),
+      /Invalid/,
+    );
+    assert.match(
+      await map.locator('[data-agent="review"]').innerText(),
+      /Blocked/,
+    );
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    }
+    assert.equal(mutations, 0);
+  } finally {
+    await page.close();
+  }
+}

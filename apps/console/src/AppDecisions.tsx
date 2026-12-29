@@ -1,3 +1,5 @@
+import type { Route, Plan } from "./AdaptiveRun";
+import { PromptEditor } from "./PromptEditor";
 import React, { useState, useRef, useEffect } from "react";
 import "./AppDecisions.css";
 import { BuildApp } from "./BuildApp";
@@ -72,6 +74,7 @@ type Rejection = {
 };
 type Report = { summary: string; steps: string[] };
 export type AppRun = {
+  route?: Route;
   adaptive_enabled?: boolean;
   delivery?: {
     source: string;
@@ -116,6 +119,7 @@ export type AppRun = {
   repairs?: number;
   checks?: {
     measurements: { width: number; contrast: number }[];
+    previous?: Assessment[];
     assessments: Assessment[];
     repair?: {
       role: string;
@@ -160,6 +164,7 @@ export type AppRun = {
   deadline: number;
 };
 type Quote = {
+  plan?: Plan;
   from_proposal?: boolean;
   recover?: boolean;
   released_repair?: boolean;
@@ -664,7 +669,12 @@ export function AppDecisions({
   const fixture = r.origin === "loopback_fixture";
   const note = fixture ? "Keep a fictional garden diary" : idea;
   const [mode, setMode] = useState("collaborative"),
-    [scope, setScope] = useState("verify");
+    [scope, setScope] = useState(r.adaptive_enabled ? "proposal" : "verify");
+  const [prompts, setPrompts] = useState<Record<string, string>>({});
+  const [copy, chooseCopy] = useState(false);
+  const badPrompt = Object.values(prompts).some(
+    (v) => !v.trim() || new TextEncoder().encode(v).length > 480,
+  );
   const [quote, setQuote] = useState<Quote>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -760,7 +770,9 @@ export function AppDecisions({
     }
   }
   function command(op: string, args: object = {}, preview = false) {
-    const identity = ["preview", "reconnect", "cancel_quote"].includes(op)
+    const identity = ["preview", "plan", "reconnect", "cancel_quote"].includes(
+      op,
+    )
       ? {}
       : { run: r.run, revision: r.revision };
     return send(
@@ -792,7 +804,13 @@ export function AppDecisions({
     if (model && (continuing || quote?.from_proposal))
       nextStep.current?.focus();
   }, [model, continuing, quote?.from_proposal]);
-  const handoff = (
+  const handoff = r.route ? (
+    <>
+      The technical and QA leads prepare the build. Frontend and backend feed
+      integration, then local checks, independent reviews, a guide and user
+      testing.
+    </>
+  ) : (
     <>
       Keep the approved brief and sketch. Frontend and backend build the app,
       then QA and code review check it.{" "}
@@ -827,6 +845,18 @@ export function AppDecisions({
         {money(quote.dispatch_maximum ?? quote.maximum)} maximum{" "}
         {fixture ? "(simulated)" : ""}
       </p>
+      {quote.plan && (
+        <p>
+          Plan {quote.plan.digest.slice(0, 10)} ·{" "}
+          {Object.entries(quote.plan.roles)
+            .filter(([, v]) => v.selected)
+            .map(([k]) => k)
+            .join(" · ")}
+          .{" "}
+          {quote.repairs === 1 &&
+            "Includes one repair and repeat verification if time permits."}
+        </p>
+      )}
       {quote.scope === "build" && (
         <p>
           Required balance · {money(quote.maximum)} for {quote.calls} calls
@@ -1325,7 +1355,10 @@ export function AppDecisions({
                           {fixture && " (simulated)"}
                         </>
                       )}{" "}
-                      · No repairs or corrections
+                      ·{" "}
+                      {r.route?.options.repair
+                        ? "One repair if needed"
+                        : "No repairs or corrections"}
                     </strong>
                   )}
                 </div>
@@ -1529,6 +1562,49 @@ export function AppDecisions({
                 </button>
               ))}
             </div>
+            {r.adaptive_enabled && (
+              <>
+                <h2>Specialist workflow</h2>
+                <p>
+                  Start with five discovery roles and a designer. Review the
+                  proposal before funding engineering and verification. A
+                  standard project uses 6 + 9 calls across two approvals.
+                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={copy}
+                    onChange={(e) => chooseCopy(e.target.checked)}
+                    disabled={repairs === 1}
+                  />{" "}
+                  Include private marketing copy
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={repairs === 1}
+                    onChange={(e) => setRepairs(e.target.checked ? 1 : 0)}
+                    disabled={copy}
+                  />{" "}
+                  Reserve one engineering repair and repeat verification
+                </label>
+                <p>
+                  Whole project maximum ·{" "}
+                  {money(
+                    (15 + Number(copy) + repairs * 4 + Number(correction)) *
+                      (r.call_ceiling ?? 60672),
+                  )}{" "}
+                  before settlement. The next stage needs a fresh balance check
+                  and approval. Unused reservations stay unspent.
+                </p>
+                <PromptEditor values={prompts} set={setPrompts} />
+                {badPrompt && (
+                  <p role="alert">
+                    Each instruction must contain text within 480 bytes.
+                  </p>
+                )}
+              </>
+            )}
             {!(scope === "verify" && repairs === 1) && correctionChoice}
             {r.call_ceiling && (
               <p className="estimate">
@@ -1569,10 +1645,14 @@ export function AppDecisions({
                   setCorrection(false);
                 }}
               >
-                <option value="verify">Build and verify a local app</option>
-                <option value="build">
-                  Brief, sketch and full-stack source
-                </option>
+                {!r.adaptive_enabled && (
+                  <>
+                    <option value="verify">Build and verify a local app</option>
+                    <option value="build">
+                      Brief, sketch and full-stack source
+                    </option>
+                  </>
+                )}
                 <option value="proposal">Brief and sketch</option>
                 <option value="discovery">Discovery only</option>
               </select>
@@ -1590,16 +1670,18 @@ export function AppDecisions({
                 </select>
               )}
               <button
-                disabled={!canAsk || !note.trim() || launched}
+                disabled={!canAsk || !note.trim() || launched || badPrompt}
                 className="primary"
                 onClick={() =>
                   command(
-                    "preview",
+                    r.adaptive_enabled ? "plan" : "preview",
                     {
                       note,
                       autonomy: mode,
                       scope,
-                      repairs: scope === "verify" ? repairs : 0,
+                      ...(r.adaptive_enabled
+                        ? { options: { prompts, copy, repair: repairs === 1 } }
+                        : { repairs: scope === "verify" ? repairs : 0 }),
                       limit: Math.min(balance.limit, 1000000),
                     },
                     true,
@@ -1667,7 +1749,7 @@ export function AppDecisions({
                   </button>
                 </details>
               )}
-              {r.scope === "discovery" && (
+              {!r.route && r.scope === "discovery" && (
                 <button
                   disabled={!canAsk || r.in_flight}
                   onClick={() => command("requote", { scope: "verify" }, true)}
@@ -1675,7 +1757,7 @@ export function AppDecisions({
                   Review cost through verification
                 </button>
               )}
-              {r.scope === "discovery" && (
+              {!r.route && r.scope === "discovery" && (
                 <button
                   disabled={!canAsk || r.in_flight}
                   onClick={() => command("requote", { scope: "build" }, true)}

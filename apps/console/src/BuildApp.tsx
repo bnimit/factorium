@@ -1,3 +1,5 @@
+import { SpecialistMap } from "./SpecialistMap";
+import { localProjection } from "./AdaptiveRun";
 import React, { useState } from "react";
 import type { AppRun } from "./AppDecisions";
 import { BuildMap } from "./WorkflowCanvas";
@@ -36,6 +38,10 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
     frontend: work?.frontend,
     backend: work?.backend,
     integration: work?.source_digest,
+    ...r.route?.outputs,
+    "tool.assemble": work?.source_digest,
+    "tool.checks": checks?.measurements,
+    "tool.verdict": checks?.assessments,
     local_checks: checks?.measurements.length ? checks.measurements : null,
     automation: checks?.assessments[0],
     review: checks?.assessments[1],
@@ -110,7 +116,11 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
         <span>
           Model calls
           <b>
-            {r.proposal_build ? (
+            {r.proposal_build && r.route ? (
+              <>
+                {r.calls} used · {r.proposal_build.capacity} next stage slots
+              </>
+            ) : r.proposal_build ? (
               <>
                 {r.calls} of {r.calls + r.proposal_build.capacity} used
               </>
@@ -139,33 +149,51 @@ export function BuildApp({ run: r, held }: { run: AppRun; held: number }) {
           )}
         </span>
       </div>
-      <BuildMap
-        {...{ state, select, inspect, focus }}
-        task={task}
-        repair={checks?.repair?.role}
-        parallel={!!r.local_client}
-      />
-      <details key={focus + selected} className="build-proof" open={!!selected}>
-        <summary>
-          {focus.replaceAll("_", " ")} · {state(focus)} ·{" "}
-          {item ? "Inspect output" : "Details"}
-        </summary>
-        {failure === focus && (
-          <p role="alert">
-            {last?.issue
-              ? last.issue.field + " · " + last.issue.reason
-              : (r.reason ?? r.state).replaceAll("_", " ")}
-          </p>
-        )}
-        {item ? (
-          <pre>{JSON.stringify(item, null, 2)}</pre>
-        ) : (
-          <p>No validated output for this step.</p>
-        )}
-        {selected && (
-          <button onClick={() => select("")}>Follow current step</button>
-        )}
-      </details>
+      {r.route ? (
+        <>
+          <strong>
+            {task}
+            {r.local_client
+              ? " · Local rendering overlaps the service request"
+              : ""}
+          </strong>
+          <SpecialistMap view={localProjection(r, r.route, evidence)} />
+        </>
+      ) : (
+        <>
+          <BuildMap
+            {...{ state, select, inspect, focus }}
+            task={task}
+            repair={checks?.repair?.role}
+            parallel={!!r.local_client}
+          />
+          <details
+            key={focus + selected}
+            className="build-proof"
+            open={!!selected}
+          >
+            <summary>
+              {focus.replaceAll("_", " ")} · {state(focus)} ·{" "}
+              {item ? "Inspect output" : "Details"}
+            </summary>
+            {failure === focus && (
+              <p role="alert">
+                {last?.issue
+                  ? last.issue.field + " · " + last.issue.reason
+                  : (r.reason ?? r.state).replaceAll("_", " ")}
+              </p>
+            )}
+            {item ? (
+              <pre>{JSON.stringify(item, null, 2)}</pre>
+            ) : (
+              <p>No validated output for this step.</p>
+            )}
+            {selected && (
+              <button onClick={() => select("")}>Follow current step</button>
+            )}
+          </details>
+        </>
+      )}
       <details>
         <summary>Agent turns · {turns.length}</summary>
         {turns.map((t, i) => (
