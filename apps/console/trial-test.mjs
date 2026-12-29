@@ -1,10 +1,19 @@
 import { readFileSync } from "node:fs";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-const { origin, token, path, stage, engineer } = JSON.parse(
-  readFileSync(0, "utf8"),
-);
+// Short tests send one JSON object and EOF. Longer builds receive fresh
+// operator assertions from the same disposable fixture over stdin.
+const input = createInterface({ input: process.stdin });
+const [first] = await once(input, "line");
+const fixture = JSON.parse(first);
+const { origin, path, stage, engineer } = fixture;
+input.on("line", (line) => {
+  fixture.token = JSON.parse(line).token;
+});
+process.stdin.unref?.();
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -18,7 +27,7 @@ try {
       return route.continue({
         headers: {
           ...route.request().headers(),
-          authorization: "Bearer " + token,
+          authorization: "Bearer " + fixture.token,
         },
       });
     return target === previewOrigin ? route.continue() : route.abort();
@@ -252,6 +261,9 @@ try {
             fullPage: true,
           });
         }
+        // A correction advances the checkpoint even when the count stays at
+        // two. Load the latest subject before submitting acceptance.
+        await page.reload();
         await zone.getByText("2 saved records", { exact: true }).waitFor();
         await click("Accept this version");
         await zone.getByText(/Accepted version/).waitFor();
@@ -445,7 +457,7 @@ try {
       const response = await route.fetch({
         headers: {
           ...route.request().headers(),
-          authorization: "Bearer " + token,
+          authorization: "Bearer " + fixture.token,
         },
         maxRedirects: 0,
       });

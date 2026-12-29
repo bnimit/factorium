@@ -115,6 +115,7 @@ def local_join(args):
 def run_browser(stages, probes=False, after=None):
     import subprocess
     import json
+    import time
     from contextlib import ExitStack
     import local_join
     from phase6 import token
@@ -126,19 +127,33 @@ def run_browser(stages, probes=False, after=None):
         setup_review(t)
         local_join.start(stack, t.port, lambda role: token(t.tmp, role), probes)
         for stage in stages:
-            subprocess.run(
-                ["node", "apps/console/trial-test.mjs"],
-                input=json.dumps(
-                    dict(
-                        origin=f"http://127.0.0.1:{t.port}",
-                        path=t.root if hasattr(t, "root") else "/",
-                        stage=stage,
-                        token=token(t.tmp, "operator"),
-                        engineer=token(t.tmp, "engineer"),
-                    )
-                ).encode(),
-                check=True,
-                timeout=610,
+            config = dict(
+                origin=f"http://127.0.0.1:{t.port}",
+                path=getattr(t, "root", "/"),
+                stage=stage,
+                engineer=token(t.tmp, "engineer"),
             )
+            # A multi-build journey can outlast the 240-second fixture login.
+            # Keep the same operator and the original browser test deadline.
+            cmd = ["node", "apps/console/trial-test.mjs"]
+            with subprocess.Popen(cmd, stdin=subprocess.PIPE, text=True) as browser:
+                deadline = time.monotonic() + 610
+                try:
+                    while browser.poll() is None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired(cmd, 610)
+                        config["token"] = token(t.tmp, "operator")
+                        print(json.dumps(config), file=browser.stdin, flush=True)
+                        config = {}
+                        try:
+                            browser.wait(timeout=min(90, remaining))
+                        except subprocess.TimeoutExpired:
+                            continue
+                    if browser.returncode:
+                        raise subprocess.CalledProcessError(browser.returncode, cmd)
+                finally:
+                    if browser.poll() is None:
+                        browser.kill()
         if after:
             return after(t)
