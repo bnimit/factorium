@@ -841,6 +841,8 @@ export async function discoveryJourney(browser, dir) {
             })
             .click();
         }
+        if (mode === "supervised")
+          await page.getByLabel("Work to approve").selectOption("build");
         await btn("Review cost").click();
         await btn("Start rehearsal").click();
         if (mode === "supervised") await btn("Approve requirements").click();
@@ -861,7 +863,21 @@ export async function discoveryJourney(browser, dir) {
           assert.deepEqual(errors, []);
           continue;
         }
-        if (mode === "supervised") await btn("Approve design").click();
+        if (mode === "supervised") {
+          await btn("Approve design").click();
+          await btn("Approve build contract").click();
+          await page.getByText("Source generated", { exact: true }).waitFor();
+          await page.getByText("Generated files", { exact: true }).click();
+          await page.getByText(/candidates\/apps/).waitFor();
+          await page.setViewportSize({ width: 375, height: 812 });
+          assert(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          );
+          assert.deepEqual(errors, []);
+          continue;
+        }
       }
       await page.getByText("Proposal complete", { exact: true }).waitFor();
       await btn("Revise sketch").waitFor();

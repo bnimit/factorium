@@ -55,7 +55,7 @@ impl Fixture {
                     .await
                     .get(role)
                     .cloned()
-                    .unwrap_or_else(|| fixture_artifact(role));
+                    .unwrap_or_else(|| fixture_input(&input));
                 fixture_response(value)
             }
         };
@@ -869,6 +869,11 @@ async fn app_run_discovery_direct_preview_only() -> Result<()> {
     let q = f.preview("proposal").await?;
     assert_eq!(q["endpoint"], Adapter::Anthropic.direct_endpoint());
     assert_eq!(q["real_cost"], 364032);
+    let build = f.preview("build").await?;
+    assert_eq!(build["dispatch_calls"], 8);
+    assert_eq!(build["dispatch_maximum"], 485376);
+    assert_eq!(build["maximum"], 606720);
+    assert!(!build.to_string().contains("fake-key"));
     assert!(!q.to_string().contains("fake-key"));
     assert!(f.send(json!({"op":"reconnect"})).await.is_err());
     assert_eq!(f.calls.load(Ordering::SeqCst), 0);
@@ -974,5 +979,288 @@ async fn app_run_discovery_later_constraint_cannot_be_overruled() -> Result<()> 
             if role == "design" { 6 } else { 5 }
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_build() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = f.preview("build").await?;
+    assert_eq!(q["calls"], 10);
+    f.release.notify_one();
+    f.send(start(&q)).await?;
+    let proposal = f.wait_for("awaiting_approval").await;
+    assert_eq!(proposal["gate"], "proposal");
+    assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    f.send(approve(&proposal)).await?;
+    let v = f.wait_for("blocked").await;
+    assert_eq!(v["reason"], "candidate_generated");
+    assert_eq!(v["calls"], 8);
+    let s = f.app.session.lock().await;
+    let c = s.apps.current.as_ref().unwrap();
+    let Next::Work(t) = c.policy.next() else {
+        anyhow::bail!("expected local checks")
+    };
+    assert_eq!(t.work, Work::LocalChecks);
+    let digest = t
+        .candidate
+        .unwrap()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(v["engineering"]["source_digest"], digest);
+    assert_eq!(v["engineering"]["folder"], hash(c.spec()?.to_string()));
+    Ok(())
+}
+
+fn exercise(root: &std::path::Path, example: &str, restart: bool) -> Result<()> {
+    use std::io::{BufRead, BufReader};
+    let mut worker = personal::worker()
+        .arg("run")
+        .arg(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()?;
+    let result = (|| -> Result<()> {
+        for line in BufReader::new(worker.stdout.take().unwrap()).lines() {
+            let url = line?;
+            if url.starts_with("http://127.0.0.1:") {
+                let mut chrome = Process::new("node")
+                    .current_dir(checks::ROOT)
+                    .arg("apps/console/personal-test.mjs")
+                    .stdin(Stdio::piped())
+                    .spawn()?;
+                chrome.stdin.take().unwrap().write_all(
+                    json!({"url":url,"example":example,"restart":restart})
+                        .to_string()
+                        .as_bytes(),
+                )?;
+                ensure!(chrome.wait()?.success(), "browser checks failed");
+                return Ok(());
+            }
+        }
+        anyhow::bail!("worker stopped before ready")
+    })();
+    worker.stdin.take();
+    worker.wait()?;
+    result
+}
+
+#[tokio::test]
+async fn app_run_build_collections() -> Result<()> {
+    for (example, title, action, fields) in [
+        (
+            "books",
+            "Reading log",
+            "Add book",
+            json!([{"label":"Book title","kind":"text","sample":"The Violet Garden"},{"label":"Status","kind":"text","sample":"Reading"},{"label":"Started","kind":"date","sample":"2026-01-20"}]),
+        ),
+        (
+            "stock",
+            "Supply room",
+            "Add item",
+            json!([{"label":"Item","kind":"text","sample":"Linen"},{"label":"Category","kind":"text","sample":"Cloth"},{"label":"Stock","kind":"number","sample":"13"}]),
+        ),
+    ] {
+        let f = Fixture::new().await?;
+        let mut sketch = fixture_artifact("design");
+        let mut brief = fixture_artifact("product");
+        brief["title"] = json!(title);
+        brief["scope"] = json!(if example == "stock" {
+            "Filter stock by category and see stock totals"
+        } else {
+            "Track reading status and date started"
+        });
+        brief["examples"] = json!([{"id":"AC1","action":action,"expected":brief["scope"]}]);
+        sketch["title"] = json!(title);
+        sketch["action"] = json!(action);
+        sketch["fields"] = fields;
+        sketch["populated"] = json!(title);
+        sketch["layout"] = json!(if example == "stock" { "grid" } else { "list" });
+        *f.overrides.lock().await = json!({"product":brief,"design":sketch});
+        let q=f.send(json!({"op":"preview","scope":"build","limit":1000000,"autonomy":"fully_autonomous","note":title})).await?;
+        f.send(start(&q)).await?;
+        f.release.notify_one();
+        let v = f.wait_for("blocked").await;
+        assert_eq!(v["reason"], "candidate_generated");
+        let spec = f
+            .app
+            .session
+            .lock()
+            .await
+            .apps
+            .current
+            .as_ref()
+            .unwrap()
+            .spec()?;
+        let root = f.dir.join("candidates/apps").join(hash(spec.to_string()));
+        let sql = fs::read_to_string(root.join("source/server/migrations/001.sql"))?;
+        assert!(sql.contains(if example == "stock" {
+            "f3_number"
+        } else {
+            "f3_date"
+        }));
+        assert!(!f.dir.join("apps").join(hash(spec.to_string())).exists());
+        if env::var("PERSONAL_DOCKER_TEST").as_deref() == Ok("1") {
+            for restart in [false, true] {
+                exercise(&root, example, restart)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_build_order_and_recovery() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = f.preview("build").await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let proposal = f.wait_for("awaiting_approval").await;
+    let mut c = f.app.session.lock().await.apps.current.clone().unwrap();
+    let (_, decision) = c.decision().unwrap();
+    c.apply(Event::Respond(decision, Choice::Approve))?;
+    c.next();
+    c.fork()?;
+    let mut data = Vec::new();
+    for id in ["frontend", "backend"] {
+        let req = c.engineering.as_ref().unwrap().body(id)?;
+        let input: Value = serde_json::from_str(req["messages"][0]["content"].as_str().unwrap())?;
+        assert_eq!(input["contract"]["run"], proposal["run"]);
+        data.push(fixture_input(&input));
+    }
+    let mut invalid = data[0].clone();
+    for (field, value) in [
+        ("binding", "stale"),
+        ("command", "external"),
+        ("headline", "f99"),
+        ("total", "f1"),
+    ] {
+        invalid[field] = json!(value);
+        assert!(
+            c.clone()
+                .finish_branch("frontend", &invalid.to_string())
+                .is_err()
+        );
+        invalid = data[0].clone();
+    }
+    let mut wrong = data[1].clone();
+    wrong["rules"][0]["kind"] = json!("number");
+    assert!(
+        c.clone()
+            .finish_branch("backend", &wrong.to_string())
+            .is_err()
+    );
+    let mut reverse = c.clone();
+    for (i, id) in ["frontend", "backend"].iter().enumerate() {
+        c.finish_branch(id, &data[i].to_string())?;
+        reverse.finish_branch(["backend", "frontend"][i], &data[1 - i].to_string())?;
+        if i == 0 {
+            assert!(c.spec().is_err() && reverse.spec().is_err());
+        }
+    }
+    let spec = c.spec()?;
+    assert_eq!(spec, reverse.spec()?);
+    reverse.project = nonce();
+    assert!(reverse.spec().is_err());
+    assert!(personal::verify_inputs(&f.dir).is_err());
+    assert!(
+        !Process::new("python3")
+            .args(["-I", "-B"])
+            .arg(PathBuf::from(checks::ROOT).join("tools/personal_build.py"))
+            .current_dir(&f.dir)
+            .arg("check")
+            .stderr(Stdio::null())
+            .status()?
+            .success()
+    );
+    assert!(
+        personal::stage_with(
+            f.dir.clone(),
+            spec.clone(),
+            None,
+            Process::new("/usr/bin/false")
+        )
+        .is_err()
+    );
+    assert!(personal::stage(f.dir.clone(), spec.clone(), Some("stale".into())).is_err());
+    assert_eq!(fs::read_dir(f.dir.join("candidates/apps"))?.count(), 0);
+    let staged = personal::stage(f.dir.clone(), spec.clone(), None)?;
+    staged.commit()?;
+    let repeated = personal::stage(f.dir.clone(), spec.clone(), None)?;
+    assert_eq!(staged.digest, repeated.digest);
+    repeated.commit()?;
+    let file = f
+        .dir
+        .join("candidates/apps")
+        .join(&staged.id)
+        .join("source/src/View.tsx");
+    fs::write(&file, "old source")?;
+    assert!(
+        personal::stage(f.dir.clone(), spec, None)?
+            .commit()
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(file)?, "old source");
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_build_malformed_backend_is_charged_without_promotion() -> Result<()> {
+    let f = Fixture::new().await?;
+    *f.overrides.lock().await = json!({"backend":{"sql":"not accepted"}});
+    let q=f.send(json!({"op":"preview","scope":"build","autonomy":"fully_autonomous","note":"Garden journal","limit":1000000})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let v = f.wait_for("failed").await;
+    assert_eq!(v["reason"], "invalid_reply");
+    assert_eq!(v["spent"], 8 * 3300);
+    assert!(v["engineering"]["frontend"].is_object());
+    assert!(v["engineering"]["source_digest"].is_null());
+    assert!(!f.dir.join("candidates").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn app_run_build_supervised_gate_and_restart() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let q=f.send(json!({"op":"preview","scope":"build","autonomy":"supervised","note":"Garden journal","limit":1000000})).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    for expected in ["requirements", "sketch"] {
+        let d = f.wait_for("awaiting_approval").await;
+        assert_eq!(d["gate"], expected);
+        f.send(approve(&d)).await?;
+    }
+    let arch = f.wait_for("awaiting_approval").await;
+    assert_eq!(arch["gate"], "architecture");
+    assert_eq!(arch["calls"], 6);
+    f.restart().await?;
+    let paused = f.wait_for("paused").await;
+    f.send(json!({"op":"reconnect"})).await?;
+    assert!(f.send(continuation(&paused)).await.is_err());
+    let mut cont = continuation(&paused);
+    cont["scope"] = json!("build");
+    let q = f.send(cont).await?;
+    assert_eq!(q["calls"], 4);
+    assert_eq!(q["dispatch_calls"], 2);
+    assert!(
+        q["body"]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("frontend")
+    );
+    f.send(resume(&q)).await?;
+    let now = f.wait_for("awaiting_approval").await;
+    assert!(f.send(approve(&arch)).await.is_err());
+    f.send(approve(&now)).await?;
+    let result = f.wait_for("blocked").await;
+    assert_eq!(
+        result["engineering"]["contract"],
+        arch["engineering"]["contract"]
+    );
+    assert_eq!(result["calls"], 8);
+    assert_eq!(result["reason"], "candidate_generated");
     Ok(())
 }

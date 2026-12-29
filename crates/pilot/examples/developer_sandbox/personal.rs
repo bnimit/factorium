@@ -88,7 +88,7 @@ fn parse(data: &str) -> Result<Design> {
     Ok(d)
 }
 
-fn worker() -> Process {
+pub(super) fn worker() -> Process {
     let mut p = Process::new("python3");
     p.current_dir(checks::ROOT)
         .env_clear()
@@ -433,4 +433,149 @@ mod tests {
         fs::remove_dir_all(dir)?;
         Ok(())
     }
+}
+
+// Keep the generator and both sets of templates bound to this executable.
+macro_rules! inputs {
+    ($($path:literal),+) => { &[$(($path,include_bytes!(concat!("../../../../",$path)).as_slice())),+] };
+}
+const INPUTS: &[(&str, &[u8])] = inputs!(
+    "tools/personal_build.py",
+    "tools/local_runtime.py",
+    "fixtures/local-build/portable/project.py",
+    "fixtures/local-demo/contract.json",
+    "fixtures/personal/Collection.tsx",
+    "fixtures/personal/collection.css",
+    "fixtures/personal/View.tsx",
+    "fixtures/personal/app.rs",
+    "fixtures/personal/main.tsx",
+    "fixtures/personal/style.css",
+    "fixtures/personal/view.test.tsx"
+);
+pub(super) fn generator_version() -> String {
+    factorium_domain::catalog::hash(
+        INPUTS
+            .iter()
+            .map(|(_, bytes)| factorium_domain::catalog::hash(bytes))
+            .collect::<String>(),
+    )
+}
+pub(super) fn verify_inputs(root: &std::path::Path) -> Result<()> {
+    for (name, bytes) in INPUTS {
+        let path = root.join(name);
+        ensure!(
+            !path.is_symlink() && fs::read(path)? == *bytes,
+            "generator changed"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn prepare_client(data: Value) -> Result<String> {
+    verify_inputs(checks::ROOT.as_ref())?;
+    let mut child = worker()
+        .arg("client")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let sent = child
+        .stdin
+        .take()
+        .context("pipe")?
+        .write_all(data.to_string().as_bytes());
+    let result = child.wait_with_output()?;
+    sent?;
+    ensure!(result.status.success());
+    Ok(String::from_utf8(result.stdout)?.trim().to_string())
+}
+
+pub(super) struct Staged {
+    path: PathBuf,
+    pub(super) id: String,
+    pub(super) digest: String,
+}
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+// After a crash between the directory rename and the ledger write, reuse
+// only a byte-identical tree. Never replace an existing project or follow links.
+fn identical(expected: &std::path::Path, actual: &std::path::Path) -> Result<()> {
+    ensure!(!expected.is_symlink() && !actual.is_symlink());
+    if expected.is_dir() {
+        ensure!(
+            actual.is_dir() && fs::read_dir(expected)?.count() == fs::read_dir(actual)?.count()
+        );
+        for entry in fs::read_dir(expected)? {
+            let entry = entry?;
+            identical(&entry.path(), &actual.join(entry.file_name()))?;
+        }
+    } else {
+        ensure!(
+            expected.is_file()
+                && actual.is_file()
+                && expected.metadata()?.len() == actual.metadata()?.len()
+                && fs::read(expected)? == fs::read(actual)?
+        );
+    }
+    Ok(())
+}
+impl Staged {
+    pub(super) fn commit(&self) -> Result<()> {
+        let dest = self.path.with_file_name(&self.id);
+        ensure!(!dest.is_symlink());
+        if dest.try_exists()? {
+            return identical(&self.path, &dest);
+        }
+        fs::rename(&self.path, dest)?;
+        Ok(())
+    }
+}
+
+pub(super) fn stage(root: PathBuf, spec: Value, client: Option<String>) -> Result<Staged> {
+    verify_inputs(checks::ROOT.as_ref())?;
+    stage_with(root, spec, client, worker())
+}
+pub(super) fn stage_with(
+    root: PathBuf,
+    spec: Value,
+    client: Option<String>,
+    mut process: Process,
+) -> Result<Staged> {
+    let mut parent = root;
+    for folder in ["candidates", "apps"] {
+        parent.push(folder);
+        ensure!(!parent.is_symlink());
+        if !parent.try_exists()? {
+            fs::DirBuilder::new().mode(0o700).create(&parent)?;
+        }
+    }
+    let raw = spec.to_string();
+    let id = factorium_domain::catalog::hash(&raw);
+    let path = parent.join(format!(".stage-{}", nonce()));
+    fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let mut stage = Staged {
+        path,
+        id,
+        digest: String::new(),
+    };
+    fs::write(stage.path.join("spec.json"), raw)?;
+    let result = process
+        .arg("assemble")
+        .arg(stage.path.canonicalize()?)
+        .arg(&stage.id)
+        .stdin(Stdio::null())
+        .output()?;
+    ensure!(result.status.success(), "generation stopped");
+    let output = String::from_utf8(result.stdout)?;
+    let (digest, web) = output
+        .trim()
+        .split_once(' ')
+        .context("missing fingerprints")?;
+    ensure!(client.as_deref().is_none_or(|expected| expected == web));
+    let digest = digest.to_owned();
+    ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()));
+    stage.digest = digest;
+    Ok(stage)
 }

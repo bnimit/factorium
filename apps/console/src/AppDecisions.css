@@ -240,3 +240,33 @@
     flex-basis: 100%;
   }
 }
+
+.plan .plan-engineering {
+  margin-top: 24px;
+  padding: clamp(14px, 3vw, 28px);
+  border-left: 4px solid #7641f4;
+  background: #f7f6fd;
+}
+.plan-engineering .plan-line span {
+  padding: 6px 10px;
+  background: white;
+}
+.plan-engineering .plan-grid {
+  margin-block: 16px;
+  gap: 12px;
+}
+.plan-engineering .plan-grid > div {
+  border-top: 3px solid #087df5;
+  padding: 16px;
+  background: white;
+}
+.plan-engineering .plan-grid > div + div {
+  border-color: #008563;
+}
+.plan-engineering details {
+  margin-top: 16px;
+}
+.plan-engineering code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

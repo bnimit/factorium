@@ -1,0 +1,32 @@
+.pink {
+  --accent: #a51856;
+  --soft: #fff0f6;
+}
+.workspace > section,
+.workspace > form,
+.summary > *,
+.record {
+  min-width: 0;
+}
+h1,
+h2,
+label,
+button,
+.empty,
+.summary,
+[role="alert"] {
+  overflow-wrap: anywhere;
+}
+.summary {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.tools {
+  flex-wrap: wrap;
+}
+.tools select {
+  max-width: 100%;
+}
+.record[aria-pressed="true"] {
+  box-shadow: inset 4px 0 0 var(--accent);
+}

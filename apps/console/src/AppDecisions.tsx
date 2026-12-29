@@ -39,7 +39,20 @@ type Evidence = {
     loss: string;
   };
 };
+type Engineering = {
+  contract: {
+    fields: { id: string; label: string; kind: string }[];
+    validation: string;
+    tests: string[];
+  };
+  frontend?: { headline: string; filter: string; total: string };
+  backend?: { index: string };
+  source_digest?: string;
+  folder?: string;
+};
 export type AppRun = {
+  scope?: string;
+  engineering?: Engineering;
   origin: string;
   cursor: number;
   state: string;
@@ -65,6 +78,9 @@ export type AppRun = {
   deadline: number;
 };
 type Quote = {
+  scope?: string;
+  dispatch_calls?: number;
+  dispatch_maximum?: number;
   id?: string;
   run: string;
   revision: number;
@@ -102,7 +118,11 @@ const policies = [
     "Fully autonomous",
     "Delegate reversible choices and see the reasons.",
   ],
-  ["supervised", "Supervised", "Approve requirements and design separately."],
+  [
+    "supervised",
+    "Supervised",
+    "Approve requirements, design and any build contract separately.",
+  ],
 ];
 const states: Record<string, string> = {
   running: "Working",
@@ -114,6 +134,10 @@ const states: Record<string, string> = {
   stopped: "Stopped",
 };
 const reasons: Record<string, string> = {
+  candidate_generated:
+    "Generated source is available locally. Verification is pending and preview is unavailable.",
+  contract_conflict:
+    "The sketch cannot be represented within the local field limits. Review the examples before starting again.",
   legacy_history:
     "This earlier run is read-only. Start a new draft to use the current discovery contracts.",
   unsupported:
@@ -139,6 +163,79 @@ const reasons: Record<string, string> = {
   late_result: "A late response was discarded. Its usage still counts.",
   declined: "You declined this version.",
 };
+
+function BuildDetails({ work }: { work: Engineering }) {
+  const { contract, frontend, backend, source_digest } = work;
+  const label = (id: string) =>
+    contract.fields.find((f) => f.id === id)?.label ?? "None";
+  return (
+    <section className="plan-engineering">
+      <h2>Build contract</h2>
+      <p>React and CSS · Rust API · PostgreSQL</p>
+      <div className="plan-line">
+        {contract.fields.map((f) => (
+          <span key={f.id}>
+            <b>{f.label}</b> · {f.kind}
+          </span>
+        ))}
+      </div>
+      <p>{contract.validation}</p>
+      <p>
+        One entries table with versioned records. Read, add, edit and delete
+        through /entries. Stale writes are rejected.
+      </p>
+      <p>
+        <b>Test plan</b> · {contract.tests.join(" · ")}
+      </p>
+      <div className="plan-grid">
+        <div>
+          <b>Frontend</b>
+          <p>
+            {frontend ? (
+              <>
+                Headline · {label(frontend.headline)}
+                <br />
+                Filter · {label(frontend.filter)}
+                <br />
+                Total · {label(frontend.total)}
+              </>
+            ) : (
+              "Select the record display, filter and summary."
+            )}
+          </p>
+        </div>
+        <div>
+          <b>Backend</b>
+          <p>
+            {backend ? (
+              <>
+                Validated {contract.fields.length} field rules
+                <br />
+                Lookup index · {label(backend.index)}
+              </>
+            ) : (
+              "Map field validation and plan the database index."
+            )}
+          </p>
+        </div>
+      </div>
+      <small>
+        Both agents use the same contract. Requests run one at a time. Factorium
+        prepares the client while the backend agent responds. Local templates
+        generate the client, service, migration and tests.
+      </small>
+      {source_digest && (
+        <details>
+          <summary>Generated files</summary>
+          <p>Under the sandbox data folder</p>
+          <code>candidates/apps/{work.folder}/source</code>
+          <p>Source SHA-256</p>
+          <code>{source_digest}</code>
+        </details>
+      )}
+    </section>
+  );
+}
 
 function Sketch({ design: d }: { design: Design }) {
   const [scene, setScene] = useState<
@@ -498,7 +595,7 @@ export function AppDecisions({
             <p>
               {fixture
                 ? "Fixed garden example · Simulated usage only. No API key needed."
-                : "Turn a fictional note into a brief and sketch. No code will be built."}
+                : "Start with a fictional idea. Choose a sketch or generate full-stack source."}
             </p>
           </div>
           <div>
@@ -573,7 +670,11 @@ export function AppDecisions({
           <div className="plan-run">
             <div className="plan-line plan-status">
               <strong role="status">
-                {complete ? "Proposal complete" : (states[r.state] ?? r.state)}
+                {r.reason === "candidate_generated"
+                  ? "Source generated"
+                  : complete
+                    ? "Proposal complete"
+                    : (states[r.state] ?? r.state)}
               </strong>
               <span>
                 {policy} · {r.calls} calls · {money(r.spent)}
@@ -602,11 +703,25 @@ export function AppDecisions({
               )}
             </div>
             <ol aria-label="Discovery progress">
-              {roles.map((id) => (
+              {(r.scope === "build"
+                ? [...roles, "frontend", "backend", "integration"]
+                : roles
+              ).map((id) => (
                 <li
                   key={id}
                   aria-current={r.role === id ? "step" : undefined}
-                  data-done={!!r.prior?.[id as keyof Evidence]}
+                  data-done={
+                    !!(
+                      r.prior?.[id as keyof Evidence] ||
+                      (id === "integration"
+                        ? r.engineering?.source_digest
+                        : id === "frontend"
+                          ? r.engineering?.frontend
+                          : id === "backend"
+                            ? r.engineering?.backend
+                            : null)
+                    )
+                  }
                 >
                   {id}
                 </li>
@@ -618,6 +733,7 @@ export function AppDecisions({
               </p>
             )}
             {reasons[r.reason] && <p>{reasons[r.reason]}</p>}
+            {r.engineering && <BuildDetails work={r.engineering} />}
             {complete && (
               <p>
                 The proposal is ready for inspection. This session ends before
@@ -651,9 +767,16 @@ export function AppDecisions({
             <p>{quote.note}</p>
             <p>
               {policies.find((p) => p[0] === quote.autonomy)?.[1]} ·{" "}
-              {quote.calls} calls at most · {money(quote.maximum)} maximum{" "}
+              {quote.dispatch_calls ?? quote.calls} calls at most ·{" "}
+              {money(quote.dispatch_maximum ?? quote.maximum)} maximum{" "}
               {fixture ? "(simulated)" : ""}
             </p>
+            {quote.scope === "build" && (
+              <p>
+                Required balance · {money(quote.maximum)} for {quote.calls}{" "}
+                calls including verification.
+              </p>
+            )}
             <p>{quote.disclosure}</p>
             <p>{quote.endpoint}</p>
             <p>
@@ -750,6 +873,9 @@ export function AppDecisions({
                 value={scope}
                 onChange={(e) => setScope(e.target.value)}
               >
+                <option value="build">
+                  Brief, sketch and full-stack source
+                </option>
                 <option value="proposal">Brief and sketch</option>
                 <option value="discovery">Discovery only</option>
               </select>
@@ -779,10 +905,24 @@ export function AppDecisions({
               <button
                 className="primary"
                 disabled={!canAsk || r.in_flight}
-                onClick={() => command("requote", { scope: "proposal" }, true)}
+                onClick={() =>
+                  command(
+                    "requote",
+                    { scope: r.scope === "build" ? "build" : "proposal" },
+                    true,
+                  )
+                }
               >
                 Review continuation
               </button>
+              {r.scope === "discovery" && (
+                <button
+                  disabled={!canAsk || r.in_flight}
+                  onClick={() => command("requote", { scope: "build" }, true)}
+                >
+                  Review cost through build
+                </button>
+              )}
             </div>
           )
         )}
@@ -829,7 +969,11 @@ export function AppDecisions({
                               ? "Approve requirements"
                               : r.gate === "sketch"
                                 ? "Approve design"
-                                : "Approve proposal"}
+                                : r.gate === "architecture"
+                                  ? "Approve build contract"
+                                  : r.scope === "build"
+                                    ? "Build this version"
+                                    : "Approve proposal"}
                           </button>
                         )}
                         <button

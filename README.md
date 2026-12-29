@@ -17,10 +17,16 @@ Start with a rough idea, choose a first set of features and review a release pla
 ```mermaid
 flowchart TD
     A[Save an idea locally] --> P[Optional private feature list]
-    DA[Plan an app · opt-in developer session] --> DB[Approve discovery or a proposal]
+    DA[Plan an app · opt-in developer session] --> DB[Choose discovery, sketch or source]
     DB --> DC[Review hypotheses and feasibility]
     DC --> DD[Resolve scope and acceptance examples]
     DD --> DE[Inspect or revise an interactive sketch]
+    DE -->|Source requested| DF[Freeze fields, operations and test examples]
+    DF --> DG[Frontend agent chooses display and summaries]
+    DF --> DH[Backend agent maps storage and validation]
+    DG --> DI[Generate local full-stack source from templates]
+    DH --> DI
+    DI --> DJ[Inspect files · preview unavailable]
     PA[Personal app in Developer Sandbox] --> PB[Describe one collection and approve one Anthropic request]
     PB --> PC[Check the proposed fields and layout automatically]
     PC --> PD[Generate and test React and Rust in Docker]
@@ -141,9 +147,9 @@ Run `./tools/local-app prepare` once, then `./tools/local-app`. Open the private
 
 To try an approved change, start `./tools/local-app studio` and [build a journal](docs/products.md#build-and-open-a-local-app). Accept it, [add tags on a copy](docs/products.md#change-a-journal-and-undo), then download the tested React, Rust and PostgreSQL project without your entries. This path uses signed examples and local checks. A reviewer can [check the download and replay the tagged journal](docs/products.md#check-a-studio-download-on-another-machine) without a Factorium checkout.
 
-### Try a product proposal
+### Plan an app and generate source
 
-[Plan an app](docs/ai.md#plan-an-app) turns a short note into a brief, acceptance examples and an interactive sketch. Try the fixed offline example or approve a direct Anthropic session. This path ends at design review.
+[Plan an app](docs/ai.md#plan-an-app) turns a short note into a brief, acceptance examples and an interactive sketch. Try the fixed offline example or approve a direct Anthropic session. Select **Brief, sketch and full-stack source** for separate frontend and backend decisions and a local React, Rust and PostgreSQL project. The files are unverified. To open a working preview, use the separate Personal app flow below.
 
 ### Build your own record keeper
 

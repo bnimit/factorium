@@ -17,11 +17,7 @@ import project  # noqa: E402
 from local_runtime import Worker, canonical, require, docker  # noqa: E402
 
 
-def check():
-    require(
-        (DEPS / "local-vendor").is_dir() and not (DEPS / "local-vendor").is_symlink()
-    )
-    docker("image", "inspect", project.NODE, project.RUST, project.PG)
+def starter():
     pins = json.loads((ROOT / "fixtures/local-demo/contract.json").read_bytes())
     files = {}
     for key, name in (("web", "browser-local-v1"), ("starter", "local-web-v1")):
@@ -29,6 +25,15 @@ def check():
             data = (ROOT / "fixtures/product-starters" / name / path).read_bytes()
             require(project.digest(data) == pin)
             files[path] = data
+    return files
+
+
+def check():
+    require(
+        (DEPS / "local-vendor").is_dir() and not (DEPS / "local-vendor").is_symlink()
+    )
+    docker("image", "inspect", project.NODE, project.RUST, project.PG)
+    files = starter()
     project.locked_cache(DEPS, files)
     # Check the pinned lockfile against cargo vendor --versioned-dirs before
     # requesting a paid design. Cargo checks file contents during compilation.
@@ -92,10 +97,138 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON entries TO journal;
     return files
 
 
-def save_source(root, files):
+def client(files, c, ui):
+    """Only trusted template fragments and validated ordinals enter source."""
+    fields = c["fields"]
+    require(c["schema"] == "collection.v1" and c["migration"] == "001")
+    require(2 <= len(fields) <= 6)
+    require(set(ui) == {"binding", "headline", "filter", "total"})
+    require(ui["binding"] == project.digest(canonical(c)))
+    ids = [f"f{i + 1}" for i in range(len(fields))]
+    require([f["id"] for f in fields] == ids)
+    require(all(f["kind"] in ("text", "number", "date") for f in fields))
+
+    def position(key):
+        return -1 if key == "none" else ids.index(key)
+
+    total = position(ui["total"])
+    require(total < 0 or fields[total]["kind"] == "number")
+    accent = {
+        "green": "forest",
+        "orange": "ember",
+        "violet": "iris",
+        "blue": "ocean",
+        "pink": "pink",
+    }[c["accent"]]
+    design = dict(
+        title=c["title"],
+        description=c["scope"],
+        collection=c["populated"],
+        action=c["action"],
+        loading=c["loading"],
+        error=c["error"],
+        empty=c["empty"],
+        accent=accent,
+        layout={"grid": "cards", "list": "list"}[c["layout"]],
+        supported=True,
+        total=total,
+        filter=position(ui["filter"]),
+        headline=ids.index(ui["headline"]),
+        fields=[dict(f, required=True, options=[]) for f in fields],
+    )
+    render(files, design)
+    files["src/View.tsx"] = (ASSETS / "Collection.tsx").read_bytes()
+    files["src/style.css"] += (ASSETS / "collection.css").read_bytes()
+    files[
+        "src/style.css"
+    ] += f"\n.{accent} .record strong {{color:var(--accent)}}\n".encode()
+    files["src/view.test.tsx"] += b"""
+import { design } from "./design";
+for (const f of design.fields) {
+  if (!html.includes('type="' + f.kind + '"')) throw Error("Missing input");
+}
+if (design.filter >= 0 && !html.includes("<select")) throw Error("Missing filter");
+"""
+    return files
+
+
+def collection(files, spec):
+    require(set(spec) == {"contract", "frontend", "backend"})
+    c, ui, db = spec["contract"], spec["frontend"], spec["backend"]
+    fields = c["fields"]
+    require(set(db) == {"binding", "index", "rules"})
+    require(db["binding"] == ui["binding"])
+    require(db["rules"] == [{"id": f["id"], "kind": f["kind"]} for f in fields])
+    client(files, c, ui)
+    # Generate test data as byte arrays. No string from the model becomes Rust.
+    sample = ",".join(
+        "String::from_utf8(vec!["
+        + ",".join(map(str, f["sample"].encode()))
+        + "]).unwrap()"
+        for f in fields
+    )
+    app = files["server/src/app.rs"].replace(
+        b"s.chars().count() <= 120", b"s.encode_utf16().count() <= 120"
+    )
+    files["server/src/app.rs"] = (
+        app
+        + f"""
+#[test]
+fn contract_example() {{
+    let cells = vec![{sample}];
+    assert!(valid(&cells));
+    for i in 0..cells.len() {{
+        let mut invalid = cells.clone();
+        invalid[i].clear();
+        assert!(!valid(&invalid));
+    }}
+}}
+""".encode()
+    )
+    migration = "server/migrations/001.sql"
+    for i, rule in enumerate(db["rules"], 1):
+        limit = {"text": 120, "date": 10, "number": 800}[rule["kind"]]
+        files[migration] += (
+            f"ALTER TABLE entries ADD CONSTRAINT f{i}_{rule['kind']} "
+            f"CHECK (cells[{i}] IS NOT NULL AND length(cells[{i}]) BETWEEN 1 AND {limit});\n"
+        ).encode()
+    index = (
+        -1 if db["index"] == "none" else [f["id"] for f in fields].index(db["index"])
+    )
+    if index >= 0:
+        files[
+            migration
+        ] += f"CREATE INDEX lookup ON entries ((cells[{index+1}]));\n".encode()
+    return files
+
+
+def fingerprint(files, prefix=""):
+    return project.digest(
+        canonical(
+            {k: project.digest(v) for k, v in files.items() if k.startswith(prefix)}
+        )
+    )
+
+
+def assemble(root, identity):
+    raw = (root / "spec.json").read_bytes()
+    require(project.digest(raw) == identity)
+    files = collection(starter(), json.loads(raw))
+    save_source(root, files, exact=True)
+    print(fingerprint(files), fingerprint(files, "src/"))
+
+
+def save_source(root, files, *, exact):
     source = root / "source"
     if source.exists():
         require(not source.is_symlink())
+        if exact:
+            paths = list(source.rglob("*"))
+            require(not any(p.is_symlink() for p in paths))
+            require(
+                {str(p.relative_to(source)) for p in paths if not p.is_dir()}
+                == set(files)
+            )
         for path, value in files.items():
             require((source / path).read_bytes() == value)
         return
@@ -117,8 +250,8 @@ def launch(root):
     require(hashlib.sha256(spec).hexdigest() == root.name)
     design = json.loads(spec)
     print("Generating files", flush=True)
-    files = render(files, design)
-    save_source(root, files)
+    files = collection(files, design) if "contract" in design else render(files, design)
+    save_source(root, files, exact="contract" in design)
     os.chdir(root)
     project.DATA.mkdir(mode=0o700, exist_ok=True)
     require(not project.DATA.is_symlink() and not project.DATA.stat().st_mode & 0o077)
@@ -150,6 +283,14 @@ if __name__ == "__main__":
     os.umask(0o077)
     if sys.argv[1:] == ["check"]:
         check()
+    elif sys.argv[1:] == ["client"]:
+        spec = json.load(sys.stdin)
+        files = client(starter(), spec["contract"], spec["frontend"])
+        print(fingerprint(files, "src/"))
+    elif len(sys.argv) == 4 and sys.argv[1] == "assemble":
+        root = Path(sys.argv[2]).resolve()
+        require(root.parent.name == "apps" and root.name.startswith(".stage-"))
+        assemble(root, sys.argv[3])
     else:
         require(len(sys.argv) == 3 and sys.argv[1] == "run")
         root = Path(sys.argv[2]).resolve()

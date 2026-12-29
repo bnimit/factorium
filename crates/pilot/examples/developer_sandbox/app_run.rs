@@ -7,6 +7,9 @@ use factorium_domain::{
 use factorium_pilot::provider::app_run::{self as discovery, Artifact, Fit};
 use factorium_pilot::provider::sandbox::SandboxReply;
 
+#[path = "engineering.rs"]
+mod engineering;
+use engineering::Engineering;
 const SCHEMA: &str = "app_run.v1";
 const ROLES: [&str; 10] = [
     "intake",
@@ -40,6 +43,7 @@ fn operation_id(id: &str) -> bool {
 pub(super) enum Scope {
     Discovery,
     Proposal,
+    Build,
     Full,
 }
 impl Scope {
@@ -208,6 +212,8 @@ struct Checkpoint {
     #[serde(rename = "summaries")]
     artifacts: Vec<Artifact>,
     #[serde(default)]
+    engineering: Option<Engineering>,
+    #[serde(default)]
     feedback: Vec<String>,
     #[serde(default)]
     previous_answer: Option<String>,
@@ -251,6 +257,7 @@ impl Checkpoint {
             pending: None,
             receipts: vec![],
             artifacts: vec![],
+            engineering: None,
             feedback: vec![],
             previous_answer: None,
             direct: false,
@@ -295,6 +302,16 @@ impl Checkpoint {
             Next::Decision(_) => self.phase(Phase::AwaitingApproval, "decision_required"),
             Next::Stopped => self.phase(Phase::Stopped, "declined"),
 
+            Next::Work(t) if self.scope == Scope::Build && t.work == Work::Contract => {
+                if self.freeze(t).is_ok() {
+                    self.next()
+                } else {
+                    self.phase(Phase::Failed, "contract_conflict")
+                }
+            }
+            _ if self.scope == Scope::Build && self.artifacts.len() == 6 => {
+                self.phase(Phase::Running, "scheduled")
+            }
             _ if self.artifacts.len() >= 6 => self.phase(
                 Phase::Blocked,
                 if self.direct {
@@ -347,7 +364,13 @@ impl Checkpoint {
             .filter(|_| matches!(self.phase, Phase::AwaitingApproval | Phase::AwaitingInput));
         let role = self.pending.as_ref().map(|p| p.role.as_str()).or_else(|| {
             (self.phase == Phase::Running)
-                .then(|| ROLES.get(self.artifacts.len()).copied())
+                .then(|| {
+                    if self.index() == 8 {
+                        Some("integration")
+                    } else {
+                        ROLES.get(self.index()).copied()
+                    }
+                })
                 .flatten()
         });
         let next = match self.phase {
@@ -369,7 +392,7 @@ impl Checkpoint {
             .collect();
         json!({"schema":SCHEMA,
             "edit_subject":self.edit_subject(),"alternative":discovery::alternative(&self.artifacts),
-            "note":self.note, "feedback":self.feedback, "prior":prior,
+            "engineering":self.engineering.as_ref().map(Engineering::view),"note":self.note, "feedback":self.feedback, "prior":prior,
             "brief":prior.get("product"), "sketch":prior.get("design"),
             "answer":self.policy.answer().or(self.previous_answer.as_deref()).and_then(|a|serde_json::from_str::<Value>(a).ok()),
             "decisions":self.decisions.iter().map(|r|json!({"gate":r.decision.gate,"by":r.by,"reason":r.reason})).collect::<Vec<_>>(),"run":self.id,"project":self.project,"revision":self.revision,
@@ -426,7 +449,14 @@ impl Engine {
             "loopback_fixture"
         }
     }
-    fn disclosure(&self) -> &'static str {
+    fn disclosure(&self, scope: Scope) -> &'static str {
+        if scope == Scope::Build {
+            return if self.direct {
+                "Anthropic receives your fictional idea, prior outputs, answers and edits. Frontend and backend receive the approved collection contract. The affordability check includes two verification calls that stay unused. Local templates generate unencrypted project files, including the brief, examples and answers. They persist after history deletion. No preview or publishing."
+            } else {
+                "Offline garden example. Fictional replies and simulated charges. Two verification calls stay unused. Generates unencrypted project files that persist after history deletion. No preview or publishing."
+            };
+        }
         if self.direct { DIRECT } else { FIXTURE }
     }
     pub(super) fn busy(&self) -> bool {
@@ -538,6 +568,7 @@ impl Session {
             }
             if c.artifacts.iter().any(|v| matches!(v, Artifact::Legacy(_)))
                 || c.prompt_version != discovery::version()
+                || c.engineering.as_ref().is_some_and(|e| !e.current())
             {
                 c.phase(Phase::Blocked, "legacy_history");
             }
@@ -654,6 +685,12 @@ impl Session {
 }
 
 fn request(c: &Checkpoint) -> Result<Option<Value>> {
+    if let Some(e) = &c.engineering {
+        if c.index() >= 8 {
+            return Ok(None);
+        }
+        return Ok(Some(e.body(ROLES[c.index()])?));
+    }
     // A requirements approval cannot change the design input. Disclose it now.
     if c.artifacts.len() >= 6
         || c.decision()
@@ -688,7 +725,7 @@ impl Session {
         ensure!(c.model == rate.model && c.prompt_version == discovery::version());
         Ok(hash(serde_json::to_vec(&json!({
             "endpoint":self.endpoint()?,"generation":self.generation,"model":rate,"prompt":c.prompt_version,
-            "disclosure":self.apps.disclosure(),"roles":ROLES,"profile":SCHEMA,"idea":c.note,"project":c.project,
+            "disclosure":self.apps.disclosure(c.scope),"roles":ROLES,"engineering":engineering::version(),"profile":SCHEMA,"idea":c.note,"project":c.project,
             "run":c.id,"policy":c.policy.autonomy(),"scope":c.scope,"limit":c.limit,"repairs":c.repairs,
             "first_request":c.first_request,"retention_days":self.ledger.history.days.min(7),
             "checkout_limit":self.ledger.data.limit,"maximum":c.maximum,"calls":MAX_CALLS,"time":RUN_SECONDS,"per_call":CALL_SECONDS
@@ -704,7 +741,7 @@ impl Session {
         let remaining = c
             .scope
             .calls()
-            .checked_sub(c.artifacts.len())
+            .checked_sub(c.index())
             .context("segment finished")?
             + 3 * usize::from(c.repairs);
         // A restored, completed sketch can still need a human decision.
@@ -745,18 +782,24 @@ impl Session {
         if !resume {
             c.direct = self.apps.direct;
         }
+        if let Some(e) = &c.engineering {
+            ensure!(scope == Scope::Build && e.current());
+        }
         c.scope = scope;
         c.repairs = repairs;
         let (maximum, shortfall) = self.coverage(&c)?;
         let created = self.apps.now();
         let body = request(&c)?;
         let id = nonce();
+        let rate = tariff(CLAUDE)?.maximum()?;
+        let budget_calls = maximum / rate;
+        let dispatch_calls = budget_calls - if scope == Scope::Build { 2 } else { 0 };
         let mut v = json!({"origin":self.apps.origin(),"endpoint":self.endpoint()?,"body":body,
             "provider":self.apps.origin(),"model":c.model,"prompt_version":c.prompt_version,
             "retention_days":self.ledger.history.days.min(7),"stop_available":true,
-            "disclosure":self.apps.disclosure(),"scope":scope,"repairs":repairs,"maximum":maximum,"shortfall":shortfall,
+            "disclosure":self.apps.disclosure(c.scope),"scope":scope,"repairs":repairs,"maximum":maximum,"shortfall":shortfall,
             "autonomy":c.policy.autonomy(),"note":c.note,"run":c.id,"revision":c.revision,
-            "calls":maximum/tariff(CLAUDE)?.maximum()?,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
+            "calls":budget_calls,"dispatch_calls":dispatch_calls,"dispatch_maximum":dispatch_calls*rate,"limit":c.limit,"seconds":if resume{c.deadline.saturating_sub(created)}else{RUN_SECONDS},
             "expires":if resume{(created+TTL).min(c.deadline)}else{created+TTL},"real_cost":if self.apps.direct {maximum}else{0}});
         if shortfall == 0 {
             c.first_request = body.as_ref().map(|b| (c.calls(), hash(b.to_string())));
@@ -931,6 +974,7 @@ impl Session {
                     }
                     _ => anyhow::bail!("one change required"),
                 }
+                c.engineering = None;
                 c.phase(Phase::Paused, "revision_needs_quote");
                 self.apps.invalidate();
                 self.save_app(c)?;
@@ -998,6 +1042,9 @@ impl Session {
                 c.apply(Event::Resume)?;
                 if c.policy.artifact(Work::Design).is_none() {
                     c.artifacts.truncate(5);
+                }
+                if c.policy.artifact(Work::Contract).is_none() {
+                    c.engineering = None;
                 }
                 c.reason = "policy_changed".into();
                 self.apps.invalidate();
@@ -1074,10 +1121,20 @@ impl Session {
         let mut c = self.check_grant(grant)?;
         let (needed, shortfall) = self.coverage(&c)?;
         ensure!(shortfall == 0 && needed <= c.maximum && c.pending.is_none());
-        let index = c.artifacts.len();
+        let index = c.index();
         let work = match index {
             0..=4 => Work::Discovery,
             5 => Work::Design,
+            6 | 7 if c.scope == Scope::Build => {
+                c.fork()?;
+                let work = if index == 6 {
+                    Work::Frontend
+                } else {
+                    Work::Backend
+                };
+                c.ticket = Some(c.branch_ticket(work)?);
+                work
+            }
             _ => anyhow::bail!("outside rehearsal"),
         };
         if c.ticket.is_none() {
@@ -1174,8 +1231,18 @@ impl Session {
         let summary = reply
             .answer
             .as_deref()
+            .filter(|_| c.engineering.is_none())
             .and_then(|raw| discovery::decode(&c.note, &c.artifacts, raw).ok());
-        if reply.problem.is_none() && summary.is_none() {
+        let mut advanced = c.clone();
+        let branch = if c.engineering.is_some() {
+            reply
+                .answer
+                .as_deref()
+                .and_then(|raw| advanced.finish_branch(&p.role, raw).ok())
+        } else {
+            None
+        };
+        if reply.problem.is_none() && summary.is_none() && branch.is_none() {
             reply.problem = Some("app_format");
         }
         let next = self.ledger.app_receipt(&p.effect, &p.hold, Some(&reply))?;
@@ -1194,6 +1261,16 @@ impl Session {
                         "invalid_reply"
                     },
                 );
+            }
+        } else if let Some(digest) = branch {
+            c.engineering = advanced.engineering;
+            c.policy = advanced.policy;
+            c.ticket = None;
+            output = Some(digest);
+            let pause = c.reason == "pausing";
+            c.next();
+            if pause && c.phase.active() {
+                c.phase(Phase::Paused, "creator");
             }
         } else if let Some(mut summary) = summary {
             if let Artifact::Product(brief) = &mut summary
@@ -1256,20 +1333,33 @@ impl Session {
 }
 
 async fn preflight() -> Result<()> {
+    personal::verify_inputs(checks::ROOT.as_ref())?;
     #[cfg(not(test))]
     personal::preflight().await?;
     Ok(())
 }
 async fn drive(app: Arc<App>, grant: String) -> Result<()> {
+    let mut client = None;
     loop {
         preflight().await?;
+        if engineering::integrate(&app, &grant, client.take()).await? {
+            return Ok(());
+        }
         let job = app.session.lock().await.reserve_app(&grant)?;
         tokio::task::yield_now().await;
+        let mut preparation = None;
         let reply = {
             let mut s = app.session.lock().await;
             if s.mark_sent(&grant, &job).is_err() {
                 s.settle_app(&job, None)?;
                 return Ok(());
+            }
+            // Generate the client in memory during backend transport. Joining
+            // re-renders against the complete contract and compares both copies.
+            if let Some(input) = s.apps.current.as_ref().and_then(Checkpoint::client_input) {
+                preparation = Some(tokio::task::spawn_blocking(move || {
+                    personal::prepare_client(input)
+                }));
             }
             // As in the module driver, start transport under the same stop fence.
             // Release the session lock before awaiting any network progress.
@@ -1294,6 +1384,10 @@ async fn drive(app: Arc<App>, grant: String) -> Result<()> {
         s.settle_app(&job, Some(reply))?;
         if s.apps.grant.as_ref() != Some(&grant) || !s.apps.running() {
             return Ok(());
+        }
+        drop(s);
+        if let Some(task) = preparation {
+            client = Some(task.await??);
         }
     }
 }
@@ -1337,6 +1431,21 @@ pub(super) async fn control(app: Arc<App>, control: Control) -> Result<Value> {
         });
     }
     Ok(value)
+}
+
+#[cfg(debug_assertions)]
+fn fixture_input(input: &Value) -> Value {
+    let fields = input["contract"]["fields"].as_array();
+    let role = input["role"].as_str().unwrap_or("");
+    match role {
+        "frontend" => {
+            json!({"binding":input["binding"],"headline":"f1","filter":"f2","total":fields.and_then(|fs|fs.iter().find(|f|f["kind"]=="number")).map_or(json!("none"),|f|f["id"].clone())})
+        }
+        "backend" => {
+            json!({"binding":input["binding"],"index":"f2","rules":fields.into_iter().flatten().map(|f|json!({"id":f["id"],"kind":f["kind"]})).collect::<Vec<_>>()})
+        }
+        _ => fixture_artifact(role),
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -1384,7 +1493,7 @@ pub(super) async fn launch(session: &mut Session) -> Result<()> {
             let input: Value =
                 serde_json::from_str(body["messages"][0]["content"].as_str().unwrap_or(""))
                     .unwrap_or_default();
-            fixture_response(fixture_artifact(input["role"].as_str().unwrap_or("")))
+            fixture_response(fixture_input(&input))
         }),
     );
     tokio::spawn(async move {
