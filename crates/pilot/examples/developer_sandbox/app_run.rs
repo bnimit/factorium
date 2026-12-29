@@ -391,6 +391,10 @@ impl Checkpoint {
         self.reason = reason.into();
     }
     fn next(&mut self) {
+        if self.specialist().is_some() && self.engineering.is_some() {
+            self.phase(Phase::Running, "scheduled");
+            return;
+        }
         match self.policy.next() {
             Next::Blocked(policy::Block::Conflict) => self.phase(Phase::Blocked, "conflict"),
             Next::Blocked(policy::Block::Unsupported) => self.phase(Phase::Blocked, "unsupported"),
@@ -666,6 +670,9 @@ impl Engine {
                 } else {
                     "call_limit"
                 });
+            }
+            if c.phase == Phase::Running && c.route.is_some() {
+                view["role"] = json!(c.task())
             }
             view["route"] = json!(c.route);
             view["can_switch"] = json!(c.can_switch());
@@ -969,6 +976,7 @@ impl Session {
 fn request(c: &Checkpoint) -> Result<Option<Value>> {
     let mut body = original_request(c)?;
     if let Some(v) = &mut body {
+        c.attach_plan(v)?;
         if let Some(r) = &c.route {
             let input: Value =
                 serde_json::from_str(v["messages"][0]["content"].as_str().context("input")?)?;
@@ -988,6 +996,9 @@ fn request(c: &Checkpoint) -> Result<Option<Value>> {
     Ok(body)
 }
 fn original_request(c: &Checkpoint) -> Result<Option<Value>> {
+    if let Some(id) = c.specialist() {
+        return Ok(Some(c.specialist_request(&id)?));
+    }
     if let Some(e) = &c.engineering {
         if c.index() >= 8 {
             if c.scope == Scope::Verify
@@ -1227,6 +1238,9 @@ impl Session {
             if let Some(ticket) = old.proposal_ticket() {
                 ensure!(c.scope == Scope::Verify && c.repairs == 0 && !c.correction);
                 let mut expected = old;
+                if let Some(r) = &expected.route {
+                    expected.enable_route(Scope::Verify, r.options.clone())?;
+                }
                 expected.freeze(ticket)?;
                 ensure!(request(&expected)? == q.body);
             } else {
@@ -1597,32 +1611,36 @@ impl Session {
         let mut c = self.check_grant(grant)?;
         let (needed, shortfall) = self.coverage(&c)?;
         ensure!(shortfall == 0 && needed <= c.maximum && c.pending.is_none());
+        c.build_gate(self.apps.now())?;
         let index = c.dispatch_index();
-        let work = match index {
-            0..=4 => Work::Discovery,
-            5 => Work::Design,
-            8 if c.scope == Scope::Verify => Work::Automation,
-            9 if c.scope == Scope::Verify => Work::Review,
-            6 | 7 if matches!(c.scope, Scope::Build | Scope::Verify) => {
-                c.fork()?;
-                let work = if index == 6 {
-                    Work::Frontend
-                } else {
-                    Work::Backend
-                };
-                c.ticket = Some(c.branch_ticket(work)?);
-                work
-            }
-            _ => anyhow::bail!("outside rehearsal"),
-        };
-        if c.ticket.is_none() {
-            let Next::Work(ticket) = c.policy.next() else {
-                anyhow::bail!("decision required")
+        let extra = c.specialist();
+        if extra.is_none() {
+            let work = match index {
+                0..=4 => Work::Discovery,
+                5 => Work::Design,
+                8 if c.scope == Scope::Verify => Work::Automation,
+                9 if c.scope == Scope::Verify => Work::Review,
+                6 | 7 if matches!(c.scope, Scope::Build | Scope::Verify) => {
+                    c.fork()?;
+                    let work = if index == 6 {
+                        Work::Frontend
+                    } else {
+                        Work::Backend
+                    };
+                    c.ticket = Some(c.branch_ticket(work)?);
+                    work
+                }
+                _ => anyhow::bail!("outside rehearsal"),
             };
-            ensure!(ticket.work == work);
-            c.apply(Event::Claim(ticket, policy::Authority::Personal))?;
+            if c.ticket.is_none() {
+                let Next::Work(ticket) = c.policy.next() else {
+                    anyhow::bail!("decision required")
+                };
+                ensure!(ticket.work == work);
+                c.apply(Event::Claim(ticket, policy::Authority::Personal))?;
+            }
+            ensure!(c.ticket.as_ref().is_some_and(|t| t.work == work));
         }
-        ensure!(c.ticket.as_ref().is_some_and(|t| t.work == work));
         let body = request(&c)?.context("no request")?;
         if let Some((index, digest)) = &c.first_request
             && c.calls() == *index
@@ -1630,7 +1648,7 @@ impl Session {
             ensure!(hash(body.to_string()) == *digest, "first request changed");
         }
         let (provider, rate) = self.connection.as_ref().context("no connection")?;
-        let role = ROLES[index];
+        let role = extra.as_deref().unwrap_or_else(|| ROLES[index]);
         let effect = hash(serde_json::to_vec(&(
             grant,
             &c.id,
@@ -1720,10 +1738,15 @@ impl Session {
         let mut rejection = None;
         let mut summary = None;
         let mut branch = None;
+        let mut special = None;
         if !late && micros.is_some() && reply.problem.is_none() {
             let raw = reply.answer.as_deref().unwrap_or_default();
             let payload = recovery::payload(raw);
-            let validation = if c.engineering.is_none() {
+            let validation = if let Some(id) = c.specialist() {
+                advanced
+                    .specialist_reply(&id, payload)
+                    .map(|block| special = Some((block, hash(payload))))
+            } else if c.engineering.is_none() {
                 discovery::decode(&c.note, &c.artifacts, payload).map(|value| summary = Some(value))
             } else {
                 (if c.index() == 8 {
@@ -1779,6 +1802,9 @@ impl Session {
                     },
                 );
             }
+        } else if let Some((_, digest)) = &special {
+            c.route = advanced.route;
+            output = Some(digest.clone());
         } else if let Some(digest) = branch {
             c.checks = advanced.checks;
             c.engineering = advanced.engineering;
@@ -1858,6 +1884,15 @@ impl Session {
                 self.apps.now(),
                 micros.unwrap_or(0),
             );
+        }
+        if let Some((block, _)) = special {
+            if block {
+                c.phase(Phase::Blocked, "specialist_blocked")
+            } else if c.reason == "pausing" {
+                c.phase(Phase::Paused, "creator")
+            } else {
+                c.next();
+            }
         }
         let mut turn = receipt(p, micros, output, late, self.apps.now());
         turn.rejection = rejection;

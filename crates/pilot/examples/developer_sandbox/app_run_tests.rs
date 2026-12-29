@@ -1996,3 +1996,62 @@ async fn adaptive_clarification() -> Result<()> {
     assert_eq!(v["proposal_build"]["calls"], 9);
     Ok(())
 }
+
+async fn through_design(f: &Fixture, options: Value) -> Result<Value> {
+    let q = planned(f, options).await?;
+    f.send(start(&q)).await?;
+    f.release.notify_one();
+    let review = f.wait_for("awaiting_approval").await;
+    let done = f.send(approve(&review)).await?;
+    f.send(command(&done, "build_proposal")).await
+}
+#[tokio::test]
+async fn adaptive_join() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = through_design(&f, json!({})).await?;
+    let body: Value = serde_json::from_str(q["body"]["messages"][0]["content"].as_str().unwrap())?;
+    assert_eq!(body["role"], "lead");
+    assert_eq!(q["calls"], 9);
+    *f.overrides.lock().await = json!({"integration":{}});
+    f.send(resume(&q)).await?;
+    let stopped = f.wait_for("failed").await;
+    assert_eq!(stopped["reason"], "invalid_reply");
+    assert_eq!(stopped["calls"], 11);
+    assert!(stopped["engineering"]["source_digest"].is_null());
+    assert_eq!(stopped["turns"][10]["role"], "integration");
+    assert!(stopped["route"]["outputs"]["qa"]["steps"].is_array());
+    assert_eq!(f.calls.load(Ordering::SeqCst), 11);
+    Ok(())
+}
+#[test]
+fn adaptive_parallel() {
+    use factorium_domain::adaptive::{
+        Change, Facts, Outcome as Goal, Risk, compile, schedule::Snapshot, schedule::ready,
+    };
+    let mut f = Facts::new("p", "rev", Goal::Verify);
+    f.risk = Risk::Local;
+    let p = compile(&f, None).unwrap();
+    let mut s = Snapshot::default();
+    for (id, node) in &p.nodes {
+        if node.phase <= 6 {
+            s.record(id, "complete", "approved", 1, 0);
+        }
+    }
+    assert_eq!(ready(&p, &s), ["backend", "frontend"]);
+    let mut t = s.clone();
+    for (a, b, x) in [
+        ("backend", "frontend", &mut s),
+        ("frontend", "backend", &mut t),
+    ] {
+        x.record(a, "complete", a, 2, 0);
+        assert_eq!(ready(&p, x), [b]);
+        x.record(b, "complete", b, 3, 0);
+        assert_eq!(ready(&p, x), ["integration"]);
+    }
+    assert_eq!(s.done, t.done);
+    f.outcome = Goal::Change;
+    f.accepted = true;
+    f.change = Some(Change::Client);
+    let p = compile(&f, None).unwrap();
+    assert!(!p.nodes.contains_key("backend"));
+}

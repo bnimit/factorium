@@ -222,7 +222,12 @@ impl Engineering {
 impl Checkpoint {
     pub(super) fn client_input(&self) -> Option<Value> {
         let e = self.engineering.as_ref()?;
-        (self.index() == 7 && e.frontend.is_some())
+        let ordered = self.route.as_ref().is_some_and(|r| {
+            r.outputs
+                .get("lead")
+                .is_some_and(|v| v["decision"] == "frontend_first")
+        });
+        (!ordered && self.index() == 7 && e.frontend.is_some())
             .then(|| json!({"contract":e.contract,"frontend":e.frontend}))
     }
     pub(super) fn index(&self) -> usize {
@@ -351,6 +356,9 @@ pub(super) async fn integrate(app: &App, grant: &str, client: Option<String>) ->
     let (root, spec, revision) = {
         let mut s = app.session.lock().await;
         let mut c = s.check_grant(grant)?;
+        if c.route.is_some() && c.task().as_deref() != Some("tool.assemble") {
+            return Ok(false);
+        }
         if c.index() != 8 || c.policy.artifact(Work::Integration).is_some() {
             return Ok(false);
         }
@@ -387,6 +395,7 @@ pub(super) async fn integrate(app: &App, grant: &str, client: Option<String>) ->
         .as_mut()
         .context("missing engineering")?
         .source_digest = Some(staged.digest.clone());
+    c.host_step("tool.assemble", staged.digest.clone(), s.apps.now())?;
     if c.scope == Scope::Verify {
         c.next()
     } else {

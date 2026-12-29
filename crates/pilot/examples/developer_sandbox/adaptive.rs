@@ -115,3 +115,102 @@ impl Checkpoint {
         Ok((quote.maximum, (quote.maximum - available).max(0)))
     }
 }
+
+use factorium_pilot::provider::specialists::{self, Assignment, Decision};
+impl Checkpoint {
+    pub(super) fn task(&self) -> Option<String> {
+        let r = self.route.as_ref()?;
+        r.state.pending.clone().or_else(|| r.next())
+    }
+    pub(super) fn specialist(&self) -> Option<String> {
+        let id = self.task()?;
+        let r = self.route.as_ref()?;
+        let role = r.plan.nodes.get(&id)?.role.as_deref()?;
+        (!ROLES.contains(&role)).then_some(id)
+    }
+    fn packet(&self, task: &str) -> Result<(Assignment, Value)> {
+        let route = self.route.as_ref().context("route")?;
+        let node = route.plan.nodes.get(task).context("task")?;
+        let id = node.role.as_deref().context("role")?;
+        let e = self.engineering.as_ref().context("contract")?.view();
+        let contract = &e["contract"];
+        let inputs: std::collections::BTreeMap<_, _> = node
+            .after
+            .iter()
+            .map(|k| Ok((k, route.state.done.get(k).context("prerequisite")?)))
+            .collect::<Result<_>>()?;
+        let mut context = json!({"title":contract["title"],"examples":contract["examples"],"fields":contract["fields"],"scope":contract["scope"],"api":contract["api"],"storage":contract["storage"],"task":task,"inputs":inputs,"plan":route.plan.digest,"candidate":e["source_digest"]});
+        if node.phase >= 8 {
+            context["frontend"] = e["frontend"].clone();
+            context["backend"] = e["backend"].clone();
+        }
+        if node.phase >= 11 {
+            context["measurements"] = json!(self.checks)["measurements"].clone();
+        }
+        if id == "qa" {
+            context["architecture"] = route
+                .outputs
+                .get("lead")
+                .context("missing architecture")?
+                .clone();
+        }
+        Ok((Assignment::new(id, &context)?, context))
+    }
+    pub(super) fn specialist_request(&self, task: &str) -> Result<Value> {
+        let (a, ctx) = self.packet(task)?;
+        specialists::request(&a, &ctx)
+    }
+    pub(super) fn specialist_reply(&mut self, task: &str, payload: &str) -> Result<bool> {
+        let (a, _) = self.packet(task)?;
+        let report = specialists::validate(&a, payload)?;
+        let block = report.decision == Decision::Block;
+        let route = self.route.as_mut().context("route")?;
+        ensure!(route.state.pending.as_deref() == Some(task));
+        route.outputs.insert(task.into(), json!(report));
+        Ok(block)
+    }
+    pub(super) fn host_step(&mut self, id: &str, reference: String, now: u64) -> Result<()> {
+        if let Some(r) = &mut self.route {
+            ensure!(r.next().as_deref() == Some(id), "unexpected tool");
+            r.state.record(id, "complete", &reference, now, 0);
+        }
+        Ok(())
+    }
+    pub(super) fn build_gate(&mut self, now: u64) -> Result<()> {
+        if self.task().as_deref() != Some("gate.build") {
+            return Ok(());
+        }
+        ensure!(matches!(self.policy.next(),Next::Work(t) if t.work==Work::Frontend));
+        let r = self.route.as_ref().context("route")?;
+        ensure!(r.outputs.contains_key("lead") && r.outputs.contains_key("qa"));
+        let subject = hash(
+            json!([
+                r.plan.digest,
+                r.outputs,
+                self.policy.artifact(Work::Contract)
+            ])
+            .to_string(),
+        );
+        self.host_step("gate.build", subject, now)
+    }
+    pub(super) fn attach_plan(&self, body: &mut Value) -> Result<()> {
+        if let Some(r) = &self.route {
+            let mut v: Value =
+                serde_json::from_str(body["messages"][0]["content"].as_str().context("input")?)?;
+            let role = v["role"].as_str().context("role")?;
+            if matches!(role, "frontend" | "backend") {
+                v["architecture"] = r
+                    .outputs
+                    .get("lead")
+                    .context("missing architecture")?
+                    .clone();
+                v["test_plan"] = r.outputs.get("qa").context("missing test plan")?.clone();
+            } else if role == "automation" {
+                v["test_plan"] = r.outputs.get("qa").context("missing test plan")?.clone();
+            }
+            body["messages"][0]["content"] = json!(v.to_string());
+            ensure!(body.to_string().len() <= 8192, "task input exceeds grant");
+        }
+        Ok(())
+    }
+}

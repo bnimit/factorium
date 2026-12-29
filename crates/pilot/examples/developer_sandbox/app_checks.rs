@@ -371,6 +371,10 @@ pub(super) async fn advance(app: &Arc<App>, grant: &str) -> Result<bool> {
         if c.scope != Scope::Verify {
             return Ok(false);
         }
+        if c.route.is_some() && !matches!(c.task().as_deref(), Some("tool.checks" | "tool.verdict"))
+        {
+            return Ok(false);
+        }
         let t = if let Some(t) = &c.ticket {
             t.clone()
         } else if let Next::Work(t) = c.policy.next() {
@@ -380,6 +384,14 @@ pub(super) async fn advance(app: &Arc<App>, grant: &str) -> Result<bool> {
         };
         if t.work == Work::HostVerdict {
             c.verdict(t)?;
+            if c.policy.artifact(Work::HostVerdict).is_some() && c.route.is_some() {
+                c.host_step(
+                    "tool.verdict",
+                    hash(json!(c.checks).to_string()),
+                    s.apps.now(),
+                )?;
+                c.next();
+            }
             if c.policy.artifact(Work::HostVerdict).is_some() && s.prepare_records(&mut c).is_err()
             {
                 c.phase(Phase::Blocked, "migration_conflict");
@@ -424,6 +436,7 @@ pub(super) async fn advance(app: &Arc<App>, grant: &str) -> Result<bool> {
                 ticket,
                 Outcome::Passed(engineering::digest(&m)),
             ))?;
+            c.host_step("tool.checks", hash(json!(m).to_string()), s.apps.now())?;
             c.checks.measurements = m;
             c.next();
         }

@@ -728,3 +728,7 @@ The Rust domain module `adaptive` validates host-supplied local project facts an
 `adaptive::schedule` derives ready assignments from completed dependencies. One pending provider request prevents another paid claim. Forecasts use integer microdollars and report call, time and funding deficits independently. The sandbox saves local scheduling events inside the encrypted checkpoint alongside settlement. Run `cargo test --locked --offline -p factorium-pilot --example developer_sandbox adaptive_` for the budget and restart fixtures.
 
 The `provider::specialists` adapter accepts catalog IDs and binds an assessment to a context digest. A reply must provide one ordered step per supplied acceptance example. Only a technical lead can propose frontend-first ordering. Run `cargo test --locked --offline -p factorium-pilot --lib adaptive_` to exercise the structured contracts using fictional responses.
+
+### Local specialist scheduling
+
+The opt-in scheduler freezes an approved proposal before the technical lead and QA lead prepare architecture and test instructions. Client and service work have separate owners. Both can be ready together, with a single paid request in flight. Independent local rendering can overlap the service request. An ordered lead decision disables that overlap. The integration specialist reviews the two choices before the local worker assembles files. The generated client, service and database migration use local templates. A missing or blocked integration report prevents assembly.
