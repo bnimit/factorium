@@ -2,6 +2,33 @@ import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const replay = JSON.parse(readFileSync("../../design/replay.json"));
+const read = (name) => JSON.parse(readFileSync("../../" + name));
+const reference = readFileSync("../../design/orchestration.html", "utf8");
+const approved = JSON.parse(reference.match(/^const roles=(.+)$/m)[1]).map(
+  (r) => r[0],
+);
+const agents = read("config/agents.json").agents;
+const teams = read("design/vivid.json").teams;
+function verifyRoles(rows) {
+  assert.deepEqual(
+    rows.map((a) => a.id),
+    approved,
+  );
+  assert.equal(new Set(approved).size, 20);
+  assert.deepEqual(
+    rows.map((a) => [a.id, a.team]),
+    teams.flatMap((t) => t.roles.map((id) => [id, t.key])),
+  );
+  assert.deepEqual(
+    replay.nodes.map((n) => n.id).sort(),
+    [...approved, "G1", "G2", "G3", "G4", "G5", "draft_pr_receipt"].sort(),
+  );
+}
+verifyRoles(agents);
+assert.throws(() => verifyRoles(agents.slice(1)));
+assert.throws(() =>
+  verifyRoles([{ ...agents[0], team: "Build" }, ...agents.slice(1)]),
+);
 const base = "http://127.0.0.1:" + process.env.FACTORIUM_PORT;
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {

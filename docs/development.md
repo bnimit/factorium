@@ -720,3 +720,7 @@ docker pull postgres@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fd
 The service check runs a fixed React booking example with a Rust API and a disposable PostgreSQL cluster. It uses internal Docker networks, fresh fictional identities, temporary storage and no published port. It checks simultaneous writes, per-tenant reads, upgrades, rollback, restore and cleanup. Run `python3 -B tools/service_trial.py` for both recovery cases alone. A failed isolation or recovery check fails the trial. This example grants no shared-service build or deployment permission.
 
 See [pilot operations](operations.md#release-and-infrastructure) for the build artifacts, deployment requirements and incident procedures.
+
+### Local route policy
+
+The Rust domain module `adaptive` validates host-supplied local project facts and produces one inclusion decision per catalog role. A proposal can order peers within a phase. It cannot supply executable tasks, remove a required gate or grant permission. Run `cargo test --locked --offline -p factorium-domain --test adaptive` for route selection, rejection and replay checks. The synthetic pilot remains separate.

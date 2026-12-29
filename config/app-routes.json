@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "discovery": ["intake","market","research","feasibility","product"],
+  "proposal": ["design"],
+  "build": ["lead","qa","frontend","backend","integration"],
+  "verify": ["automation","review","uat","docs"],
+  "conditional": ["security","performance","release","marketing","insights"]
+}
