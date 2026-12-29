@@ -8,6 +8,7 @@ pub(super) const VERSION: &str = "app_run.v2";
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Options {
+    pub repair: bool,
     pub performance: bool,
     pub copy: bool,
     pub migration: bool,
@@ -47,6 +48,8 @@ impl Checkpoint {
             json!([
                 self.note,
                 self.feedback,
+                self.policy.answer(),
+                o.repair,
                 self.policy.autonomy(),
                 self.prompt_version,
                 factorium_pilot::provider::specialists::version(),
@@ -79,12 +82,14 @@ impl Checkpoint {
         };
         if let Some(before) = &self.route {
             ensure!(
-                self.proposal_ticket().is_some()
-                    && scope == Scope::Verify
+                (self.proposal_ticket().is_some() && scope == Scope::Verify
+                    || self.scope == Scope::Discovery && scope == Scope::Proposal)
                     && before.parent.is_none()
             );
-            route.base = self.calls();
-            route.parent = Some(before.plan.digest.clone());
+            if scope == Scope::Verify {
+                route.base = self.calls();
+                route.parent = Some(before.plan.digest.clone());
+            }
             route.state = before.state.clone();
         }
         self.schema = VERSION.into();
@@ -106,12 +111,12 @@ impl Checkpoint {
             call: rate,
             slots: MAX_CALLS.saturating_sub(self.stage_calls()),
             seconds,
-            extras: self.corrections_left(),
+            extras: self.corrections_left() + self.repair_calls(),
             funds: i64::MAX,
         };
         let quote = schedule::forecast(&r.plan, &r.state, &rates)
             .map_err(|e| anyhow::anyhow!("route blocked {e:?}"))?;
-        ensure!(self.repairs == 0 && self.calls() + quote.calls <= 26);
+        ensure!(self.calls() + quote.calls <= 26);
         Ok((quote.maximum, (quote.maximum - available).max(0)))
     }
 }
@@ -212,5 +217,34 @@ impl Checkpoint {
             ensure!(body.to_string().len() <= 8192, "task input exceeds grant");
         }
         Ok(())
+    }
+}
+
+impl Checkpoint {
+    pub(super) fn revise_route(&mut self, now: u64) -> Result<()> {
+        if let Some(old) = self.route.take() {
+            ensure!(old.parent.is_none());
+            self.enable_route(self.scope, old.options)?;
+            let r = self.route.as_mut().context("plan")?;
+            r.state = old.state;
+            for id in ROLES.iter().skip(self.artifacts.len()) {
+                if let Some(digest) = r.state.done.remove(*id) {
+                    r.state.record(id, "superseded", &digest, now, 0);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn invalidate_repair(&mut self, owner: &str, now: u64) {
+        if let Some(r) = &mut self.route {
+            for (id, node) in &r.plan.nodes {
+                if id == owner || node.phase >= 8 {
+                    if let Some(digest) = r.state.done.remove(id) {
+                        r.state.record(id, "superseded", &digest, now, 0);
+                    }
+                    r.outputs.remove(id);
+                }
+            }
+        }
     }
 }

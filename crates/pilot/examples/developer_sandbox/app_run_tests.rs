@@ -72,7 +72,10 @@ impl Fixture {
                         _ => json!({}),
                     }
                 }
-                if role == "review" && index == 9 && replies.lock().await["repair"] == true {
+                if role == "review"
+                    && matches!(index, 9 | 12)
+                    && replies.lock().await["repair"] == true
+                {
                     value["location"] = json!("filter");
                     value["expected"] = json!("f1");
                 }
@@ -2054,4 +2057,75 @@ fn adaptive_parallel() {
     f.change = Some(Change::Client);
     let p = compile(&f, None).unwrap();
     assert!(!p.nodes.contains_key("backend"));
+}
+
+#[test]
+fn adaptive_invalid_assessment() {
+    let d = recovery::admission(2, 12, 60, 60672, 121344);
+    assert_eq!(d["calls_left"], 1);
+    assert_eq!(d["calls_needed"], 2);
+    assert_eq!(d["allowed"], false);
+    assert_eq!(
+        recovery::admission(2, 11, 59, 60672, 121343)["short_seconds"],
+        1
+    );
+    assert_eq!(
+        recovery::admission(2, 11, 60, 60672, 121343)["short_micros"],
+        1
+    );
+    assert_eq!(
+        recovery::admission(2, 11, 60, 60672, 121344)["allowed"],
+        true
+    );
+}
+#[tokio::test]
+async fn adaptive_successor() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = through_design(&f, json!({})).await?;
+    *f.overrides.lock().await = json!({"lead":{}});
+    f.send(resume(&q)).await?;
+    let v = f.wait_for("failed").await;
+    assert_eq!(v["recoverable"], true);
+    let q = f.send(command(&v, "recover")).await?;
+    assert_eq!(q["calls"], 9);
+    assert_eq!(q["plan"]["digest"], v["route"]["plan"]["digest"]);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 7);
+    Ok(())
+}
+#[tokio::test]
+async fn adaptive_defect() -> Result<()> {
+    let f = Fixture::new().await?;
+    let q = through_design(&f, json!({"repair":true})).await?;
+    assert_eq!(q["calls"], 13);
+    assert_eq!(q["repairs"], 1);
+    if env::var("PERSONAL_DOCKER_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    *f.overrides.lock().await = json!({"repair":true});
+    f.send(resume(&q)).await?;
+    for _ in 0..1000 {
+        let v = f.status().await;
+        if v["state"] != "running" {
+            assert_eq!(
+                v["state"], "ready",
+                "{} at {} calls",
+                v["reason"], v["calls"]
+            );
+            assert_eq!(v["calls"], 19);
+            assert_eq!(v["engineering"]["frontend"]["filter"], "f1");
+            let events = v["route"]["state"]["events"].as_array().unwrap();
+            for role in ["automation", "integration", "review", "tool.checks"] {
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|e| e["task"] == role && e["state"] == "complete")
+                        .count(),
+                    2
+                );
+            }
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    anyhow::bail!("timed out")
 }

@@ -96,11 +96,10 @@ impl Checkpoint {
         self.phase == Phase::Failed
             && self.reason == "invalid_reply"
             && self.pending.is_none()
-            && self.ticket.is_some()
             && self.receipts.last().is_some_and(|r| {
                 !r.late
                     && r.micros.is_some()
-                    && ROLES.get(self.dispatch_index()) == Some(&r.role.as_str())
+                    && self.matches_turn(&r.role)
                     && r.rejection.as_ref().is_some_and(|v| v.retryable)
             })
     }
@@ -113,7 +112,7 @@ impl Checkpoint {
         if let Some(r) = self.receipts.last()
             && let Some(rejection) = &r.rejection
             && rejection.retryable
-            && ROLES.get(self.dispatch_index()) == Some(&r.role.as_str())
+            && self.matches_turn(&r.role)
             && let Some(system) = body["system"].as_str()
         {
             let extra = format!(
@@ -124,5 +123,91 @@ impl Checkpoint {
                 body["system"] = json!(format!("{system}{extra}"));
             }
         }
+    }
+}
+
+pub(super) fn admission(
+    calls: usize,
+    used: usize,
+    seconds: u64,
+    rate: i64,
+    available: i64,
+) -> Value {
+    let left = MAX_CALLS.saturating_sub(used);
+    let short_seconds = (CALL_SECONDS * calls as u64).saturating_sub(seconds);
+    let short_micros = (rate * calls as i64 - available.max(0)).max(0);
+    json!({"calls_needed":calls,"calls_left":left,"short_seconds":short_seconds,"short_micros":short_micros,"allowed":calls<=left && short_seconds==0 && short_micros==0})
+}
+impl Checkpoint {
+    fn matches_turn(&self, role: &str) -> bool {
+        if let Some(task) = self.task() {
+            return task == role;
+        }
+        self.ticket.is_some() && ROLES.get(self.dispatch_index()) == Some(&role)
+    }
+    pub(super) fn obligations(&self) -> usize {
+        if let Some(r) = &self.route {
+            return r
+                .plan
+                .nodes
+                .iter()
+                .filter(|(k, n)| n.role.is_some() && !r.state.done.contains_key(*k))
+                .count()
+                + self.repair_calls();
+        }
+        self.scope.calls().saturating_sub(self.progress())
+    }
+    pub(super) fn repair_calls(&self) -> usize {
+        if self.repairs == 0
+            || self.checks.repair.is_some()
+            || self.policy.artifact(Work::HostVerdict).is_some()
+        {
+            return 0;
+        }
+        self.route.as_ref().map_or(3, |r| {
+            4 + r
+                .plan
+                .nodes
+                .keys()
+                .filter(|k| k.ends_with(".review"))
+                .count()
+        })
+    }
+    pub(super) fn probes(&self) -> u64 {
+        if self.route.as_ref().is_some_and(|r| {
+            r.plan.nodes.contains_key("tool.checks") && !r.state.done.contains_key("tool.checks")
+        }) {
+            120
+        } else {
+            0
+        }
+    }
+}
+impl Session {
+    pub(crate) fn recovery_status(&self) -> Option<Value> {
+        let c = self.apps.current.as_ref()?;
+        if !c.recoverable() {
+            return None;
+        }
+        let available = (c.limit - c.spent).min(
+            self.ledger.data.limit.min(1000000) - self.ledger.data.spent - self.ledger.data.held,
+        );
+        let now = self.apps.now();
+        let seconds = RUN_SECONDS.min(
+            c.expires
+                .min(c.started + self.ledger.history.days.min(7) * 86400)
+                .saturating_sub(now),
+        );
+        let mut status = admission(
+            c.obligations(),
+            c.stage_calls(),
+            seconds.saturating_sub(c.probes()),
+            tariff(CLAUDE).ok()?.maximum().ok()?,
+            available,
+        );
+        if self.ledger.billing_blocked() || (c.route.is_some() && !self.apps.adaptive) {
+            status["allowed"] = json!(false)
+        }
+        Some(status)
     }
 }

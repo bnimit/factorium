@@ -72,6 +72,13 @@ type Rejection = {
 };
 export type AppRun = {
   recoverable?: boolean;
+  recovery?: {
+    allowed: boolean;
+    calls_needed: number;
+    calls_left: number;
+    short_seconds: number;
+    short_micros: number;
+  };
   corrections_left?: number;
   versions?: Version[];
   project?: string;
@@ -1279,24 +1286,44 @@ export function AppDecisions({
                   />
                 ),
             )}
-            {r.recoverable && !quote && !launched && (
-              <section>
-                <h2>Continue from {r.turns?.at(-1)?.role}</h2>
+            {r.recoverable && r.recovery && !r.recovery.allowed && (
+              <section role="status">
+                <h2>Recovery paused</h2>
                 <p>
-                  The earlier steps stay saved. Review a new spending approval
-                  before sending again. The original spending and call limits
-                  still apply.
+                  {r.recovery.calls_needed} calls needed,{" "}
+                  {r.recovery.calls_left} left.{" "}
+                  {r.recovery.short_seconds > 0 &&
+                    `Need ${r.recovery.short_seconds} more seconds.`}{" "}
+                  {r.recovery.short_micros > 0 &&
+                    `Short by $${(r.recovery.short_micros / 1000000).toFixed(6)}.`}
                 </p>
-                {correctionChoice}
-                <button
-                  className="primary"
-                  disabled={!canAsk}
-                  onClick={() => command("recover", {}, true)}
-                >
-                  Review recovery cost
-                </button>
+                <p>
+                  Keep the saved source and checks for inspection. A new project
+                  requires fresh scope, design, build and verification approval.
+                </p>
               </section>
             )}
+            {r.recoverable &&
+              r.recovery?.allowed !== false &&
+              !quote &&
+              !launched && (
+                <section>
+                  <h2>Continue from {r.turns?.at(-1)?.role}</h2>
+                  <p>
+                    The earlier steps stay saved. Review a new spending approval
+                    before sending again. The original spending and call limits
+                    still apply.
+                  </p>
+                  {correctionChoice}
+                  <button
+                    className="primary"
+                    disabled={!canAsk}
+                    onClick={() => command("recover", {}, true)}
+                  >
+                    Review recovery cost
+                  </button>
+                </section>
+              )}
             {r.engineering && <BuildDetails work={r.engineering} />}
             {r.scope === "verify" && checks && (
               <section aria-label="Verification results">

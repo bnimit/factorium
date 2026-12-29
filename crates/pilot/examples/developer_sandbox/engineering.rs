@@ -352,7 +352,7 @@ impl Checkpoint {
 
 // Only the last authenticated checkpoint exposes a candidate. No worker
 // receives the ledger, connection, approval, or authority to publish it.
-pub(super) async fn integrate(app: &App, grant: &str, client: Option<String>) -> Result<bool> {
+pub(super) async fn integrate(app: &App, grant: &str, client: &mut Option<String>) -> Result<bool> {
     let (root, spec, revision) = {
         let mut s = app.session.lock().await;
         let mut c = s.check_grant(grant)?;
@@ -380,6 +380,7 @@ pub(super) async fn integrate(app: &App, grant: &str, client: Option<String>) ->
         s.save_app(c)?;
         (s.ledger.dir.clone(), spec, rev)
     };
+    let client = client.take();
     let staged = tokio::task::spawn_blocking(move || personal::stage(root, spec, client)).await??;
     let mut s = app.session.lock().await;
     let mut c = s.check_grant(grant)?;

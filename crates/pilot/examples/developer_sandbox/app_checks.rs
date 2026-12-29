@@ -355,6 +355,7 @@ impl Checkpoint {
             },
         ))?;
         self.engineering.as_mut().unwrap().invalidate(id);
+        self.invalidate_repair(id, self.updated);
         self.checks.repair = Some(finding);
         self.checks.previous = std::mem::take(&mut self.checks.assessments);
         self.checks.measurements.clear();

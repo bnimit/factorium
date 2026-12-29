@@ -674,6 +674,7 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         data["workflow"] = session.workflow.observe(&session.ledger);
         if session.apps.enabled() {
             data["app_run"] = session.apps.status();
+            data["app_run"]["recovery"] = json!(session.recovery_status());
             data["app_run"]["versions"] = session.verified_versions().map_err(|_| {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,

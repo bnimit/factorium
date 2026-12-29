@@ -732,3 +732,7 @@ The `provider::specialists` adapter accepts catalog IDs and binds an assessment 
 ### Local specialist scheduling
 
 The opt-in scheduler freezes an approved proposal before the technical lead and QA lead prepare architecture and test instructions. Client and service work have separate owners. Both can be ready together, with a single paid request in flight. Independent local rendering can overlap the service request. An ordered lead decision disables that overlap. The integration specialist reviews the two choices before the local worker assembles files. The generated client, service and database migration use local templates. A missing or blocked integration report prevents assembly.
+
+A proposed fix that repeats the current field value is an invalid assessment. It leaves the source and observations intact. Recovery checks the number of calls still needed, the remaining slots, time and available funds. An invalid QA response with only one slot left cannot cover both QA and independent review. The saved original stays available for inspection.
+
+An optional repair on the standard specialist route reserves four additional turns for the responsible builder, integration, QA automation and independent review. Reassembly and local checks must run again within the original stage deadline. Each stage allows at most 13 attempts, including invalid replies. A repeat defect, disputed finding or insufficient time stops work.

@@ -652,7 +652,7 @@ impl Engine {
                     let mut next = c.clone();
                     if next.enable_route(Scope::Verify, r.options.clone()).is_ok() {
                         (
-                            next.route.unwrap().plan.agents().count() - c.progress(),
+                            next.obligations() + usize::from(r.options.repair) * 4,
                             MAX_CALLS,
                         )
                     } else {
@@ -715,12 +715,17 @@ impl Engine {
                         0
                     },
             );
+            let remaining = if c.route.is_some() {
+                c.obligations() + c.corrections_left()
+            } else {
+                remaining
+            };
             view["calls_left"] = json!(if c.phase.closed() {
                 0
             } else {
                 remaining
                     .saturating_sub(usize::from(c.pending.is_some()))
-                    .min(MAX_CALLS.saturating_sub(c.calls()))
+                    .min(MAX_CALLS.saturating_sub(c.stage_calls()))
             });
         }
         view["adaptive_enabled"] = json!(self.adaptive);
@@ -1092,7 +1097,11 @@ impl Session {
         // A restored, completed sketch can still need a human decision.
         let review_only = (c.scope == Scope::Proposal && c.artifacts.len() == 6)
             || (c.scope == Scope::Verify && c.progress() == 10);
-        ensure!((remaining > 0 || review_only) && c.calls() + remaining <= MAX_CALLS);
+        ensure!(remaining > 0 || review_only);
+        ensure!(
+            recovery::admission(remaining, c.calls(), RUN_SECONDS, rate.maximum()?, i64::MAX)["allowed"]
+                == true
+        );
         if c.started != 0 {
             ensure!(
                 c.deadline.saturating_sub(self.apps.now()) >= CALL_SECONDS * remaining as u64,
@@ -1155,11 +1164,18 @@ impl Session {
         // An initial thirteen-call quote leaves no spare room for recovery.
         // Offer a smaller allowance explicitly, never change an active grant.
         let released_repair = recover
+            && c.route.is_none()
             && repairs == 1
             && c.checks.repair.is_none()
             && c.calls() + scope.calls().saturating_sub(c.progress()) + c.corrections_left() + 3
                 > MAX_CALLS;
-        let repairs = if released_repair { 0 } else { repairs };
+        let repairs = if released_repair {
+            0
+        } else if from_proposal && c.route.as_ref().is_some_and(|r| r.options.repair) {
+            1
+        } else {
+            repairs
+        };
         c.repairs = repairs;
         if (scope == Scope::Verify && c.progress() == 10)
             || (scope == Scope::Proposal && c.artifacts.len() == 6)
@@ -1236,7 +1252,12 @@ impl Session {
             let old = self.current_app(&run, revision)?;
             ensure!(c.deadline > now && now >= old.updated);
             if let Some(ticket) = old.proposal_ticket() {
-                ensure!(c.scope == Scope::Verify && c.repairs == 0 && !c.correction);
+                ensure!(
+                    c.scope == Scope::Verify
+                        && c.repairs
+                            == u8::from(old.route.as_ref().is_some_and(|r| r.options.repair))
+                        && !c.correction
+                );
                 let mut expected = old;
                 if let Some(r) = &expected.route {
                     expected.enable_route(Scope::Verify, r.options.clone())?;
@@ -1378,7 +1399,7 @@ impl Session {
                 correction,
             } => {
                 let mut c = self.current_app(&run, revision)?;
-                ensure!(c.recoverable());
+                ensure!(self.recovery_status().is_some_and(|v| v["allowed"] == true));
                 c.correction = correction;
                 c.corrected = false;
                 let (scope, repairs) = (c.scope, c.repairs);
@@ -1461,6 +1482,7 @@ impl Session {
                     _ => anyhow::bail!("one change required"),
                 }
                 c.engineering = None;
+                c.revise_route(self.apps.now())?;
                 c.phase(Phase::Paused, "revision_needs_quote");
                 self.apps.invalidate();
                 self.save_app(c)?;
@@ -1483,6 +1505,7 @@ impl Session {
                 c.feedback.push(format!("Creator chose the narrower scope instead of incompatible requirements. {}. Omitted capabilities: {}",f.alternative,f.loss));
                 c.apply(Event::Revise(policy::Edit::Requirements))?;
                 c.artifacts.clear();
+                c.revise_route(self.apps.now())?;
                 c.phase(Phase::Paused, "alternative_needs_quote");
                 self.save_app(c)?;
             }
@@ -1531,6 +1554,7 @@ impl Session {
                 }
                 if c.policy.artifact(Work::Contract).is_none() {
                     c.engineering = None;
+                    c.revise_route(self.apps.now())?;
                 }
                 c.reason = "policy_changed".into();
                 self.apps.invalidate();
@@ -1911,7 +1935,7 @@ async fn drive(app: Arc<App>, grant: String) -> Result<()> {
     let mut client = None;
     loop {
         preflight().await?;
-        if engineering::integrate(&app, &grant, client.take()).await?
+        if engineering::integrate(&app, &grant, &mut client).await?
             || app_checks::advance(&app, &grant).await?
         {
             if !app.session.lock().await.apps.running() {
