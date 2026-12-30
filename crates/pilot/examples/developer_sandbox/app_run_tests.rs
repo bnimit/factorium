@@ -2783,3 +2783,28 @@ fn workspace_edits_join() -> Result<()> {
     assert_ne!(hashes[0], hashes[1]);
     Ok(())
 }
+
+#[test]
+fn workspace_build() -> Result<()> {
+    use crate::workspace::source::*;
+    if env::var("PERSONAL_DOCKER_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    for (i, plan) in [
+        include_str!("../../../../fixtures/workspace-tests/lending.json"),
+        include_str!("../../../../fixtures/workspace-tests/menu.json"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut tree = Tree::default();
+        for id in ["frontend", "backend"] {
+            tree = apply_edits(&tree, &tree.digest(), id, &fixture(i, id))?;
+        }
+        let p: factorium_domain::workspace::Plan = serde_json::from_str(plan)?;
+        let result = verify_tree(&tree, &p)?;
+        assert_eq!(result["passed"], true, "{result}");
+        assert_eq!(result["checks"]["completed"], 2);
+    }
+    Ok(())
+}

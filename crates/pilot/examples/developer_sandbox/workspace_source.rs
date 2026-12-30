@@ -105,3 +105,25 @@ pub(super) fn request(p: &Plan, tree: &Tree, id: &str, feedback: &Value) -> Resu
     );
     Ok(body)
 }
+pub(crate) fn verify_tree(tree: &Tree, p: &Plan) -> Result<Value> {
+    use std::process::Stdio;
+    tree.assemble()?;
+    p.compile()?;
+    let mut proc = Process::new("python3")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args(["-I", "-B", "tools/workspace_worker.py"])
+        .env_clear()
+        .env("PATH", env::var("PATH")?)
+        .env("HOME", env::var("HOME")?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    proc.stdin.take().unwrap().write_all(&serde_json::to_vec(
+        &json!({"files":tree.files,"tree":tree.digest(),"checks":p.checks}),
+    )?)?;
+    let result = proc.wait_with_output()?;
+    ensure!(result.status.success());
+    let evidence: Value = serde_json::from_slice(&result.stdout)?;
+    ensure!(evidence["tree"] == tree.digest());
+    Ok(evidence)
+}

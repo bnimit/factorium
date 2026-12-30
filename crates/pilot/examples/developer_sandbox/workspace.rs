@@ -9,6 +9,9 @@ use std::os::unix::fs::OpenOptionsExt;
 #[path = "workspace_source.rs"]
 pub(crate) mod source;
 fn cap(id: &str) -> Result<i64> {
+    if id == "tool.checks" {
+        return Ok(0);
+    }
     if matches!(id, "frontend" | "backend") {
         factorium_pilot::provider::sandbox::workflow_maximum(
             &tariff(CLAUDE)?,
@@ -226,6 +229,14 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
                 .chain(["integration".into()])
                 .collect();
         }
+        "verify" => {
+            ensure!(w.phase == "source");
+            w.tree.assemble()?;
+            ensure!(w.plan.as_ref().context("plan")?.digest()? == args["digest"]);
+            w.roles = ["tool.checks", "automation", "review", "uat", "docs"]
+                .map(String::from)
+                .to_vec();
+        }
         "approve" => {
             ensure!(
                 w.phase == "quote" && history::now() < w.expires && w.connection == s.generation
@@ -292,7 +303,13 @@ async fn drive(app: &App) -> Result<()> {
         if w.roles.is_empty() {
             if w.plan.is_some() {
                 w.tree.assemble()?;
-                w.phase = "source".into();
+                w.phase =
+                    if w.feedback["passed"] == true && w.feedback["tree"] == w.tree.digest() {
+                        "verified"
+                    } else {
+                        "source"
+                    }
+                    .into();
                 return Ok(());
             }
             w.plan = Some(w.planned()?);
@@ -301,6 +318,24 @@ async fn drive(app: &App) -> Result<()> {
         }
         let role = w.roles[0].clone();
         let base = w.tree.digest();
+        if role == "tool.checks" {
+            let tree = w.tree.clone();
+            let plan = w.plan.clone().context("missing plan")?;
+            drop(guard);
+            let report =
+                tokio::task::spawn_blocking(move || source::verify_tree(&tree, &plan)).await??;
+            let mut guard = app.session.lock().await;
+            let s = &mut *guard;
+            let w = s.workspace.as_mut().context("workspace")?;
+            ensure!(w.tree.digest() == base && !w.stopped);
+            w.events
+                .push(json!({"role":role,"output":report,"micros":0,"at":history::now()}));
+            w.feedback = report;
+            ensure!(w.feedback["passed"] == true);
+            w.roles.remove(0);
+            w.save(&s.ledger)?;
+            continue;
+        }
         let body = if w.fixture {
             json!({"fixture":role,"base":base})
         } else {

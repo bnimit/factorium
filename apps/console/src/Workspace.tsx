@@ -4,6 +4,12 @@ import { platformProjection } from "./AdaptiveRun";
 import "./Workspace.css";
 export type WorkspaceState = {
   digest?: string;
+  feedback?: {
+    stage?: string;
+    passed?: boolean;
+    rows?: number;
+    checks?: { completed: number };
+  };
   tree: { files: Record<string, string> };
   phase: string;
   mode: string;
@@ -67,8 +73,19 @@ export function Workspace({ w, model, balance, send }: Props) {
   );
   map.label = "Build an app · " + w.phase;
   map.summary = "Select a specialist to see the latest handoff.";
+  if (roles.includes("tool.checks")) {
+    map.tools.push("tool.checks");
+    map.nodes["tool.checks"] = {
+      selected: true,
+      status: w.roles.includes("tool.checks") ? "Planned" : "Complete",
+      reason: "Compile, start and verify this exact version",
+      after: ["integration"],
+      output: w.feedback,
+    };
+  }
   for (const [i, id] of roles.entries()) {
-    if (map.nodes[id]) map.nodes[id].after = i ? [roles[i - 1]] : [];
+    if (map.nodes[id] && roles.indexOf(id) === i)
+      map.nodes[id].after = i ? [roles[i - 1]] : [];
   }
   if (w.roles.length && map.nodes[w.roles[0]]) {
     map.current = w.roles[0];
@@ -177,7 +194,8 @@ export function Workspace({ w, model, balance, send }: Props) {
         <section>
           <h2>Review before sending</h2>
           <strong>
-            {w.roles.length} calls at most · {money(w.quote)} maximum
+            {w.roles.filter((id) => !id.startsWith("tool.")).length} calls at
+            most · {money(w.quote)} maximum
           </strong>
           <p>{w.note}</p>
           <p>{w.roles.join(" → ")}</p>
@@ -231,6 +249,46 @@ export function Workspace({ w, model, balance, send }: Props) {
         >
           Review cost to write source
         </button>
+      )}
+      {w.phase === "source" && (
+        <button
+          disabled={busy}
+          onClick={() => op("verify", { digest: w.digest })}
+        >
+          Review verification cost
+        </button>
+      )}
+      {w.roles.includes("tool.checks") && (
+        <p>
+          Builds and runs generated code in isolated local Docker containers.
+          Chrome checks the result using fictional records.
+        </p>
+      )}
+      {w.events.length > 0 && (
+        <details>
+          <summary>Handoff history</summary>
+          <ol>
+            {w.events.map((e, i) => (
+              <li key={i}>
+                {e.role} · {money(e.micros)}
+                <pre style={{ whiteSpace: "pre-wrap" }}>
+                  {JSON.stringify(e.output, null, 2)}
+                </pre>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      {w.feedback && (
+        <p>
+          {w.feedback.passed
+            ? "Local checks passed · " +
+              w.feedback.checks?.completed +
+              " journeys · " +
+              w.feedback.rows +
+              " stored rows survived restart"
+            : "Local check stopped at " + w.feedback.stage}
+        </p>
       )}
       {Object.keys(w.tree.files).length > 0 && (
         <section>
