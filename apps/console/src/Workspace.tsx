@@ -1,0 +1,246 @@
+import React, { useState } from "react";
+import { SpecialistMap } from "./SpecialistMap";
+import { platformProjection } from "./AdaptiveRun";
+import "./Workspace.css";
+export type WorkspaceState = {
+  phase: string;
+  mode: string;
+  rev: string;
+  fixture: boolean;
+  running: boolean;
+  note: string;
+  examples: string[];
+  answers: string;
+  roles: string[];
+  quote: number;
+  events: { role: string; output: Record<string, unknown>; micros: number }[];
+  plan?: {
+    title: string;
+    scope: string;
+    reason: string;
+    screens: string[];
+    design: string;
+    contract: string;
+    data: string;
+    checks: { id: string; steps: string[][] }[];
+  };
+};
+type Props = {
+  w: WorkspaceState;
+  model: string | null;
+  balance: { limit: number; held: number; spent: number };
+  send: (cmd: object) => Promise<void>;
+};
+export function Workspace({ w, model, balance, send }: Props) {
+  const [note, setNote] = useState(w.note || w.examples[0]),
+    [mode, setMode] = useState(w.mode || "Collaborative"),
+    [answers, setAnswers] = useState(w.answers),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [consent, allow] = useState(false),
+    [screen, choose] = useState(0);
+  const p = w.plan;
+  const left = w.fixture
+    ? 0
+    : Math.min(1000000, balance.limit) - balance.held - balance.spent;
+  const money = (n: number) => "$" + (n / 1000000).toFixed(6);
+  async function action(cmd: object) {
+    setBusy(true);
+    setError("");
+    try {
+      await send(cmd);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const op = (op: string, args: object = {}) =>
+    action({ action: "workspace", op, rev: w.rev, args });
+  const roles = [...w.events.map((e) => e.role), ...w.roles];
+  const map = platformProjection(
+    roles,
+    Object.fromEntries(w.events.map((e) => [e.role, "Complete"])),
+    Object.fromEntries(w.events.map((e) => [e.role, e.output])),
+  );
+  map.label = "Build an app · " + w.phase;
+  map.summary = "Select a specialist to see the latest handoff.";
+  for (const [i, id] of roles.entries()) {
+    if (map.nodes[id]) map.nodes[id].after = i ? [roles[i - 1]] : [];
+  }
+  if (w.roles.length && map.nodes[w.roles[0]]) {
+    map.current = w.roles[0];
+    map.nodes[map.current].status = w.running
+      ? "Running"
+      : w.phase === "blocked"
+        ? "Error"
+        : "Waiting";
+  }
+  return (
+    <main className="workspace">
+      <header>
+        <b>Factorium / Build an app</b>
+        <span>
+          {w.fixture
+            ? "Offline rehearsal · Scripted replies"
+            : money(left) + " available · Sonnet 4.6"}
+        </span>
+      </header>
+      <h1>{p?.title || "What would you like to build?"}</h1>
+      {!w.fixture &&
+        (!model ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const key = new FormData(e.currentTarget).get("key");
+              e.currentTarget.reset();
+              void action({
+                action: "connect",
+                key,
+                model: "claude-sonnet-4-6",
+                limit: balance.limit,
+              });
+            }}
+          >
+            <label>
+              Anthropic API key
+              <input type="password" name="key" required autoComplete="off" />
+            </label>
+            <button>Connect</button>
+          </form>
+        ) : (
+          <button
+            disabled={w.running}
+            onClick={() => action({ action: "disconnect" })}
+          >
+            Disconnect
+          </button>
+        ))}
+      {["draft", "questions"].includes(w.phase) && (
+        <section>
+          {w.fixture ? (
+            <label>
+              Choose a fictional note
+              <select value={note} onChange={(e) => setNote(e.target.value)}>
+                {w.examples.map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label>
+              Idea note
+              <textarea
+                maxLength={1200}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
+          )}
+          {w.phase === "questions" && (
+            <p>{JSON.stringify(w.events.at(-1)?.output.questions)}</p>
+          )}
+          <label>
+            Preferences or answers (optional)
+            <textarea
+              value={answers}
+              onChange={(e) => setAnswers(e.target.value)}
+            />
+          </label>
+          <label>
+            Product decisions
+            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              {["Collaborative", "Supervised", "Fully autonomous"].map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => allow(e.target.checked)}
+            />{" "}
+            Use fictional data and local test personas only.
+          </label>
+          <button
+            disabled={!consent || busy}
+            onClick={() => op("plan", { note, answers, mode, consent })}
+          >
+            Review planning cost
+          </button>
+        </section>
+      )}
+      {w.phase === "quote" && (
+        <section>
+          <h2>Review before sending</h2>
+          <strong>
+            {w.roles.length} calls at most · {money(w.quote)} maximum
+          </strong>
+          <p>{w.note}</p>
+          <p>{w.roles.join(" → ")}</p>
+          <p>
+            {w.fixture
+              ? "No model or network calls."
+              : "Anthropic receives the note, answers, previous replies and any relevant project source and test results. Sent calls may be billed. Quote expires in five minutes."}
+          </p>
+          {left < w.quote && <p>Insufficient balance for this stage.</p>}
+          <button
+            disabled={busy || left < w.quote || (!w.fixture && !model)}
+            onClick={() => op("approve")}
+          >
+            Approve {w.fixture ? "rehearsal" : "and send"}
+          </button>
+        </section>
+      )}
+      {p && (
+        <section>
+          <h2>{p.scope}</h2>
+          <p>{p.reason}</p>
+          <div className="mock">
+            {p.screens.map((s, i) => (
+              <button
+                aria-pressed={screen === i}
+                key={s}
+                onClick={() => choose(i)}
+              >
+                {s}
+              </button>
+            ))}
+            <h3>{p.screens[screen] ?? p.screens[0]}</h3>
+            <p>{p.design}</p>
+          </div>
+          <details>
+            <summary>Architecture and acceptance checks</summary>
+            <p>{p.contract}</p>
+            <p>{p.data}</p>
+            {p.checks.map((c) => (
+              <p key={c.id}>
+                <b>{c.id}</b> · {c.steps.map((s) => s.join(" ")).join(" → ")}
+              </p>
+            ))}
+          </details>
+        </section>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <p aria-live="polite">
+        {w.phase} · {w.events.length} handoffs ·{" "}
+        {money(w.events.reduce((a, e) => a + e.micros, 0))} used
+      </p>
+      {w.running ? (
+        <button onClick={() => op("stop")}>Stop</button>
+      ) : (
+        w.phase !== "draft" && (
+          <button
+            onClick={() => {
+              if (confirm("Discard this workspace?")) void op("reset");
+            }}
+          >
+            Discard workspace
+          </button>
+        )
+      )}
+      {roles.length > 0 && <SpecialistMap view={map} />}
+    </main>
+  );
+}

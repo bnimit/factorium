@@ -8,6 +8,7 @@ mod ledger;
 mod personal;
 mod recovery;
 mod revisions;
+mod workspace;
 use recovery::Attempt;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,11 @@ fn tariff(model: &str) -> Result<Tariff> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    Workspace {
+        op: String,
+        rev: String,
+        args: Value,
+    },
     AppRun {
         control: app_run::Control,
     },
@@ -155,6 +161,7 @@ struct Quote {
     role: String,
 }
 struct Session {
+    workspace: Option<workspace::Workspace>,
     ledger: Ledger,
     apps: app_run::Engine,
     personal: personal::State,
@@ -169,6 +176,7 @@ struct Session {
 impl Session {
     fn new(ledger: Ledger) -> Self {
         Self {
+            workspace: None,
             apps: app_run::Engine::default(),
             personal: personal::State::default(),
             ledger,
@@ -403,7 +411,8 @@ impl Session {
                 ensure!(self.ledger.data.hold_id == hold_id);
                 self.resolve_maximum()?;
             }
-            Command::AppRun { .. }
+            Command::Workspace { .. }
+            | Command::AppRun { .. }
             | Command::History { .. }
             | Command::Run { .. }
             | Command::Workflow { .. } => {
@@ -500,6 +509,17 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
             StatusCode::CONFLICT,
             "Creation has moved. Start a fresh draft in Build an app and review a new quote.",
         ));
+    }
+    if let Command::Workspace { op, rev, args } = command {
+        return workspace::control(app,op,rev,args).await.map(Json).map_err(|_|(StatusCode::CONFLICT,"Check scope, approval, connection and remaining budget. Refresh stale decisions."));
+    }
+    if let Some(w) = &app.session.lock().await.workspace {
+        if !w.allows(&command) {
+            return Err((
+                StatusCode::CONFLICT,
+                "Action unavailable for this workspace.",
+            ));
+        }
     }
     if let Command::AppRun { control } = command {
         if app.worker != LOCAL {
@@ -671,6 +691,10 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         .map_err(|_| (StatusCode::BAD_REQUEST, error))?;
     if observing && app.worker == LOCAL {
         let session = &mut *session;
+        if let Some(w) = &session.workspace {
+            data["workspace"] = w.view();
+            return Ok(Json(data));
+        }
         data["workflow"] = session.workflow.observe(&session.ledger);
         if session.apps.enabled() {
             data["app_run"] = session.apps.status();
@@ -719,11 +743,17 @@ async fn main() -> Result<()> {
     if env::args().skip(1).eq(["--compare-frames"]) {
         return display::cli();
     }
+    let workspace_fixture =
+        cfg!(debug_assertions) && env::args().skip(1).eq(["--workspace-fixture"]);
+    let workspace =
+        workspace_fixture || cfg!(debug_assertions) && env::args().skip(1).eq(["--workspace"]);
     let adaptive_fixture = cfg!(debug_assertions) && env::args().skip(1).eq(["--adaptive-fixture"]);
     let adaptive_direct = cfg!(debug_assertions) && env::args().skip(1).eq(["--adaptive"]);
     let fixture =
         adaptive_fixture || cfg!(debug_assertions) && env::args().skip(1).eq(["--app-run-fixture"]);
-    let base = PathBuf::from(if adaptive_fixture {
+    let base = PathBuf::from(if workspace_fixture {
+        ".factorium/workspace-fixture"
+    } else if adaptive_fixture {
         ".factorium/adaptive-fixture"
     } else if fixture {
         ".factorium/app-run-fixture"
@@ -736,6 +766,12 @@ async fn main() -> Result<()> {
         return history::cli(&base, args).await;
     }
     let mut session = Session::new(Ledger::open(&base)?);
+    if workspace {
+        session.workspace = Some(workspace::Workspace::open(
+            &session.ledger,
+            workspace_fixture,
+        )?);
+    }
     session.apps.adaptive = adaptive_fixture || adaptive_direct;
     let direct = adaptive_direct
         || env::args().len() == 1
@@ -757,6 +793,7 @@ async fn main() -> Result<()> {
         }
     });
     let worker = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [_] if workspace => LOCAL.to_owned(),
         [] => LOCAL.to_owned(),
         [flag] if flag == "--app-run" || adaptive_direct => LOCAL.to_owned(),
         #[cfg(debug_assertions)]

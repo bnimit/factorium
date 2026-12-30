@@ -112,3 +112,4 @@ pub fn validate(input: &str) -> Result<Pilot, String> {
     Ok(p)
 }
 pub mod adaptive;
+pub mod workspace;

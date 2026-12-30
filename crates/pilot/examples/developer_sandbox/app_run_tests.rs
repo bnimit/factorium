@@ -2680,3 +2680,67 @@ async fn validation_syntax_positions_share_limit() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn workspace_plan() {
+    use factorium_domain::workspace::*;
+    let p: Plan = serde_json::from_str(include_str!(
+        "../../../../fixtures/workspace-tests/lending.json"
+    ))
+    .unwrap();
+    assert_eq!(p.compile().unwrap().len(), 20);
+    for change in 0..6 {
+        let mut broken = p.clone();
+        match change {
+            0 => broken.tasks[0].after.push("frontend".into()),
+            1 => broken.checks.clear(),
+            2 => broken.tasks[0].owns.clear(),
+            3 => broken.review = "revise".into(),
+            4 => broken.questions.push("Who approves?".into()),
+            _ => broken.tasks[1].id = "frontend".into(),
+        }
+        assert!(broken.compile().is_err());
+    }
+}
+
+#[tokio::test]
+async fn workspace_plan_roundtrip() -> Result<()> {
+    use crate::workspace::{Workspace, control};
+    let dir = env::temp_dir().join(nonce());
+    let mut s = Session::new(Ledger::open(&dir)?);
+    s.workspace = Some(Workspace::open(&s.ledger, true)?);
+    let app = Arc::new(App {
+        session: Mutex::new(s),
+        token: nonce(),
+        worker: LOCAL.into(),
+        origin: String::new(),
+    });
+    let view = || async { app.session.lock().await.workspace.as_ref().unwrap().view() };
+    let initial = view().await;
+    control(
+        app.clone(),
+        "plan".into(),
+        initial["rev"].as_str().unwrap().into(),
+        json!({"note":initial["examples"][0],"mode":"Collaborative","consent":true}),
+    )
+    .await?;
+    let token = view().await["rev"].as_str().unwrap().to_string();
+    control(app.clone(), "approve".into(), token.clone(), json!({})).await?;
+    assert!(
+        control(app.clone(), "approve".into(), token, json!({}))
+            .await
+            .is_err()
+    );
+    for _ in 0..100 {
+        if view().await["running"] != true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let s = app.session.lock().await;
+    let v = Workspace::open(&s.ledger, true)?.view();
+    assert_eq!(v["phase"], "proposal");
+    assert_eq!(v["events"].as_array().unwrap().len(), 9);
+    assert_eq!(s.ledger.data.spent, 0);
+    Ok(())
+}

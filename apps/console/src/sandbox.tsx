@@ -1,3 +1,4 @@
+import { Workspace, type WorkspaceState } from "./Workspace";
 import { AppDecisions, type AppRun } from "./AppDecisions";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -81,6 +82,7 @@ type HistoryItem = {
   output?: number;
 };
 type Status = {
+  workspace?: WorkspaceState;
   app_run?: AppRun;
   personal?: PersonalStatus;
   billing?: Billing;
@@ -869,7 +871,9 @@ function App() {
     else dialog.current?.close();
   }, [quote]);
   const observing =
-    (!!status?.workflow || !!status?.app_run) && !busy && !quote;
+    (!!status?.workspace || !!status?.workflow || !!status?.app_run) &&
+    !busy &&
+    !quote;
   useEffect(() => {
     if (!observing) return;
     let waiting = false;
@@ -885,7 +889,7 @@ function App() {
           waiting = false;
         }
       },
-      agents || status?.app_run ? 500 : 2500,
+      agents || status?.app_run || status?.workspace ? 500 : 2500,
     );
     return () => clearInterval(interval);
   }, [observing, agents, !!status?.app_run]);
@@ -1026,6 +1030,18 @@ function App() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  if (status?.workspace)
+    return (
+      <Workspace
+        w={status.workspace}
+        model={status.model}
+        balance={status.balance}
+        send={async (cmd) => {
+          await api(cmd);
+          await refresh();
+        }}
+      />
+    );
   const unified = !!status?.app_run;
   const archived = !!status?.personal?.projects.some(
     (p) => p.id === status.personal?.id,

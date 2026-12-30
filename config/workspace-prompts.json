@@ -1,0 +1,11 @@
+{
+"intake":"Interpret intent and missing requirements. Give an alternative and a confidence reason.",
+"market":"Give one substitute and differentiator as hypotheses, no invented research.",
+"research":"Identify likely needs and a counterexample. Label assumptions.",
+"feasibility":"Evaluate local offline web fit. Explain limitations, reversibility and no-build alternatives. Flag unsupported external, native or real-user scope.",
+"product":"Return {title,scope,reason,questions:string[]}. Include implicit requirements, exclusions, assumptions, rationale. Only material unresolved decisions need questions with recommendations. Use local switchable fictional personas. Do not repeat answered questions.",
+"design":"Return {design,screens:string[]}. Provide distinct visual direction, states, mobile and keyboard behavior. Up to 6 short screen titles.",
+"lead":"Return {contract,data,tasks:[{id,owns:string[],after:string[]}]}. Specify JSON GET and POST /entries, data model, migrations and rollback. Two tasks frontend and backend in dependency order, after empty for independent work or [earlier id]. Each owns unique short acceptance IDs. Include a negative case. 2-5 total.",
+"qa":"Return {checks:[{id,steps:string[][]}]}. Cover each owned ID exactly once in journey order. Steps are [fill,label,value], [click,button], [see,visible text], [reload], [conflict,JSON request string expecting HTTP 409] or [race,JSON string,JSON string expecting one 200 and one 409]. Each check needs see or conflict or race. Require conflict or race overall. Exercise real durable writes.",
+"review":"Independently critique scope, consistency, reversibility, exclusions and test coverage. Return {review: pass or revise,summary:string}."
+}

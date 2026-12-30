@@ -1,0 +1,16 @@
+{
+  "title":"Sunday kitchen",
+  "note":"Help me plan a weekly menu and combine ingredients into a shopping list.",
+  "scope":"Assign a meal and ingredient to a weekday. Combine quantities only where units match.",
+  "design":"Green weekly planner with a separate shopping list, large clear type, labeled controls, empty and invalid states. Stack the two panels on narrow screens.",
+  "screens":["Weekly menu","Add ingredients","Shopping list"],
+  "contract":"GET /entries returns menu rows. POST /entries accepts day, meal, ingredient, unit and amount. Reject nonpositive quantities with 409.",
+  "data":"Meals have many ingredients. Keep their original units. Revert with a matching data snapshot.",
+  "reason":"Merging identical units avoids guesses about density. A shared household account is outside local scope.",
+  "questions":[],"review":"pass",
+  "tasks":[{"id":"frontend","owns":["menu"],"after":[]},{"id":"backend","owns":["units"],"after":[]}],
+  "checks":[
+    {"id":"menu","steps":[["fill","Meal","Soup"],["fill","Ingredient","Milk"],["fill","Amount","2"],["fill","Unit","cups"],["click","Add"],["see","Soup"]]},
+    {"id":"units","steps":[["fill","Meal","Porridge"],["fill","Amount","1"],["click","Add"],["see","3 cups"],["fill","Unit","ml"],["click","Add"],["see","1 ml"],["see","3 cups"],["conflict","{\"day\":\"Mon\",\"meal\":\"Soup\",\"ingredient\":\"Milk\",\"unit\":\"ml\",\"amount\":-1}"]]}
+  ]
+}

@@ -798,3 +798,9 @@ The latest 100 requests have separate visibility rules. Reviewers see only pendi
 A provider error or interrupted dispatch can leave a maximum reservation in place. Refresh after the worker restarts. A send still unresolved after 45 seconds moves to **uncertain** on the next recovery scan. Never assume zero cost or repeat an uncertain send. A response with verified usage can incur a charge even if the suggestion is unusable or stale.
 
 An authorized administrator must check the provider's accounting record and retain the evidence outside the app. The pilot `list` action at `/v1/discoveries` returns full digests. On that endpoint send `settle` with the request `digest`, the verified `charged` amount in integer USD micros and the 64-character hexadecimal SHA-256 `evidence` digest of the retained record. The server validates the amount and digest format. The administrator verifies the evidence itself. Settlement can occur only once and cannot restore suggestions or dispatch another request.
+
+### Source workspace preview
+
+Run `./tools/developer-sandbox --workspace-fixture` for a separate offline exercise. Choose the lending or meal planning note. Confirm fictional data, inspect the quote and approve the rehearsal. The specialist map shows scripted handoffs. Inspect the screens, acceptance checks and API contract. Reload to recover the saved decision. Discard clears the current draft.
+
+The experimental `--workspace` profile uses the existing checkout balance and direct Sonnet 4.6. Review each stage before sending. Its ceiling is the smaller of the checkout limit and $1, including prior spend and holds. A new request includes fictional project context. Leave out personal data and keys. A planning quote covers nine requests and stops before implementation. Select the standard launcher to return to existing collection projects.

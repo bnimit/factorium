@@ -1,0 +1,16 @@
+{
+  "title":"Tool circle",
+  "note":"I want an app where people in my neighbourhood can lend and borrow tools from each other.",
+  "scope":"Three local personas. Owners list a tool, approve one requester and see the borrower until return. No real identities.",
+  "design":"Warm cream catalogue, cobalt actions and a visible shelf of current loans. Keyboard operable cards stack on mobile. Show unavailability and conflict messages.",
+  "screens":["List a tool","Request a loan","Approve or return"],
+  "contract":"GET /entries returns tools and requests. POST /entries accepts actor, action, tool and borrower. Reject conflicting loans and non-owner approval with 409.",
+  "data":"People, tools and requests. A partial unique index allows one current loan. Restore the matching snapshot to undo.",
+  "reason":"Owner approval keeps lending deliberate. Local test personas cannot authenticate users.",
+  "questions":[],"review":"pass",
+  "tasks":[{"id":"frontend","owns":["browse"],"after":[]},{"id":"backend","owns":["loan"],"after":[]}],
+  "checks":[
+    {"id":"browse","steps":[["fill","Tool name","Drill"],["click","List tool"],["see","Drill"],["click","Bea"],["click","Request"],["click","Cy"],["click","Request"],["click","Ada"],["see","Approve Bea"]]},
+    {"id":"loan","steps":[["conflict","{\"actor\":\"Bea\",\"action\":\"approve\",\"tool\":\"Drill\",\"borrower\":\"Bea\"}"],["race","{\"actor\":\"Ada\",\"action\":\"approve\",\"tool\":\"Drill\",\"borrower\":\"Bea\"}","{\"actor\":\"Ada\",\"action\":\"approve\",\"tool\":\"Drill\",\"borrower\":\"Cy\"}"],["reload"],["see","On loan"],["click","Return"],["see","Available"]]}
+  ]
+}

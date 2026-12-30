@@ -1,0 +1,64 @@
+.workspace {
+  max-width: 1200px;
+  margin: auto;
+  padding: clamp(16px, 4vw, 56px);
+  color: #171820;
+  background: white;
+}
+.workspace header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.workspace h1 {
+  font-size: clamp(2rem, 4vw, 3.5rem);
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  margin: 36px 0;
+}
+.workspace section,
+.workspace form {
+  padding: 24px;
+  border: 1px solid #dddfea;
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.workspace label {
+  display: block;
+  margin: 18px 0;
+  font-weight: 600;
+}
+.workspace :is(textarea, select, input:not([type="checkbox"])) {
+  display: block;
+  width: 100%;
+  font: inherit;
+  font-weight: 400;
+  padding: 12px;
+  margin-top: 8px;
+}
+.workspace :is(section, form, .mock) button,
+.workspace > button {
+  background: #3435c9;
+  color: white;
+  border: 0;
+  border-radius: 6px;
+  padding: 12px 18px;
+  margin: 6px 8px 6px 0;
+  cursor: pointer;
+}
+.workspace button:disabled {
+  opacity: 0.55;
+}
+.workspace .mock {
+  background: #f2f4fd;
+  padding: 20px;
+  margin-bottom: 18px;
+}
+.workspace .mock button[aria-pressed="false"] {
+  color: #171820;
+  background: white;
+}
+.workspace p {
+  line-height: 1.55;
+}
