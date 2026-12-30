@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
+import queue
 import secrets
 import signal
 import subprocess
@@ -20,6 +21,8 @@ if not (HERE / "project.py").exists():
     sys.path.insert(1, str(ROOT / "fixtures/local-build/portable"))
 from local_runtime import (  # noqa: E402
     Worker,
+    DOCKER,
+    ENV,
     PG,
     RUST,
     restricted,
@@ -154,13 +157,13 @@ createdb -h /tmp demo""",
             + b"\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO journal;",
         )
         if rows:
-            require([row[0] for row in rows] == self.names[:len(rows)])
+            require([row[0] for row in rows] == self.names[: len(rows)])
             for name, data in rows:
                 payload = canonical(data).hex()
                 self.sql(
                     f"INSERT INTO {name} SELECT * FROM json_populate_recordset(NULL::{name},convert_from(decode('{payload}','hex'),'UTF8')::json)"
                 )
-            require(self.rows()[:len(rows)] == rows)
+            require(self.rows()[: len(rows)] == rows)
         self.run(
             self.api,
             "umask 077; tar --no-same-owner -xf -; chmod 700 api",
@@ -192,9 +195,75 @@ def running(package, rows):
         app.cleanup()
 
 
+def compiler_location(stderr, web):
+    # Send only a recognized tool diagnostic code and relative project location.
+    source = stderr[-32768:].decode("utf8", "replace")
+    if web:
+        hit = re.search(
+            r"(?m)^(src/[\w.-]+\.tsx?)\((\d{1,6}),(\d{1,6})\): error (TS\d{4,5})",
+            source,
+        )
+        if hit:
+            return dict(
+                operation="frontend",
+                file=hit[1],
+                line=int(hit[2]),
+                column=int(hit[3]),
+                code=hit[4],
+            )
+    else:
+        hit = re.search(
+            r"(?m)^error(?:\[(E\d{4})\])?:[^\n]*\n\s*--> (src/[\w.-]+\.rs):(\d{1,6}):(\d{1,6})",
+            source,
+        )
+        if hit:
+            return dict(
+                operation="backend",
+                file="server/" + hit[2],
+                line=int(hit[3]),
+                column=int(hit[4]),
+                code=hit[1] or "syntax",
+            )
+    return None
+
+
+class CompilationError(RuntimeError):
+    pass
+
+
+def compile_container(*args, data, timeout):
+    require(args[:2] == ("run", "--rm") and "--network=none" in args)
+    name = "factorium-compile-" + secrets.token_hex(12)
+    try:
+        result = subprocess.run(
+            DOCKER + ["run", "--name", name, *args[1:]],
+            env=ENV,
+            input=data,
+            timeout=timeout,
+            capture_output=True,
+        )
+    except (KeyboardInterrupt, subprocess.TimeoutExpired):
+        with contextlib.suppress(RuntimeError):
+            docker("rm", "-f", name)
+        raise
+    if result.returncode:
+        problem = compiler_location(result.stderr, project.NODE in args)
+        if problem:
+            raise CompilationError(problem)
+        raise RuntimeError("Build unavailable")
+    return result.stdout
+
+
 def build(files, deps):
     tables(files["server/migrations/001.sql"].decode())
-    package = project.build({"app": {"kind": "collection", "amount": 100}}, files, deps)
+    original = project.docker
+    project.docker = compile_container
+    try:
+        package = project.build(
+            {"app": {"kind": "collection", "amount": 100}}, files, deps
+        )
+    finally:
+        project.docker = original
     package.update(table="entries", path="/entries")
     return package
 
@@ -204,10 +273,10 @@ def verify(data):
     try:
         files = sources(data["files"])
         package = build(files, ROOT / ".factorium")
-        stage="migration"
+        stage = "migration"
         if data.get("rows"):
-            with running(package,data["rows"]) as migrated:
-                require(migrated.rows()[:len(data["rows"])]==data["rows"])
+            with running(package, data["rows"]) as migrated:
+                require(migrated.rows()[: len(data["rows"])] == data["rows"])
         stage = "startup"
         with running(package, []) as app:
             before = app.rows()
@@ -228,6 +297,10 @@ def verify(data):
             "tree": data["tree"],
             "rows": sum(len(r[1]) for r in rows),
         }
+    except CompilationError as error:
+        return dict(
+            passed=False, stage="compiler", failure=error.args[0], tree=data["tree"]
+        )
     except (
         RuntimeError,
         ValueError,
@@ -259,7 +332,14 @@ def browser(app, data):
         def launch(url):
             result.append(
                 subprocess.run(
-                    ["node", str(ROOT / "apps/console/workspace-test.mjs")],
+                    [
+                        "node",
+                        str(
+                            HERE / "workspace-test.mjs"
+                            if (HERE / "workspace-test.mjs").is_file()
+                            else ROOT / "apps/console/workspace-test.mjs"
+                        ),
+                    ],
                     input=canonical({"url": url, "checks": data["checks"]}),
                     capture_output=True,
                     timeout=90,
@@ -300,17 +380,28 @@ def browser(app, data):
         return report
 
 
+def confirm_snapshot(rows, output, acks):
+    encoded = canonical({"snapshot": rows})
+    require(len(encoded) <= 125000)
+    print(encoded.decode(), file=output, flush=True)
+    require(acks.get(timeout=5) == "saved")
+
+
 def preview():
     data = json.loads(sys.stdin.readline())
 
+    acks = queue.Queue()
+
     def closed():
-        sys.stdin.buffer.read(1)
+        for ack in sys.stdin:
+            acks.put(ack.strip())
+        acks.put("closed")
         os.kill(os.getpid(), signal.SIGINT)
 
     threading.Thread(target=closed, daemon=True).start()
 
     def snapshot(tree, rows):
-        print(json.dumps({"snapshot": rows}, separators=(",", ":")), flush=True)
+        confirm_snapshot(rows, sys.stdout, acks)
 
     project.checkpoint = snapshot
     with running(
@@ -328,4 +419,15 @@ if __name__ == "__main__":
         except KeyboardInterrupt:
             pass
     else:
-        print(json.dumps(verify(json.load(sys.stdin))))
+        data = json.loads(sys.stdin.readline())
+
+        def cancel():
+            if os.read(0, 5).strip() in (b"stop", b""):
+                os.kill(os.getpid(), signal.SIGINT)
+
+        if data.get("controlled"):
+            threading.Thread(target=cancel, daemon=True).start()
+        try:
+            print(json.dumps(verify(data)))
+        except KeyboardInterrupt:
+            pass

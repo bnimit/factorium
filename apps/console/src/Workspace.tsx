@@ -18,6 +18,7 @@ export type WorkspaceState = {
   };
   tree: { files: Record<string, string> };
   phase: string;
+  paid: number;
   mode: string;
   rev: string;
   fixture: boolean;
@@ -149,7 +150,41 @@ export function Workspace({ w, model, balance, send }: Props) {
             Disconnect
           </button>
         ))}
-      {["draft", "questions"].includes(w.phase) && (
+      {["requirements", "design_review"].includes(w.phase) && (
+        <section>
+          <h2>
+            {w.phase === "requirements"
+              ? "Review requirements"
+              : "Review design"}
+          </h2>
+          <pre style={{ whiteSpace: "pre-wrap" }}>
+            {JSON.stringify(w.events.at(-1)?.output, null, 2)}
+          </pre>
+          <button disabled={busy} onClick={() => op("continue")}>
+            Confirm and review remaining cost
+          </button>
+        </section>
+      )}
+      {w.phase === "questions" && (
+        <section>
+          <h2>Clarify your idea</h2>
+          <p>{w.note}</p>
+          <p>{JSON.stringify(w.events.at(-1)?.output.questions)}</p>
+          <textarea
+            aria-label="Answers"
+            maxLength={800}
+            value={answers}
+            onChange={(e) => setAnswers(e.target.value)}
+          />
+          <button
+            disabled={busy || !answers.trim()}
+            onClick={() => op("answer", { answers })}
+          >
+            Review remaining cost
+          </button>
+        </section>
+      )}
+      {w.phase === "draft" && (
         <section>
           {w.fixture ? (
             <label>
@@ -170,16 +205,21 @@ export function Workspace({ w, model, balance, send }: Props) {
               />
             </label>
           )}
-          {w.phase === "questions" && (
-            <p>{JSON.stringify(w.events.at(-1)?.output.questions)}</p>
+          {w.fixture ? (
+            <p>
+              {note === w.examples[0]
+                ? "This rehearsal uses owner approval. The lending scenarios and answers are fixed."
+                : "This rehearsal combines only matching units. Its scenarios and answers are fixed."}
+            </p>
+          ) : (
+            <label>
+              Preferences (optional)
+              <textarea
+                value={answers}
+                onChange={(e) => setAnswers(e.target.value)}
+              />
+            </label>
           )}
-          <label>
-            Preferences or answers (optional)
-            <textarea
-              value={answers}
-              onChange={(e) => setAnswers(e.target.value)}
-            />
-          </label>
           <label>
             Product decisions
             <select value={mode} onChange={(e) => setMode(e.target.value)}>
@@ -198,7 +238,14 @@ export function Workspace({ w, model, balance, send }: Props) {
           </label>
           <button
             disabled={!consent || busy}
-            onClick={() => op("plan", { note, answers, mode, consent })}
+            onClick={() =>
+              op("plan", {
+                note,
+                answers: w.fixture ? "" : answers,
+                mode,
+                consent,
+              })
+            }
           >
             Review planning cost
           </button>
@@ -446,8 +493,7 @@ export function Workspace({ w, model, balance, send }: Props) {
       {w.problem && <p role="alert">{w.problem}</p>}
       {error && <p role="alert">{error}</p>}
       <p aria-live="polite">
-        {w.phase} · {w.events.length} handoffs ·{" "}
-        {money(w.events.reduce((a, e) => a + e.micros, 0))} used
+        {w.phase} · {w.events.length} handoffs · {money(w.paid)} used
       </p>
       {w.running ? (
         <button onClick={() => op("stop")}>Stop</button>

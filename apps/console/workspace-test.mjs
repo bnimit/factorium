@@ -1,10 +1,12 @@
-import { chromium } from "playwright-core";
+import { createRequire } from "node:module";
+const { chromium } = createRequire(import.meta.url)("playwright-core");
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const { url, checks } = JSON.parse(readFileSync(0, "utf8"));
 const browser = await chromium.launch({ channel: "chrome" });
 const origin = new URL(url).origin;
 const context = await browser.newContext({
+  viewport: { width: 375, height: 840 },
   serviceWorkers: "block",
   acceptDownloads: false,
   reducedMotion: "reduce",

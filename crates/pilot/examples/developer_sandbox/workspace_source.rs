@@ -40,7 +40,7 @@ pub(crate) fn apply_edits(base: &Tree, expected: &str, role: &str, files: &Value
             ("frontend", "src") if name != "transport.ts" =>
                 [".tsx", ".ts", ".css"].iter().any(|e| name.ends_with(e)),
             ("backend", "server/src") => name.ends_with(".rs") && name != "main.rs",
-            ("backend", "server/migrations") => matches!(name, "001.sql" | "002.sql"),
+            ("backend", "server/migrations") => name == "001.sql",
             _ => false,
         });
         if content.is_null() {
@@ -107,9 +107,14 @@ pub(super) fn request(p: &Plan, tree: &Tree, id: &str, feedback: &Value) -> Resu
 }
 #[cfg(test)]
 pub(crate) fn verify_tree(tree: &Tree, p: &Plan) -> Result<Value> {
-    verify_saved(tree, p, &Value::Null)
+    verify_saved(tree, p, &Value::Null, &Default::default())
 }
-pub(crate) fn verify_saved(tree: &Tree, p: &Plan, rows: &Value) -> Result<Value> {
+pub(crate) fn verify_saved(
+    tree: &Tree,
+    p: &Plan,
+    rows: &Value,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Value> {
     use std::process::Stdio;
     tree.assemble()?;
     p.compile()?;
@@ -122,9 +127,21 @@ pub(crate) fn verify_saved(tree: &Tree, p: &Plan, rows: &Value) -> Result<Value>
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    proc.stdin.take().unwrap().write_all(&serde_json::to_vec(
-        &json!({"rows":rows,"files":tree.files,"tree":tree.digest(),"checks":p.checks}),
-    )?)?;
+    let mut pipe = proc.stdin.take().context("worker input")?;
+    writeln!(
+        pipe,
+        "{}",
+        json!({"controlled":true,"rows":rows,"files":tree.files,"tree":tree.digest(),"checks":p.checks})
+    )?;
+    let started = Instant::now();
+    while proc.try_wait()?.is_none() {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) || started.elapsed().as_secs() > 390 {
+            let _ = pipe.write_all(b"stop\n");
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    drop(pipe);
     let result = proc.wait_with_output()?;
     ensure!(result.status.success());
     let evidence: Value = serde_json::from_slice(&result.stdout)?;
@@ -143,4 +160,35 @@ pub(super) fn due(id: &str) -> Value {
         files["server/migrations/001.sql"] = json!(demo!("dates", "001.sql"));
     }
     files
+}
+
+#[test]
+fn workspace_edits_no_shadowed_paths() {
+    assert!(decode_edits(r#"{"src/app.ts":"one","src/app.ts":"two"}"#).is_err());
+    assert!(decode_edits(r#"{"src/app.ts":"one"}"#).is_ok());
+}
+
+pub(super) fn decode_edits(raw: &str) -> Result<Value> {
+    use serde::Deserializer;
+    use serde::de::{Error, MapAccess, Visitor};
+    struct Files;
+    impl<'de> Visitor<'de> for Files {
+        type Value = Value;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a single change per path")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Value, A::Error> {
+            let mut edits = serde_json::Map::new();
+            while let Some((path, value)) = map.next_entry::<String, Option<String>>()? {
+                if edits.insert(path, json!(value)).is_some() {
+                    return Err(A::Error::custom("duplicate edit"));
+                }
+            }
+            Ok(Value::Object(edits))
+        }
+    }
+    let mut decoder = serde_json::Deserializer::from_str(raw);
+    let value = (&mut decoder).deserialize_map(Files)?;
+    decoder.end()?;
+    Ok(value)
 }

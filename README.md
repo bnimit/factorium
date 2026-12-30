@@ -154,6 +154,8 @@ To try an approved change, start `./tools/local-app studio` and [build a journal
 
 ### Plan, verify and open an app
 
+**Try a full-stack source workspace.** After [sandbox setup](docs/ai.md#developer-sandbox) and `./tools/local-app prepare`, run `./tools/developer-sandbox --workspace-fixture`. Choose tool lending or meal planning. This [experimental workflow](docs/ai.md#source-workspace-preview) uses scripted agent replies with real compilation, Docker, PostgreSQL and Chrome. Try the app, accept a version and download the project without an API key. The separate `--workspace` launcher requests approval for paid Sonnet work on your own fictional idea.
+
 With Docker running, follow [sandbox setup](docs/ai.md#developer-sandbox), run `./tools/local-app prepare` once and start `./tools/developer-sandbox`. Open the private link. In **Build an app**, try “I want a reading journal to track my books and short reviews.” Use a direct Anthropic key for your own fictional idea. The [offline rehearsal](docs/ai.md#plan-an-app) uses a fixed garden diary and no key.
 
 **Collaborative** asks you to review the proposal and sketch before engineering. **Fully autonomous** proceeds within the approved scope. **Supervised** also asks for decisions on requirements, design, the build contract, repairs and release. All three require a spending decision before sending requests. Keep **Build and verify a local app** selected for a template-based React client, Rust API and PostgreSQL database.

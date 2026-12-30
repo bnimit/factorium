@@ -513,7 +513,10 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
     if let Command::Workspace { op, rev, args } = command {
         return workspace::control(app,op,rev,args).await.map(Json).map_err(|_|(StatusCode::CONFLICT,"Check scope, approval, connection and remaining budget. Refresh stale decisions."));
     }
-    if let Some(w) = &app.session.lock().await.workspace
+    if matches!(
+        command,
+        Command::AppRun { .. } | Command::History { .. } | Command::Workflow { .. }
+    ) && let Some(w) = &app.session.lock().await.workspace
         && !w.allows(&command)
     {
         return Err((
@@ -572,6 +575,14 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
             )
         })?
     };
+    if let Some(w) = &session.workspace
+        && !w.allows(&command)
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            "Action unavailable for this workspace.",
+        ));
+    }
     if app.worker != LOCAL
         && (matches!(
             &command,

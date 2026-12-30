@@ -59,7 +59,35 @@ try {
   await click("Accept this version");
   const zip = page.waitForEvent("download");
   await click("Download project ZIP");
-  assert(statSync(await (await zip).path()).size > 10000);
+  const archive = await (await zip).path();
+  assert(statSync(archive).size > 10000);
+  if (process.env.WORKSPACE_REBUILD === "1") {
+    const extracted = join(dir, "download");
+    const unzip = spawn("python3", [
+      "-I",
+      "-m",
+      "zipfile",
+      "-e",
+      archive,
+      extracted,
+    ]);
+    assert.equal((await once(unzip, "exit"))[0], 0);
+    const rebuild = spawn(
+      "python3",
+      ["-I", "start.py", "journeys", resolve(".factorium")],
+      {
+        cwd: extracted,
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          NODE_PATH: resolve("apps/console/node_modules"),
+        },
+        stdio: "inherit",
+      },
+    );
+    assert.equal((await once(rebuild, "exit"))[0], 0);
+    console.log("Passed download journeys");
+  }
   await click("Review change cost");
   app = await build();
   step = "preserve record";

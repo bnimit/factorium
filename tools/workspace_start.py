@@ -72,10 +72,20 @@ def launch():
             check=True,
         )
         return
-    if mode not in ("test", "run"):
+    if mode not in ("test", "run", "journeys"):
         raise ValueError("Choose prepare, test or run")
     tree = project.digest(Path("manifest.json").read_bytes())
     package = build(files, deps)
+    if mode == "journeys":
+        from workspace_worker import browser
+
+        with running(package, []) as app:
+            checks = json.loads(Path("checks.json").read_bytes())
+            report = browser(app, {"tree": tree, "checks": checks})
+            if not checks or report.get("completed") != len(checks):
+                raise ValueError("Acceptance journey failed")
+            print("Acceptance journeys passed", len(checks))
+        return
     project.DATA.mkdir(mode=0o700, exist_ok=True)
     with (project.DATA / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

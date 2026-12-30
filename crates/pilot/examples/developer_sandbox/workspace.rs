@@ -68,6 +68,10 @@ pub(super) struct Workspace {
     #[serde(skip)]
     stopped: bool,
     #[serde(skip)]
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    #[serde(default)]
+    paid: i64,
+    #[serde(skip)]
     connection: String,
 }
 impl Workspace {
@@ -86,7 +90,7 @@ impl Workspace {
             let mut saved: Self = serde_json::from_value(v)?;
             ensure!(saved.fixture == fixture);
             if history::now() < saved.born + l.history.days.min(7) * 86400 {
-                if matches!(saved.phase.as_str(), "running" | "quote") {
+                if saved.phase == "running" {
                     saved.phase = "interrupted".into();
                 }
                 w = saved;
@@ -170,6 +174,25 @@ impl Workspace {
                 .iter()
                 .position(|d| serde_json::from_str::<Plan>(d).unwrap().note == self.note)
                 .context("fixture")?;
+            if matches!(id, "uat" | "docs") {
+                let plan = self.plan.as_ref().context("plan")?;
+                let steps: Vec<_> = plan
+                    .checks
+                    .iter()
+                    .flat_map(|c| c.steps.iter())
+                    .filter_map(|step| match step[0].as_str() {
+                        "fill" => Some(format!("Set {} to {}.", step[1], step[2])),
+                        "click" => Some(format!("Select {}.", step[1])),
+                        "see" => Some(format!("Look for {}.", step[1])),
+                        "race" => Some(
+                            "Try approving two requests. Only one person can borrow the tool."
+                                .into(),
+                        ),
+                        _ => None,
+                    })
+                    .collect();
+                return Ok(json!({"review":"pass","summary":plan.scope,"steps":steps}));
+            }
             if self.parent.is_some() {
                 return Ok(source::due(id));
             }
@@ -210,8 +233,15 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
     let s = &mut *s;
     let w = s.workspace.as_mut().context("workspace")?;
     ensure!(w.rev == rev || op == "stop");
+    ensure!(
+        op == "reset"
+            || op == "stop"
+            || op == "close"
+            || history::now() < w.born + s.ledger.history.days.min(7) * 86400
+    );
     if op == "stop" && w.running {
         w.stopped = true;
+        w.cancel.store(true, std::sync::atomic::Ordering::Release);
         return Ok(json!({}));
     }
     ensure!(!w.running);
@@ -269,6 +299,7 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
                 born: w.born,
                 note: w.note.clone(),
                 answers: change.into(),
+                paid: w.paid,
                 mode: w.mode.clone(),
                 tree: w.tree.clone(),
                 rows: w.rows.clone(),
@@ -279,8 +310,19 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
             std::mem::swap(w, &mut next);
             w.parent = Some(Box::new(next));
         }
+        "answer" => {
+            ensure!(w.phase == "questions");
+            let answer = args["answers"].as_str().context("answers")?;
+            ensure!(text(answer, 800) && w.answers.len() + answer.len() < 2000);
+            w.answers.push('\n');
+            w.answers.push_str(answer);
+            w.roles.insert(0, "product".into());
+        }
+        "continue" => {
+            ensure!(matches!(w.phase.as_str(), "requirements" | "design_review"));
+        }
         "plan" => {
-            ensure!(matches!(w.phase.as_str(), "draft" | "questions") && w.parent.is_none());
+            ensure!(w.phase == "draft" && w.parent.is_none());
             ensure!(args["consent"] == true);
             let note = args["note"].as_str().context("note")?;
             let answers = args["answers"].as_str().unwrap_or("");
@@ -300,6 +342,7 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
                 ..Default::default()
             };
             if next.fixture {
+                ensure!(next.answers.is_empty());
                 next.example()?;
             }
             *w = next;
@@ -353,6 +396,7 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
             w.phase = "running".into();
             w.running = true;
             w.stopped = false;
+            w.cancel = Default::default();
             w.expires = history::now() + 600;
             run = true;
         }
@@ -433,11 +477,13 @@ async fn drive(app: &App) -> Result<()> {
         if role == "tool.checks" {
             let tree = w.tree.clone();
             let rows = w.rows.clone();
+            let cancel = w.cancel.clone();
             let plan = w.plan.clone().context("missing plan")?;
             drop(guard);
-            let report =
-                tokio::task::spawn_blocking(move || source::verify_saved(&tree, &plan, &rows))
-                    .await??;
+            let report = tokio::task::spawn_blocking(move || {
+                source::verify_saved(&tree, &plan, &rows, &cancel)
+            })
+            .await??;
             let mut guard = app.session.lock().await;
             let s = &mut *guard;
             let w = s.workspace.as_mut().context("workspace")?;
@@ -467,7 +513,10 @@ async fn drive(app: &App) -> Result<()> {
             w.input(&role)?
         };
         let author = matches!(role.as_str(), "frontend" | "backend");
-        let effect = hash(serde_json::to_vec(&(&w.rev, &role, &body))?);
+        let binding = w.plan.as_ref().map(Plan::digest).transpose()?;
+        let effect = hash(serde_json::to_vec(&(
+            &w.rev, &role, &body, &base, &binding,
+        ))?);
         let send = if w.fixture {
             None
         } else {
@@ -499,10 +548,18 @@ async fn drive(app: &App) -> Result<()> {
                     .is_some_and(|id| s.ledger.new_receipt(id).unwrap_or(false))
             );
             let next = s.ledger.app_receipt(&effect, &hold, Some(&reply))?;
+            let cost = next.spent - s.ledger.data.spent;
+            w.paid += cost;
             s.ledger.save(next)?;
+            w.events.push(json!({"role":role,"output":{"summary":"Reply unvalidated or interrupted"},"micros":cost,"effect":effect,"at":history::now()}));
+            w.save(&s.ledger)?;
             ensure!(reply.problem.is_none() && reply.stop == Some("end_turn"));
             (
-                serde_json::from_str(reply.answer.as_deref().context("empty")?)?,
+                if author {
+                    source::decode_edits(reply.answer.as_deref().context("empty")?)?
+                } else {
+                    serde_json::from_str(reply.answer.as_deref().context("empty")?)?
+                },
                 reply.usage.context("usage")?.micros,
             )
         } else {
@@ -510,31 +567,76 @@ async fn drive(app: &App) -> Result<()> {
         };
         ensure!(!w.stopped && history::now() < w.expires);
         ensure!(output.is_object() && text(&output.to_string(), 24576));
+        ensure!(
+            binding == w.plan.as_ref().map(Plan::digest).transpose()? && base == w.tree.digest()
+        );
         let output = if author {
             let tree = source::apply_edits(&w.tree, &base, &role, &output)?;
             if w.repaired {
                 ensure!(tree.digest() != base, "No change after repair");
             }
-            let report = json!({"summary":"Source staged","base":base,"tree":tree.digest(),"files":output.as_object().unwrap().keys().collect::<Vec<_>>()});
+            let report = json!({"summary":"Source staged","plan":binding,"base":base,"tree":tree.digest(),"files":output.as_object().unwrap().keys().collect::<Vec<_>>()});
             w.tree = tree;
             report
         } else {
+            if matches!(role.as_str(), "docs" | "uat") {
+                ensure!(output["steps"].as_array().is_some_and(|steps| {
+                    !steps.is_empty()
+                        && steps
+                            .iter()
+                            .all(|v| v.as_str().is_some_and(|s| text(s, 512)))
+                }));
+            }
+            if matches!(
+                role.as_str(),
+                "docs" | "uat" | "automation" | "integration" | "review"
+            ) {
+                ensure!(output["summary"].as_str().is_some_and(|s| text(s, 1600)));
+            }
             if w.plan.is_some() && output["review"] != "pass" {
+                if !w.fixture {
+                    w.events.pop();
+                }
                 w.events.push(json!({"role":role,"output":output,"micros":cost,"effect":effect,"at":history::now()}));
                 anyhow::bail!("Unresolved review");
             }
             output
         };
+        if !w.fixture {
+            w.events.pop();
+        }
         w.events.push(
             json!({"role":role,"output":output,"micros":cost,"effect":effect,"at":history::now()}),
         );
         w.roles.remove(0);
+        if role == "feasibility" && !w.fixture {
+            ensure!(matches!(
+                output["decision"].as_str(),
+                Some("build" | "defer" | "unsupported" | "no_change")
+            ));
+            if output["decision"] != "build" {
+                w.phase = "out_of_scope".into();
+                return Ok(());
+            }
+        }
         if role == "product"
             && output["questions"]
                 .as_array()
                 .is_some_and(|q| !q.is_empty())
         {
             w.phase = "questions".into();
+            return Ok(());
+        }
+        if w.mode == "Supervised"
+            && w.plan.is_none()
+            && matches!(role.as_str(), "product" | "design")
+        {
+            w.phase = if role == "product" {
+                "requirements"
+            } else {
+                "design_review"
+            }
+            .into();
             return Ok(());
         }
         w.save(&s.ledger)?;
@@ -560,6 +662,13 @@ pub(crate) fn route_failure(
         return None;
     }
     let failure = &report["failure"];
+    if report["stage"] == "compiler" && failure["code"].is_string() {
+        return match failure["operation"].as_str()? {
+            "frontend" => Some("frontend"),
+            "backend" => Some("backend"),
+            _ => None,
+        };
+    }
     if report["stage"] != "browser"
         || !matches!(
             failure["kind"].as_str(),
@@ -598,4 +707,138 @@ mod tests {
         assert!(w.ready().is_err());
         Ok(())
     }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[tokio::test]
+async fn workspace_metered_turns_use_loopback_only() -> Result<()> {
+    use std::collections::VecDeque;
+    let dir = env::temp_dir().join(nonce());
+    let mut s = Session::new(Ledger::open(&dir)?);
+    let mut script = Workspace {
+        fixture: true,
+        note: serde_json::from_str::<Plan>(DEMOS[0])?.note,
+        ..Default::default()
+    };
+    let mut responses = VecDeque::new();
+    for role in PLANNERS {
+        responses.push_back(if role == "feasibility" {
+            json!({"decision":"build","summary":"Local test"})
+        } else {
+            script.fixture_reply(role)?
+        });
+    }
+    script.plan = Some(script.example()?);
+    for role in [
+        "frontend",
+        "backend",
+        "integration",
+        "automation",
+        "review",
+        "uat",
+        "docs",
+    ] {
+        responses.push_back(if role == "feasibility" {
+            json!({"decision":"build","summary":"Local test"})
+        } else {
+            script.fixture_reply(role)?
+        });
+    }
+    let queue = Arc::new(Mutex::new(responses));
+    let calls = queue.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let router=Router::new().route("/v1/messages",post(move|Json(body):Json<Value>|{
+ let calls=calls.clone();async move{
+ assert_eq!(body["model"],CLAUDE);
+ let output=calls.lock().await.pop_front().unwrap();
+ let id=nonce();
+ ([("request-id",format!("req_{id}"))],Json(json!({"type":"message","role":"assistant","model":CLAUDE,"id":format!("msg_{id}"),"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":200},"content":[{"type":"text","text":output.to_string()}]})))
+ }}));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let rate = tariff(CLAUDE)?;
+    s.connection = Some((Arc::new(Provider::loopback(rate.clone(), port)?), rate));
+    s.workspace = Some(Workspace::open(&s.ledger, false)?);
+    let app = Arc::new(App {
+        session: Mutex::new(s),
+        token: nonce(),
+        worker: LOCAL.into(),
+        origin: String::new(),
+    });
+    let view = || async { app.session.lock().await.workspace.as_ref().unwrap().view() };
+    for (op, expected) in [("plan", "proposal"), ("source", "source")] {
+        let v = view().await;
+        control(
+            app.clone(),
+            op.into(),
+            v["rev"].as_str().unwrap().into(),
+            json!({"consent":true,"mode":"Collaborative","note":script.note,"digest":v["digest"]}),
+        )
+        .await?;
+        let q = view().await;
+        control(
+            app.clone(),
+            "approve".into(),
+            q["rev"].as_str().unwrap().into(),
+            json!({}),
+        )
+        .await?;
+        for _ in 0..300 {
+            if view().await["running"] != true {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let v = view().await;
+        assert_eq!(
+            v["phase"], expected,
+            "roles {:?} problem {:?}",
+            v["roles"], v["problem"]
+        );
+    }
+    let s = app.session.lock().await;
+    assert_eq!(s.ledger.data.held, 0);
+    assert_eq!(s.ledger.data.spent, 12 * 3300);
+    assert_eq!(queue.lock().await.len(), 4);
+    server.abort();
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn workspace_decisions_preserve_paid_progress() -> Result<()> {
+    let dir = env::temp_dir().join(nonce());
+    let mut s = Session::new(Ledger::open(&dir)?);
+    let mut w = Workspace::open(&s.ledger, true)?;
+    w.note = "A local seed exchange".into();
+    w.mode = "Supervised".into();
+    w.phase = "questions".into();
+    w.roles = vec!["design".into(), "lead".into()];
+    w.parent = Some(Box::default());
+    w.events
+        .push(json!({"role":"product","output":{"questions":["Who approves?"]}}));
+    let token = w.rev.clone();
+    s.workspace = Some(w);
+    let app = Arc::new(App {
+        session: Mutex::new(s),
+        token: nonce(),
+        worker: LOCAL.into(),
+        origin: String::new(),
+    });
+    control(
+        app.clone(),
+        "answer".into(),
+        token,
+        json!({"answers":"The owner approves."}),
+    )
+    .await?;
+    let s = app.session.lock().await;
+    let q = Workspace::open(&s.ledger, true)?;
+    assert_eq!(q.phase, "quote");
+    assert_eq!(q.roles, ["product", "design", "lead"]);
+    assert_eq!(q.events.len(), 1);
+    assert_eq!(q.note, "A local seed exchange");
+    assert!(q.parent.is_some() && q.answers.contains("owner"));
+    assert_ne!(q.connection, s.generation);
+    Ok(())
 }

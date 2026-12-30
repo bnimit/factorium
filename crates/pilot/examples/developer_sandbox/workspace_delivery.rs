@@ -63,7 +63,7 @@ impl Workspace {
             .take()
             .context("input")?
             .write_all(&serde_json::to_vec(
-                &json!({"guide":guide,"files":self.tree.files}),
+                &json!({"guide":guide,"files":self.tree.files,"checks":p.checks}),
             )?)?;
         let out = child.wait_with_output()?;
         ensure!(out.status.success() && out.stdout.starts_with(b"PK"));
@@ -116,8 +116,25 @@ impl Workspace {
                     if !snapshot["snapshot"].is_array() || line.len() > 125000 {
                         break;
                     }
-                    w.rows = snapshot["snapshot"].clone();
+                    let old = std::mem::replace(&mut w.rows, snapshot["snapshot"].clone());
+                    let written = w.written;
                     w.written = true;
+                    if w.save(&s.ledger).is_err() {
+                        w.rows = old;
+                        w.written = written;
+                        w.problem =
+                            "Record was not saved. Reopen to recover the last confirmed version."
+                                .into();
+                        break;
+                    }
+                    if w.lease
+                        .pipe
+                        .as_mut()
+                        .is_none_or(|p| p.write_all(b"saved\n").is_err())
+                    {
+                        break;
+                    }
+                    continue;
                 }
                 if w.save(&s.ledger).is_err() {
                     break;
