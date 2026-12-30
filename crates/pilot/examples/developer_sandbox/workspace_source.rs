@@ -105,7 +105,11 @@ pub(super) fn request(p: &Plan, tree: &Tree, id: &str, feedback: &Value) -> Resu
     );
     Ok(body)
 }
+#[cfg(test)]
 pub(crate) fn verify_tree(tree: &Tree, p: &Plan) -> Result<Value> {
+    verify_saved(tree, p, &Value::Null)
+}
+pub(crate) fn verify_saved(tree: &Tree, p: &Plan, rows: &Value) -> Result<Value> {
     use std::process::Stdio;
     tree.assemble()?;
     p.compile()?;
@@ -119,11 +123,24 @@ pub(crate) fn verify_tree(tree: &Tree, p: &Plan) -> Result<Value> {
         .stdout(Stdio::piped())
         .spawn()?;
     proc.stdin.take().unwrap().write_all(&serde_json::to_vec(
-        &json!({"files":tree.files,"tree":tree.digest(),"checks":p.checks}),
+        &json!({"rows":rows,"files":tree.files,"tree":tree.digest(),"checks":p.checks}),
     )?)?;
     let result = proc.wait_with_output()?;
     ensure!(result.status.success());
     let evidence: Value = serde_json::from_slice(&result.stdout)?;
     ensure!(evidence["tree"] == tree.digest());
     Ok(evidence)
+}
+
+pub const DUE: &str = "Can I see when each borrowed tool is due?";
+pub(super) fn due(id: &str) -> Value {
+    let mut files = fixture(0, id);
+    if id == "frontend" {
+        files["src/main.tsx"] = json!(demo!("dates", "main.tsx"));
+    }
+    if id == "backend" {
+        files["server/src/app.rs"] = json!(demo!("dates", "app.rs"));
+        files["server/migrations/001.sql"] = json!(demo!("dates", "001.sql"));
+    }
+    files
 }

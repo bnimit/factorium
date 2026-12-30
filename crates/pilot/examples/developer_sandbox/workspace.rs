@@ -6,6 +6,8 @@ use factorium_domain::{
     workspace::{PLANNERS, Plan},
 };
 use std::os::unix::fs::OpenOptionsExt;
+#[path = "workspace_delivery.rs"]
+mod delivery;
 #[path = "workspace_source.rs"]
 pub(crate) mod source;
 fn cap(id: &str) -> Result<i64> {
@@ -39,6 +41,16 @@ pub(super) struct Workspace {
     repair: bool,
     #[serde(default)]
     repaired: bool,
+    #[serde(skip)]
+    lease: delivery::Lease,
+    #[serde(default)]
+    rows: Value,
+    #[serde(default)]
+    opened: bool,
+    #[serde(default)]
+    written: bool,
+    #[serde(default)]
+    parent: Option<Box<Workspace>>,
     fixture: bool,
     rev: String,
     born: u64,
@@ -100,6 +112,11 @@ impl Workspace {
     }
     pub fn view(&self) -> Value {
         let mut view = json!(self);
+        view.as_object_mut().unwrap().remove("rows");
+        view["parent"] = json!(self.parent.is_some());
+        view["lease"] =
+            json!({"active":self.lease.active,"url":self.lease.url,"until":self.lease.until});
+        view["tree_id"] = json!(self.tree.digest());
         if let Some(p) = &self.plan {
             view["digest"] = json!(p.digest().ok());
         }
@@ -142,7 +159,7 @@ impl Workspace {
             prompts[id].as_str().context("prompt")?
         );
         let prior: Vec<_> = self.events.iter().map(|e| &e["output"]).collect();
-        let user = json!({"note":self.note,"answers":self.answers,"prior":prior});
+        let user = json!({"note":self.note,"answers":self.answers,"prior":prior,"previous":self.parent.as_ref().and_then(|w|w.plan.as_ref())});
         let body = json!({"system":system,"model":CLAUDE,"stream":false,"max_tokens":768,"messages":[{"role":"user","content":user.to_string()}]});
         ensure!(body.to_string().len() <= 8192);
         Ok(body)
@@ -153,9 +170,18 @@ impl Workspace {
                 .iter()
                 .position(|d| serde_json::from_str::<Plan>(d).unwrap().note == self.note)
                 .context("fixture")?;
+            if self.parent.is_some() {
+                return Ok(source::due(id));
+            }
             return Ok(source::fixture(i, id));
         }
-        let p = json!(self.example()?);
+        let mut p = json!(self.example()?);
+        if self.parent.is_some() {
+            p["scope"] =
+                json!("Owners can add a due date to loans. Preserve existing loans and returns.");
+            p["tasks"][0]["owns"] = json!(["browse", "dates"]);
+            p["checks"].as_array_mut().unwrap().push(json!({"id":"dates","steps":[["click","Approve"],["fill","Due date","2027-02-01"],["click","Set date"],["see","2027-02-01"]]}));
+        }
         Ok(match id {
             "product" => {
                 json!({"title":p["title"],"scope":p["scope"],"questions":[],"reason":p["reason"]})
@@ -189,6 +215,34 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
         return Ok(json!({}));
     }
     ensure!(!w.running);
+    if op == "close" {
+        ensure!(w.lease.active);
+        w.lease.pipe.take();
+        w.lease.url = None;
+        return Ok(json!({}));
+    }
+    ensure!(!w.lease.active);
+    if op == "restore" {
+        ensure!(!w.written);
+        *w = *w.parent.take().context("previous version")?;
+        w.save(&s.ledger)?;
+        return Ok(json!({}));
+    }
+    if op == "download" {
+        ensure!(args["tree"] == w.ready()?);
+        return w.download();
+    }
+    if op == "preview" {
+        ensure!(args["tree"] == w.ready()?);
+        w.preview(app.clone())?;
+        return Ok(json!({}));
+    }
+    if op == "accept" {
+        ensure!(args["tree"] == w.ready()? && w.opened);
+        w.phase = "accepted".into();
+        w.save(&s.ledger)?;
+        return Ok(json!({}));
+    }
     let mut run = false;
     match op.as_str() {
         "reset" => {
@@ -199,7 +253,34 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
                 ..Default::default()
             };
         }
+        "change" => {
+            ensure!(w.phase == "accepted" && w.ready()? == args["tree"]);
+            let change = args["change"].as_str().context("request")?;
+            ensure!(text(change, 400));
+            if w.fixture {
+                ensure!(
+                    w.parent.is_none()
+                        && w.example()?.note == serde_json::from_str::<Plan>(DEMOS[0])?.note
+                        && change == source::DUE
+                );
+            }
+            let mut next = Workspace {
+                fixture: w.fixture,
+                born: w.born,
+                note: w.note.clone(),
+                answers: change.into(),
+                mode: w.mode.clone(),
+                tree: w.tree.clone(),
+                rows: w.rows.clone(),
+                roles: PLANNERS.iter().map(|v| v.to_string()).collect(),
+                ..Default::default()
+            };
+            w.parent = None;
+            std::mem::swap(w, &mut next);
+            w.parent = Some(Box::new(next));
+        }
         "plan" => {
+            ensure!(matches!(w.phase.as_str(), "draft" | "questions") && w.parent.is_none());
             ensure!(args["consent"] == true);
             let note = args["note"].as_str().context("note")?;
             let answers = args["answers"].as_str().unwrap_or("");
@@ -330,6 +411,9 @@ async fn drive(app: &App) -> Result<()> {
         if w.roles.is_empty() {
             if w.plan.is_some() {
                 w.tree.assemble()?;
+                if let Some(old) = &w.parent {
+                    ensure!(old.tree.digest() != w.tree.digest());
+                }
                 w.phase =
                     if w.feedback["passed"] == true && w.feedback["tree"] == w.tree.digest() {
                         "verified"
@@ -348,10 +432,12 @@ async fn drive(app: &App) -> Result<()> {
         let base = w.tree.digest();
         if role == "tool.checks" {
             let tree = w.tree.clone();
+            let rows = w.rows.clone();
             let plan = w.plan.clone().context("missing plan")?;
             drop(guard);
             let report =
-                tokio::task::spawn_blocking(move || source::verify_tree(&tree, &plan)).await??;
+                tokio::task::spawn_blocking(move || source::verify_saved(&tree, &plan, &rows))
+                    .await??;
             let mut guard = app.session.lock().await;
             let s = &mut *guard;
             let w = s.workspace.as_mut().context("workspace")?;
@@ -426,7 +512,9 @@ async fn drive(app: &App) -> Result<()> {
         ensure!(output.is_object() && text(&output.to_string(), 24576));
         let output = if author {
             let tree = source::apply_edits(&w.tree, &base, &role, &output)?;
-            ensure!(tree.digest() != base, "No change after repair");
+            if w.repaired {
+                ensure!(tree.digest() != base, "No change after repair");
+            }
             let report = json!({"summary":"Source staged","base":base,"tree":tree.digest(),"files":output.as_object().unwrap().keys().collect::<Vec<_>>()});
             w.tree = tree;
             report
@@ -484,5 +572,30 @@ pub(crate) fn route_failure(
         "conflict" | "race" => Some("backend"),
         "layout" | "see" | "click" | "fill" | "keyboard" => Some("frontend"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn workspace_handoff_requires_exact_accepted_evidence() -> Result<()> {
+        let mut w = Workspace::default();
+        assert!(w.download().is_err());
+        w.phase = "verified".into();
+        let tree = w.tree.digest();
+        w.feedback = json!({"tree":tree,"restart":true,"passed":true});
+        assert!(w.ready().is_err());
+        w.events
+            .push(json!({"role":"tool.checks","output":w.feedback}));
+        for role in ["automation", "review", "uat", "docs"] {
+            w.events
+                .push(json!({"role":role,"output":{"review":"pass","summary":"tested"}}));
+        }
+        assert!(w.ready().is_ok());
+        assert!(w.download().is_err());
+        w.tree.files.insert("src/main.tsx".into(), "changed".into());
+        assert!(w.ready().is_err());
+        Ok(())
     }
 }

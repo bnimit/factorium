@@ -1037,7 +1037,25 @@ function App() {
         model={status.model}
         balance={status.balance}
         send={async (cmd) => {
-          await api(cmd);
+          const data = await api<{ archive?: string; digest?: string }>(cmd);
+          if (data.archive) {
+            const bytes = Uint8Array.from(atob(data.archive), (c) =>
+              c.charCodeAt(0),
+            );
+            const digest = Array.from(
+              new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+              (x) => x.toString(16).padStart(2, "0"),
+            ).join("");
+            if (digest !== data.digest)
+              throw Error("Archive verification failed.");
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(
+              new Blob([bytes], { type: "application/zip" }),
+            );
+            a.download = "local-project-" + digest.slice(0, 10) + ".zip";
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+          }
           await refresh();
         }}
       />

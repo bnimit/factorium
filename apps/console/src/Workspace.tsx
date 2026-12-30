@@ -3,6 +3,11 @@ import { SpecialistMap } from "./SpecialistMap";
 import { platformProjection } from "./AdaptiveRun";
 import "./Workspace.css";
 export type WorkspaceState = {
+  tree_id: string;
+  opened: boolean;
+  parent: boolean;
+  written: boolean;
+  lease: { url?: string; until: number; active: boolean };
   digest?: string;
   problem?: string;
   feedback?: {
@@ -53,6 +58,10 @@ export function Workspace({ w, model, balance, send }: Props) {
     [consent, allow] = useState(false),
     [screen, choose] = useState(0);
   const p = w.plan;
+  const [change, requestChange] = useState(
+    w.fixture ? "Can I see when each borrowed tool is due?" : "",
+  );
+  const version = { tree: w.tree_id };
   const left = w.fixture
     ? 0
     : Math.min(1000000, balance.limit) - balance.held - balance.spent;
@@ -228,6 +237,99 @@ export function Workspace({ w, model, balance, send }: Props) {
           </button>
         </section>
       )}
+      {["verified", "accepted"].includes(w.phase) && (
+        <section>
+          <small>LOCAL PROJECT · {w.tree_id.slice(0, 10)}</small>
+          <h2>
+            {w.phase === "accepted" ? "Accepted version" : "Ready to try"}
+          </h2>
+          {w.lease.active ? (
+            <>
+              {w.lease.url ? (
+                <p>
+                  <a
+                    href={w.lease.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open app ↗
+                  </a>{" "}
+                  · until {new Date(w.lease.until * 1000).toLocaleTimeString()}
+                </p>
+              ) : (
+                <p role="status">Preparing local app…</p>
+              )}
+              <button onClick={() => op("close")}>Close preview</button>
+            </>
+          ) : (
+            <>
+              <button disabled={busy} onClick={() => op("preview", version)}>
+                Start preview
+              </button>
+              {w.opened && w.phase === "verified" && (
+                <button disabled={busy} onClick={() => op("accept", version)}>
+                  Accept this version
+                </button>
+              )}
+              {w.phase === "accepted" && (
+                <>
+                  <button
+                    disabled={busy}
+                    onClick={() => op("download", version)}
+                  >
+                    Download project ZIP
+                  </button>
+                  {(!w.fixture || (!w.parent && w.note === w.examples[0])) && (
+                    <>
+                      <label>
+                        Request a change
+                        <textarea
+                          maxLength={400}
+                          value={change}
+                          readOnly={w.fixture}
+                          onChange={(e) => requestChange(e.target.value)}
+                        />
+                      </label>
+                      <button
+                        disabled={busy || !change.trim()}
+                        onClick={() => op("change", { ...version, change })}
+                      >
+                        Review change cost
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+            </>
+          )}
+          <p>
+            Fictional records stay local. Close the preview after testing to
+            accept or download. Downloads exclude records.
+          </p>
+          {w.events.slice(-2).map((e) => (
+            <details key={e.role}>
+              <summary>
+                {e.role === "docs" ? "User guide" : "Walkthrough"}
+              </summary>
+              <p>{String(e.output.summary)}</p>
+              {Array.isArray(e.output.steps) && (
+                <ol>
+                  {e.output.steps.map((v, i) => (
+                    <li key={i}>{String(v)}</li>
+                  ))}
+                </ol>
+              )}
+            </details>
+          ))}
+        </section>
+      )}
+      {w.parent && !w.running && !w.lease.active && (
+        <button disabled={w.written} onClick={() => op("restore")}>
+          {w.written
+            ? "Restore blocked by new records"
+            : "Restore prior version"}
+        </button>
+      )}
       {p && (
         <section>
           <h2>{p.scope}</h2>
@@ -350,6 +452,7 @@ export function Workspace({ w, model, balance, send }: Props) {
       {w.running ? (
         <button onClick={() => op("stop")}>Stop</button>
       ) : (
+        !w.lease.active &&
         w.phase !== "draft" && (
           <button
             onClick={() => {

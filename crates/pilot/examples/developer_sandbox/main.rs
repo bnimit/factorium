@@ -693,6 +693,7 @@ async fn dispatch(app: Arc<App>, command: Command) -> Api {
         let session = &mut *session;
         if let Some(w) = &session.workspace {
             data["workspace"] = w.view();
+            data["worker"] = json!(app.worker);
             return Ok(Json(data));
         }
         data["workflow"] = session.workflow.observe(&session.ledger);

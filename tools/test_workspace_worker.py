@@ -27,3 +27,20 @@ class StarterTests(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 sources({path: "mutation"})
+
+
+class ExportTests(unittest.TestCase):
+    def test_workspace_handoff(self):
+        import io
+        import zipfile
+        from workspace_export import bundle
+        import json
+        import hashlib
+
+        files = {"src/main.tsx": "initial"}
+        with zipfile.ZipFile(io.BytesIO(bundle(files, "Guide"))) as z:
+            self.assertIn("README.md", z.namelist())
+            self.assertIn("server/Cargo.lock", z.namelist())
+            self.assertNotIn("workspace.bin", z.namelist())
+            for k, v in json.loads(z.read("manifest.json")).items():
+                self.assertEqual(hashlib.sha256(z.read(k)).hexdigest(), v)

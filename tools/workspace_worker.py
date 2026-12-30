@@ -15,7 +15,9 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path[:0] = [str(HERE), str(ROOT / "fixtures/local-build/portable")]
+sys.path.insert(0, str(HERE))
+if not (HERE / "project.py").exists():
+    sys.path.insert(1, str(ROOT / "fixtures/local-build/portable"))
 from local_runtime import (  # noqa: E402
     Worker,
     PG,
@@ -152,13 +154,13 @@ createdb -h /tmp demo""",
             + b"\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO journal;",
         )
         if rows:
-            require([row[0] for row in rows] == self.names)
+            require([row[0] for row in rows] == self.names[:len(rows)])
             for name, data in rows:
                 payload = canonical(data).hex()
                 self.sql(
                     f"INSERT INTO {name} SELECT * FROM json_populate_recordset(NULL::{name},convert_from(decode('{payload}','hex'),'UTF8')::json)"
                 )
-            require(self.rows() == rows)
+            require(self.rows()[:len(rows)] == rows)
         self.run(
             self.api,
             "umask 077; tar --no-same-owner -xf -; chmod 700 api",
@@ -202,6 +204,10 @@ def verify(data):
     try:
         files = sources(data["files"])
         package = build(files, ROOT / ".factorium")
+        stage="migration"
+        if data.get("rows"):
+            with running(package,data["rows"]) as migrated:
+                require(migrated.rows()[:len(data["rows"])]==data["rows"])
         stage = "startup"
         with running(package, []) as app:
             before = app.rows()
@@ -294,7 +300,32 @@ def browser(app, data):
         return report
 
 
+def preview():
+    data = json.loads(sys.stdin.readline())
+
+    def closed():
+        sys.stdin.buffer.read(1)
+        os.kill(os.getpid(), signal.SIGINT)
+
+    threading.Thread(target=closed, daemon=True).start()
+
+    def snapshot(tree, rows):
+        print(json.dumps({"snapshot": rows}, separators=(",", ":")), flush=True)
+
+    project.checkpoint = snapshot
+    with running(
+        build(sources(data["files"]), ROOT / ".factorium"), data["rows"]
+    ) as app:
+        project.serve(app, data["tree"])
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
-    print(json.dumps(verify(json.load(sys.stdin))))
+    if sys.argv[1:] == ["preview"]:
+        try:
+            preview()
+        except KeyboardInterrupt:
+            pass
+    else:
+        print(json.dumps(verify(json.load(sys.stdin))))
