@@ -494,3 +494,16 @@ impl WorkflowTurn {
         advance(run, Event::Reply(receipt, answer))
     }
 }
+
+impl Provider {
+    /// Reuse the bounded file-author allowance for both workspace engineers.
+    pub async fn workspace_turn(&self, body: Value, code: bool) -> SandboxReply {
+        let mut reply = SandboxReply::default();
+        let role = if code { Role::Frontend } else { Role::Review };
+        reply.problem = self
+            .collect_sandbox(&body, &mut reply, Some(role))
+            .await
+            .err();
+        reply
+    }
+}

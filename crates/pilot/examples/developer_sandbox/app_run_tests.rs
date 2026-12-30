@@ -2744,3 +2744,42 @@ async fn workspace_plan_roundtrip() -> Result<()> {
     assert_eq!(s.ledger.data.spent, 0);
     Ok(())
 }
+
+#[test]
+fn workspace_edits() -> Result<()> {
+    use crate::workspace::source::*;
+    let base = Tree::default();
+    let input =
+        json!({"src/main.tsx":"demo","src/view.test.tsx":"assert","src/style.css":"body{}"});
+    let first = apply_edits(&base, &base.digest(), "frontend", &input)?;
+    assert!(first.assemble().is_err());
+    for path in [
+        "src/../file",
+        "src/.link",
+        "server/src/main.rs",
+        "src/f.tsx/other",
+        "src/a.rs",
+        "../src/main.tsx",
+        "src/main.tsx\\",
+    ] {
+        assert!(apply_edits(&base, &base.digest(), "frontend", &json!({path:"a"})).is_err());
+    }
+    assert!(apply_edits(&first, &base.digest(), "frontend", &input).is_err());
+    assert!(base.files.is_empty());
+    Ok(())
+}
+#[test]
+fn workspace_edits_join() -> Result<()> {
+    use crate::workspace::source::*;
+    let mut hashes = Vec::new();
+    for example in 0..2 {
+        let mut tree = Tree::default();
+        for id in ["frontend", "backend"] {
+            tree = apply_edits(&tree, &tree.digest(), id, &fixture(example, id))?;
+        }
+        tree.assemble()?;
+        hashes.push(tree.digest());
+    }
+    assert_ne!(hashes[0], hashes[1]);
+    Ok(())
+}

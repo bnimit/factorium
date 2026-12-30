@@ -3,6 +3,8 @@ import { SpecialistMap } from "./SpecialistMap";
 import { platformProjection } from "./AdaptiveRun";
 import "./Workspace.css";
 export type WorkspaceState = {
+  digest?: string;
+  tree: { files: Record<string, string> };
   phase: string;
   mode: string;
   rev: string;
@@ -220,6 +222,25 @@ export function Workspace({ w, model, balance, send }: Props) {
               </p>
             ))}
           </details>
+        </section>
+      )}
+      {w.phase === "proposal" && (
+        <button
+          disabled={busy}
+          onClick={() => op("source", { digest: w.digest })}
+        >
+          Review cost to write source
+        </button>
+      )}
+      {Object.keys(w.tree.files).length > 0 && (
+        <section>
+          <h2>Project files</h2>
+          {Object.entries(w.tree.files).map(([path, content]) => (
+            <details key={path}>
+              <summary>{path}</summary>
+              <pre style={{ overflow: "auto" }}>{content}</pre>
+            </details>
+          ))}
         </section>
       )}
       {error && <p role="alert">{error}</p>}

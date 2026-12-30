@@ -1,0 +1,108 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--paper);
+  color: #172426;
+  font:
+    16px/1.55 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 1050px;
+  padding: clamp(18px, 5vw, 60px);
+  margin: auto;
+}
+h1 {
+  font:
+    600 clamp(42px, 7vw, 84px)/1 Georgia,
+    serif;
+  letter-spacing: -0.05em;
+  margin: 0.4em 0;
+}
+small {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+}
+section,
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: end;
+  margin: 24px 0;
+}
+article,
+form,
+aside {
+  padding: 24px;
+  background: white;
+  border-radius: 18px;
+  border: 1px solid #ddd;
+}
+article,
+aside {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+button,
+input,
+select {
+  border: 1px solid #66756d;
+  border-radius: 9px;
+  font: inherit;
+  padding: 10px 14px;
+  max-width: 100%;
+  background: white;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  font-weight: 650;
+  margin: 4px 6px 4px 0;
+}
+button[aria-pressed="true"],
+form button,
+article button {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
+}
+label {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 180px;
+  min-width: 0;
+  font-weight: 600;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #aa4900;
+  outline-offset: 3px;
+}
+h2 {
+  margin-top: 0;
+}
+b {
+  color: var(--ink);
+}
+p[role="alert"] {
+  color: #9b210b;
+}
+:root {
+  --paper: #eef4ec;
+  --ink: #12604b;
+}
+section {
+  align-items: stretch;
+}
+aside {
+  background: #daeddd;
+}
+h1 {
+  font-style: italic;
+}
