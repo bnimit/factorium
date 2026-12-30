@@ -33,6 +33,12 @@ pub(super) struct Workspace {
     tree: source::Tree,
     #[serde(default)]
     feedback: Value,
+    #[serde(default)]
+    problem: String,
+    #[serde(default)]
+    repair: bool,
+    #[serde(default)]
+    repaired: bool,
     fixture: bool,
     rev: String,
     born: u64,
@@ -233,9 +239,22 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
             ensure!(w.phase == "source");
             w.tree.assemble()?;
             ensure!(w.plan.as_ref().context("plan")?.digest()? == args["digest"]);
+            w.repair = args["repair"] == true;
+            w.repaired = false;
+            if args["fault"] == true {
+                ensure!(w.fixture);
+                let src = w.tree.files.get_mut("src/main.tsx").context("client")?;
+                *src = src.replacen("<button", r#"<button aria-label="Wrong label" "#, 1);
+            }
             w.roles = ["tool.checks", "automation", "review", "uat", "docs"]
                 .map(String::from)
                 .to_vec();
+        }
+        "requote" => {
+            ensure!(w.phase == "quote" && !w.roles.is_empty());
+        }
+        "repair" => {
+            ensure!(w.phase == "repair_decision" && w.repaired && w.mode == "Supervised");
         }
         "approve" => {
             ensure!(
@@ -269,6 +288,9 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
                 .iter()
                 .sum()
         };
+        if !w.fixture && w.repair && !w.repaired {
+            w.quote += cap("frontend")? + cap("integration")?;
+        }
         w.phase = "quote".into();
         w.expires = history::now() + 300;
         w.connection = s.generation.clone();
@@ -279,12 +301,17 @@ pub(super) async fn control(app: Arc<App>, op: String, rev: String, args: Value)
         tokio::spawn(async move {
             let result = drive(&app).await;
             let mut s = app.session.lock().await;
+            let pending = s.ledger.data.held != 0;
             if let Some(w) = &mut s.workspace {
                 w.running = false;
                 if w.stopped {
                     w.phase = "stopped".into();
                 } else if result.is_err() {
                     w.phase = "blocked".into();
+                    w.problem=if pending{"Unconfirmed provider usage. Check the original sandbox billing history before continuing."}
+ else if history::now()>=w.expires{"The execution window expired. No further calls were sent."}
+ else if w.roles.first().is_some_and(|r|r=="tool.checks"){"Local verification stopped. Inspect the failed step in Handoff history. No further repair was authorized or the result was inconclusive."}
+ else{"A required reply or input did not pass validation. Inspect the current role and the previous handoff. No code repair was charged for invalid review output."}.into();
                 }
             }
             let _ = s.workspace_save();
@@ -316,6 +343,7 @@ async fn drive(app: &App) -> Result<()> {
             w.phase = "proposal".into();
             return Ok(());
         }
+        ensure!(history::now() < w.born + s.ledger.history.days.min(7) * 86400);
         let role = w.roles[0].clone();
         let base = w.tree.digest();
         if role == "tool.checks" {
@@ -331,6 +359,17 @@ async fn drive(app: &App) -> Result<()> {
             w.events
                 .push(json!({"role":role,"output":report,"micros":0,"at":history::now()}));
             w.feedback = report;
+            if let Some(owner) = route_failure(&w.feedback, &base, w.repair, w.repaired) {
+                w.repaired = true;
+                w.roles
+                    .splice(0..0, [owner.to_owned(), "integration".into()]);
+                if w.mode == "Supervised" {
+                    w.phase = "repair_decision".into();
+                    return Ok(());
+                }
+                w.save(&s.ledger)?;
+                continue;
+            }
             ensure!(w.feedback["passed"] == true);
             w.roles.remove(0);
             w.save(&s.ledger)?;
@@ -383,15 +422,18 @@ async fn drive(app: &App) -> Result<()> {
         } else {
             (w.fixture_reply(&role)?, 0)
         };
+        ensure!(!w.stopped && history::now() < w.expires);
         ensure!(output.is_object() && text(&output.to_string(), 24576));
         let output = if author {
             let tree = source::apply_edits(&w.tree, &base, &role, &output)?;
+            ensure!(tree.digest() != base, "No change after repair");
             let report = json!({"summary":"Source staged","base":base,"tree":tree.digest(),"files":output.as_object().unwrap().keys().collect::<Vec<_>>()});
             w.tree = tree;
             report
         } else {
-            if w.plan.is_some() {
-                ensure!(output["review"] == "pass");
+            if w.plan.is_some() && output["review"] != "pass" {
+                w.events.push(json!({"role":role,"output":output,"micros":cost,"effect":effect,"at":history::now()}));
+                anyhow::bail!("Unresolved review");
             }
             output
         };
@@ -417,5 +459,30 @@ impl Workspace {
                 && !self.fixture
                 && matches!(c, Command::Connect{model,limit,..} if model==CLAUDE && *limit<=1_000_000))
             || (!self.running && matches!(c, Command::Disconnect))
+    }
+}
+
+pub(crate) fn route_failure(
+    report: &Value,
+    tree: &str,
+    funded: bool,
+    used: bool,
+) -> Option<&'static str> {
+    if !funded || used || report["tree"] != tree || report["passed"] != false {
+        return None;
+    }
+    let failure = &report["failure"];
+    if report["stage"] != "browser"
+        || !matches!(
+            failure["kind"].as_str(),
+            Some("unexpected result" | "missing or inaccessible action")
+        )
+    {
+        return None;
+    }
+    match failure["operation"].as_str()? {
+        "conflict" | "race" => Some("backend"),
+        "layout" | "see" | "click" | "fill" | "keyboard" => Some("frontend"),
+        _ => None,
     }
 }

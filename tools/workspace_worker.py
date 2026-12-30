@@ -1,6 +1,7 @@
 """Offline full-stack worker. No provider connection or workspace credentials."""
 import contextlib
 import json
+from http.server import ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
@@ -273,7 +274,7 @@ def browser(app, data):
 
         original = project.HTTPServer
 
-        class VerifyServer(original):
+        class VerifyServer(ThreadingHTTPServer):
             def handle_request(self):
                 if result:
                     raise StopIteration

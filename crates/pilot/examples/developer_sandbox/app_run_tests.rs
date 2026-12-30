@@ -2808,3 +2808,72 @@ fn workspace_build() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn workspace_repair_routes_only_confirmed_defects() {
+    use crate::workspace::route_failure;
+    let mut r = json!({"tree":"a","stage":"browser","passed":false,"failure":{"criterion":"approval","operation":"race","kind":"unexpected result"}});
+    assert_eq!(route_failure(&r, "a", true, false), Some("backend"));
+    assert_eq!(route_failure(&r, "a", true, true), None);
+    assert_eq!(route_failure(&r, "a", false, false), None);
+    assert_eq!(route_failure(&r, "stale", true, false), None);
+    r["failure"]["operation"] = json!("layout");
+    assert_eq!(route_failure(&r, "a", true, false), Some("frontend"));
+    r["failure"]["kind"] = json!("browser unavailable");
+    assert_eq!(route_failure(&r, "a", true, false), None);
+}
+
+#[tokio::test]
+async fn workspace_repair_loop() -> Result<()> {
+    if env::var("PERSONAL_DOCKER_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    use crate::workspace::{Workspace, control};
+    let dir = env::temp_dir().join(nonce());
+    let mut s = Session::new(Ledger::open(&dir)?);
+    s.workspace = Some(Workspace::open(&s.ledger, true)?);
+    let app = Arc::new(App {
+        session: Mutex::new(s),
+        token: nonce(),
+        worker: LOCAL.into(),
+        origin: String::new(),
+    });
+    let view = || async { app.session.lock().await.workspace.as_ref().unwrap().view() };
+    for (op, expected) in [
+        ("plan", "proposal"),
+        ("source", "source"),
+        ("verify", "verified"),
+    ] {
+        let v = view().await;
+        let args = json!({"digest":v["digest"],"note":v["examples"][0],"consent":true,"mode":"Collaborative","repair":true,"fault":true});
+        control(
+            app.clone(),
+            op.into(),
+            v["rev"].as_str().unwrap().into(),
+            args,
+        )
+        .await?;
+        let token = view().await["rev"].as_str().unwrap().to_string();
+        control(app.clone(), "approve".into(), token, json!({})).await?;
+        for _ in 0..1500 {
+            if view().await["running"] != true {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let v = view().await;
+        assert_eq!(v["phase"], expected, "{}", v["feedback"]);
+    }
+    let v = view().await;
+    assert_eq!(v["repaired"], true);
+    let checks: Vec<_> = v["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["role"] == "tool.checks")
+        .collect();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0]["output"]["passed"], false);
+    assert_eq!(checks[1]["output"]["passed"], true);
+    assert_ne!(checks[0]["output"]["tree"], checks[1]["output"]["tree"]);
+    Ok(())
+}

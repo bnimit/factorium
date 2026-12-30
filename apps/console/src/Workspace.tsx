@@ -4,6 +4,7 @@ import { platformProjection } from "./AdaptiveRun";
 import "./Workspace.css";
 export type WorkspaceState = {
   digest?: string;
+  problem?: string;
   feedback?: {
     stage?: string;
     passed?: boolean;
@@ -15,6 +16,8 @@ export type WorkspaceState = {
   mode: string;
   rev: string;
   fixture: boolean;
+  repair: boolean;
+  repaired: boolean;
   running: boolean;
   note: string;
   examples: string[];
@@ -40,6 +43,8 @@ type Props = {
   send: (cmd: object) => Promise<void>;
 };
 export function Workspace({ w, model, balance, send }: Props) {
+  const [repair, enableRepair] = useState(false),
+    [fault, inject] = useState(false);
   const [note, setNote] = useState(w.note || w.examples[0]),
     [mode, setMode] = useState(w.mode || "Collaborative"),
     [answers, setAnswers] = useState(w.answers),
@@ -194,10 +199,20 @@ export function Workspace({ w, model, balance, send }: Props) {
         <section>
           <h2>Review before sending</h2>
           <strong>
-            {w.roles.filter((id) => !id.startsWith("tool.")).length} calls at
-            most · {money(w.quote)} maximum
+            {w.roles.filter((id) => !id.startsWith("tool.")).length +
+              (w.repair && !w.repaired ? 2 : 0)}{" "}
+            calls at most · {money(w.quote)} maximum
           </strong>
+          {w.repair && !w.repaired && (
+            <p>
+              Includes up to one automatic source repair, integration and repeat
+              checks. Supervised mode pauses before the repair.
+            </p>
+          )}
           <p>{w.note}</p>
+          <button disabled={busy} onClick={() => op("requote")}>
+            Refresh quote
+          </button>
           <p>{w.roles.join(" → ")}</p>
           <p>
             {w.fixture
@@ -250,10 +265,35 @@ export function Workspace({ w, model, balance, send }: Props) {
           Review cost to write source
         </button>
       )}
+      {w.phase === "repair_decision" && (
+        <button onClick={() => op("repair")}>Review repair cost</button>
+      )}
+      {w.phase === "source" && (
+        <section>
+          <label>
+            <input
+              type="checkbox"
+              checked={repair}
+              onChange={(e) => enableRepair(e.target.checked)}
+            />{" "}
+            Allow one repair and retest
+          </label>
+          {w.fixture && (
+            <label>
+              <input
+                type="checkbox"
+                checked={fault}
+                onChange={(e) => inject(e.target.checked)}
+              />{" "}
+              Rehearse an inaccessible action
+            </label>
+          )}
+        </section>
+      )}
       {w.phase === "source" && (
         <button
           disabled={busy}
-          onClick={() => op("verify", { digest: w.digest })}
+          onClick={() => op("verify", { digest: w.digest, repair, fault })}
         >
           Review verification cost
         </button>
@@ -301,6 +341,7 @@ export function Workspace({ w, model, balance, send }: Props) {
           ))}
         </section>
       )}
+      {w.problem && <p role="alert">{w.problem}</p>}
       {error && <p role="alert">{error}</p>}
       <p aria-live="polite">
         {w.phase} · {w.events.length} handoffs ·{" "}
